@@ -696,9 +696,23 @@ cmd_dns_verify() {
 		# IPv6 is reported on its own; an empty AAAA answer is not a failure
 		# of the route and a failed one is not hidden.
 		_prot=false; case "$_a" in ok*) _prot=true ;; esac
-		printf '%s{"route":"%s","worker":"%s","port":%s,"a":"%s","aaaa":"%s","protected":%s}' \
-			"$([ -s "$_out" ] && grep -q '"route"' "$_out" && echo ,)" "$_tag" "$_w" "$_port" "$_a" "$_aaaa" "$_prot" >> "$_out"
-		ev "$_tag" "dns-verify a=$_a aaaa=$_aaaa protected=$_prot"
+		# Each family is reported on its own. `protected` keeps its old meaning
+		# (IPv4 answered through this route) and says so in `protected_scope`;
+		# IPv6 is "protected" only when a real AAAA record came back through
+		# this route's listener. An empty AAAA answer proves nothing about IPv6
+		# connectivity, and a failed one is never hidden by a working A.
+		case "$_a" in ok*) _v4=protected ;; empty) _v4=empty ;; *) _v4=failed ;; esac
+		case "$_aaaa" in ok*) _v6=protected ;; empty) _v6=empty ;; *) _v6=failed ;; esac
+		case "$_v4:$_v6" in
+			protected:protected) _ov=dual-stack-protected ;;
+			protected:empty) _ov=ipv4-protected-ipv6-unverified ;;
+			protected:failed) _ov=ipv4-protected-ipv6-failed ;;
+			*) _ov=failed ;;
+		esac
+		_v6p=false; [ "$_v6" != protected ] || _v6p=true
+		printf '%s{"route":"%s","worker":"%s","port":%s,"a":"%s","aaaa":"%s","protected":%s,"protected_scope":"ipv4","ipv4":"%s","ipv6":"%s","ipv6_protected":%s,"overall":"%s"}' \
+			"$([ -s "$_out" ] && grep '"route"' "$_out" >/dev/null && echo ,)" "$_tag" "$_w" "$_port" "$_a" "$_aaaa" "$_prot" "$_v4" "$_v6" "$_v6p" "$_ov" >> "$_out"
+		ev "$_tag" "dns-verify a=$_a aaaa=$_aaaa ipv4=$_v4 ipv6=$_v6 overall=$_ov"
 	done
 	printf ']}\n' >> "$_out"
 	mv -f "$_out" "$WROOT/dns-verify.json"

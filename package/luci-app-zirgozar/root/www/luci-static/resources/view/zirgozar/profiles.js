@@ -90,7 +90,7 @@ function statusTable(data) {
 			E('td', { 'class': 'td' }, r.jitter_ms ? r.jitter_ms + ' ms' : '-'),
 			E('td', { 'class': 'td' }, (r.loss_pct != null ? r.loss_pct : '-') + ' %'),
 			E('td', { 'class': 'td' }, r.egress_ip ? ltr(r.egress_ip) : _('not measured')),
-			E('td', { 'class': 'td' }, d ? ltr(d.a.split(' ')[0] + ' / ' + d.aaaa.split(' ')[0]) : _('not verified')),
+			E('td', { 'class': 'td' }, d ? ltr('v4 ' + (d.ipv4 || d.a.split(' ')[0]) + ' / v6 ' + (d.ipv6 || d.aaaa.split(' ')[0])) : _('not verified')),
 			E('td', { 'class': 'td' }, r.reason || '')
 		]);
 	});

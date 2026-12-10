@@ -93,6 +93,8 @@ case "$mode:$t" in
 	http:*) printf '{"Status":0}\n503 0.050\n' ;;
 	ok:AAAA) printf '{"Status":0,"Answer":[{"name":"example.com","type":28,"data":"2606::1"}]}\n200 0.080\n' ;;
 	v4only:AAAA) printf '{"Status":0}\n200 0.080\n' ;;
+	v6down:AAAA) exit 7 ;;
+	v6servfail:AAAA) printf '{"Status":2}\n200 0.080\n' ;;
 	*:A) printf '{"Status":0,"Answer":[{"name":"example.com","type":1,"data":"93.184.216.34"}]}\n200 0.040\n' ;;
 esac
 CURL
@@ -125,6 +127,25 @@ rm -f "$RIG/dns.$tp"
 "$P" dns-verify >/dev/null 2>&1
 check "$("$P" dns-status | grep -c '"routes"')" 1 'the last result is kept for the page'
 check "$("$P" events | grep -c 'dns-verify')" 12 'every verification is in the event log'
+
+# --- the two address families are reported separately; one never masks the other
+rig_set profile_c_mode dual-reverse
+fam() { "$P" dns-verify 2>&1 | grep -o "\"route\":\"$1\"[^}]*"; }
+rm -f "$RIG/dns.$tp"
+r="$(fam C_TOR_REVERSE_OUT)"
+check "$(printf '%s' "$r" | grep -c '"ipv4":"protected","ipv6":"protected","ipv6_protected":true,"overall":"dual-stack-protected"')" 1 'a real A and a real AAAA through the route: dual-stack protected'
+echo v4only > "$RIG/dns.$tp"; r="$(fam C_TOR_REVERSE_OUT)"
+check "$(printf '%s' "$r" | grep -c '"ipv4":"protected","ipv6":"empty","ipv6_protected":false,"overall":"ipv4-protected-ipv6-unverified"')" 1 'an empty AAAA is "unverified", never IPv6 protection'
+echo v6down > "$RIG/dns.$tp"; r="$(fam C_TOR_REVERSE_OUT)"
+check "$(printf '%s' "$r" | grep -c '"protected":true,"protected_scope":"ipv4","ipv4":"protected","ipv6":"failed","ipv6_protected":false,"overall":"ipv4-protected-ipv6-failed"')" 1 'a working A cannot mask an IPv6 transport failure'
+echo v6servfail > "$RIG/dns.$tp"; r="$(fam C_TOR_REVERSE_OUT)"
+check "$(printf '%s' "$r" | grep -c '"ipv6":"failed","ipv6_protected":false')" 1 'an IPv6 SERVFAIL is a failure, not an empty answer'
+echo down > "$RIG/dns.$tp"; r="$(fam C_TOR_REVERSE_OUT)"
+check "$(printf '%s' "$r" | grep -c '"ipv4":"failed","ipv6":"failed","ipv6_protected":false,"overall":"failed"')" 1 'a dead route fails both families'
+check "$(fam C_PSIPHON_REVERSE_OUT | grep -c '"overall":"dual-stack-protected"')" 1 'the sibling route keeps its own result (route-specific failure)'
+check "$("$P" events | grep -c 'overall=ipv4-protected-ipv6-failed')" 2 'the event log carries the per-family result (v6 transport failure and v6 SERVFAIL)'
+rm -f "$RIG/dns.$tp"
+[ ! -e "$RIG/direct.log" ] && ok 'no family was ever looked up outside a route listener (no direct IPv6 fallback)' || bad 'a lookup bypassed the route listeners'
 rig_set aether_profile ''
 if "$P" dns-verify >/dev/null 2>&1; then bad 'dns-verify ran with no profile'; else ok 'dns-verify refuses to run with no profile enabled'; fi
 rig_report
