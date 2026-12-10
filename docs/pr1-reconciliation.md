@@ -523,8 +523,9 @@ has an open head at all.
 Further work therefore goes on a new branch and a new pull request, since a
 merged PR cannot be reopened and nothing is force-pushed:
 
-* branch `profile-start-honesty`, three commits on top of `master` @ `2e6489a`
-* head `4019656255fb43e813878e9c2d3a16b143f45394`
+* branch `profile-start-honesty`, four commits on top of `master` @ `2e6489a`
+* head `45aba129e` (`45aba12…`; the three code commits are `2d865ad`,
+  `8d3af48`, `4019656` and the fourth is this documentation)
 * PR **#3**, open against `master`
 
 ### What changed after the merge
@@ -571,21 +572,29 @@ Chinese and Russian catalogs, Persian direction — passed.
 not run here — no dnsmasq in this sandbox and no root nft; CI ran both and the
 workflow fails on a skip or a short count.
 
-CI for this head: push run `48636399553` **success**, pull-request run
-`48636414035` **success** (29 architecture builds each, the target
-`arm_cortex-a7_neon-vfpv4` among them).
+CI: at `4019656`, push run `48636399553` **success** and pull-request run
+`48636414035` **success**; at `45aba12`, push run `48641855732` **success**
+(29 architecture builds each, the target `arm_cortex-a7_neon-vfpv4` among them,
+with the package step's own checks on both formats).
 
 ### Packages built from this head
 
-Artifact `zirgozar-arm_cortex-a7_neon-vfpv4`, id `16452228233`, from run
-`48636399553` (8 048 353 bytes):
+Artifact `zirgozar-arm_cortex-a7_neon-vfpv4`, id `16452874974`, from run
+`48641855732` at head `45aba12` (8 048 327 bytes):
 
 | file | SHA-256 |
 | --- | --- |
-| `zirgozar-5.9.18-r2.apk` | `240c3e22496676189b7e43cd0699857e6a8e2ec39d4b800b90f46bf06f01b0cc` |
-| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | `a43a96c9f5ec57cf3ac4cc17a14b163b05d910df7ad9fd0167da331b7a7c9493` |
-| `luci-app-zirgozar-5.9.18-r2.apk` | `3fe90b406b9a492b747b1a9689c33826faa06463a9dd7556d765a23663ed3e23` |
-| `luci-app-zirgozar_5.9.18-r2_all.ipk` | `4a05e2d16653a8e2c13a352e9fff8d93ebd9a61981eea17cf01501810040e420` |
+| `zirgozar-5.9.18-r2.apk` | `e7816f012676f0a0877e89b2fa8c603cb3f1ce2b29dacd3795ee5c28b7450670` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | `87ce03bc58f16349e10c89c3818fe46e6ab4bafa30d53433468f11d4dfae466a` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | `5b2c221f005dd8075e3f5134a1081a2c4f97bd9041e40d93f34deb65ea9985fb` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | `01d1562d87c15041ee66a848e95e0741101abff2a007ff1323b8940b0efcc899` |
+
+These are the numbers to quote. Two builds of the same tree are **not**
+bit-identical: the artifact from head `4019656` (`16452228233`) carried the same
+162 files, the same `Architecture: arm_cortex-a7_neon-vfpv4`, the same
+`Version: 5.9.18-r2` and the same `Installed-Size: 10535817`, and different
+bytes (timestamps inside the archives), so a checksum identifies a build and not
+a tree.
 
 The IPK was unpacked here: `Architecture: arm_cortex-a7_neon-vfpv4`,
 `Version: 5.9.18-r2`, `Installed-Size: 10535817`, and it carries
