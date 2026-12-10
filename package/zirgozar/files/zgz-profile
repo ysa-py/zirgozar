@@ -357,7 +357,9 @@ check_settings() {
 	num_in route_probe_timeout 1 60 && num_in route_fail_threshold 1 20 &&
 	num_in route_recover_threshold 1 20 && num_in route_quarantine_secs 10 86400 &&
 	num_in route_max_latency_ms 0 60000 && num_in route_min_samples 1 100 &&
-	num_in route_stall_secs 10 3600 && num_in route_restart_max 0 50 || return 1
+	num_in route_stall_secs 10 3600 && num_in route_restart_max 0 50 &&
+	num_in route_restart_cooldown 60 86400 && num_in route_egress_secs 1 86400 &&
+	num_in route_score_latency_ref 50 60000 || return 1
 	_pmin="$(cfg profile_port_min 10820)"; _pmax="$(cfg profile_port_max 10899)"
 	case "$_pmin$_pmax" in *[!0-9]*) SET_ERR="Listener port range is not numeric."; return 1 ;; esac
 	if [ "$_pmin" -ge "$_pmax" ]; then SET_ERR="profile_port_min ($_pmin) must be below profile_port_max ($_pmax)."; return 1; fi
@@ -523,6 +525,49 @@ egress_route() { # port
 	echo "$_ip"
 }
 
+# The address the world sees does change: a Tor route gets a new circuit, a
+# Psiphon CDN front moves, a WARP endpoint is re-registered. The measurement is
+# repeated (route_egress_secs) rather than taken once at admission, the previous
+# value is kept, and a change is written to the event log instead of silently
+# overwriting the number the page showed a minute ago. Reported as measured:
+# two routes may well show the same address.
+egress_update() { # route tag port
+	[ "$(cfg_bool route_egress_check 1)" = 1 ] || return 0
+	_ip="$(egress_route "$2")" || _ip=""
+	[ -n "$_ip" ] || return 0
+	_prev_ip="$(sget "$1" egress_ip)"
+	if [ -n "$_prev_ip" ] && [ "$_prev_ip" != "$_ip" ]; then
+		sset "$1" egress_prev "$_prev_ip"
+		sset "$1" egress_changed_at "$(now)"
+		ev "$1" "egress address changed $_prev_ip -> $_ip"
+	fi
+	sset "$1" egress_ip "$_ip"; sset "$1" egress_at "$(now)"
+}
+
+# A single 0-100 number for the page and the event log, from what was actually
+# measured on this route: loss, latency and jitter against a reference, plus
+# consecutive failed probes. It never decides anything by itself - quarantine
+# stays with the thresholds the user set - so a high-latency Tor route is not
+# quietly demoted by it. Latency and jitter only count once enough samples
+# exist, the same window the latency limit uses.
+route_score() { # state eligible latency jitter loss fails -> 0-100
+	awk -v st="$1" -v el="$2" -v lat="${3:-0}" -v jit="${4:-0}" -v loss="${5:-0}" -v fails="${6:-0}" \
+		-v ref="$7" -v n="${8:-0}" -v min="${9:-1}" 'BEGIN {
+		s = (el == 1) ? 100 : 40
+		if (loss > 100) loss = 100
+		s -= loss * 0.4
+		if (el == 1 && n >= min && ref > 0) {
+			if (lat > ref) { d = lat / ref - 1; if (d > 2) d = 2; s -= d * 15 }
+			if (jit > ref / 2) { d = jit / (ref / 2) - 1; if (d > 2) d = 2; s -= d * 5 }
+		}
+		if (fails > 5) fails = 5
+		s -= fails * 4
+		if (s < 0) s = 0
+		if (s > 100) s = 100
+		printf "%d", s + 0.5
+	}'
+}
+
 route_bytes() { # outbound tag -> bytes, or empty when the core cannot say
 	[ -x "$(xray_bin)" ] || return 0
 	"$(xray_bin)" api statsquery -s "$(xray_api)" -pattern "outbound>>>$1>>>traffic" 2>/dev/null |
@@ -575,6 +620,12 @@ tick_route() { # tag worker port kind carrier
 	_qsecs="$(cfg route_quarantine_secs 300)"; _maxms="$(cfg route_max_latency_ms 0)"
 	_minsamp="$(cfg route_min_samples 5)"; _stall="$(cfg route_stall_secs 120)"
 	_rmax="$(cfg route_restart_max 5)"
+	_rcool="$(cfg route_restart_cooldown 1800)"
+	case "$_rcool" in ''|*[!0-9]*) _rcool=1800 ;; esac
+	_egs="$(cfg route_egress_secs 900)"
+	case "$_egs" in ''|*[!0-9]*) _egs=900 ;; esac
+	_sref="$(cfg route_score_latency_ref 400)"
+	case "$_sref" in ''|*[!0-9]*) _sref=400 ;; esac
 
 	_pid="$(cat "$_dir/pid" 2>/dev/null)" || _pid=""
 	_pst="$(cat "$_dir/start" 2>/dev/null)" || _pst=""
@@ -654,8 +705,14 @@ tick_route() { # tag worker port kind carrier
 	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
 		route_enter "$_tag"
 		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
-			_ip="$(egress_route "$_port")"; [ -z "$_ip" ] || sset "$_tag" egress_ip "$_ip"
+			egress_update "$_tag" "$_port"
+			_ip="$(sget "$_tag" egress_ip)"
 			ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
+		else
+			# Still admitted: measure the exit address again when it is due.
+			_ea="$(sget "$_tag" egress_at)"; _ea="${_ea:-0}"
+			case "$_ea" in ''|*[!0-9]*) _ea=0 ;; esac
+			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
 		fi
 	else
 		# Not verified: not in balancing, and nothing is routed around it.
@@ -670,7 +727,19 @@ tick_route() { # tag worker port kind carrier
 		_rs="$(sget "$_tag" restarts)"; _rs="${_rs:-0}"; _last="$(sget "$_tag" last_restart)"; _last="${_last:-0}"
 		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
 		_back=$((10 * (1 << _e)))
-		if [ "$_rs" -ge "$_rmax" ]; then _reason="restart budget of $_rmax used; not restarting again"
+		if [ "$_rs" -ge "$_rmax" ]; then
+			# A long outage must not brick the route until somebody notices.
+			# The budget is re-armed on a clock - never in a burst - so a
+			# router left alone still recovers while the restart rate stays
+			# bounded by the same exponential backoff.
+			if [ $((_t - _last)) -ge "$_rcool" ]; then
+				_rs=0; sset "$_tag" restarts 0
+				ev "$_tag" "restart budget re-armed after ${_rcool}s without a restart"
+			else
+				_reason="restart budget of $_rmax used; re-armed after ${_rcool}s without a restart"
+			fi
+		fi
+		if [ "$_rs" -ge "$_rmax" ]; then :
 		elif [ $((_t - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
 			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_t"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
 		fi
@@ -678,9 +747,10 @@ tick_route() { # tag worker port kind carrier
 	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ]; then sset "$_tag" restarts 0; fi
 
 	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && _el=1
-	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"
-	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)}"
-	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$_reason"
+	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
+	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"; sset "$_tag" score "$_score"
+	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$_score" "$_reason"
 }
 
 # ------------------------------------------------------------- DNS gate
@@ -710,7 +780,13 @@ dns_gate_pid() { # the isolated resolver's own dnsmasq, or nothing
 	echo "$_gp"
 }
 
-dns_gate_state() { sed -n 's/^state=//p' "$GATE_STATE" 2>/dev/null | tail -1; }
+# "unknown" until the monitor has decided anything: an empty string would read
+# as a state of its own in the JSON the page parses, and "unknown" is what it
+# actually is.
+dns_gate_state() {
+	_gs_v="$(sed -n 's/^state=//p' "$GATE_STATE" 2>/dev/null | tail -1)" || _gs_v=""
+	echo "${_gs_v:-unknown}"
+}
 
 dns_gate_apply() { # open|closed reason
 	_want="$1"; _why="$2"; mkdir -p "$WROOT"
@@ -725,7 +801,9 @@ dns_gate_apply() { # open|closed reason
 	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
 		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
 		kill -HUP "$_gp" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
-		[ "$(dns_gate_state)" = "$_want" ] || ev dns-gate "resolver ${_want}: $_why"
+		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+		ev dns-gate "resolver ${_want}: $_why"
+		return 0
 	fi
 	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
 }
@@ -790,11 +868,13 @@ cmd_status_json() {
 	printf '{"profiles":"%s","profile_c_mode":"%s","mode":"%s","pin":"%s","routes":[' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)" "$(cfg route_pin '')"
 	_f=1
 	if [ -s "$REGISTRY" ]; then
-		while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _reason; do
+		while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
 			[ "$_f" = 1 ] || printf ','
 			_f=0
-			printf '{"route":"%s","worker":"%s","port":%s,"state":"%s","eligible":%s,"latency_ms":%s,"jitter_ms":%s,"loss_pct":%s,"usage":"%s","exit_kind":"%s","carrier":"%s","listener_owner":"%s","reason":"%s","egress_ip":"%s"}' \
-				"$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$(printf '%s' "$_reason" | tr -d '"\\')" "$(sget "$_tag" egress_ip)"
+			case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
+			_ec="$(sget "$_tag" egress_changed_at)"; case "$_ec" in ''|*[!0-9]*) _ec=0 ;; esac
+			printf '{"route":"%s","worker":"%s","port":%s,"state":"%s","eligible":%s,"latency_ms":%s,"jitter_ms":%s,"loss_pct":%s,"score":%s,"usage":"%s","exit_kind":"%s","carrier":"%s","listener_owner":"%s","reason":"%s","egress_ip":"%s","egress_prev":"%s","egress_changed_at":%s}' \
+				"$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_score" "$_usage" "$_kind" "$_car" "$_own" "$(printf '%s' "$_reason" | tr -d '"\\')" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" egress_prev)" "${_ec:-0}"
 		done < "$REGISTRY"
 	fi
 	printf '],"dns_gate":"%s"}\n' "$(dns_gate_state || true)"
@@ -804,9 +884,12 @@ cmd_status() {
 	if [ "${1:-}" = json ]; then cmd_status_json; return 0; fi
 	printf 'profiles: %s   profile C mode: %s   balancing: %s\n' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)"
 	[ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
-	printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %s\n' ROUTE WORKER PORT STATE ELIG LAT JIT LOSS EXIT
-	while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _reason; do
-		printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %s (carrier %s)\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "${_lat}ms" "${_jit}ms" "${_loss}%" "$_kind" "$_car"
+	printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s\n' ROUTE WORKER PORT STATE ELIG LAT JIT LOSS SCORE EXIT
+	while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
+		case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
+		printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s (carrier %s)\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "${_lat}ms" "${_jit}ms" "${_loss}%" "$_score" "$_kind" "$_car"
+		_rn="$(sget "$_tag" egress_prev)"
+		[ -z "$_rn" ] && [ -z "$(sget "$_tag" egress_ip)" ] || printf '  egress %s%s\n' "$(sget "$_tag" egress_ip)" "${_rn:+ (was $_rn)}"
 	done < "$REGISTRY"
 }
 
@@ -926,8 +1009,8 @@ cmd_health() {
 		[ ! -x "$(xray_bin)" ] || [ "$_xr" != ok ] || { if xray_has "$_tag"; then _inb=yes; else _inb=no; fi; }
 		_verd=healthy; [ -z "$_bad" ] || _verd="${_bad}_failure"
 		[ "$_verd" != healthy ] || _healthy=$((_healthy + 1))
-		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_kind" "$_L_w" "$_L_c" "$_L_a" "$_L_e" "$_verd" "$_inb" \
-			"$(sget "$_tag" state)" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" restarts)" >> "$_hd/rows"
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_kind" "$_L_w" "$_L_c" "$_L_a" "$_L_e" "$_verd" "$_inb" \
+			"$(sget "$_tag" state)" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" restarts)" "$(sget "$_tag" score)" >> "$_hd/rows"
 	done < "$_hd/defs"
 
 	_overall=healthy
@@ -942,10 +1025,11 @@ cmd_health() {
 		printf '"listeners":{"foreign_owner":%s},"resources":{"mem_available_kb":%s,"load1":"%s","pressure":"%s","worker_processes":%s,"worker_fds":%s,"route_connections":%s},"routes":[' \
 			"$_foreign" "$_mem" "$_load" "$_press" "$_procs" "$_fds" "$_conn"
 		_f=1
-		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst; do
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst _sc; do
 			[ "$_f" = 1 ] || printf ','; _f=0
-			printf '{"route":"%s","worker":"%s","exit_kind":"%s","layers":{"worker":"%s","carrier":"%s","aether":"%s","app_exit":"%s"},"verdict":"%s","in_balancer":"%s","monitor_state":"%s","egress_ip":"%s","restarts":%s}' \
-				"$_tag" "$_w" "$_kind" "$_a" "$_b" "$_c" "$_d" "$_v" "$_i" "${_rs:-none}" "$_eip" "${_rst:-0}"
+			case "$_sc" in ''|*[!0-9]*) _sc=0 ;; esac
+			printf '{"route":"%s","worker":"%s","exit_kind":"%s","layers":{"worker":"%s","carrier":"%s","aether":"%s","app_exit":"%s"},"verdict":"%s","in_balancer":"%s","monitor_state":"%s","egress_ip":"%s","restarts":%s,"score":%s}' \
+				"$_tag" "$_w" "$_kind" "$_a" "$_b" "$_c" "$_d" "$_v" "$_i" "${_rs:-none}" "$_eip" "${_rst:-0}" "$_sc"
 		done < "$_hd/rows"
 		printf ']}\n'
 	else
@@ -956,8 +1040,8 @@ cmd_health() {
 			"$_mem" "$_press" "$_load" "$_procs" "$_fds" "$_conn" "$_foreign"
 		printf 'warp: standalone and Aether-native are unobservable on their own (seen only through the aether layer)\n'
 		printf '%-24s %-8s %-8s %-8s %-8s %-8s %s\n' ROUTE WORKER CARRIER AETHER APP_EXIT BALANCER VERDICT
-		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst; do
-			printf '%-24s %-8s %-8s %-8s %-8s %-8s %s\n' "$_tag" "$_a" "$_b" "$_c" "$_d" "$_i" "$_v"
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst _sc; do
+			printf '%-24s %-8s %-8s %-8s %-8s %-8s %s (score %s/100)\n' "$_tag" "$_a" "$_b" "$_c" "$_d" "$_i" "$_v" "${_sc:-0}"
 		done < "$_hd/rows"
 	fi
 }
@@ -981,7 +1065,7 @@ dns_verify_one() { # port family(A|AAAA) -> "ok MS" | "fail" | "empty"
 	[ "${_meta%% *}" = 200 ] || { echo fail; return 0; }
 	printf '%s' "$_body" | grep '"Status" *: *0' >/dev/null || { echo fail; return 0; }
 	if [ "$2" = A ]; then _ty=1; else _ty=28; fi
-	if printf '%s' "$_body" | grep "\"type\" *: *$_ty[,}]" >/dev/null; then
+	if printf '%s' "$_body" | grep "\"type\" *: *${_ty}[,}]" >/dev/null; then
 		printf 'ok %s\n' "$(awk -v t="${_meta#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"
 	else
 		echo empty

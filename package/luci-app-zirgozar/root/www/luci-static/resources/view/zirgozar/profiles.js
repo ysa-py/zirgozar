@@ -212,7 +212,10 @@ return view.extend({
 			[ 'route_max_latency_ms',    _('Latency limit (ms, 0 = none)'),    '0,60000',  '0' ],
 			[ 'route_min_samples',       _('Samples before the latency limit applies'), '1,100', '5' ],
 			[ 'route_stall_secs',        _('Stall time with open connections (seconds)'), '10,3600', '120' ],
-			[ 'route_restart_max',       _('Restart budget for a hung worker'), '0,50',    '5' ]
+			[ 'route_restart_max',       _('Restart budget for a hung worker'), '0,50',    '5' ],
+			[ 'route_restart_cooldown',  _('Re-arm the restart budget after (seconds)'), '60,86400', '1800' ],
+			[ 'route_egress_secs',       _('Check the exit address every (seconds)'), '1,86400', '900' ],
+			[ 'route_score_latency_ref', _('Latency that costs score points (ms)'), '50,60000', '400' ]
 		].forEach(function(d) {
 			o = s.taboption('health', form.Value, d[0], d[1]);
 			o.datatype = 'range(' + d[2] + ')'; o.placeholder = d[3];

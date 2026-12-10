@@ -450,6 +450,13 @@ jobs:
           run_suite test/test-profile-weighted.sh 13
           # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).
           run_suite test/test-profile-health.sh 29
+          # The listener allocator: a profile switch must hand its ports back,
+          # a live worker must keep its own, and eight allocators at once must
+          # never agree on a number they should not.
+          run_suite test/test-profile-ports.sh 24
+          # The route monitor: exit-address drift, the 0-100 score, and a spent
+          # restart budget being re-armed on a clock (stand-in workers, real curl).
+          run_suite test/test-profile-monitor.sh 29
           run_suite test/test-update-reach.sh 20
           run_suite test/test-update-http.sh 69
           # busybox awk is what a router runs; the pipe regression needs it
