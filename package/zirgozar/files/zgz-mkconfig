@@ -66,6 +66,11 @@ if [ -n "$_fw_rules" ]; then
 		freedom_firewall=",\"firewall\":$_fw_rules"
 	fi
 fi
+# The direct outbound's own settings (close / firewall). domainStrategy is not
+# one of them: Xray deprecated freedom.domainStrategy and now takes it from
+# sockopt, where this file puts it.
+freedom_settings="${freedom_close}${freedom_firewall}"
+freedom_settings="${freedom_settings#,}"
 dns_skip_hosts=''
 if [ "$(cfg_bool dns_skip_hosts_when_fake 0)" = 1 ]; then
 	dns_skip_hosts=',"skipHostsWhenFakeEnable":true'
@@ -1659,7 +1664,7 @@ ${shunt_outbounds}
 ${chain_outs}
     $_aether_entry
     $dns_tls_out
-    { "tag": "direct", "protocol": "freedom", "settings": { "domainStrategy": "UseIP"${freedom_close}${freedom_firewall} }, "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
+    { "tag": "direct", "protocol": "freedom", "settings": { ${freedom_settings} }, "streamSettings": { "sockopt": { "domainStrategy": "UseIP", "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "dns-out", "protocol": "dns", "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "block", "protocol": "blackhole" }
   ],
