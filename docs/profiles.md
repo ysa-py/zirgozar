@@ -223,16 +223,23 @@ router (not done, see below).
 
 ## Not done / not verified (honest list)
 
-* **Version 5.9.18-r2 is not reconciled** - see `docs/pr1-reconciliation.md`
-  ("Version reconciliation"). This branch is 5.8.12-r2.
-* **The DNS client delay while every route is down is not fixed.** Only the
-  diagnosis is documented; a local DNS front end that answers SERVFAIL promptly
-  was designed but not implemented (it would sit between dnsmasq and port 1053
-  and needs on-router testing).
-* IPv6 firewall behaviour and IPv6 direct-fallback prevention on a router are
-  untested; only the DNS-resolution side is covered.
-* Carrier / Aether / Tor / Psiphon / WARP diagnostics are not separated into
-  independent health checks; the route monitor is as described under Health model.
+* **Version.** This branch now carries upstream `v5.9.18-r2` (merged, not
+  relabelled; see `docs/pr1-reconciliation.md`, Round 4). Upstream has a newer
+  tag, `v5.9.19-r1`, that is **not** merged. The downgrade refusal in
+  `install_self` still applies.
+* **DNS failure response.** In `dns_mode dnsmasq` a lookup with no verified route
+  is answered **REFUSED** at once (not SERVFAIL; see the DNS section). Other DNS
+  modes have no resolver in front of the core, so there the client wait is not
+  fixed and `dns-gate` reports `unavailable`.
+* **IPv6 data plane.** While a profile runs, `ipv6 off` is enforced as `block`
+  (see "IPv6 while a profile runs"). Verified with real nft and real IPv6
+  TCP/UDP through a router namespace. IPv6 through the profile routes
+  (`ipv6 proxy`) has the DNS-level check only; no IPv6 traffic was carried by a
+  real Tor/Psiphon/Aether route.
+* **Health layers** exist (`zgz-profile health`, see below). Verified with
+  stand-in SOCKS listeners and real curl, not with real Tor, Psiphon or Aether.
+  Standalone WARP and Aether-native WARP have no listener or state of their own
+  and are reported `unobservable`, never `ok`.
 
 * **No hardware was available.** Nothing here was run on a Google WiFi AC-1304
   or any router. No Tor, Psiphon or WARP traffic was exercised, so no public
@@ -240,10 +247,16 @@ router (not done, see below).
   the target is claimed. See `docs/pr1-reconciliation.md` for the checklist.
 * Tests run on x86-64 against the real scripts, a real Xray 26.11.9 and
   stand-in SOCKS routes.
-* Per-client session affinity is not implemented: Xray keeps each *connection*
-  on the outbound it was given. No packet-level multipath exists.
+* **Per-client session affinity is not implemented, and cannot be with this Xray.**
+  Measured with Xray 26.11.9 (`xray run -test`): balancer strategies `random` and
+  `roundRobin` load; `leastPing` and `leastLoad` need an observatory; `hash`,
+  `sticky` and `consistentHash` are rejected (`unknown balancing strategy`). Xray
+  keeps each *connection* on the outbound it was given; no packet-level multipath
+  or bandwidth aggregation exists. The safest alternative that is available:
+  `route_pin` (one route or nothing) or `failover` with `route_primary` for a
+  predictable path. Static per-client routing rules (`source` CIDR) would work
+  but need a client list this package does not keep, so no control was invented.
 * `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections). It is per connection, not per packet or per byte.
-* Fast SERVFAIL on a blackholed resolver lookup is not implemented (see DNS).
 
 
 ## DNS when no route is verified: fast refusal (`route_dns_failfast`)
@@ -287,3 +300,50 @@ flow through the route. Properties, each asserted by the test:
 * Not covered: DNS modes with no isolated resolver (`dns_mode` other than
   `dnsmasq`), where clients talk to the core directly; there the delay
   remains and `dns-gate` reports `unavailable`.
+
+
+## IPv6 while a profile runs (`profile_ipv6_direct`)
+
+**The defect (reproduced).** `ipv6 off` means "leave IPv6 alone": forwarded IPv6
+is not touched by the firewall and leaves the router directly, whatever the
+profile routes do; a working A path says nothing about it. With a real server in
+a "WAN" namespace and `nft` in a router namespace, a client's IPv6 TCP and UDP
+reached the server directly with a profile active
+(`test/test-profile-ipv6.sh` fails 5 checks against the old behaviour).
+
+**The repair.** `ipv6_effective()` (zgz-common.sh) returns `block` when the
+configured value is `off`, a profile is running (`aether_profile` set and an
+Aether node) and `profile_ipv6_direct` is not `1`. `block` and `proxy` are
+honoured as written. The firewall, the node-name resolver strategy and the
+iptables kill switch all use it. Without a profile nothing changes; existing
+installs keep `off` exactly as before. `profile_ipv6_direct 1` restores the old
+behaviour on purpose (UCI only; it is deliberately not a LuCI control, so the
+page keeps its 30 controls). `check-settings` refuses any other value.
+
+**Measured** (real nft, real veth namespaces, real TCP/UDP): refused at once
+(ICMPv6 reject), the server received 0 TCP and 0 UDP, the reject rule's own
+counter showed the hits; `profile_ipv6_direct=1` lets it through; private (ULA,
+`fc00::/7`) destinations stay exempt, as in the rest of the firewall. A kernel
+without `nft_tproxy` (this sandbox) cannot load the tproxy lines, so the test
+removes only those lines; CI's own runner decides whether the full ruleset loads.
+
+## `zgz-profile health [json]`
+
+Read-only diagnostics. For each route, in dependency order: **worker** (process
+and listener owned), **carrier** (the Tor/Psiphon reverse carrier's own listener,
+a real HTTPS request), **aether** (the Aether output listener; for a reverse
+worker, whose route listener *is* Aether's output, that listener), **app_exit**
+(the Tor/Psiphon chain exit through the route listener; chain routes only - a
+reverse output is not called an exit). Values: `ok`, `failed`, `blocked` (a layer
+before it failed, so it was not at fault), `not_applicable`. The verdict names the
+first failed layer (`carrier_failure`, `aether_failure`, `app_exit_failure`,
+`worker_failure`). Global: Xray (`api lso`; `unknown` with no core to ask),
+DNS gate/resolver/core listener, firewall table, IPv6 enforcement (is a reject or
+tproxy rule really present), foreign listener owners, memory/load/worker
+processes/fds/connections. `overall` is `healthy`, `degraded`,
+`fail_closed_no_route` or `core_failure`. It never admits, removes, restarts or
+kills anything (the monitor does that, with its thresholds, cooldowns and restart
+budget), so a healthy idle route is never touched by it. Layers are probed in
+parallel. Verified by `test/test-profile-health.sh` (29 checks): one layer broken
+at a time yields that layer's verdict only, siblings stay healthy and their
+processes alive, no state file changes, all-broken is fail-closed. Not in LuCI.

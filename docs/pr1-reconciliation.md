@@ -195,3 +195,75 @@ and waits; the suite checks that SIGTERM ends it in under 3 s with the gate open
 | 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no network authorisation); stand-in SOCKS routes are not reported as real |
 | 13 | Regression tests | PASS for the defects above; environment-dependent suites still not run here |
 | 14 | CI / artifacts / docs | see the CI result recorded in the PR for the pushed commit |
+
+
+## Round 4: version reconciled on `integration/v5.9.18-r2`, IPv6 and health added
+
+### Version decision (evidence, not a relabel)
+
+* `integration/v5.9.18-r2` was created by merging upstream `v5.9.18-r2`
+  (`ab0131b`) into this branch, fixing the one real incompatibility
+  (`d93baa7`: Xray 26.11.9 deprecates `freedom.domainStrategy`, kept in
+  `sockopt`), and building on that. `PKG_VERSION 5.9.18`, `PKG_RELEASE 2`.
+* The conflict hunks of the earlier trial merge were resolved keeping both
+  sides; the first integration push failed CI and was repaired (`d93baa7`); the
+  runs on `d93baa7` and on `918651d` are green (those runners have `ucode`,
+  `sing-box`, nftables, root: the environment-dependent suites run there).
+* Upstream has a newer tag, `v5.9.19-r1`, which is **not** merged. 5.9.18-r2 is
+  what was requested.
+* Downgrade protection is unchanged and still tested (`test-update-http.sh`).
+
+### Defect fixed: IPv6 went around the profile routes
+
+Root cause, reproduction and measurement: `docs/profiles.md`, "IPv6 while a
+profile runs". New suite `test/test-profile-ipv6.sh` (24 checks; real nft, veth
+namespaces, real IPv6 TCP and UDP; fails 5 of them without the fix).
+
+### Added: `zgz-profile health`
+
+See `docs/profiles.md`. New suite `test/test-profile-health.sh` (29 checks), also
+run with busybox awk and SIGPIPE ignored (no `I/O error`).
+
+### Measured, not assumed: affinity
+
+Xray 26.11.9 has no hashing or sticky balancer strategy (`hash`, `sticky`,
+`consistentHash` are rejected by `xray run -test`). Affinity is therefore not
+implemented; no control was added.
+
+### Local results, this sandbox (x86-64, Xray 26.11.9, dnsmasq 2.90, nft, no real VPN services)
+
+| Suite | Result |
+|---|---|
+| test-profiles | 103 passed, 0 failed |
+| test-profile-routes | 14 / 0 |
+| test-profile-settings | 59 / 0 |
+| test-profile-dns | 10 / 0 |
+| test-profile-dnsgate | 32 / 0 |
+| test-profile-weighted | 13 / 0 |
+| test-profile-nodes | 8 / 0 |
+| test-profile-pipes | 76 / 0 |
+| test-profile-ipv6 (new, needs root) | 24 / 0 |
+| test-profile-health (new) | 29 / 0 |
+| test-update-reach | 20 / 0 |
+| test-update-http | 69 / 0 |
+| test-package | 314 / 0 |
+| test-profiles-ui.js (30 controls), test-i18n.js, test-unified-update.py | pass |
+
+Not run / environmental: `test-rules.sh` as root here: 85 passed, 15 failed, all
+because this kernel lacks the `nft_tproxy` module (`Could not process rule`),
+identical without these changes; CI loads them. `ucode`, `sing-box`-dependent
+suites run only in CI.
+
+### Requirement status after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| Version 5.9.18-r2 | merged and built on the integration branch, CI green; PR branch fast-forwarded to it | PASS (CI); device version check BLOCKED (no device) |
+| DNS reliability | REFUSED (not SERVFAIL) in `dnsmasq` mode, measured; other modes unavailable | PARTIAL |
+| IPv4/IPv6 | IPv6 direct leak fixed and measured with real nft/IPv6 traffic; IPv6 *through* a real route not tested | PARTIAL |
+| Independent health | implemented, tested with stand-ins; real Tor/Psiphon/Aether not exercised; WARP unobservable | PARTIAL |
+| Weighted routing | random balancer over weight copies, measured 77.0% for 3:1 | PASS (statistical, per connection) |
+| Client affinity | not supported by Xray 26.11.9 (measured) | NOT IMPLEMENTED (documented limit) |
+| Real LuCI/rpcd runtime | Node stand-in only | PARTIAL |
+| Hardware and resources | no device | BLOCKED |
+| Real end-to-end VPN | no device, credentials or authorisation; success rate **unknown** (0 real attempts) | BLOCKED |
