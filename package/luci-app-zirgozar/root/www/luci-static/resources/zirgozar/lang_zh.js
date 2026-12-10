@@ -152,7 +152,7 @@ return baseclass.extend({ strings: {
 	"Dual Reverse": "双反向",
 	"Dual Reverse: C-PSIPHON worker": "双反向:C-PSIPHON 进程",
 	"Dual Reverse: C-TOR worker": "双反向:C-TOR 进程",
-	"Each connection stays on the route it was given; there is no packet-level aggregation. Weighted biases the choice, it does not give exact shares.": "每个连接都保持在分配给它的路由上;不存在数据包级别的聚合。加权模式只会让选择产生倾向,并不提供精确的份额。",
+	"Each connection stays on the route it was given; there is no packet-level aggregation. Weighted gives every route a share of new connections in proportion to its weight (a statistical share, measured over many connections, not a promise for any single one).": "每个连接都留在分配给它的线路上，不做数据包级别的聚合。加权模式按权重比例给每条线路分配新连接（这是在大量连接上统计测得的份额，并不保证任何单个连接）。",
 	"Empty keeps the single-instance behaviour every installation already has. Profile A: Tor reverse carrier, Aether tunnel, Psiphon chain exit. Profile B: Psiphon reverse carrier, Aether tunnel, Tor chain exit. Profile C: both, in the mode below. A reverse carrier is never reported as an application exit. Needs an Aether config selected as the node.": "留空则保持每个安装原有的单实例行为。配置 A:Tor 反向载体、Aether 隧道、Psiphon 链出口。配置 B:Psiphon 反向载体、Aether 隧道、Tor 链出口。配置 C:两者兼有,模式见下。反向载体绝不会被报告为应用出口。需要选择一个 Aether 配置作为节点。",
 	"Enabled profiles": "已启用的配置",
 	"Failed probes before quarantine": "隔离前的探测失败次数",

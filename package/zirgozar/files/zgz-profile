@@ -251,6 +251,30 @@ cmd_routes() {
 	done
 }
 
+# Weighted distribution. Xray's balancers have no weights of their own, but
+# "random" picks uniformly among the outbounds a balancer's selector matches.
+# A route that appears N times is therefore picked N times as often. The
+# weights are reduced by their greatest common divisor and, when the total is
+# still above REPLICA_CAP, scaled down proportionally (never below one copy),
+# so the resolution is 1/REPLICA_CAP and the number of outbounds is bounded.
+# tag <TAB> copies
+REPLICA_CAP=24
+cmd_replicas() {
+	cmd_routes | awk -F'\t' -v cap="$REPLICA_CAP" '
+		function gcd(a, b) { while (b) { t = a % b; a = b; b = t } return a }
+		{ tag[NR] = $1; w[NR] = $4 + 0; if (w[NR] < 1) w[NR] = 1 }
+		END {
+			g = 0; for (i = 1; i <= NR; i++) g = gcd(g, w[i])
+			if (g < 1) g = 1
+			tot = 0; for (i = 1; i <= NR; i++) { w[i] = w[i] / g; tot += w[i] }
+			for (i = 1; i <= NR; i++) {
+				n = w[i]
+				if (tot > cap) { n = int(w[i] * cap / tot + 0.5); if (n < 1) n = 1 }
+				printf "%s\t%d\n", tag[i], n
+			}
+		}'
+}
+
 # worker <TAB> port: the inbound Xray gives each worker for its initial
 # connections (the outer ones, which may leave through a standalone WARP).
 cmd_upstreams() {
@@ -481,9 +505,22 @@ xray_has() { # tag
 	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep "\"tag\": \"$1\"" >/dev/null
 }
 
+# Every copy of a route (the route itself and any weight replicas) enters and
+# leaves the balancer together: a half-removed route would keep a share of
+# the traffic while quarantined.
+route_tags() { # route tag -> all outbound tags of that route
+	if [ -s "$ROUTES/$1.outbound.json" ]; then
+		grep -o '"tag": *"[^"]*"' "$ROUTES/$1.outbound.json" | sed 's/.*: *"\(.*\)"/\1/'
+	else echo "$1"; fi
+}
+
 route_leave() { # out of the balancer; the worker and its siblings stay as they are
-	xray_has "$1" || return 0
-	"$(xray_bin)" api rmo -s "$(xray_api)" "$1" >/dev/null 2>&1 && ev "$1" "removed from balancing"
+	_rl_gone=0
+	for _rl_t in $(route_tags "$1"); do
+		xray_has "$_rl_t" || continue
+		"$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1 && _rl_gone=1
+	done
+	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
 	return 0
 }
 route_enter() {
@@ -805,6 +842,10 @@ case "${1:-}" in
 	plan) plan ;;
 	workers) workers ;;
 	routes) cmd_routes ;;
+	replicas) cmd_replicas ;;
+	route-leave) shift; route_leave "${1:?route tag}" ;;
+	route-enter) shift; route_enter "${1:?route tag}" ;;
+	route-tags) shift; route_tags "${1:?route tag}" ;;
 	upstreams) cmd_upstreams ;;
 	validate) cmd_validate ;;
 	ports) cmd_ports ;;
@@ -819,5 +860,5 @@ case "${1:-}" in
 	dns-verify) cmd_dns_verify ;;
 	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status|dns-gate" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac

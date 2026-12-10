@@ -196,7 +196,7 @@ var FA = {
 	'Dual Reverse': 'معکوس دوگانه',
 	'Dual Reverse: C-PSIPHON worker': 'معکوس دوگانه: پردازش C-PSIPHON',
 	'Dual Reverse: C-TOR worker': 'معکوس دوگانه: پردازش C-TOR',
-	'Each connection stays on the route it was given; there is no packet-level aggregation. Weighted biases the choice, it does not give exact shares.': 'هر اتصال روی مسیری که به آن داده شده می‌ماند و تجمیع در سطح بسته وجود ندارد. حالت وزنی انتخاب را متمایل می‌کند و سهم دقیق نمی‌دهد.',
+	'Each connection stays on the route it was given; there is no packet-level aggregation. Weighted gives every route a share of new connections in proportion to its weight (a statistical share, measured over many connections, not a promise for any single one).': 'هر اتصال روی مسیری که به آن داده شده می‌ماند؛ تجمیع در سطح بسته وجود ندارد. در حالت وزنی هر مسیر متناسب با وزنش سهمی از اتصال‌های جدید می‌گیرد (سهمی آماری که روی تعداد زیادی اتصال اندازه‌گیری می‌شود، نه تضمینی برای یک اتصال مشخص).',
 	'Empty keeps the single-instance behaviour every installation already has. Profile A: Tor reverse carrier, Aether tunnel, Psiphon chain exit. Profile B: Psiphon reverse carrier, Aether tunnel, Tor chain exit. Profile C: both, in the mode below. A reverse carrier is never reported as an application exit. Needs an Aether config selected as the node.': 'خالی یعنی رفتار تک‌نمونه‌ای که هر نصبی از قبل دارد. پروفایل A: حامل معکوس Tor، تونل Aether، خروج زنجیره Psiphon. پروفایل B: حامل معکوس Psiphon، تونل Aether، خروج زنجیره Tor. پروفایل C: هر دو، در حالت زیر. حامل معکوس هرگز به عنوان خروج برنامه گزارش نمی‌شود. نیازمند انتخاب یک کانفیگ Aether به عنوان نود است.',
 	'Enabled profiles': 'پروفایل‌های فعال',
 	'Failed probes before quarantine': 'بررسی‌های ناموفق پیش از قرنطینه',

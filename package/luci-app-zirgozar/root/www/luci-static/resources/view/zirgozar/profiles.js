@@ -162,7 +162,7 @@ return view.extend({
 
 		/* ----------------------------------------------------- routing */
 		o = s.taboption('routing', form.ListValue, 'route_mode', _('Balancing mode'),
-			_('Each connection stays on the route it was given; there is no packet-level aggregation. Weighted biases the choice, it does not give exact shares.'));
+			_('Each connection stays on the route it was given; there is no packet-level aggregation. Weighted gives every route a share of new connections in proportion to its weight (a statistical share, measured over many connections, not a promise for any single one).'));
 		o.value('auto', _('Automatic'));
 		o.value('failover', _('Failover (preferred route first)'));
 		o.value('active-active', _('Active-active'));

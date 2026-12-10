@@ -242,7 +242,7 @@ router (not done, see below).
   stand-in SOCKS routes.
 * Per-client session affinity is not implemented: Xray keeps each *connection*
   on the outbound it was given. No packet-level multipath exists.
-* `weighted` uses Xray `leastLoad` cost bias, not exact proportional shares.
+* `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections). It is per connection, not per packet or per byte.
 * Fast SERVFAIL on a blackholed resolver lookup is not implemented (see DNS).
 
 

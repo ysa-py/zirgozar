@@ -1220,15 +1220,25 @@ api_handler=""
 [ -z "$profile_routes" ] || api_handler=', "HandlerService"'
 if [ -n "$profile_routes" ] && [ -z "$balancing_entries" ]; then
 	mkdir -p "$ZGZ_RUN/workers/routes"
-	_pr_tags=""; _pr_costs=""
+	_pr_tags=""; _pr_rep=""
+	[ "$(cfg route_mode auto)" != weighted ] || _pr_rep="$("$ZGZ_LIB/zgz-profile" replicas)" || exit 1
 	while IFS="$(printf '\t')" read -r _pr_tag _pr_w _pr_port _pr_wt _pr_kind _pr_car; do
 		[ -n "$_pr_tag" ] || continue
 		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":$_pr_port}]},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
-		printf '{"outbounds":[%s]}\n' "$_pr_json" > "$ZGZ_RUN/workers/routes/$_pr_tag.outbound.json"
+		# Weighted mode: the same route again under tags <tag>_W2, _W3 ...; the
+		# balancer's selector (a prefix match on <tag>) picks them all up, and a
+		# uniform random pick makes the share proportional to the copies.
+		_pr_all="$_pr_json"; _pr_i=2
+		_pr_n="$(printf '%s\n' "$_pr_rep" | awk -F'\t' -v t="$_pr_tag" '$1 == t { print $2; exit }')"
+		case "$_pr_n" in ''|*[!0-9]*) _pr_n=1 ;; esac
+		while [ "$_pr_i" -le "$_pr_n" ]; do
+			_pr_all="$_pr_all,$(printf '%s' "$_pr_json" | sed "s/^{\"tag\":\"$_pr_tag\"/{\"tag\":\"${_pr_tag}_W${_pr_i}\"/")"
+			_pr_i=$((_pr_i + 1))
+		done
+		printf '{"outbounds":[%s]}\n' "$_pr_all" > "$ZGZ_RUN/workers/routes/$_pr_tag.outbound.json"
 		profile_outbounds="$profile_outbounds
-$_pr_json,"
+$_pr_all,"
 		_pr_tags="${_pr_tags:+$_pr_tags,}\"$_pr_tag\""
-		_pr_costs="${_pr_costs:+$_pr_costs,}{\"match\":\"$_pr_tag\",\"value\":$(awk -v w="$_pr_wt" 'BEGIN { printf "%.3f", 10 / w }')}"
 	done <<EOF
 $profile_routes
 EOF
@@ -1240,7 +1250,7 @@ EOF
 	_pr_strategy='{"type":"leastPing"}'; _pr_fb=block; _pr_burst=0; _pr_sel="$_pr_tags"
 	case "$_pr_mode" in
 		active-active) _pr_strategy='{"type":"random"}' ;;
-		weighted) _pr_strategy="{\"type\":\"leastLoad\",\"settings\":{\"costs\":[$_pr_costs],\"tolerance\":0.5}}"; _pr_burst=1 ;;
+		weighted) _pr_strategy='{"type":"random"}' ;;
 		failover)
 			_pr_prim="$(cfg route_primary "$_pr_first")"
 			printf '%s\n' "$profile_routes" | cut -f1 | grep -qx "$_pr_prim" || _pr_prim="$_pr_first"
@@ -1255,6 +1265,12 @@ EOF
 	fi
 	if [ "$_pr_burst" = 1 ]; then
 		burst_observatory="\"burstObservatory\":{\"subjectSelector\":[$_pr_tags],\"pingConfig\":{\"destination\":\"$(json_escape "$_pr_url")\",\"interval\":\"$_pr_iv\",\"sampling\":3,\"timeout\":\"8s\"}},"
+	elif [ "$_pr_mode" = weighted ]; then
+		# Xray wants an observatory to exist for a random balancer with a
+		# fallback. This one observes nothing (its selector matches no outbound):
+		# the monitor alone decides which routes are admitted, and probing every
+		# weight copy would multiply the probes.
+		observatory="\"observatory\":{\"subjectSelector\":[\"zgz-weighted-unobserved\"],\"probeUrl\":\"$(json_escape "$_pr_url")\",\"probeInterval\":\"1h\"},"
 	elif [ -n "$observatory" ]; then
 		observatory="$(printf '%s' "$observatory" | sed "s/\"subjectSelector\":\[/\"subjectSelector\":[$_pr_tags,/")"
 	else
