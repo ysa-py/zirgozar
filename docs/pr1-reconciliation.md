@@ -382,3 +382,107 @@ without this change (baselines compared: 38/1 and 67/4). They run in CI.
 Nothing else in this directive (DNS modes, IPv6 through real routes, component
 health with real Tor/Psiphon/Aether, rpcd runtime, hardware) was changed or
 newly verified in this round; those items keep the status given above.
+
+## Round 7 - allocator reservations, exit drift, route score, restart re-arm
+
+Branch `feature/unified-three-profile-orchestration`, two commits on top of
+`a85e0ef` (`4637405`, `b805eb8`). Everything below was run in this sandbox
+against the shipped scripts; the environment has no root, no `nft`, no `dnsmasq`
+and no `ucode`, so the suites that need them are unchanged and are executed in
+CI only (see the limits at the end of this section).
+
+### Defect found and fixed: the listener allocator never released anything
+
+Every allocator run inherited the rows of the workers of the *previous*
+configuration and kept them for ever: nothing called `release`. With a
+`profile_port_min`/`profile_port_max` set by hand the range therefore filled up
+with listeners that no longer existed, and the next worker could not start:
+
+```
+$ uci set zirgozar.config.profile_port_min=10840; ... profile_port_max=10845
+(profile a prepared, then switched to b)
+No free port left in 10840-10845 for PROFILE_B_TOR_CHAIN
+```
+
+Reproduced exactly as above; the same configuration starts with the fix. A row
+is now dropped only when all three hold: the worker is not in the current plan,
+its recorded owner is gone, and nothing is listening on the port. A row whose
+owner is alive keeps its port even after its worker left the plan, so a worker
+that is being stopped can never have its listener handed to a replacement.
+Numbering inside an unchanged configuration is untouched.
+
+`test/test-profile-ports.sh` - 24 checks, **6 of them fail on the previous
+source** (the a->b switch itself, both "released" checks, "holds its own four
+listeners", "inside the range" and "once that process is gone"), verified by
+reverting only the one-line call.
+
+### Added: exit-address drift, route score, restart budget re-arm
+
+| Item | Before | Now |
+|---|---|---|
+| Public exit address | measured once, at admission | re-measured every `route_egress_secs` (900 s); `egress_prev`/`egress_changed_at` kept; change goes to the event log |
+| Route quality | latency, jitter, loss shown separately | plus a 0-100 `score` in `status`, `status json`, `health` and the event line |
+| Spent restart budget | route abandoned until somebody logged in | re-armed after `route_restart_cooldown` (1800 s) without a restart, still bounded by the same backoff and budget |
+
+The score is **reported, never acted on** - quarantine still happens only
+through the user's thresholds, so a naturally slow route is not demoted by a
+number. Re-arming alone kills nothing; the backoff still applies (both asserted).
+
+`test/test-profile-monitor.sh` - 29 checks, real stand-in workers (each owning
+its own listener, which the monitor verifies), real curl, a local HTTP server
+whose answer the test changes. **6 checks fail on the previous source** (the
+whole exit-drift group), verified by disabling only the periodic re-measure.
+The suite also pins the rule that has to keep holding: an idle route is
+`HEALTHY_BUT_UNUSED`, is never quarantined, never restarted, and the healthy
+sibling of a failing route is left alone.
+
+### Honesty fixes in the same output
+
+* `dns-gate status` and `status json` reported an empty `dns_gate` state before
+  the monitor had decided anything; that is `unknown` now, and a state change is
+  announced once, after the new state file is written.
+* The new score column is placed **before** the reason column: `IFS=$TAB` is
+  whitespace, so an empty field in the middle (a verified route has no reason)
+  collapses and shifts every field after it. Hit and fixed during this round.
+
+### Results in this sandbox (all re-run after the last change)
+
+| Suite | Checks | Result |
+|---|---|---|
+| `test/test-profiles.sh` | 103 | 103 passed |
+| `test/test-profile-routes.sh` | 14 | 14 passed (real Xray 26.11.9) |
+| `test/test-profile-settings.sh` | 59 | 59 passed |
+| `test/test-profile-pipes.sh` | 76 | 76 passed |
+| `test/test-profile-health.sh` | 29 | 29 passed |
+| `test/test-profile-weighted.sh` | 13 | 13 passed (real Xray, 400 real connections) |
+| `test/test-profile-dns.sh` | 10 | 10 passed |
+| `test/test-profile-ports.sh` | 24 | 24 passed (new) |
+| `test/test-profile-monitor.sh` | 29 | 29 passed (new) |
+| `test/test-package.sh` | 317 | 317 passed |
+| `test/test-config-modes.sh`, `test/test-profile-nodes.sh`, `test/test-backup.sh` | 17 / 8 / 25 | passed |
+| `node test/test-profiles-ui.js` | - | 33 controls, all read by the backend |
+| `node test/test-i18n.js` | - | Persian/Chinese/Russian complete |
+| `python3 test/test-unified-update.py`, `test/test-update-reach.sh`, `test/test-update-http.sh` | 20 / 69 | passed |
+| `shellcheck -S warning` on `zgz-profile` | - | no errors (one pre-existing SC2010) |
+
+Both new suites are registered in `test/run.sh` and in the CI step, with a
+minimum check count, and the "no suite may print `I/O error`" guard covers them.
+
+### What this round did **not** change
+
+Nothing new is claimed about: DNS beyond the REFUSED gate (still `dnsmasq` mode
+only, still not SERVFAIL), IPv6 through a real profile route (only the
+direct-leak block is tested), component health against real Tor/Psiphon/Aether
+(the stand-ins are stand-ins), LuCI/rpcd runtime on a real OpenWrt, client
+affinity (measured as unsupported by Xray 26.11.9), hardware and resource
+measurements, and real end-to-end connectivity - **0 real connection attempts,
+so the success rate remains unknown**. The package version stays 5.9.18-r2; the
+ARM APK/IPK are built by CI from this commit, not here.
+
+### Sandbox limits of this round
+
+No root, no `nft`, no `dnsmasq`, no `ucode`. `test-profile-dnsgate.sh`,
+`test-profile-ipv6.sh` and the legacy suites that need them were not run here;
+they print `skip` or fail for the same reason with and without these commits and
+are executed in CI. Nothing that needs the target router (Google WiFi AC-1304,
+IPQ4019, OpenWrt 25.12.6) was executed.

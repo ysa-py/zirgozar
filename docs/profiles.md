@@ -61,7 +61,16 @@ profile_port_min/max 10820/10899
 route_fail_threshold 3   route_recover_threshold 2   route_quarantine_secs 300
 route_max_latency_ms 0   (0 = no latency quarantine)   route_min_samples 5
 route_stall_secs 120     route_restart_max 5          route_health_interval 30
+route_restart_cooldown 1800   route_egress_secs 900   route_score_latency_ref 400
 ```
+
+`route_restart_cooldown` (60-86400 s): once `route_restart_max` restarts are
+spent the budget is re-armed after this long without a restart, so a route left
+alone overnight still recovers. The restarts stay rate limited by the same
+exponential backoff; re-arming alone kills nothing.
+`route_egress_secs` (1-86400 s): how often a route's public exit address is
+measured again. `route_score_latency_ref` (50-60000 ms): the latency that starts
+costing score points.
 
 Existing installations are not migrated: no new option changes behaviour while
 `aether_profile` is empty, and Profile C defaults to `dual-chain`.
@@ -78,7 +87,31 @@ needs open connections, no bytes for `route_stall_secs` **and** a failing probe.
 Quarantine removes only that route's outbound from the running Xray (`xray api rmo`);
 re-entry needs the cooldown plus `route_recover_threshold` consecutive verified
 probes, then `xray api ado`. Restart is limited to a hung worker, with exponential
-backoff and a budget; procd respawn for workers is bounded to 8.
+backoff and a budget; procd respawn for workers is bounded to 8. A spent budget is
+re-armed after `route_restart_cooldown` without a restart (on a clock, never a
+burst).
+
+Each route also carries a **score** (0-100) from what was measured on it - loss,
+latency and jitter against `route_score_latency_ref`, and consecutive failed
+probes - shown by `status`, `status json` and `health`, and written into the
+event line when its state changes. The score is reported, never acted on:
+quarantine happens because of the thresholds above, so a naturally slow route is
+not demoted by a number.
+
+The **exit address** is measured at admission and again every `route_egress_secs`;
+a change is kept (`egress_prev`, `egress_changed_at`) and written to the event
+log rather than silently overwriting what the page showed. Two routes may well
+report the same address - that is measured, not assumed to differ.
+
+## Listeners
+
+`zgz-profile ports` is the manifest: port, purpose, worker, owning pid and start
+identity. A listener is released when its worker leaves the configuration, its
+owner is gone **and** nothing is listening on the port; until all three hold the
+number stays reserved, so a worker that is still shutting down can never have its
+listener handed to a replacement. This is what makes a profile switch possible
+inside a small `profile_port_min`/`profile_port_max`: before, the ports of the
+previous profile were kept for ever and the next worker could not start.
 
 ## Verify on the router
 
@@ -88,7 +121,7 @@ uci set zirgozar.config.profile_c_mode='dual-reverse'   # or leave dual-chain
 uci commit zirgozar
 zgz-profile validate && zgz-profile plan && /etc/init.d/zirgozar restart
 zgz-profile ports            # listener, worker, owner pid + start identity
-zgz-profile status           # per-route state, latency, jitter, loss
+zgz-profile status           # per-route state, latency, jitter, loss, score, exit
 zgz-profile status json      # incl. observed egress IP per route
 zgz-profile events           # why each route was admitted / quarantined
 xray api lso -s 127.0.0.1:10853 | grep '"tag"'
