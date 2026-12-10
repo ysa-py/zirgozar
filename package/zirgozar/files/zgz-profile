@@ -173,6 +173,40 @@ manifest_write() { # stdin -> atomic replace
 	cat > "$MANIFEST.$$" && mv -f "$MANIFEST.$$" "$MANIFEST"
 }
 
+# Reservations left behind by a configuration this router no longer runs.
+#
+# Every profile switch used to leave a permanent row behind: nothing ever
+# released them, so a bounded profile_port_min/profile_port_max filled up with
+# ports belonging to workers that were no longer enabled and a new worker could
+# not start at all ("No free port left in 10840-10845 for PROFILE_B_TOR_CHAIN").
+#
+# A row is dropped only when it is provably free: its worker is not in the
+# current plan, its recorded owner is gone (manifest_live has already rewritten
+# a dead owner to "-"), and nothing is listening on the port. A row whose owner
+# is still alive keeps its port even when the worker has left the plan, so a
+# worker that is shutting down can never have its listener handed to a
+# replacement before it has actually closed it.
+manifest_prune() { # live manifest rows on stdin -> the rows that may stay
+	_mp_plan=" $(plan | cut -f1 | tr '\n' ' ')"
+	while IFS="$TAB" read -r _q1 _q2 _q3 _q4 _q5 _q6 _q7 _q8 _q9; do
+		[ -n "$_q1" ] || continue
+		case "$_mp_plan" in
+			*" $_q4 "*) : ;;
+			*)
+				[ "$_q6" = "-" ] || {
+					printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+					continue
+				}
+				port_in_use "$_q1" && {
+					printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+					continue
+				}
+				continue ;;
+		esac
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+	done
+}
+
 # Ports that belong to something else in this configuration.
 reserved_ports() {
 	for _k in bridge_port:10808 aether_upstream_port:10809 aether_aux_port:10810 aether_psiphon_port:10811 aether_main_port:10812 \
@@ -192,7 +226,7 @@ alloc_port() { # worker profile purpose -> port
 	done
 	[ "$_lo" -lt "$_hi" ] || die "Invalid profile port range."
 	lock_take
-	_cur="$(manifest_live)"
+	_cur="$(manifest_live | manifest_prune)"
 	_have="$(printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" '$4 == w && $3 == n && !d { print $1; d = 1 }')"
 	if [ -n "$_have" ]; then
 		# Stable across restarts: Xray's configuration names this port.
@@ -214,7 +248,7 @@ alloc_port() { # worker profile purpose -> port
 		_p=$((_p + 1))
 	done
 	lock_drop
-	die "No free port left in $_lo-$_hi for $_an. Widen profile_port_min/profile_port_max."
+	die "No free port left in $_lo-$_hi for $_an. Ports held by a worker of a profile that is no longer enabled are released here once that worker has gone; a worker that is still running keeps its own. Stop whatever is listening in the range, widen profile_port_min/profile_port_max, or release a worker by hand (zgz-profile release WORKER)."
 }
 
 port_of() { # worker role -> port (allocating on first use)
