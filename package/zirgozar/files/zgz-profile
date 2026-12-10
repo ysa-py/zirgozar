@@ -25,7 +25,7 @@
 #   zgz-profile plan | routes | upstreams | workers | validate
 #   zgz-profile ports | release WORKER
 #   zgz-profile prepare WORKER | run WORKER
-#   zgz-profile tick | monitor | status [json] | events
+#   zgz-profile tick | monitor | status [json] | health [json] | events
 #   zgz-profile check-settings | dns-verify | dns-status | dns-gate [status|open|close|follow]
 
 set -e
@@ -777,6 +777,157 @@ cmd_status() {
 }
 
 
+# ----------------------------------------------------------------- health
+#
+# `health` answers "which layer is broken?" and changes nothing: it never
+# admits, removes or restarts anything (the monitor alone does that, with its
+# thresholds and budget). Each layer of a route is measured on its own with a
+# real request through that layer's own listener, and a layer below a broken one
+# is reported "blocked", not "failed" - a Tor carrier that is down must not be
+# reported as an Aether fault, and an application exit that fails while Aether
+# works is an exit fault. Values: ok | failed | blocked | not_applicable.
+# Anything this machine cannot observe is "unobservable" or "unknown" with the
+# reason; nothing is filled in.
+#
+#   worker        the worker process is alive and owns its listener
+#   carrier       the Tor / Psiphon reverse carrier's own listener answers
+#                 a real HTTPS request (reverse workers only)
+#   aether        the Aether tunnel answers through its own output listener
+#                 (chain workers) or, for a reverse worker whose output IS
+#                 Aether's, through the route listener
+#   app_exit      the chain exit (Tor / Psiphon) answers through the route
+#                 listener (chain routes only; a reverse output is not an exit)
+port_peek() { # worker role -> the listener's port if it exists; never allocates
+	_pk_n="$(lname "$1" "$2")" || return 0
+	manifest_live | awk -F'\t' -v w="$1" -v n="$_pk_n" '$4 == w && $3 == n && !d { print $1; d = 1 }'
+}
+
+health_probe() { # port outfile
+	if [ -n "$1" ] && port_in_use "$1"; then probe_route "$1" > "$2"; else echo "fail" > "$2"; fi
+}
+
+hres() { case "$1" in ok*) echo ok ;; fail*) echo failed ;; *) echo unknown ;; esac; }
+
+cmd_health() {
+	_hjson=0; [ "${1:-}" = json ] && _hjson=1
+	_hd="$WROOT/health.$$"; mkdir -p "$_hd"
+	trap 'rm -rf "$_hd"' EXIT
+	route_defs > "$_hd/defs"
+	[ -s "$_hd/defs" ] || { if [ "$_hjson" = 1 ]; then echo '{"overall":"no_profile","routes":[]}'; else echo "no profile is enabled"; fi; return 0; }
+
+	# Real requests, one background job per layer, so the whole command takes
+	# about one probe timeout and not routes x layers x timeouts.
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_rp="$(port_peek "$_w" "$_role")"
+		case "$_w" in a|c-tor) _car=tor ;; b|c-psiphon) _car=psiphon ;; *) _car="" ;; esac
+		[ -z "$_car" ] || health_probe "$(port_peek "$_w" "$_car")" "$_hd/$_tag.carrier" &
+		if [ "$_role" = main ]; then
+			health_probe "$_rp" "$_hd/$_tag.aether" &
+		else
+			health_probe "$(port_peek "$_w" main)" "$_hd/$_tag.aether" &
+			health_probe "$_rp" "$_hd/$_tag.exit" &
+		fi
+	done < "$_hd/defs"
+
+	# Global layers while the probes run.
+	_xr=unknown
+	if [ -x "$(xray_bin)" ]; then
+		if "$(xray_bin)" api lso -s "$(xray_api)" >/dev/null 2>&1; then _xr=ok; else _xr=failed; fi
+	fi
+	_gs="$(dns_gate_state || true)"; _gs="${_gs:-none}"
+	_dnsmasq=failed; [ -z "$(dns_gate_pid)" ] || _dnsmasq=ok
+	_corednspt=failed; ! port_in_use "$(cfg dns_port 1053)" || _corednspt=ok
+	_fw=unknown; _v6enf=unknown
+	if command -v nft >/dev/null 2>&1; then
+		if _t="$(nft list table inet zirgozar 2>/dev/null)"; then
+			_fw=ok
+			case "$(ipv6_effective)" in
+				off) _v6enf=not_enforced ;;
+				*) if printf '%s\n' "$_t" | grep 'nfproto ipv6' >/dev/null; then _v6enf=yes; else _v6enf=no; fi ;;
+			esac
+		else _fw=absent; fi
+	fi
+	_mem="$(awk '/^MemAvailable:/ { print $2; f = 1 } END { if (!f) print 0 }' /proc/meminfo 2>/dev/null)"; _mem="${_mem:-0}"
+	_load="$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"; _load="${_load:-0}"
+	_press=ok; [ "$_mem" -ge 40960 ] || _press=low_memory
+	_procs=0; _fds=0; _conn=0; _foreign=0
+	for _w in $(workers); do
+		_pid="$(cat "$WROOT/$_w/pid" 2>/dev/null)" || _pid=""
+		_pst="$(cat "$WROOT/$_w/start" 2>/dev/null)" || _pst=""
+		if proc_is_owned "$_pid" "$_pst"; then
+			_procs=$((_procs + 1))
+			_f="$(ls "${ZGZ_PROC:-/proc}/$_pid/fd" 2>/dev/null | grep -c .)" || true; _fds=$((_fds + ${_f:-0}))
+		fi
+	done
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_c="$(established_on "$(port_peek "$_w" "$_role")")"; _conn=$((_conn + ${_c:-0}))
+	done < "$_hd/defs"
+	[ ! -s "$REGISTRY" ] || _foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+
+	wait
+	: > "$_hd/rows"; _healthy=0; _total=0
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_total=$((_total + 1))
+		_pid="$(cat "$WROOT/$_w/pid" 2>/dev/null)" || _pid=""
+		_pst="$(cat "$WROOT/$_w/start" 2>/dev/null)" || _pst=""
+		_rp="$(port_peek "$_w" "$_role")"
+		_L_w=failed
+		if proc_is_owned "$_pid" "$_pst" && [ -n "$_rp" ] && port_in_use "$_rp"; then _L_w=ok; fi
+		_L_c=not_applicable; _L_a=failed; _L_e=not_applicable
+		[ ! -f "$_hd/$_tag.carrier" ] || _L_c="$(hres "$(cat "$_hd/$_tag.carrier")")"
+		_L_a="$(hres "$(cat "$_hd/$_tag.aether" 2>/dev/null)")"
+		[ ! -f "$_hd/$_tag.exit" ] || _L_e="$(hres "$(cat "$_hd/$_tag.exit")")"
+		# Dependency order: worker -> carrier -> aether -> app_exit. A broken
+		# layer makes everything after it "blocked": it was not at fault.
+		_bad=""
+		for _ly in w c a e; do
+			eval "_v=\$_L_$_ly"
+			if [ -n "$_bad" ]; then
+				[ "$_v" = not_applicable ] || eval "_L_$_ly=blocked"
+			elif [ "$_v" = failed ]; then
+				case "$_ly" in w) _bad=worker ;; c) _bad=carrier ;; a) _bad=aether ;; e) _bad=app_exit ;; esac
+			fi
+		done
+		_inb=unknown
+		[ ! -x "$(xray_bin)" ] || [ "$_xr" != ok ] || { if xray_has "$_tag"; then _inb=yes; else _inb=no; fi; }
+		_verd=healthy; [ -z "$_bad" ] || _verd="${_bad}_failure"
+		[ "$_verd" != healthy ] || _healthy=$((_healthy + 1))
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_kind" "$_L_w" "$_L_c" "$_L_a" "$_L_e" "$_verd" "$_inb" \
+			"$(sget "$_tag" state)" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" restarts)" >> "$_hd/rows"
+	done < "$_hd/defs"
+
+	_overall=healthy
+	if [ "$_xr" = failed ]; then _overall=core_failure
+	elif [ "$_healthy" -eq 0 ]; then _overall=fail_closed_no_route
+	elif [ "$_healthy" -lt "$_total" ]; then _overall=degraded; fi
+
+	if [ "$_hjson" = 1 ]; then
+		printf '{"overall":"%s","routes_healthy":%s,"routes_total":%s,"xray":"%s","dns":{"gate":"%s","resolver":"%s","core_listener":"%s"},"firewall":"%s","ipv6":{"mode":"%s","enforced":"%s"},' \
+			"$_overall" "$_healthy" "$_total" "$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf '"warp":{"standalone":"unobservable","aether_native":"unobservable","reason":"neither has a listener or state of its own; they are only seen through the aether layer"},'
+		printf '"listeners":{"foreign_owner":%s},"resources":{"mem_available_kb":%s,"load1":"%s","pressure":"%s","worker_processes":%s,"worker_fds":%s,"route_connections":%s},"routes":[' \
+			"$_foreign" "$_mem" "$_load" "$_press" "$_procs" "$_fds" "$_conn"
+		_f=1
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst; do
+			[ "$_f" = 1 ] || printf ','; _f=0
+			printf '{"route":"%s","worker":"%s","exit_kind":"%s","layers":{"worker":"%s","carrier":"%s","aether":"%s","app_exit":"%s"},"verdict":"%s","in_balancer":"%s","monitor_state":"%s","egress_ip":"%s","restarts":%s}' \
+				"$_tag" "$_w" "$_kind" "$_a" "$_b" "$_c" "$_d" "$_v" "$_i" "${_rs:-none}" "$_eip" "${_rst:-0}"
+		done < "$_hd/rows"
+		printf ']}\n'
+	else
+		printf 'overall: %s (%s of %s routes healthy)\n' "$_overall" "$_healthy" "$_total"
+		printf 'xray: %s   dns gate: %s   resolver: %s   core dns listener: %s   firewall: %s   ipv6: %s (enforced: %s)\n' \
+			"$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf 'resources: mem available %s kB (%s)   load %s   worker processes %s   worker fds %s   route connections %s   foreign listener owners %s\n' \
+			"$_mem" "$_press" "$_load" "$_procs" "$_fds" "$_conn" "$_foreign"
+		printf 'warp: standalone and Aether-native are unobservable on their own (seen only through the aether layer)\n'
+		printf '%-24s %-8s %-8s %-8s %-8s %-8s %s\n' ROUTE WORKER CARRIER AETHER APP_EXIT BALANCER VERDICT
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst; do
+			printf '%-24s %-8s %-8s %-8s %-8s %-8s %s\n' "$_tag" "$_a" "$_b" "$_c" "$_d" "$_i" "$_v"
+		done < "$_hd/rows"
+	fi
+}
+
 # ------------------------------------------------------------ DNS verify
 # DNS through each route, proven independently of every other route and of
 # the router's resolver. The lookup is a DNS-over-HTTPS request made through
@@ -858,8 +1009,9 @@ case "${1:-}" in
 	status) shift; cmd_status "$@" ;;
 	events) cmd_events ;;
 	check-settings) cmd_check_settings ;;
+	health) shift; cmd_health "$@" ;;
 	dns-verify) cmd_dns_verify ;;
 	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status|dns-gate" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac

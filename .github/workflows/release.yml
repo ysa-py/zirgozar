@@ -447,6 +447,8 @@ jobs:
           run_suite test/test-profile-dnsgate.sh 32
           # Weighted routing measured over real connections through a real Xray balancer.
           run_suite test/test-profile-weighted.sh 13
+          # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).
+          run_suite test/test-profile-health.sh 29
           run_suite test/test-update-reach.sh 20
           run_suite test/test-update-http.sh 69
           # busybox awk is what a router runs; the pipe regression needs it
