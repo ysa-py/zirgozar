@@ -2312,3 +2312,140 @@ pkg_refresh() {
 	pkg_failure "$file"
 	return 1
 }
+
+# ------------------------------------------------- Aether modes and workers
+#
+# One implementation of the Tor/Psiphon compatibility rules, used by the
+# wrapper (zgz-aether), the profile manager (zgz-profile) and the tests, so
+# that no two of them can disagree about what Aether accepts.
+#
+# What Aether 2.4.0 itself does (lib.rs, tor.rs, psiphon.rs), and why the
+# wrapper must not lean on it:
+#   - AETHER_TOR / AETHER_PSIPHON: any value it does not recognise is Chain.
+#     A typo therefore becomes a working-looking Chain. Values are validated
+#     here before they reach the process.
+#   - an Only mode returns before any other component starts, so
+#     "tor only + psiphon chain" silently runs Tor alone. It is rejected here.
+#   - reverse + reverse is refused by Aether, but only after it has bound its
+#     listeners. It is refused here, before launch.
+#   - chain + chain, reverse + chain and chain + reverse are separate tasks
+#     with separate listeners (--tor-bind, --psiphon-bind) and are accepted,
+#     provided the listeners differ.
+#   - a reverse carrier is TCP only: MASQUE over HTTP/2, never plain WireGuard
+#     or classic gool.
+ZGZ_MODE_ERR=""
+aether_modes_validate() {
+	_amv_t="${1:-off}"; _amv_p="${2:-off}"; _amv_proto="${3:-}"; _amv_tr="${4:-}"
+	[ -n "$_amv_t" ] || _amv_t=off
+	[ -n "$_amv_p" ] || _amv_p=off
+	ZGZ_MODE_ERR=""
+	case "$_amv_t" in off|only|chain|reverse) : ;; *) ZGZ_MODE_ERR='Invalid Aether Tor mode.'; return 1 ;; esac
+	case "$_amv_p" in off|only|chain|reverse) : ;; *) ZGZ_MODE_ERR='Invalid Aether Psiphon mode.'; return 1 ;; esac
+	if [ "$_amv_t" = only ] && [ "$_amv_p" != off ]; then
+		ZGZ_MODE_ERR='Tor-only cannot be combined with Psiphon: Aether would silently ignore Psiphon.'; return 1
+	fi
+	if [ "$_amv_p" = only ] && [ "$_amv_t" != off ]; then
+		ZGZ_MODE_ERR='Psiphon-only cannot be combined with Tor: Aether would silently ignore Tor.'; return 1
+	fi
+	if [ "$_amv_t" = reverse ] && [ "$_amv_p" = reverse ]; then
+		ZGZ_MODE_ERR='Tor reverse and Psiphon reverse cannot share one Aether process. Run them as two workers (Profile C, dual-reverse).'; return 1
+	fi
+	if [ "$_amv_t" = reverse ] || [ "$_amv_p" = reverse ]; then
+		case "$_amv_proto:$_amv_tr" in
+			masque:h2|wg-over-masque:h2|mim:h2) : ;;
+			*) ZGZ_MODE_ERR='Tor/Psiphon reverse mode requires MASQUE over HTTP/2.'; return 1 ;;
+		esac
+	fi
+	return 0
+}
+
+# Psiphon connection shape, as --psiphon-mode takes it.
+psiphon_mode_valid() {
+	case "$1" in ''|auto|cdn|direct) return 0 ;; esac
+	return 1
+}
+
+# A process is only "ours" when both its pid and its start time match what was
+# recorded: a recycled pid has the first and never the second.
+proc_start_id() {
+	[ -r "${ZGZ_PROC:-/proc}/$1/stat" ] || return 1
+	sed 's/^[0-9]* (.*) //' "${ZGZ_PROC:-/proc}/$1/stat" 2>/dev/null | awk '{ print $20 }'
+}
+
+proc_is_owned() {
+	_pio_pid="$1"; _pio_id="$2"
+	case "$_pio_pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ -n "$_pio_id" ] || return 1
+	[ "$(proc_start_id "$_pio_pid")" = "$_pio_id" ]
+}
+
+# A loopback TCP port somebody is listening on.
+port_in_use() {
+	_piu_hex="$(printf '%04X' "$1" 2>/dev/null)" || return 1
+	awk -v p=":$_piu_hex" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }' \
+		"${ZGZ_PROC_NET:-/proc/net}/tcp" "${ZGZ_PROC_NET:-/proc/net}/tcp6" 2>/dev/null
+}
+
+# Listener ownership: which pid holds this port. Reads the socket inode from
+# /proc/net/tcp and finds the process whose fd table references it. Empty when
+# nobody does (or when it cannot be read - never a guess).
+port_owner_pid() {
+	_po_hex="$(printf '%04X' "$1" 2>/dev/null)" || return 1
+	_po_ino="$(awk -v p=":$_po_hex" '$4 == "0A" && substr($2, length($2) - 4) == p { print $10; exit }' \
+		"${ZGZ_PROC_NET:-/proc/net}/tcp" "${ZGZ_PROC_NET:-/proc/net}/tcp6" 2>/dev/null)"
+	[ -n "$_po_ino" ] && [ "$_po_ino" != 0 ] || return 1
+	for _po_fd in "${ZGZ_PROC:-/proc}"/[0-9]*/fd/*; do
+		[ "$(readlink "$_po_fd" 2>/dev/null)" = "socket:[$_po_ino]" ] || continue
+		_po_p="${_po_fd#"${ZGZ_PROC:-/proc}"/}"
+		echo "${_po_p%%/*}"
+		return 0
+	done
+	return 1
+}
+
+# Route health, as a pure function so that it can be tested without a router.
+#
+#   route_classify PROC LISTENER PROBE FAILS FAIL_MAX TRAFFIC ACTIVE
+#     PROC      1 the worker process is ours and alive, else 0
+#     LISTENER  1 the route's listener is bound, else 0
+#     PROBE     ok | fail | none - the newest ACTIVE probe, a real request
+#               made through the whole route (never a port or PID check)
+#     FAILS     consecutive failed probes
+#     FAIL_MAX  failures tolerated before FAILED
+#     TRAFFIC   bytes the route carried for users since the last look
+#     ACTIVE    1 when user connections are open on the route
+#
+# A route that carried nothing is not a broken route. Silence only counts
+# against it when connections are open on it AND a fresh probe also failed.
+route_classify() {
+	_rc_proc="$1"; _rc_lis="$2"; _rc_probe="$3"; _rc_fails="${4:-0}"; _rc_max="${5:-3}"; _rc_tr="${6:-0}"; _rc_act="${7:-0}"
+	[ "$_rc_proc" = 1 ] || { echo FAILED; return 0; }
+	[ "$_rc_lis" = 1 ] || { echo FAILED; return 0; }
+	case "$_rc_probe" in
+		ok) echo TRAFFIC_VERIFIED ;;
+		none) echo PROBE_PENDING ;;
+		*)
+			if [ "$_rc_fails" -ge "$_rc_max" ]; then echo FAILED
+			elif [ "$_rc_act" = 1 ] && [ "$_rc_tr" -eq 0 ]; then echo ACTIVE_WITHOUT_EXPECTED_PROGRESS
+			else echo DEGRADED
+			fi ;;
+	esac
+}
+
+# What a state is worth: the only action a monitor may take on its own.
+#   RESTART  - the worker is dead or its probes have failed past the threshold
+#   QUARANTINE_ONLY - take it out of balancing, leave the process alone
+#   NONE     - healthy, idle, pending or merely degraded: do nothing
+route_action() {
+	case "$1" in
+		FAILED) echo RESTART ;;
+		ACTIVE_WITHOUT_EXPECTED_PROGRESS) echo QUARANTINE_ONLY ;;
+		*) echo NONE ;;
+	esac
+}
+
+# True when aether_profile names a profile and the selected node is Aether: the
+# workers of zgz-profile run instead of the single "bridge" instance.
+profiles_on() {
+	bridge_is_aether && [ -n "$(cfg aether_profile '')" ]
+}

@@ -65,7 +65,7 @@ routes=1
 ip -4 route add unreachable default metric 32767 table "$table"
 ip -4 rule add pref "$table" oif "$dev" lookup "$table"
 ip -4 route replace default dev "$dev" metric 10 table "$table"
-printf '{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":24902,"protocol":"socks","settings":{"udp":false}}],"outbounds":[{"protocol":"freedom","settings":{"domainStrategy":"UseIPv4"},"streamSettings":{"sockopt":{"interface":"%s","mark":255}}}]}' "$dev" > "$work/proxy.json"
+printf '{"log":{"loglevel":"none"},"inbounds":[{"listen":"127.0.0.1","port":24902,"protocol":"socks","settings":{"udp":false}}],"outbounds":[{"protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"interface":"%s","mark":255,"domainStrategy":"UseIPv4"}}}]}' "$dev" > "$work/proxy.json"
 "$core" run -c "$work/proxy.json" > "$work/proxy.log" 2>&1 &
 proxy=$!
 sleep 1

@@ -166,7 +166,7 @@ if bridge_is_aether && [ -z "$aether_via" ]; then
 	_ae_mode="$(aether_entry_setting dialMode)" || _ae_mode=''
 	case "$_ae_mode" in *[!A-Za-z0-9_.-]*) echo 'Invalid Aether dialMode name.' >&2; exit 1 ;; esac
 	if [ -n "$_ae_mask$_ae_mode" ]; then
-		_ae_stream="\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}"
+		_ae_stream="\"sockopt\":{\"domainStrategy\":\"UseIP\",\"mark\":${ZGZ_OUT_MARK}"
 		if [ -n "$_ae_mode" ]; then _ae_stream="$_ae_stream,\"dialMode\":\"$(json_escape "$_ae_mode")\""; fi
 		_ae_stream="$_ae_stream}"
 		if [ -n "$_ae_mask" ]; then
@@ -174,7 +174,7 @@ if bridge_is_aether && [ -z "$aether_via" ]; then
 			_ae_stream="$_ae_stream,\"finalmask\":$_ae_mask"
 		fi
 		_aether_out=aether-entry
-		_aether_entry="{\"tag\":\"aether-entry\",\"protocol\":\"freedom\",\"settings\":{\"domainStrategy\":\"UseIP\"},\"streamSettings\":{$_ae_stream}},"
+		_aether_entry="{\"tag\":\"aether-entry\",\"protocol\":\"freedom\",\"settings\":{},\"streamSettings\":{$_ae_stream}},"
 	fi
 fi
 if [ -n "$aether_via" ]; then
@@ -186,6 +186,22 @@ if [ -n "$aether_via" ]; then
 fi
 if bridge_is_aether; then
 	add_rule "{\"type\":\"field\",\"inboundTag\":[\"aether-via\"],\"outboundTag\":\"$_aether_out\"}"
+fi
+
+# Profiles (zgz-profile): each Aether worker has an upstream inbound of its
+# own, which carries its outer connections the same way the single instance's
+# does - straight out, through the Aether entry mask, or through the
+# standalone WARP exit-node. Off unless aether_profile names a profile.
+profile_routes=""; profile_upstreams=""
+if bridge_is_aether && [ -n "$(cfg aether_profile '')" ] && [ "${ZGZ_BALANCING_CHILD:-0}" != 1 ]; then
+	profile_routes="$("$ZGZ_LIB/zgz-profile" routes)" || { say_message "Profile configuration is invalid; see Runtime Logs."; exit 1; }
+	profile_upstreams="$("$ZGZ_LIB/zgz-profile" upstreams)" || exit 1
+	while IFS="$(printf '\t')" read -r _pu_w _pu_p; do
+		[ -n "$_pu_w" ] || continue
+		add_rule "{\"type\":\"field\",\"inboundTag\":[\"aether-via-$_pu_w\"],\"outboundTag\":\"$_aether_out\"}"
+	done <<EOF
+$profile_upstreams
+EOF
 fi
 
 # Where each resolver's own queries go. The Direct DNS always straight out;
@@ -471,6 +487,13 @@ if bridge_is_aether; then
 	socks_inbounds="$socks_inbounds,
     { \"tag\": \"aether-via\", \"listen\": \"127.0.0.1\", \"port\": $(cfg aether_upstream_port 10809), \"protocol\": \"socks\", \"settings\": { \"udp\": true } }"
 fi
+while IFS="$(printf '\t')" read -r _pu_w _pu_p; do
+	[ -n "$_pu_w" ] || continue
+	socks_inbounds="$socks_inbounds,
+    { \"tag\": \"aether-via-$_pu_w\", \"listen\": \"127.0.0.1\", \"port\": $_pu_p, \"protocol\": \"socks\", \"settings\": { \"udp\": true } }"
+done <<EOF
+$profile_upstreams
+EOF
 
 # And the Socks Config: more SOCKS ports, each through a node of its
 # own - or, with no node named, the way the tunnel goes. A node that cannot be
@@ -1059,6 +1082,72 @@ $(printf '%s\n' "$_bal_fb" | sed -e 's/^[[:space:]]*//' -e "s/^{/{\"tag\":\"$bal
 		proxy_out='{"tag":"proxy","protocol":"blackhole","settings":{}}'
 	fi
 fi
+# The central route balancer. Every enabled profile route is an outbound of its
+# own; "proxy" - which every rule in this file already sends tunnel traffic to -
+# hands each new flow to the balancer, and the balancer picks among the routes
+# that are alive. A flow keeps the outbound it was given for its whole life.
+# With nothing alive the fallback is "block": a profile route never fails over
+# to a direct connection. zgz-profile's monitor takes a route out of the
+# balancer (rmo) when it is quarantined and puts it back (ado) after it has
+# passed complete-route probes again.
+profile_outbounds=""
+# The monitor adds and removes route outbounds through the core's own API, which
+# listens on loopback only; HandlerService is exposed only when routes exist.
+api_handler=""
+[ -z "$profile_routes" ] || api_handler=', "HandlerService"'
+if [ -n "$profile_routes" ] && [ -z "$balancing_entries" ]; then
+	mkdir -p "$ZGZ_RUN/workers/routes"
+	_pr_tags=""; _pr_costs=""
+	while IFS="$(printf '\t')" read -r _pr_tag _pr_w _pr_port _pr_wt _pr_kind _pr_car; do
+		[ -n "$_pr_tag" ] || continue
+		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":$_pr_port}]},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
+		printf '{"outbounds":[%s]}\n' "$_pr_json" > "$ZGZ_RUN/workers/routes/$_pr_tag.outbound.json"
+		profile_outbounds="$profile_outbounds
+$_pr_json,"
+		_pr_tags="${_pr_tags:+$_pr_tags,}\"$_pr_tag\""
+		_pr_costs="${_pr_costs:+$_pr_costs,}{\"match\":\"$_pr_tag\",\"value\":$(awk -v w="$_pr_wt" 'BEGIN { printf "%.3f", 10 / w }')}"
+	done <<EOF
+$profile_routes
+EOF
+	_pr_mode="$(cfg route_mode auto)"; _pr_pin="$(cfg route_pin '')"
+	_pr_first="$(printf '%s\n' "$profile_routes" | cut -f1 | head -1)"
+	_pr_url="$(cfg route_probe_url 'https://www.gstatic.com/generate_204')"
+	_pr_iv="$(cfg route_observe_interval 1m)"
+	printf '%s\n' "$_pr_iv" | grep -Eq '^[1-9][0-9]*(s|m|h)$' || _pr_iv=1m
+	_pr_strategy='{"type":"leastPing"}'; _pr_fb=block; _pr_burst=0; _pr_sel="$_pr_tags"
+	case "$_pr_mode" in
+		active-active) _pr_strategy='{"type":"random"}' ;;
+		weighted) _pr_strategy="{\"type\":\"leastLoad\",\"settings\":{\"costs\":[$_pr_costs],\"tolerance\":0.5}}"; _pr_burst=1 ;;
+		failover)
+			_pr_prim="$(cfg route_primary "$_pr_first")"
+			printf '%s\n' "$profile_routes" | cut -f1 | grep -qx "$_pr_prim" || _pr_prim="$_pr_first"
+			_pr_fb="$(printf '%s\n' "$profile_routes" | cut -f1 | grep -vx "$_pr_prim" | head -1)"; [ -n "$_pr_fb" ] || _pr_fb=block
+			_pr_sel="\"$_pr_prim\"" ;;
+		auto|least-latency|'') : ;;
+		*) warn "route_mode '$_pr_mode' is not one of auto, failover, active-active, weighted, least-latency; using auto"; _pr_mode=auto ;;
+	esac
+	if [ "$_pr_burst" = 1 ] && [ -n "$burst_observatory" ]; then
+		warn "weighted routes need the burst observatory that a balancing node already uses; using least-latency"
+		_pr_strategy='{"type":"leastPing"}'; _pr_burst=0
+	fi
+	if [ "$_pr_burst" = 1 ]; then
+		burst_observatory="\"burstObservatory\":{\"subjectSelector\":[$_pr_tags],\"pingConfig\":{\"destination\":\"$(json_escape "$_pr_url")\",\"interval\":\"$_pr_iv\",\"sampling\":3,\"timeout\":\"8s\"}},"
+	elif [ -n "$observatory" ]; then
+		observatory="$(printf '%s' "$observatory" | sed "s/\"subjectSelector\":\[/\"subjectSelector\":[$_pr_tags,/")"
+	else
+		observatory="\"observatory\":{\"subjectSelector\":[$_pr_tags],\"probeUrl\":\"$(json_escape "$_pr_url")\",\"probeInterval\":\"$_pr_iv\",\"enableConcurrency\":true},"
+	fi
+	proxy_out='{"tag":"proxy","protocol":"loopback","settings":{"inboundTag":"zgz-routes"}}'
+	if [ -n "$_pr_pin" ]; then
+		# Pinned by hand: that route or nothing. An unusable pin blocks
+		# instead of quietly sending traffic somewhere the user did not choose.
+		if printf '%s\n' "$profile_routes" | cut -f1 | grep -qx "$_pr_pin"; then _pr_to="$_pr_pin"; else _pr_to=block; warn "route_pin '$_pr_pin' is not an enabled route; its traffic is blocked"; fi
+		balancing_rule="{\"type\":\"field\",\"inboundTag\":[\"zgz-routes\"],\"outboundTag\":\"$_pr_to\"}"
+	else
+		balancing_entries="{\"tag\":\"zgz-route-balancer\",\"selector\":[$_pr_sel],\"fallbackTag\":\"$_pr_fb\",\"strategy\":$_pr_strategy}"
+		balancing_rule="{\"type\":\"field\",\"inboundTag\":[\"zgz-routes\"],\"balancerTag\":\"zgz-route-balancer\"}"
+	fi
+fi
 if [ -n "$balancing_rule" ]; then
 	# Loopback traffic has already passed the global rules once. Dispatch it
 	# to its balancer before the catch-all can send it back to loopback.
@@ -1351,7 +1440,7 @@ cat <<EOF
   "log": { "loglevel": "${loglevel}" },
   ${observatory}${burst_observatory}
   "stats": {},
-  "api": { "tag": "api", "services": [ "StatsService", "RoutingService" ] },
+  "api": { "tag": "api", "services": [ "StatsService", "RoutingService"${api_handler} ] },
   "policy": {
     "system": {
       "statsOutboundUplink": true,
@@ -1387,13 +1476,14 @@ cat <<EOF
   "outbounds": [
     ${proxy_out},
 ${balancing_outbounds}
+${profile_outbounds}
 ${acl_outbounds}
 ${socks_outbounds}
 ${shunt_outbounds}
 ${chain_outs}
     $_aether_entry
     $dns_tls_out
-    { "tag": "direct", "protocol": "freedom", "settings": { "domainStrategy": "UseIP" }, "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
+    { "tag": "direct", "protocol": "freedom", "settings": {}, "streamSettings": { "sockopt": { "domainStrategy": "UseIP", "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "dns-out", "protocol": "dns", "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "block", "protocol": "blackhole" }
   ],

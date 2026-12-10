@@ -245,7 +245,34 @@ start_service() {
 	# Only for Xray: sing-box speaks hysteria2 and tuic itself, and
 	# zgz-sbconfig dials them directly, with no second program in between.
 	# WARP is warp-plus's under either engine.
-	if bridge_wanted "$ENGINE"; then
+	# Profiles: one supervised Aether process per worker, each with listeners,
+	# identity and state of its own, plus the monitor that verifies every
+	# route end to end. Respawn is bounded (eight tries); the legacy bridge
+	# instance below keeps its long-standing policy. Not started at all while
+	# aether_profile is empty.
+	if profiles_on; then
+		if ! "$ZGZ_LIB/zgz-profile" validate > "$ZGZ_RUN/profile.check" 2>&1; then
+			log "profile configuration refused: $(tail -1 "$ZGZ_RUN/profile.check")"
+			say_message "$(tail -1 "$ZGZ_RUN/profile.check")"
+			return 1
+		fi
+		for _pw in $("$ZGZ_LIB/zgz-profile" workers); do
+			log_step "Profile worker: $_pw"
+			procd_open_instance "worker-$_pw"
+			procd_set_param command "$ZGZ_LIB/zgz-profile" run "$_pw"
+			procd_set_param respawn 3600 5 8
+			procd_set_param term_timeout 15
+			procd_set_param stdout 1
+			procd_set_param stderr 1
+			procd_close_instance
+		done
+		procd_open_instance profile-monitor
+		procd_set_param command "$ZGZ_LIB/zgz-profile" monitor
+		procd_set_param respawn 3600 5 8
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_close_instance
+	elif bridge_wanted "$ENGINE"; then
 		if BRIDGE_CMD="$("$BRIDGE" command 2>/dev/null)"; then
 			log_step "Bridge: $(bridge_type) through $BRIDGE_CMD"
 			bridge_is_warp && log_step "WARP: $(sed -n 's/.*"mode":"\([^"]*\)".*/\1/p' "$ZGZ_ETC/bridge.json" | head -1) - finding an address and connecting can take a minute"
@@ -458,6 +485,24 @@ service_started() {
 			log "$_tunnel_name did not connect within two minutes"
 			say_status failed
 			say_message "$_tunnel_name did not connect. The Runtime Logs page says how far it got."
+			start_failed
+			return 1
+		fi
+	elif profiles_on; then
+		# At least one route's listener has to come up. That says the worker
+		# started, not that the route works: the monitor verifies each route
+		# with a real request, and until it has, the balancer has nothing alive
+		# to choose and blocks rather than sending anything direct.
+		_pok=0; _pn=0
+		_pports="$("$ZGZ_LIB/zgz-profile" routes | cut -f3)"
+		while [ "$_pok" = 0 ] && [ "$_pn" -lt 240 ]; do
+			for _pp in $_pports; do port_in_use "$_pp" && _pok=1; done
+			[ "$_pok" = 1 ] || { sleep 1; _pn=$((_pn + 1)); }
+		done
+		if [ "$_pok" != 1 ]; then
+			log "no profile route started listening"
+			say_status failed
+			say_message "No Aether profile worker started within four minutes. Run zgz-profile status and check the Runtime Logs page."
 			start_failed
 			return 1
 		fi

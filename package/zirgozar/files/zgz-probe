@@ -163,6 +163,9 @@ sift_one() {
 		xdrive|wireguard|hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|warp|aether|l2tp|pptp|sstp|ikev2)
 			printf '%06d\t%s\n' 9000 "$_tag" >> "$ALIVE"
 			echo x >> "$ATTEMPTS"
+			# Nothing was handshaken: counted apart, so that the log never
+			# reports these as servers that "answered a handshake".
+			echo "$_tag" >> "$ZGZ_RUN/unprobed"
 			return 0
 			;;
 	esac
@@ -193,6 +196,7 @@ cmd_sift() {
 	[ -s "$ZGZ_CANDIDATES" ] || { warn "no candidates to sift"; return 1; }
 	: > "$ALIVE"
 	: > "$ATTEMPTS"
+	: > "$ZGZ_RUN/unprobed"
 	_total="$(count "$ZGZ_CANDIDATES")"
 	progress prefilter "$_total" 0 0 0 0
 
@@ -234,7 +238,9 @@ cmd_sift() {
 	sort -n "$ALIVE" -o "$ALIVE" 2>/dev/null || true
 	_alive="$(count "$ALIVE")"
 	progress prefilter "$_total" "$_total" "$_alive" 0 0
-	log "reachable: $_alive of $_total servers answered a handshake"
+	_unprobed="$(count "$ZGZ_RUN/unprobed")"
+	log "reachable: $((_alive - _unprobed)) of $((_total - _unprobed)) servers answered a handshake"
+	[ "$_unprobed" -eq 0 ] || log "$_unprobed more (UDP, helper or tunnel based - Aether, WireGuard, Hysteria2 ...) have no handshake to make and go straight to the request test"
 
 	if [ "$_alive" -eq 0 ]; then
 		say_message "No node on the list answered at all. The connection itself may be blocking them, or the list may be stale."
@@ -368,7 +374,28 @@ run_batch() {
 		[ "$_ms" -le 0 ] || printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"
 		echo x >> "$ATTEMPTS"
 	done
-	awk -F '\t' '$3 != "l2tp" && $3 != "pptp" && $3 != "sstp" && $3 != "ikev2"' "$_list" > "$_list.native"
+	# An Aether node is a tunnel of its own, not an outbound a core can be
+	# given: it used to be put in the native batch, refused by Xray, written
+	# to the rejected list and reported as "no core on this router can use it".
+	# It gets its own test - an isolated Aether with its own ports and state,
+	# and one real request through it - and is never rejected on the grounds
+	# that a test could not run.
+	awk -F '\t' '$3 == "aether"' "$_list" | while IFS="	" read -r tag label proto host port payload; do
+		_aid="$(printf '%s' "$payload" | sed -n 's/.*"id":"\([A-Za-z0-9_]*\)".*/\1/p' | head -1)"
+		_ms=-2
+		[ -z "$_aid" ] || _ms="$(printf '%s\n' "$payload" | "$ZGZ_LIB/zgz-aether" test "$_aid" 2>/dev/null)" || _ms=0
+		case "$_ms" in ''|-|*[!0-9-]*) _ms=0 ;; esac
+		if [ "$_ms" -gt 0 ]; then
+			printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"
+			log "Aether $label: a request through the whole tunnel completed in ${_ms}ms"
+		elif [ "$_ms" -eq -2 ]; then
+			log "Aether $label: not tested (Aether is missing, busy, or an endpoint scan is running) - kept"
+		else
+			log "Aether $label: the tunnel did not carry a request - kept, not rejected"
+		fi
+		echo x >> "$ATTEMPTS"
+	done
+	awk -F '\t' '$3 != "aether" && $3 != "l2tp" && $3 != "pptp" && $3 != "sstp" && $3 != "ikev2"' "$_list" > "$_list.native"
 	mv "$_list.native" "$_list"
 	[ -s "$_list" ] || return 0
 	build_batch_config "$_list"
