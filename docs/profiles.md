@@ -277,18 +277,23 @@ router (not done, see below).
 * **`roundRobin` and observatory**: see the measurement above. No outbound the
   observatory has not reported healthy is ever chosen, so a balancer built on it
   is not a weighting mechanism; `random` over copies is.
+* **Lint.** `shellcheck -i SC2010` is clean for the profile scripts: the
+  per-worker file-descriptor count in `zgz-profile health` used
+  `ls ... | grep -c .` and now counts a glob, which is also one fewer process
+  per worker on a router.
 * **Local test command.** Until Round 8 `sh test/run.sh` did not run six of the
   profile suites that CI runs (`test-profile-settings`, `-dns`, `-dnsgate`,
   `-weighted`, `-pipes`, `-ipv6`), so "all suites passed" locally was a weaker
   statement than the same words from CI. They are in `run.sh` now. The suites
   that need a core, dnsmasq or root print `skip` there and still count as
   passing locally; the check-count floors exist only in CI.
-* **One flake, not fixed.** In a full local run under load, one of the eight
-  concurrent allocators in `test/test-profile-ports.sh` failed once (3 checks);
-  the same suite passed 24/24 three times in isolation and in CI. The lock wait
-  semantics were left alone rather than changed on a single observation - but
-  the failure mode is real: an allocation that waits too long for the lock
-  reports a failure instead of an answer.
+* **One flake, not reproducible.** In a full local run under load, one of the
+  eight concurrent allocators in `test/test-profile-ports.sh` failed once (3
+  checks). It then passed 24/24 four more times under deliberate CPU load and
+  in CI, and the lock is a bounded wait of 50 one-second attempts, so a lock
+  timeout does not explain it. The suite now prints the allocators' stderr when
+  any of them fails instead of only counting it, so the next occurrence comes
+  with its own reason. Lock semantics were not changed on a single observation.
 * **This sandbox has no `ucode`**, so `test-dns.sh`, `test-wan-isp.sh`,
   `test-aether.sh`, `test-connectivity.sh` and `test-core-check.sh` fail here
   with the same checks failing at the parent commit `3d698c8` (verified with a

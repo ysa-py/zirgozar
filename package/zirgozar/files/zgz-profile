@@ -973,7 +973,11 @@ cmd_health() {
 		_pst="$(cat "$WROOT/$_w/start" 2>/dev/null)" || _pst=""
 		if proc_is_owned "$_pid" "$_pst"; then
 			_procs=$((_procs + 1))
-			_f="$(ls "${ZGZ_PROC:-/proc}/$_pid/fd" 2>/dev/null | grep -c .)" || true; _fds=$((_fds + ${_f:-0}))
+			# Counted with a glob, not `ls | grep -c .`: no extra process per
+			# worker on a router, and no dependency on what `ls` prints.
+			for _f in "${ZGZ_PROC:-/proc}/$_pid/fd"/*; do
+				[ -e "$_f" ] && _fds=$((_fds + 1))
+			done
 		fi
 	done
 	while IFS="$TAB" read -r _tag _w _role _kind; do

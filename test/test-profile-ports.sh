@@ -110,6 +110,13 @@ while [ "$i" -lt 8 ]; do
 done
 wait
 check "$(cat "$RIG"/c*.err | grep -c .)" 0 'no allocator failed while eight ran at once'
+# A failure here is rare - one occurrence in a loaded full-suite run, never in
+# isolation - so the reason has to be printed when it happens rather than
+# counted and thrown away.
+if [ "$(cat "$RIG"/c*.err | grep -c .)" != 0 ]; then
+	echo "  --- what the allocators said ---"
+	cat "$RIG"/c*.err
+fi
 check "$(for f in "$RIG"/c*.tsv; do cut -f3 "$f" | sort | uniq -d; done | wc -l | tr -d ' ')" 0 'no allocator handed the same port to two listeners'
 check "$(for f in "$RIG"/c*.tsv; do cut -f3 "$f" | sort | tr '\n' ' '; echo; done | sort -u | wc -l | tr -d ' ')" 1 'all eight allocators returned the same two numbers'
 check "$(cat "$RIG"/c*.tsv | cut -f3 | sort -u | wc -l | tr -d ' ')" 2 'and every allocator produced both routes'
