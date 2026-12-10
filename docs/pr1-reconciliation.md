@@ -445,6 +445,28 @@ sibling of a failing route is left alone.
   whitespace, so an empty field in the middle (a verified route has no reason)
   collapses and shifts every field after it. Hit and fixed during this round.
 
+### Measured: the DNS wait outside `dnsmasq` mode cannot be fixed inside Xray
+
+The remaining DNS limitation was "the gate exists only in `dnsmasq` mode; in
+`direct` mode the LAN talks to the core on 1053, so a client waits for its own
+timeout". Before leaving that as an assumption it was measured against the real
+Xray 26.11.9 binary, with a dokodemo-door resolver inbound and a probe client
+that reports rcode, answers and elapsed time:
+
+| Configuration | Result |
+|---|---|
+| DNS path to the balancer's `block` fallback (today, no verified route) | UDP A and AAAA: **no reply at all** (client timed out at 12 s) |
+| Same, over **TCP** | connection **reset in 0.01 s** - a TCP resolver client already fails promptly |
+| Upstream a dead loopback UDP port (127.0.0.1:6553) reached through a normal `freedom` outbound, i.e. "fail fast instead of block" | UDP A and AAAA: **still no reply** within 12 s |
+
+So the core does not answer SERVFAIL when its upstream fails: it retries
+internally and, when every attempt has failed, says nothing to the client. The
+prompt answer can only come from a front-end resolver, which is exactly what the
+`dnsmasq`-mode gate is. For `direct` mode there are two honest options - add a
+front end to that mode as well (a topology change to an existing mode), or
+measure and document. This round documents; it does not silently change a mode
+somebody is running. Nothing in the DNS path was changed in this round.
+
 ### Results in this sandbox (all re-run after the last change)
 
 | Suite | Checks | Result |
