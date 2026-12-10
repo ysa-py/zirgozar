@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OPENWRT_RELEASE: '25.12.5'
+  OPENWRT_RELEASE: '25.12.6'
   SDK_TARGET: 'ipq40xx/generic'      # only the host apk tool is taken from it
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
   # syntax error in it is worse than no package at all.
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     outputs:
       xray_version: ${{ steps.xray-version.outputs.version }}
     permissions:
@@ -344,6 +344,36 @@ jobs:
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-probe.sh
 
+      # The three-profile architecture. Each script is run for real against the
+      # real Xray fetched above, and the step fails unless the script itself
+      # reports "N passed, 0 failed" with N at least the number it must run: a
+      # script that is missing, skipped (no Xray) or that quietly ran fewer
+      # checks cannot pass this step. (A skipped test prints "skip" and exits 0.)
+      - name: Test profiles, routes, settings, DNS and update reachability
+        env:
+          RIG_XRAY: ${{ github.workspace }}/prebuilt/x86_64/xray
+          RIG_SINGBOX: ${{ github.workspace }}/.test-tools/sing-box
+        run: |
+          set -euo pipefail
+          test -x "$RIG_XRAY"
+          "$RIG_XRAY" version | head -1
+          run_suite() { # script minimum-checks
+            local out="$RUNNER_TEMP/$(basename "$1").out" n
+            timeout -k 5 150 sh "$1" 2>&1 | tee "$out"
+            grep -q '^  skip' "$out" && { echo "::error::$1 skipped itself"; return 1; }
+            n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
+            [ -n "$n" ] && [ "$n" -ge "$2" ] || { echo "::error::$1 did not report at least $2 passing checks and no failure (got '${n:-none}')"; return 1; }
+            echo "== $1: $n checks passed"
+          }
+          run_suite test/test-profiles.sh 103
+          run_suite test/test-profile-routes.sh 14
+          run_suite test/test-profile-settings.sh 51
+          run_suite test/test-profile-dns.sh 10
+          run_suite test/test-update-reach.sh 20
+          python3 test/test-unified-update.py
+          node test/test-profiles-ui.js
+          node test/test-i18n.js
+
       # Separate from the suites above because it depends on somebody else's
       # server list being up this morning, which is not a reason to fail a
       # build. It is here because it is the only check that reads what the
@@ -586,7 +616,7 @@ jobs:
             for module in package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/*.js; do
               cmp "$module" "$base/www/luci-static/resources/zirgozar/$(basename "$module")"
             done
-            for v in settings nodes node subscribe other update traffic geoview acl log; do
+            for v in settings profiles nodes node subscribe other update traffic geoview acl log; do
               test -s "$base/www/luci-static/resources/view/zirgozar/$v.js"
             done
           done

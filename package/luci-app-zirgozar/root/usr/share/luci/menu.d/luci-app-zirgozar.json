@@ -19,6 +19,15 @@
 		}
 	},
 
+	"admin/services/zirgozar/profiles": {
+		"title": "Profiles",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "zirgozar/profiles"
+		}
+	},
+
 	"admin/services/zirgozar/nodes": {
 		"title": "Configs",
 		"order": 20,

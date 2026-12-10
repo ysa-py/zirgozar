@@ -119,12 +119,54 @@ asset_for() {
 # allowance is often gone before this asks. The page of the latest release
 # answers without that limit, and the tag is in where it redirects to; so it
 # is asked first, and the API only when it does not say.
+# Why a transfer failed, in words, from curl's own exit status. "GitHub could
+# not be reached" used to be the only thing said, whether the name did not
+# resolve, the connection was refused, TLS broke or GitHub answered with an
+# error; the cause is now in the log and in $ZGZ_RUN/update-diag.
+gh_reason() {
+	case "$1" in
+		6)  echo "name lookup failed (DNS)" ;;
+		7)  echo "connection refused or network unreachable" ;;
+		22) echo "the server answered with an HTTP error (rate limit or missing file)" ;;
+		28) echo "timed out" ;;
+		35|51|58|59|60|77|83|90) echo "TLS negotiation or certificate check failed" ;;
+		52|55|56) echo "connection broken during the transfer" ;;
+		*)  echo "curl exit status $1" ;;
+	esac
+}
+
+# curl with a bounded retry, an exponential pause between tries, and - only
+# when update_proxy names one (socks5h://HOST:PORT or http://HOST:PORT) - the
+# same request once more through it. Never an unbounded loop, never silent:
+# the last reason is kept. A 404 is an answer, not an outage, and is not
+# retried. The output is whatever curl writes, so callers use it exactly as
+# they used curl.
+gh_curl() {
+	_gn=0; _gd=2; _grc=0
+	_gpx="$(cfg update_proxy '')"
+	case "$_gpx" in ''|socks5h://*|socks5://*|http://*) : ;; *) _gpx="" ;; esac
+	while [ "$_gn" -lt 3 ]; do
+		_grc=0
+		curl -fsSL --connect-timeout 15 --max-time 45 "$@" 2>/dev/null && { rm -f "$ZGZ_RUN/update-diag"; return 0; }
+		_grc=$?
+		if [ -n "$_gpx" ]; then
+			curl -fsSL --proxy "$_gpx" --connect-timeout 15 --max-time 60 "$@" 2>/dev/null && { rm -f "$ZGZ_RUN/update-diag"; return 0; }
+		fi
+		printf '%s attempt %s: %s\n' "$(date +%H:%M:%S 2>/dev/null)" "$((_gn + 1))" "$(gh_reason "$_grc")" > "$ZGZ_RUN/update-diag" 2>/dev/null
+		# 22 may be a rate limit (worth one more try) or a 404 (not).
+		_gn=$((_gn + 1))
+		[ "$_gn" -lt 3 ] || break
+		sleep "$_gd"; _gd=$((_gd * 2))
+	done
+	warn "update: GitHub: $(gh_reason "$_grc")"
+	return "$_grc"
+}
+
 latest_tag() {
-	_lt="$(curl -fsSL --connect-timeout 15 --max-time 45 -o /dev/null -w '%{url_effective}' \
-		"https://github.com/$1/releases/latest" 2>/dev/null | sed -n 's|.*/releases/tag/||p' | head -1)"
+	_lt="$(gh_curl -o /dev/null -w '%{url_effective}' \
+		"https://github.com/$1/releases/latest" | sed -n 's|.*/releases/tag/||p' | head -1)"
 	if [ -z "$_lt" ]; then
-		_lt="$(curl -fsSL --connect-timeout 15 --max-time 45 \
-			"https://api.github.com/repos/$1/releases/latest" 2>/dev/null |
+		_lt="$(gh_curl "https://api.github.com/repos/$1/releases/latest" |
 			sed -n 's/.*"tag_name"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p' | head -1)"
 	fi
 	echo "$_lt"
@@ -1157,7 +1199,14 @@ cmd_list_cached() {
 # How it went is left in SELF_RESULT for the page: "ok <version>" or
 # "error <why>". The page cannot be told any other way, because the install
 # restarts the very service it would be asking.
-SELF_REPO=dreamboxone/zirgozar
+# The repository this program updates itself from. A fork that publishes its
+# own releases sets update_repo (owner/name); the default is the project's.
+SELF_REPO="$(cfg update_repo '')"
+case "$SELF_REPO" in
+	''|*[!A-Za-z0-9_./-]*|*/*/*|/*|*/) SELF_REPO=dreamboxone/zirgozar ;;
+	*/*) : ;;
+	*) SELF_REPO=dreamboxone/zirgozar ;;
+esac
 SELF_RESULT="$ZGZ_RUN/self-update"
 CORE_RESULT="$ZGZ_RUN/core-result"
 SELF_DIR=/tmp/zirgozar-update
@@ -1229,7 +1278,7 @@ install_self() {
 		_b="https://github.com/$SELF_REPO/releases/download/$_tag"
 		# Only what the release's own checksum list names, so that a release
 		# with nothing for this processor still says so below.
-		_sumtxt="$(curl -fsSL --connect-timeout 15 --max-time 60 "$_b/SHA256SUMS" 2>/dev/null)" || _sumtxt=""
+		_sumtxt="$(gh_curl "$_b/SHA256SUMS")" || _sumtxt=""
 		if [ -n "$_sumtxt" ]; then
 			_urls="$_b/SHA256SUMS"
 			for _n in "zirgozar-$_v.$_arch.apk" "luci-app-zirgozar-$_v.apk" \
@@ -1242,8 +1291,7 @@ $_b/$_n"
 		fi
 	fi
 	if [ -z "$_urls" ]; then
-		_urls="$(curl -fsSL --connect-timeout 15 --max-time 45 \
-			"https://api.github.com/repos/$SELF_REPO/releases/latest" 2>/dev/null |
+		_urls="$(gh_curl "https://api.github.com/repos/$SELF_REPO/releases/latest" |
 			tr ',' '\n' |
 			sed -n 's/.*"browser_download_url"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p')"
 	fi
@@ -1279,14 +1327,14 @@ $_b/$_n"
 	mkdir -p "$SELF_DIR"
 	# Far smaller than download_checked's floor for a real file, so fetched
 	# plainly.
-	curl -fsSL --connect-timeout 15 --max-time 60 -o "$SELF_DIR/SHA256SUMS" "$_sums" 2>/dev/null ||
+	gh_curl -o "$SELF_DIR/SHA256SUMS" "$_sums" ||
 		{ self_fail "Download failed."; return 1; }
 	# The checksummed layout distinguishes a complete unified release from
 	# an incomplete legacy release whose UI asset is missing.
 	_unified=0
 	_layout_hash="$(awk '$2 == "PACKAGE_LAYOUT" || $2 == "*PACKAGE_LAYOUT" { print $1; exit }' "$SELF_DIR/SHA256SUMS")"
 	if [ -n "$_layout_hash" ]; then
-		curl -fsSL --connect-timeout 15 --max-time 60 -o "$SELF_DIR/PACKAGE_LAYOUT" "${_sums%/*}/PACKAGE_LAYOUT" 2>/dev/null &&
+		gh_curl -o "$SELF_DIR/PACKAGE_LAYOUT" "${_sums%/*}/PACKAGE_LAYOUT" &&
 		[ "$(sha256sum "$SELF_DIR/PACKAGE_LAYOUT" | awk '{ print $1 }')" = "$_layout_hash" ] &&
 		[ "$(cat "$SELF_DIR/PACKAGE_LAYOUT")" = unified-v1 ] || {
 			self_fail "The latest release is incomplete."; return 1;

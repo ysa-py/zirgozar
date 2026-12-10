@@ -10,7 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'package/zirgozar/files/zgz-cores').read_text()
-functions = 'self_fail() {' + source.split('self_fail() {', 1)[1].split('\ncmd_remove() {', 1)[0]
+net = 'gh_reason() {' + source.split('gh_reason() {', 1)[1].split('\nlatest_tag() {', 1)[0] + '\n'
+functions = net + 'self_fail() {' + source.split('self_fail() {', 1)[1].split('\ncmd_remove() {', 1)[0]
 
 with tempfile.TemporaryDirectory(prefix='zgz-unified-update-') as directory:
     base = Path(directory)
@@ -43,6 +44,8 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-update-') as directory:
                 (release / main).write_bytes(b'corrupt package')
             script = work / 'run.sh'
             prelude = '''set -eu
+cfg() { printf '%s' "$2"; }
+sleep() { :; }
 log() { :; }
 warn() { :; }
 openwrt_arch() { echo test; }

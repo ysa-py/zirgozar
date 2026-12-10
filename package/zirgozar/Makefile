@@ -86,6 +86,8 @@ define Package/zirgozar/install
 		$(1)/www/luci-static/resources/view/zirgozar/shunt_rule.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/traffic.js \
 		$(1)/www/luci-static/resources/view/zirgozar/traffic.js
+	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js \
+		$(1)/www/luci-static/resources/view/zirgozar/profiles.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js \
 		$(1)/www/luci-static/resources/view/zirgozar/acl.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js \

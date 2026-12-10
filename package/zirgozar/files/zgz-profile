@@ -26,6 +26,7 @@
 #   zgz-profile ports | release WORKER
 #   zgz-profile prepare WORKER | run WORKER
 #   zgz-profile tick | monitor | status [json] | events
+#   zgz-profile check-settings | dns-verify | dns-status
 
 set -e
 . "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
@@ -267,8 +268,72 @@ worker_psiphon_mode() {
 
 node_field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$ZGZ_ETC/bridge.json" | head -1; }
 
+# Every numeric / enumerated setting the web page can write, checked the same
+# way whether it arrived by LuCI, uci or hand-editing. An empty value means
+# "default" and is fine. Used by `check-settings` (always) and by `validate`
+# (when a profile is on, so existing installations are never newly refused).
+num_in() { # key min max
+	_v="$(cfg "$1" '')"
+	[ -n "$_v" ] || return 0
+	case "$_v" in *[!0-9]*) SET_ERR="$1 must be a whole number ($2-$3), not '$_v'."; return 1 ;; esac
+	if [ "$_v" -lt "$2" ] || [ "$_v" -gt "$3" ]; then SET_ERR="$1 must be between $2 and $3, not $_v."; return 1; fi
+	return 0
+}
+
+route_tag_known() {
+	route_defs | cut -f1 | grep -qx "$1"
+}
+
+check_settings() {
+	SET_ERR=""
+	_m="$(cfg route_mode auto)"
+	case "$_m" in auto|failover|active-active|weighted|least-latency) : ;; *) SET_ERR="route_mode must be auto, failover, active-active, weighted or least-latency, not '$_m'."; return 1 ;; esac
+	case "$(cfg profile_c_mode dual-chain)" in dual-chain|dual-reverse|'') : ;; *) SET_ERR="profile_c_mode must be dual-chain or dual-reverse."; return 1 ;; esac
+	for _p in $(cfg aether_profile ''); do
+		case "$_p" in a|b|c) : ;; *) SET_ERR="aether_profile may only name a, b or c, not '$_p'."; return 1 ;; esac
+	done
+	case "$(cfg profile_psiphon_mode '')" in ''|auto|cdn|direct) : ;; *) SET_ERR="profile_psiphon_mode must be auto, cdn or direct."; return 1 ;; esac
+	num_in profile_port_min 1024 65535 && num_in profile_port_max 1024 65535 &&
+	num_in profile_max_workers 1 8 && num_in route_health_interval 5 3600 &&
+	num_in route_probe_timeout 1 60 && num_in route_fail_threshold 1 20 &&
+	num_in route_recover_threshold 1 20 && num_in route_quarantine_secs 10 86400 &&
+	num_in route_max_latency_ms 0 60000 && num_in route_min_samples 1 100 &&
+	num_in route_stall_secs 10 3600 && num_in route_restart_max 0 50 || return 1
+	_pmin="$(cfg profile_port_min 10820)"; _pmax="$(cfg profile_port_max 10899)"
+	case "$_pmin$_pmax" in *[!0-9]*) SET_ERR="Listener port range is not numeric."; return 1 ;; esac
+	if [ "$_pmin" -ge "$_pmax" ]; then SET_ERR="profile_port_min ($_pmin) must be below profile_port_max ($_pmax)."; return 1; fi
+	# The allocator steps over the ports this router already uses, so a range
+	# that merely contains one is fine; what matters is that enough remain for
+	# every listener the enabled workers need (three per worker at most).
+	_need=$(( $(workers | grep -c .) * 3 ))
+	_taken=0
+	for _rp in $(reserved_ports | sort -u); do
+		if [ "$_rp" -ge "$_pmin" ] && [ "$_rp" -le "$_pmax" ]; then _taken=$((_taken + 1)); fi
+	done
+	if [ $((_pmax - _pmin + 1 - _taken)) -lt "$_need" ]; then SET_ERR="Listener range $_pmin-$_pmax has too few free ports for $_need listeners."; return 1; fi
+	for _k in route_pin route_primary; do
+		_t="$(cfg "$_k" '')"
+		[ -n "$_t" ] || continue
+		case "$_t" in *[!A-Za-z0-9_]*) SET_ERR="$_k is not a route name."; return 1 ;; esac
+		route_tag_known "$_t" || { SET_ERR="$_k names $_t, which is not a route of the enabled profiles ($(route_defs | cut -f1 | tr '\n' ' '))."; return 1; }
+	done
+	for _t in $(route_defs | cut -f1); do
+		_wv="$(cfg "route_weight_$_t" '')"
+		[ -n "$_wv" ] || continue
+		case "$_wv" in *[!0-9]*|0) SET_ERR="route_weight_$_t must be 1-100."; return 1 ;; esac
+		[ "$_wv" -le 100 ] || { SET_ERR="route_weight_$_t must be 1-100."; return 1; }
+	done
+	return 0
+}
+
+cmd_check_settings() {
+	if check_settings; then echo "ok"; return 0; fi
+	die "$SET_ERR"
+}
+
 cmd_validate() {
 	[ -n "$(profiles_enabled)" ] || { echo "no profile enabled (legacy single-instance mode)"; return 0; }
+	check_settings || die "$SET_ERR"
 	bridge_is_aether || die "Profiles need an Aether config selected as the node."
 	_proto="$(node_field protocol)"; _trans="$(node_field transport)"
 	# Resource policy: workers are never silently dropped.
@@ -593,6 +658,53 @@ cmd_status() {
 	done < "$REGISTRY"
 }
 
+
+# ------------------------------------------------------------ DNS verify
+# DNS through each route, proven independently of every other route and of
+# the router's resolver. The lookup is a DNS-over-HTTPS request made through
+# the route's own listener (socks5h, so the resolver's name is resolved at the
+# far end too). Only an answer obtained that way is reported as protected. If
+# the route's listener is down curl fails and the result is "fail": there is no
+# second attempt that could leave by the ISP's way, and no result is taken from
+# the local resolver, which may well have been answered directly.
+dns_verify_one() { # port family(A|AAAA) -> "ok MS" | "fail" | "empty"
+	_url="$(cfg route_dns_verify_url 'https://cloudflare-dns.com/dns-query')"
+	_name="$(cfg route_dns_verify_name 'example.com')"
+	_o="$(curl -s --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$(cfg route_probe_timeout 8)" \
+		-H 'accept: application/dns-json' -w '\n%{http_code} %{time_total}' \
+		"$_url?name=$_name&type=$2" 2>/dev/null)" || { echo fail; return 0; }
+	_meta="$(printf '%s\n' "$_o" | tail -n 1)"
+	_body="$(printf '%s\n' "$_o" | sed '$d')"
+	[ "${_meta%% *}" = 200 ] || { echo fail; return 0; }
+	printf '%s' "$_body" | grep -q '"Status" *: *0' || { echo fail; return 0; }
+	if [ "$2" = A ]; then _ty=1; else _ty=28; fi
+	if printf '%s' "$_body" | grep -q "\"type\" *: *$_ty[,}]"; then
+		printf 'ok %s\n' "$(awk -v t="${_meta#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"
+	else
+		echo empty
+	fi
+}
+
+cmd_dns_verify() {
+	[ -n "$(profiles_enabled)" ] || die "no profile enabled"
+	mkdir -p "$WROOT"
+	_f=1; _out="$WROOT/dns-verify.json.new"
+	printf '{"checked":%s,"routes":[' "$(now)" > "$_out"
+	cmd_routes | while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
+		_a="$(dns_verify_one "$_port" A)"; _aaaa="$(dns_verify_one "$_port" AAAA)"
+		# protected means: the IPv4 lookup was answered through this route.
+		# IPv6 is reported on its own; an empty AAAA answer is not a failure
+		# of the route and a failed one is not hidden.
+		_prot=false; case "$_a" in ok*) _prot=true ;; esac
+		printf '%s{"route":"%s","worker":"%s","port":%s,"a":"%s","aaaa":"%s","protected":%s}' \
+			"$([ -s "$_out" ] && grep -q '"route"' "$_out" && echo ,)" "$_tag" "$_w" "$_port" "$_a" "$_aaaa" "$_prot" >> "$_out"
+		ev "$_tag" "dns-verify a=$_a aaaa=$_aaaa protected=$_prot"
+	done
+	printf ']}\n' >> "$_out"
+	mv -f "$_out" "$WROOT/dns-verify.json"
+	cat "$WROOT/dns-verify.json"
+}
+
 cmd_events() { tail -50 "$EVENTS" 2>/dev/null || true; }
 
 case "${1:-}" in
@@ -609,5 +721,8 @@ case "${1:-}" in
 	monitor) cmd_monitor ;;
 	status) shift; cmd_status "$@" ;;
 	events) cmd_events ;;
-	*) die "Usage: zgz-profile plan|workers|routes|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events" ;;
+	check-settings) cmd_check_settings ;;
+	dns-verify) cmd_dns_verify ;;
+	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
+	*) die "Usage: zgz-profile plan|workers|routes|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status" ;;
 esac

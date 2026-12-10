@@ -104,24 +104,95 @@ uci commit zirgozar && /etc/init.d/zirgozar restart
 Identities copied for workers live in `/etc/zirgozar/workers/`; the originals in
 `/etc/zirgozar/aether/<id>/` are never modified.
 
+## LuCI: Services -> Zirgozar -> Profiles
+
+`view/zirgozar/profiles.js` is a `form.Map('zirgozar')`: every control reads and
+writes the real UCI option of the same name, and `test/test-profiles-ui.js`
+fails if a control names an option no backend script reads, if its range
+differs from the one `zgz-profile check-settings` enforces, or if any string is
+missing in Persian, Chinese or Russian. It has: profile enablement (A/B/C),
+Profile C Dual Chain / Dual Reverse, independent C-TOR and C-PSIPHON switches,
+the Psiphon connection mode, balancing mode, failover preference, manual
+pinning, per-route weights, worker limit, listener range, probe interval and
+timeout, fail/recover thresholds, quarantine cooldown, latency limit, stall
+and restart limits, egress measurement - and a live table (state, latency,
+jitter, loss, observed egress, per-route DNS result, reason), the recent
+events and the listener owners.
+
+Saving: the page saves, then the backend (`check-settings`, through the
+`profile` rpcd method) judges what was saved; if it refuses, the previous
+values of every option on the page are restored and the reason is shown. A
+configuration that is valid but not yet runnable (for example no Aether node
+selected) is saved and the page says why profiles cannot start yet.
+
+## DNS: what was found (ports 1053 / 1054)
+
+1053 is Xray's `dns-in`; 1054 is dnsmasq's own listener, which forwards to 1053.
+Reproduced against real Xray 26.11.9 with the configuration `zgz-mkconfig`
+generates for Profile C (`test/test-profile-dns.sh`, and an interactive
+variant run while investigating):
+
+* The resolver's upstream (`dns-remote`) leaves through `proxy`, a loopback
+  into the route balancer. While no route is verified (start-up before the
+  first observatory round, or every route quarantined) the balancer's
+  fallback is `block`. The lookup is then sent to the blackhole, which closes
+  the pipe: `app/dns: failed to read response length > io: read/write on
+  closed pipe`. That is the fail-closed design working, not a leak - the same
+  run asserts that no resolver lookup ever left through `direct`.
+* What makes it look like a fault is what Xray does next: for a transport
+  error (as opposed to an RCODE) `proxy/dns` logs `ip query > ... record not
+  found` and sends the client **nothing** (`handleIPQuery` returns without
+  writing). The client waits out its own timeout (observed: 6.0 s for UDP and
+  TCP), dnsmasq then retries - hence "resolver timeouts" and the repeated
+  `closed pipe` lines while a route is down. The observatory prints the same
+  words (`read/write on closed pipe`) for a dead outbound; that line is the
+  probe's own failure, not a DNS fault.
+* AAAA: the protected resolver is IPv4-only by policy (`UseIPv4`); an AAAA
+  query is answered immediately with an empty NOERROR, never from a direct
+  resolver.
+* With both routes healthy: UDP and TCP on the local resolver port are answered
+  through a route; when C-TOR dies every lookup is answered by C-PSIPHON only;
+  when C-TOR returns it re-enters by itself; the core stays up throughout.
+
+Not changed, and why: Xray (not this project) decides to drop the query on a
+transport error, so the delay cannot be removed from the configuration; making
+the resolver answer SERVFAIL fast would need a different resolver in front of
+Xray, which is a design change and was not made without being asked.
+`zgz-profile dns-verify` now gives the independent check the report asked for:
+for each route, an IPv4 and an IPv6 lookup made through **that route's own
+listener** (DNS-over-HTTPS, resolver name resolved at the far end). Only such an
+answer is reported as `protected`; a dead listener is `fail` and is never
+retried another way; the router's own resolver is never consulted for it, so
+an answer from the ISP cannot be reported as protected success.
+
+## Updates ("GitHub could not be reached")
+
+Reproduced facts: the updater asked `dreamboxone/zirgozar` regardless of which
+repository the installed copy came from, tried each request once with a fixed
+timeout, and reported the single sentence "GitHub could not be reached." for a
+failed name lookup, a refused connection, a TLS failure and an HTTP error
+alike. `ysa-py/zirgozar` currently has **no releases at all** (the releases
+API answers 404), so an installation built from this fork can only ever update
+from the upstream project's releases.
+
+Changed (`zgz-cores`, tests in `test/test-update-reach.sh`): requests go through
+`gh_curl`: three bounded tries with doubling pauses, an optional second route
+through `update_proxy` (`socks5h://`, `socks5://`, `http://` only), a reason
+for each failure in the log and in `/var/run/zirgozar/update-diag`, and
+`update_repo` (validated `owner/name`) for a fork that does publish releases.
+The user-facing sentence is unchanged, so existing translations still match.
+Checksums were already verified before install and a failed update was already
+never reported as success; both remain covered by `test/test-unified-update.py`.
+
 ## Not done / not verified (honest list)
 
-* LuCI controls for the profiles: **not implemented** (UCI + `zgz-profile` only).
-* No ARM package was built, and nothing was run on a router. Tests ran on x86
-  against the real scripts, a **real Xray 26.11.9** (configuration acceptance,
-  balancer, live `rmo`/`ado`) and a stub Aether. No real Tor/Psiphon/WARP
-  traffic was exercised, so no public-egress, failover-time or benchmark figure
-  is claimed.
-* Per-client session affinity is not implemented. Xray keeps each *connection*
-  on the outbound it was given; two connections from one client may use
-  different routes. No packet-level multipath or bandwidth aggregation exists.
+* **No hardware was available.** Nothing here was run on a Google WiFi AC-1304
+  or any router. No Tor, Psiphon or WARP traffic was exercised, so no public
+  egress, failover-time, CPU, memory, throughput, latency or jitter figure for
+  the target is claimed. See `docs/pr1-reconciliation.md` for the checklist.
+* Tests run on x86-64 against the real scripts, a real Xray 26.11.9 and
+  stand-in SOCKS routes.
+* Per-client session affinity is not implemented: Xray keeps each *connection*
+  on the outbound it was given. No packet-level multipath exists.
 * `weighted` uses Xray `leastLoad` cost bias, not exact proportional shares.
-* A route is out of the balancer only once the monitor has probed it (first
-  tick on start); until then the balancer's own observatory decides and the
-  fallback is `block`.
-* DNS ports 1053/1054 and the `app/dns ... closed pipe` / resolver-timeout
-  reports were **not** root-caused or changed; IPv6 route policy was not changed.
-* The update/installer path ("GitHub could not be reached") was not changed.
-* Several existing suites fail identically with and without these changes in
-  the build sandbox (package module check, backup restore, dns split, two
-  Aether UI checks); they were not touched.
+* Fast SERVFAIL on a blackholed resolver lookup is not implemented (see DNS).
