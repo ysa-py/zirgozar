@@ -52,6 +52,7 @@ TEST_CFG="$ZGZ_RUN/test.json"
 ALIVE="$ZGZ_RUN/alive.tsv"
 RESULTS="$ZGZ_RUN/results.tsv"
 ATTEMPTS="$ZGZ_RUN/attempts"
+UNPROBED="$ZGZ_RUN/unprobed"
 # Servers no core on this router can use. Kept for the life of a boot, so
 # the same dud is never checked twice, and forgotten across one, so a core
 # upgrade gets to change the answer.
@@ -61,9 +62,26 @@ REJECTED="$ZGZ_RUN/rejected"
 # a 204 with no body when the whole path worked.
 TEST_URL="$(cfg test_url 'http://www.gstatic.com/generate_204')"
 SIFT_TIMEOUT="$(cfg sift_timeout 2)"
-SIFT_PARALLEL="$(cfg sift_parallel 30)"
+# Enforce the RAM ceiling even for values saved by older versions or via UCI.
+PROBE_LIMIT="$(probe_parallel_limit)"
+probe_parallel_setting() {
+	local value limit="$2"
+	value="$(cfg "$1" 30)"
+	case "$value" in *[!0-9]*) value=30 ;; esac
+	value="${value#"${value%%[!0]*}"}"
+	value="${value:-30}"
+	if [ "$value" -le "$limit" ] 2>/dev/null; then
+		printf '%s\n' "$value"
+	else
+		printf '%s\n' "$limit"
+	fi
+}
+
+BATCH_LIMIT="$PROBE_LIMIT"
+[ "$BATCH_LIMIT" -le 50 ] || BATCH_LIMIT=50
+SIFT_PARALLEL="$(probe_parallel_setting sift_parallel "$PROBE_LIMIT")"
 TEST_TIMEOUT="$(cfg test_timeout 6)"
-BATCH="$(cfg batch_size 30)"
+BATCH="$(probe_parallel_setting batch_size "$BATCH_LIMIT")"
 GOOD_MS="$(cfg good_ms 1000)"
 MAX_BATCHES="$(cfg max_batches 5)"
 PREFILTER="$(cfg prefilter tcp)"
@@ -160,9 +178,12 @@ sift_one() {
 	# a real request, decides whether they work.
 	case "$_proto" in
 		balancing|shunt|interface) return 0 ;;
-		xdrive|wireguard|hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|warp|aether|l2tp|pptp|sstp|ikev2)
+		http-advanced|xdrive|wireguard|hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|tailcat|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|warp|aether|l2tp|pptp|sstp|ikev2|xray-profile)
 			printf '%06d\t%s\n' 9000 "$_tag" >> "$ALIVE"
 			echo x >> "$ATTEMPTS"
+			# Nothing was handshaken: counted apart, so that the log never
+			# reports these as servers that "answered a handshake".
+			echo "$_tag" >> "${UNPROBED:-/dev/null}"
 			return 0
 			;;
 	esac
@@ -193,6 +214,7 @@ cmd_sift() {
 	[ -s "$ZGZ_CANDIDATES" ] || { warn "no candidates to sift"; return 1; }
 	: > "$ALIVE"
 	: > "$ATTEMPTS"
+	: > "${UNPROBED:-/dev/null}"
 	_total="$(count "$ZGZ_CANDIDATES")"
 	progress prefilter "$_total" 0 0 0 0
 
@@ -216,6 +238,9 @@ cmd_sift() {
 		# XDRIVE reaches shared storage, not the address in the VLESS link.
 		_sproto="$proto"
 		if printf '%s' "$payload" | grep -qE '"network"[[:space:]]*:[[:space:]]*"xdrive"'; then _sproto=xdrive; fi
+		if [ "$proto" = http ] && printf '%s' "$payload" | grep -qE '"sbHTTPAdvanced"[[:space:]]*:[[:space:]]*true'; then
+			_sproto=http-advanced
+		fi
 		sift_one "$tag" "$host" "$port" "$_sproto" "$_ch" &
 		_pids="$_pids $!"
 		_running=$((_running + 1))
@@ -234,7 +259,9 @@ cmd_sift() {
 	sort -n "$ALIVE" -o "$ALIVE" 2>/dev/null || true
 	_alive="$(count "$ALIVE")"
 	progress prefilter "$_total" "$_total" "$_alive" 0 0
-	log "reachable: $_alive of $_total servers answered a handshake"
+	_unprobed="$(count "${UNPROBED:-/dev/null}")"
+	log "reachable: $((_alive - _unprobed)) of $((_total - _unprobed)) servers answered a handshake"
+	[ "$_unprobed" -eq 0 ] || log "$_unprobed more (UDP, helper or tunnel based - Aether, WireGuard, Hysteria2 ...) have no handshake to make and go straight to the request test"
 
 	if [ "$_alive" -eq 0 ]; then
 		say_message "No node on the list answered at all. The connection itself may be blocking them, or the list may be stale."
@@ -276,8 +303,10 @@ measure_dns() {
 # Everything the batch needs, in one small Xray: one SOCKS inbound per server,
 # that server's outbound behind it, and a routing rule joining the two.
 build_batch_config() {
+	local batch_dependencies
 	_list="$1"
 	decorated "$_list" > "$_list.dec"
+	batch_dependencies="$(chain_outbounds "$(cut -f6- "$_list.dec")")" || return 1
 	{
 		printf '{"log":{"loglevel":"none"},"inbounds":['
 		_i=0
@@ -296,7 +325,7 @@ build_batch_config() {
 			printf '%s' "$payload" | sed "s/^{/{\"tag\":\"$tag\",/"
 			_i=$((_i + 1))
 		done < "$_list.dec"
-		chain_outbounds "$(cut -f6- "$_list.dec")" | while read -r _co; do
+		printf '%s\n' "$batch_dependencies" | while read -r _co; do
 			[ -n "$_co" ] && printf ',%s' "$_co"
 		done
 		printf ',{"tag":"direct","protocol":"freedom","streamSettings":{"sockopt":{"mark":255}}}],%s,"routing":{"rules":[' "$(measure_dns)"
@@ -340,9 +369,10 @@ prune_batch() {
 		[ -n "$tag" ] || continue
 		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tag" "$label" "$proto" "$host" "$port" "$payload" > "$ZGZ_RUN/one.tsv"
 		_one="$(decorated "$ZGZ_RUN/one.tsv" | cut -f6-)"
+		_one_dependencies="$(chain_outbounds "$_one")" || { echo "$tag" >> "$REJECTED"; continue; }
 		printf '{"log":{"loglevel":"none"},"outbounds":[%s%s,{"tag":"direct","protocol":"freedom","streamSettings":{"sockopt":{"mark":255}}}],%s}' \
 			"$(printf '%s' "$_one" | sed 's/^{/{"tag":"one",/')" \
-			"$(chain_outbounds "$_one" | while read -r _co; do [ -n "$_co" ] && printf ',%s' "$_co"; done)" \
+			"$(printf '%s\n' "$_one_dependencies" | while read -r _co; do [ -n "$_co" ] && printf ',%s' "$_co"; done)" \
 			"$(measure_dns)" > "$ZGZ_RUN/one.json"
 		if test_core "$ZGZ_RUN/one.json" >/dev/null 2>&1; then
 			printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tag" "$label" "$proto" "$host" "$port" "$payload" >> "$_kept"
@@ -368,19 +398,38 @@ run_batch() {
 		[ "$_ms" -le 0 ] || printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"
 		echo x >> "$ATTEMPTS"
 	done
-	awk -F '\t' '$3 != "l2tp" && $3 != "pptp" && $3 != "sstp" && $3 != "ikev2"' "$_list" > "$_list.native"
+	# An Aether node is a tunnel of its own, not an outbound a core can be
+	# given: it used to be put in the native batch, refused by Xray, written
+	# to the rejected list and reported as "no core on this router can use it".
+	# It gets its own test - an isolated Aether with its own ports and state,
+	# and one real request through it - and is never rejected on the grounds
+	# that a test could not run.
+	awk -F '\t' '$3 == "aether"' "$_list" | while IFS="	" read -r tag label proto host port payload; do
+		_aid="$(printf '%s' "$payload" | sed -n 's/.*"id":"\([A-Za-z0-9_]*\)".*/\1/p' | head -1)"
+		_ms=-2
+		[ -z "$_aid" ] || _ms="$(printf '%s\n' "$payload" | "$ZGZ_LIB/zgz-aether" test "$_aid" 2>/dev/null)" || _ms=0
+		case "$_ms" in ''|-|*[!0-9-]*) _ms=0 ;; esac
+		if [ "$_ms" -gt 0 ]; then
+			printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"
+			log "Aether $label: a request through the whole tunnel completed in ${_ms}ms"
+		elif [ "$_ms" -eq -2 ]; then
+			log "Aether $label: not tested (Aether is missing, busy, or an endpoint scan is running) - kept"
+		else
+			log "Aether $label: the tunnel did not carry a request - kept, not rejected"
+		fi
+		echo x >> "$ATTEMPTS"
+	done
+	awk -F '\t' '$3 != "aether" && $3 != "l2tp" && $3 != "pptp" && $3 != "sstp" && $3 != "ikev2"' "$_list" > "$_list.native"
 	mv "$_list.native" "$_list"
 	[ -s "$_list" ] || return 0
-	build_batch_config "$_list"
-
 	# Measured by the core the tunnel runs on - see test_core.
-	if ! _xray="$(test_core "$TEST_CFG")"; then
+	if ! build_batch_config "$_list" || ! _xray="$(test_core "$TEST_CFG")"; then
 		prune_batch "$_list"
 		if [ ! -s "$_list" ]; then
 			warn "no server in this batch can be used by any core on this router"
 			return 1
 		fi
-		build_batch_config "$_list"
+		build_batch_config "$_list" || return 1
 		if ! _xray="$(test_core "$TEST_CFG")"; then
 			warn "this batch is still refused after dropping the bad entries"
 			return 1
@@ -552,11 +601,33 @@ select_tag() {
 # measured. Its record is made here from the section - the candidate list may
 # not have been built since it was added - with its own chain if it has one.
 cmd_use() {
+	local link diagnostic detail
 	# A subscription's node, kept by what it is rather than where it was -
 	# see zgz-nodes resolve.
 	case "$1" in
 		sub:*) _row="$("$ZGZ_LIB/zgz-nodes" resolve "$1" 2>/dev/null | head -1)" ;;
-		*)     _row="$(node_records "$1" 1 2>/dev/null | head -1)" ;;
+		*)
+			link="$(uci -q get "zirgozar.$1.link" 2>/dev/null)" || link=''
+			case "$link" in
+				vpn://*|amnezia://*)
+					diagnostic="$(mktemp "$ZGZ_RUN/amnezia-use.XXXXXX")" || return 1
+					_row="$(node_records "$1" 1 2>"$diagnostic" | head -1)"
+					detail="$(head -1 "$diagnostic")"
+					rm -f "$diagnostic"
+					if [ -z "$_row" ]; then
+						case "$detail" in
+							'The Amnezia importer is not installed.'|\
+							'Amnezia gateway and its fallback routes are unreachable.'|\
+							'Amnezia verification is required. Import the same link again from Configs to enter the code.') ;;
+							*) detail='The Amnezia configuration could not be loaded. Import the same link again from Configs.' ;;
+						esac
+						say_message "$detail"
+						return 2
+					fi
+					;;
+				*) _row="$(node_records "$1" 1 2>/dev/null | head -1)" ;;
+			esac
+			;;
 	esac
 	[ -n "$_row" ] || { warn "the node chosen in Basic Settings is not there or cannot be read"; return 1; }
 	log "using the node chosen in Basic Settings: $(printf '%s' "$_row" | cut -f2)"
@@ -577,7 +648,7 @@ cmd_use() {
 select_row() {
 	_row="$1"
 	_ms="${2:-0}"
-	local _selected_section
+	local _selected_section _tmp
 	_selected_section="${3:-}"
 	case "$_selected_section" in ''|*[!A-Za-z0-9_]*) _selected_section='' ;; esac
 	# WARP over MASQUE with no noize, on a router whose Xray speaks MASQUE:
@@ -594,9 +665,11 @@ select_row() {
 	_port="$(printf '%s' "$_row" | cut -f5)"
 	_payload="$(printf '%s' "$_row" | cut -f6-)"
 
-	_tmp="$ZGZ_RUN/best.new"
+	[ -n "$_payload" ] || { warn "The selected node did not produce an outbound."; return 1; }
+	mkdir -p "$ZGZ_ETC" || return 1
+	_tmp="$(mktemp "$ZGZ_BEST.XXXXXX")" || return 1
 	case "$_proto" in
-		hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|warp|aether|l2tp|pptp|sstp|ikev2)
+		hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|warp|aether|l2tp|pptp|sstp|ikev2|xray-profile)
 			# Xray cannot speak these. zgz-bridge runs a core that can and
 			# offers it as a plain SOCKS port on loopback, so what Xray ends
 			# up holding is an ordinary socks outbound and nothing else in the
@@ -615,7 +688,7 @@ select_row() {
 				printf '{"protocol":"freedom","settings":{},"streamSettings":{"sockopt":{"interface":"%s","mark":%s,"domainStrategy":"UseIP"}}}\n' \
 					"$_dev" "$ZGZ_OUT_MARK" > "$_tmp"
 			else
-				printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":%s}]},"streamSettings":{"network":"tcp"}}\n' \
+				printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":%s},"streamSettings":{"network":"tcp"}}\n' \
 					"$_bport" > "$_tmp"
 			fi
 			;;
@@ -625,7 +698,11 @@ select_row() {
 			;;
 	esac
 
-	write_if_changed "$_tmp" "$ZGZ_BEST" || true
+	if [ ! -s "$_tmp" ] || { ! cmp -s "$_tmp" "$ZGZ_BEST" && ! mv -f "$_tmp" "$ZGZ_BEST"; }; then
+		rm -f "$_tmp"
+		warn "Could not save the selected outbound."
+		return 1
+	fi
 	rm -f "$_tmp"
 
 	# The subscription the node came from, when one of them says which core

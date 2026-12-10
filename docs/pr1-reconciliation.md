@@ -1,0 +1,510 @@
+# PR #1 reconciliation: what the evidence says
+
+Written from the repository, the GitHub API and test runs on 2026-12-10. Where a
+statement is a measurement it says what was measured and where.
+
+## Discrepancies
+
+| # | Claim | Evidence | Verdict |
+|---|---|---|---|
+| 1 | "No ARM package was built" (old `docs/profiles.md`) | Run 48522896138 (head `9468f8f`) is `success` and publishes artifacts `zirgozar-arm_cortex-a7_neon-vfpv4` and 28 other architectures (GitHub artifacts API). | The documentation was **wrong**; corrected. The artifact is a build, not a hardware validation. |
+| 2 | Target is OpenWrt 25.12.6; CI used 25.12.5 | `env.OPENWRT_RELEASE: '25.12.5'` in the workflow; `downloads.openwrt.org/releases/25.12.6/targets/ipq40xx/generic/` exists (HTTP 200). | **Fixed**: workflow now uses `25.12.6`. The SDK is only used for the host `apk` tool; packages are assembled by `build/build-apk.sh` / `build-ipk.sh`, they are not compiled by the SDK. |
+| 3 | Zirgozar 5.8.12-r2 in the package vs 5.9.18-r2 in the target spec | Source: `build/packages.inc.sh` `VERSION=5.8.12 RELEASE=2`, both Makefiles, `ui.js`, asserted equal by `test/test-package.sh`. `dreamboxone/zirgozar` (upstream, not this fork) has a *latest release* `v5.9.18-r2`. `ysa-py/zirgozar` has no releases. | The branch is based on an older upstream snapshot (5.8.12-r2). **5.9.18-r2 is upstream's newer release, not this branch.** The version was **not** changed to match; reaching 5.9.18 means rebasing onto upstream, which was not requested or authorised. |
+| 4 | "103 profile tests, 14 route tests" but absent from CI logs | `grep profile .github/workflows/release.yml` had no match before this change: the workflow never ran `test/test-profiles.sh` or `test/test-profile-routes.sh`. Run locally with real Xray 26.11.9: 103 passed / 0 failed, 14 passed / 0 failed. | The numbers are real, the CI claim was not. **Fixed**: a CI step runs them (plus the new suites) and fails unless each prints `N passed, 0 failed` with N at least the expected count and no `skip`. |
+| 5 | Documented existing failures vs a green CI | In this sandbox the baseline commit (`9468f8f`) fails 15 suites identically with and without this work (see below). CI is green because its runner installs what they need (`ucode` built from source, `sing-box`, `nftables`, `dnsmasq`, the Aether sources, root). | Environment-dependent, not product defects; CI is the authority for them. |
+
+## Local test results (sandbox, x86-64, uid 1001, Xray 26.11.9, no root)
+
+Baseline `9468f8f` vs this branch, every `test/test-*.{sh,js,py}` except the four
+that need live internet services:
+
+* Identical failures on both (environment: no `ucode`, no `sing-box`, no root/nft,
+  Aether sources not supplied, scripts that take required arguments):
+  `test-aether.sh`, `test-backup.sh`, `test-dns.sh`, `test-aether.js`,
+  `test-aether-scan.js`, `test-aether-v240.js`, `test-config-modes.js`,
+  `test-delta.py`, `test-dns-firewall.py`, `test-ikev2-ca.py`,
+  `test-ipv6-transport.py`, `test-lx-config.py`, `test-unified-packages.py`.
+  Classification: **environment-dependent**; not run here, not claimed passing.
+* Skipped inside otherwise passing suites (`skip` lines): `test-config.sh` (3),
+  `test-dns.sh` (2), `test-encrypted-dns.sh`, `test-probe.sh`, `test-rules.sh`.
+* Not run at all (live internet needed): `test-ech-live.py`,
+  `test-encrypted-dns-live.py`, `test-dns-live.py`, `test-lx-releases.py`,
+  `test-openvpn-live.sh`.
+* **Introduced by this change and fixed before commit:** `test-package.sh` failed
+  on the first run (`profiles.js` was not in the Makefile / `packages.inc.sh`
+  file lists, so the new page would have been left out of the package, and the
+  Persian dictionary lacked its strings). Both fixed; now 264 passed, 0 failed.
+* One real defect found by the new validation and fixed in the same change: a
+  first draft of the listener-range check refused the *default* range because it
+  contains the API port; the allocator already steps over reserved ports, so
+  the check now counts free ports instead.
+
+New suites (all pass locally): `test-profile-settings.sh` 51, `test-profile-dns.sh`
+10, `test-update-reach.sh` 20, `test-profiles-ui.js` (29 controls).
+
+## Acceptance checklist
+
+Statuses: PASS verified, PARTIAL implemented but incompletely verified, FAIL,
+NOT IMPLEMENTED, BLOCKED (needs hardware / external access).
+
+See the final section, updated after the CI run on the pushed commit.
+
+## CI failure on head `14daaab` - root cause and repair
+
+Both `test (pull_request)` and `test (push)` failed in the step
+"Test profiles, routes, settings, DNS and update reachability" with
+`rm: cannot remove '/tmp/zgz-rig/lib/...': Permission denied`,
+`cp: cannot create regular file ...` and
+`test/test-profiles.sh: 28: cannot create /tmp/zgz-rig/uci.conf: Permission denied`.
+
+* **Cause (introduced by this PR's CI step, reproducible):** earlier steps run
+  `sudo -E ... sh test/test-package.sh` and `... test-probe.sh` with the
+  default rig directory `/tmp/zgz-rig`, leaving a root-owned tree. The new
+  profile step runs as the unprivileged runner user against the same default
+  path, so `rig_setup` could neither delete nor recreate it.
+* **Repair:** `test/rig.sh` now defaults to a per-user directory
+  (`zgz-rig-<uid>`), and if a stale tree it cannot write is found it takes a
+  fresh `mktemp -d` directory and aborts loudly (exit 2) rather than limping on.
+  The workflow gives every profile suite its own `RIG_ROOT` under
+  `$RUNNER_TEMP`.
+* **Verified locally** with real Xray 26.11.9: `test-profiles` 103/0,
+  `test-profile-routes` 14/0, `test-profile-settings` 51/0,
+  `test-profile-dns` 10/0, `test-update-reach` 20/0, `test-profiles-ui.js`,
+  `test-i18n.js` and `test-unified-update.py` pass; the suite also passes with
+  an unwritable stale `/tmp/zgz-rig-<uid>` present. Not run locally: ARM build,
+  OpenWrt packaging, on-router and live-network tests (no hardware or SDK here).
+
+## Round 3 (head after `8b455f6`): defects fixed, version reconciliation, what stays open
+
+### `printf: printf: I/O error` - reproduced, root cause, repair
+
+* CI log of run 48562996864 shows `zgz-profile: 84/85: printf: printf: I/O
+  error` 15 times, not two (lines 84-85 are the two `printf` rows of the
+  `dual-reverse` plan).
+* **Root cause:** `port_of()` read `plan()` with `awk '... { print $2; exit }'`,
+  and `route_tag_known()` used `grep -q` on `route_defs()`. A consumer that
+  leaves early closes the pipe; the producer's next `printf` gets EPIPE. With
+  SIGPIPE at its default the producer is killed silently (and truncated); with
+  SIGPIPE ignored - a CI runner, procd/rpcd - dash prints the error. **busybox
+  awk (the one OpenWrt ships) exits at `exit` at once; mawk drains its input
+  first**, which is why it did not show on every machine.
+* **Reproduced** with `trap '' PIPE` and busybox awk in front of the path: 9
+  errors in 3 runs of `zgz-profile routes` (a mawk-only run printed none).
+* **Repair:** every consumer reads to the end (`!d { ...; d = 1 }`,
+  `grep ... >/dev/null`), including the `xray api` and DNS-over-HTTPS probes.
+  No message is filtered. `test/test-profile-pipes.sh` (76 checks) runs the real
+  script under SIGPIPE-ignored + busybox awk for every profile combination, pin
+  and primary, requires empty stderr as well as the exit code, and checks that
+  an unknown pin is still refused with exactly one line. Against the old script
+  it fails 8 checks; now 0. CI also fails if any suite output contains
+  `I/O error`.
+
+### Update path
+
+See "Update failures are now told apart by HTTP status" in `docs/profiles.md`.
+The real-curl suite found one more defect while being written (a 200 response
+with a cut-short body was labelled "the server refused the request"); fixed.
+`test-package.sh` caught that the new `update_allow_downgrade` option had no
+shipped default; added.
+
+### IPv4 / IPv6
+
+`dns-verify` reports the two families separately (see `docs/profiles.md`);
+`test-profile-settings.sh` 59 checks (8 new).
+
+### Version reconciliation: 5.8.12-r2 (this branch) vs 5.9.18-r2 - BLOCKED
+
+Evidence (fetched from `dreamboxone/zirgozar`, the upstream):
+
+* `ysa-py/zirgozar` is a fork; its `master` and `upstream/master` are both
+  **5.8.12-r2**. Upstream's `master` was never advanced; the later versions live
+  on **tags** only: `v5.9.18-r2` (commit `95d3302`, `PKG_VERSION 5.9.18`,
+  `PKG_RELEASE 2`) and a newer `v5.9.19-r1` (`966c3e8`) published later the same
+  day-range. So the target `5.9.18-r2` is real, but it is not the newest.
+* `v5.9.18-r2` is 95 commits and 275 files (+15915/-1967) away from the merge
+  base `c959367`.
+* A trial `git merge v5.9.18-r2` (aborted, nothing committed, nothing pushed)
+  conflicts in 15 files / 19 hunks, among them the files this PR changes most:
+  `zgz-aether` (1), `zgz-common.sh` (1), `zgz-cores` (1), `zgz-mkconfig` (2),
+  `Makefile`, `build/packages.inc.sh` (2), the menu and ACL JSON, the three
+  language catalogues, `test/run.sh`, `release.yml`.
+* **Decision:** not merged. The conflicts are in the code that generates the
+  routing configuration and starts Aether; resolving them correctly needs
+  upstream's own suites (15 of which cannot run in the available sandbox -
+  no `ucode`, `sing-box`, root/nft) and a real device, so a merge here would be
+  unverified. A version string was not changed. A device already on 5.9.18-r2
+  is protected from this branch's older packages by the new downgrade refusal
+  in `install_self` (and the OpenWrt package managers refuse a lower version).
+* Recommended path: merge `v5.9.19-r1` (or `v5.9.18-r2`) into a separate
+  branch, resolve the 19 hunks keeping both sides, run the full CI plus
+  `test-profile*.sh`, then fast-forward this PR.
+
+### Status of the original requirements after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| 3 | Version reconciliation | BLOCKED (analysis and trial merge only; see above) |
+| 4 | printf I/O error | PASS (reproduced, fixed, regression test, CI guard) |
+| 5 | Update repair | PASS for the bounded-retry/status/proxy/downgrade logic (real curl, local server); NOT verified against github.com failures live |
+| 6 | DNS fast SERVFAIL | NOT IMPLEMENTED (fail-closed already; delay remains) |
+| 7 | IPv4/IPv6 reporting | PARTIAL (DNS resolution per family PASS; IPv6 firewall / forwarding untested) |
+| 8 | Independent carrier/Aether/WARP diagnostics | NOT IMPLEMENTED beyond the existing route monitor |
+| 9 | Exact weighted balancing, client affinity | NOT IMPLEMENTED (documented limits unchanged) |
+| 10 | LuCI on a real rpcd | PARTIAL (Node stand-in, 29 controls; no router) |
+| 11 | Hardware / resource validation | BLOCKED (no device) |
+| 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no credentials/network authorisation) |
+| 13 | Regression tests | PASS for the new defects; environment-dependent suites still not run here |
+| 14 | CI / artifacts / docs | see the CI result recorded in the PR after the push |
+
+
+## Round 4 (this commit): fast DNS refusal, test wiring, status
+
+Re-inspected first: the branch was five commits past `37997d5`; run 48574308372 /
+48574325584 (head `08e5618`) were green, so the earlier rounds' work was kept.
+
+### DNS: no verified route => prompt refusal - FIXED, measured
+
+See "DNS when no route is verified" in `docs/profiles.md`. Reproduced with real
+Xray 26.11.9: a lookup through the resolver front end got **no reply in 12 s**
+(dnsmasq) and none in 20 s (Xray's own port). Root cause: Xray's `dns` outbound
+answers only rcode errors, a blackholed upstream is a plain error, so nothing is
+sent back. Repair: `servers-file` + monitor-driven gate (`zgz-profile dns-gate`),
+REFUSED in 0.00 s measured over UDP/TCP and A/AAAA. New suite
+`test/test-profile-dnsgate.sh` (32 checks, real Xray + real dnsmasq + the real
+`zgz-profile` and `zgz-dns-local`); `test/test-dns.sh` updated for the servers-file
+layout (its three UID failures are environmental, identical before and after).
+
+One more defect found while writing it: a shell runs a trap only after the
+foreground command ends, so a monitor stopped by procd mid-`sleep` would have
+ended (SIGKILL) with the gate closed. The monitor now sleeps in the background
+and waits; the suite checks that SIGTERM ends it in under 3 s with the gate open.
+
+### Status of the original requirements after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| 3 | Version reconciliation to 5.9.18-r2 | BLOCKED (unchanged: 19 conflicting hunks in 15 files, no way to run upstream's 15 environment-dependent suites here; no downgrade over a newer install - see above) |
+| 4 | printf I/O error | PASS (unchanged) |
+| 5 | Update repair | PASS against a local HTTP server and real curl; NOT verified against github.com failures live |
+| 6 | DNS fast failure | PASS for DNS mode `dnsmasq` (REFUSED 0.00 s, measured, real dnsmasq/Xray); other DNS modes have no front end: unavailable, reported as such |
+| 7 | IPv4/IPv6 | PARTIAL: DNS reported per family (PASS); closed gate refuses A and AAAA alike (PASS); IPv6 firewall and forwarding not exercised (no nft/root here) |
+| 8 | Carrier / Aether / WARP independent diagnostics, dependency-aware recovery | NOT IMPLEMENTED beyond the existing monitor (listener ownership, complete-route probe, bounded restart). Not attempted blind: it cannot be validated without real Tor/Psiphon workers |
+| 9 | Exact weighted balancing, client affinity | NOT IMPLEMENTED (unchanged; `weighted` is leastLoad cost bias, documented as an approximation) |
+| 10 | LuCI on a real rpcd | PARTIAL (Node stand-in; now 30 controls - `route_dns_failfast` added with 4 languages) |
+| 11 | Hardware / resource validation | BLOCKED (no device) |
+| 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no network authorisation); stand-in SOCKS routes are not reported as real |
+| 13 | Regression tests | PASS for the defects above; environment-dependent suites still not run here |
+| 14 | CI / artifacts / docs | see the CI result recorded in the PR for the pushed commit |
+
+
+## Round 4: version reconciled on `integration/v5.9.18-r2`, IPv6 and health added
+
+### Version decision (evidence, not a relabel)
+
+* `integration/v5.9.18-r2` was created by merging upstream `v5.9.18-r2`
+  (`ab0131b`) into this branch, fixing the one real incompatibility
+  (`d93baa7`: Xray 26.11.9 deprecates `freedom.domainStrategy`, kept in
+  `sockopt`), and building on that. `PKG_VERSION 5.9.18`, `PKG_RELEASE 2`.
+* The conflict hunks of the earlier trial merge were resolved keeping both
+  sides; the first integration push failed CI and was repaired (`d93baa7`); the
+  runs on `d93baa7` and on `918651d` are green (those runners have `ucode`,
+  `sing-box`, nftables, root: the environment-dependent suites run there).
+* Upstream has a newer tag, `v5.9.19-r1`, which is **not** merged. 5.9.18-r2 is
+  what was requested.
+* Downgrade protection is unchanged and still tested (`test-update-http.sh`).
+
+### Defect fixed: IPv6 went around the profile routes
+
+Root cause, reproduction and measurement: `docs/profiles.md`, "IPv6 while a
+profile runs". New suite `test/test-profile-ipv6.sh` (24 checks; real nft, veth
+namespaces, real IPv6 TCP and UDP; fails 5 of them without the fix).
+
+### Added: `zgz-profile health`
+
+See `docs/profiles.md`. New suite `test/test-profile-health.sh` (29 checks), also
+run with busybox awk and SIGPIPE ignored (no `I/O error`).
+
+### Measured, not assumed: affinity
+
+Xray 26.11.9 has no hashing or sticky balancer strategy (`hash`, `sticky`,
+`consistentHash` are rejected by `xray run -test`). Affinity is therefore not
+implemented; no control was added.
+
+### Local results, this sandbox (x86-64, Xray 26.11.9, dnsmasq 2.90, nft, no real VPN services)
+
+| Suite | Result |
+|---|---|
+| test-profiles | 103 passed, 0 failed |
+| test-profile-routes | 14 / 0 |
+| test-profile-settings | 59 / 0 |
+| test-profile-dns | 10 / 0 |
+| test-profile-dnsgate | 32 / 0 |
+| test-profile-weighted | 13 / 0 |
+| test-profile-nodes | 8 / 0 |
+| test-profile-pipes | 76 / 0 |
+| test-profile-ipv6 (new, needs root) | 24 / 0 |
+| test-profile-health (new) | 29 / 0 |
+| test-update-reach | 20 / 0 |
+| test-update-http | 69 / 0 |
+| test-package | 314 / 0 |
+| test-profiles-ui.js (30 controls), test-i18n.js, test-unified-update.py | pass |
+
+Not run / environmental: `test-rules.sh` as root here: 85 passed, 15 failed, all
+because this kernel lacks the `nft_tproxy` module (`Could not process rule`),
+identical without these changes; CI loads them. `ucode`, `sing-box`-dependent
+suites run only in CI.
+
+### Requirement status after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| Version 5.9.18-r2 | merged and built on the integration branch, CI green; PR branch fast-forwarded to it | PASS (CI); device version check BLOCKED (no device) |
+| DNS reliability | REFUSED (not SERVFAIL) in `dnsmasq` mode, measured; other modes unavailable | PARTIAL |
+| IPv4/IPv6 | IPv6 direct leak fixed and measured with real nft/IPv6 traffic; IPv6 *through* a real route not tested | PARTIAL |
+| Independent health | implemented, tested with stand-ins; real Tor/Psiphon/Aether not exercised; WARP unobservable | PARTIAL |
+| Weighted routing | random balancer over weight copies, measured 77.0% for 3:1 | PASS (statistical, per connection) |
+| Client affinity | not supported by Xray 26.11.9 (measured) | NOT IMPLEMENTED (documented limit) |
+| Real LuCI/rpcd runtime | Node stand-in only | PARTIAL |
+| Hardware and resources | no device | BLOCKED |
+| Real end-to-end VPN | no device, credentials or authorisation; success rate **unknown** (0 real attempts) | BLOCKED |
+
+## Round 5: verification of head `3d74e21` (evidence, no new feature claims)
+
+This round re-inspected the remote state and re-ran the suites; no source defect
+was reproduced, so no source change was made. Only this section was added.
+
+### State of the remote (read from the GitHub API, not from memory)
+
+- `feature/unified-three-profile-orchestration` and `integration/v5.9.18-r2`
+  both point at `3d74e21`. PR #1 and PR #2 are open, `mergeable: true`
+  (`mergeable_state: unstable` only while non-required checks were running).
+  Neither was merged by this work.
+- Package version in both Makefiles: `5.9.18-r2` (the earlier `5.8.12-r2` statements
+  in rounds 1-3 are historical; round 4 reconciled the version by a real upstream merge).
+- CI for `3d74e21`: push run 48599195087 and pull_request run 48599216041, both
+  `success`; job `test` success; all 29 `build (<arch>)` jobs success, including
+  `arm_cortex-a7_neon-vfpv4`. Skipped steps (not passed): the per-arch
+  "Fetch Xray for the live smoke test" and "Start it for real" run only on x86_64;
+  "Stop superseded builds" and the release-notes check are master/release only.
+
+### Suites re-run in a clean clone (sandbox, no root, no Xray/dnsmasq/nft)
+
+| Suite | Result |
+|---|---|
+| test-profiles.sh | 103 passed, 0 failed |
+| test-profile-settings.sh | 59 passed, 0 failed |
+| test-profile-pipes.sh | 76 passed, 0 failed |
+| test-profile-health.sh | 29 passed, 0 failed |
+| test-profiles-ui.js (30 controls) | pass |
+| test-i18n.js | pass |
+| test-unified-update.py | pass |
+| test-profile-routes.sh | **skipped** (no Xray binary here); passed in CI |
+
+Suites needing Xray, dnsmasq, nft or root (`routes`, `dns`, `dnsgate`, `weighted`,
+`nodes`, `ipv6`) were not run in this round's sandbox; their last results are the
+round-4 table above plus the CI `test` job for `3d74e21`.
+
+### Artifact for the target (CI run 48599195087, code commit `3d74e21`)
+
+Artifact `zirgozar-arm_cortex-a7_neon-vfpv4`, downloaded and inspected:
+
+| File | sha256 |
+|---|---|
+| zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk | `bd579f9dafa0aa063a7e773c773c29c1c69c5e9a766961b9b06a965228270952` |
+| zirgozar-5.9.18-r2.apk | `e9d9080803683e01f945293db1d8e17ae390484904426e205a0e3122effff75d` |
+| luci-app-zirgozar_5.9.18-r2_all.ipk | `648d63aa9f5363abce6c1c5d4d5eec8ddceae8c0942b2292ea7d02d8c243dc6b` |
+| luci-app-zirgozar-5.9.18-r2.apk | `8edad13f2520c0c8a5fd57dad4ecec2fa68c5c6f65fe5e9f9c95a92c26cf3335` |
+
+Verified from the ipk control/data: `Version: 5.9.18-r2`, `Architecture:
+arm_cortex-a7_neon-vfpv4`, `Replaces: luci-app-zirgozar`; ships
+`/usr/libexec/zgz-profile`, `/usr/libexec/zgz-xray-profile` and
+`/www/luci-static/resources/view/zirgozar/profiles.js`; the bundled Go binary
+`zgz-amnezia` is ELF ARM. **The Xray binary is not inside the package** (it is
+fetched on the device), so "embedded Xray architecture/version" could not be
+verified from the package and is not claimed. These checksums belong to the build
+of `3d74e21`; later commits on this branch are documentation-only and a rebuild
+may produce different bytes.
+
+### Status of the original requirements (unchanged by this round)
+
+PASS (CI/local): version 5.9.18-r2, weighted routing (statistical), IPv6 direct-leak
+fix, profile suites, updater retry/downgrade protection, 30-control UI.
+PARTIAL: DNS reliability (REFUSED in dnsmasq mode only, not SERVFAIL; other modes
+have no gate), IPv6 through a real route, independent health with real services,
+real LuCI/rpcd runtime. NOT IMPLEMENTED: client affinity (unsupported by Xray
+26.11.9, measured). BLOCKED: device version check, hardware/resource
+measurements, real Tor/Psiphon/Aether end-to-end (success rate **unknown**, 0 real
+attempts). Not production-ready: the required runtime evidence does not exist.
+
+## Round 6 - the 133 of 400 live subscription rejections (investigated, fixed)
+
+Reproduced locally, against the same list the CI step reads
+(`patterniha/Free-Configs/main/configs.txt`, parsed by the shipped
+`zgz-parse` into 400 VLESS records) and the official Xray-core 26.11.9 binary:
+
+| Measurement | Result |
+|---|---|
+| Entries parsed | 400 (all `vless`) |
+| Rejected by official Xray 26.11.9 `run -test` | **133** (reproduces the CI figure) |
+| Distinct error among the 133 | exactly one: `failed to build mask with type merge > unknown config id: merge` |
+| Common shape of the 133 | all `ws` + `tls`, all carry `finalmask.tcp = [{"type":"merge", ...}]` |
+| The same 133 against Xray-patterniha 26.11.20 | **133 accepted, 0 rejected** |
+| Earliest Xray-patterniha accepting `merge` (bisected on published binaries) | **26.10.27** (26.10.22 and older refuse it) |
+
+**Origin.** The `merge` mask is in the external source itself
+(`fm={"tcp":[{"type":"merge","settings":{"times":100,"delayMs":30,"maxBytes":16384}}]}`
+in the published link). It is not invented or corrupted by `zgz-parse`, which
+copies a well-formed `fm` object as written. It is **not** invalid data and
+**not** a parser or Mask-handling defect: it is a mask type only the patterniha
+fork implements. Entries are therefore *unsupported by the official core*, not
+*malformed*. They were neither dropped nor labelled working.
+
+**Project defect found and fixed.** `find_xray` raised the core requirement to
+Xray-patterniha for other fork-only features by pattern, but not for `merge`.
+On a router using the official core such a node was offered only to cores that
+cannot run it and ended in the generic "no xray can run the generated
+configuration". Now a configuration containing a `"type":"merge"` mask has a
+floor of Xray-patterniha **26.10.27**; the patterniha core is selected when
+installed and recent enough, otherwise the user is told which core and version
+is required. Any later, higher requirement in the same configuration still
+wins. Regression test: `test/test-xray-merge-mask.sh` (8 checks; 3 of them fail
+on the pre-fix source). The CI live-list step now reports how many rejections
+are the `merge` kind and how many have another cause.
+
+**Not verified.** Whether any of these 133 servers actually carries traffic.
+Only configuration acceptance by the core was tested; there were 0 real
+connection attempts through them.
+
+**Sandbox limits of this round.** `ucode`, `nft`, `dnsmasq` and root were not
+available, so suites that need them (for example the legacy-flatten check in
+`test-core-check.sh`, 4 checks in `test-aether.sh`) fail identically with and
+without this change (baselines compared: 38/1 and 67/4). They run in CI.
+Nothing else in this directive (DNS modes, IPv6 through real routes, component
+health with real Tor/Psiphon/Aether, rpcd runtime, hardware) was changed or
+newly verified in this round; those items keep the status given above.
+
+## Round 7 - allocator reservations, exit drift, route score, restart re-arm
+
+Branch `feature/unified-three-profile-orchestration`, two commits on top of
+`a85e0ef` (`4637405`, `b805eb8`). Everything below was run in this sandbox
+against the shipped scripts; the environment has no root, no `nft`, no `dnsmasq`
+and no `ucode`, so the suites that need them are unchanged and are executed in
+CI only (see the limits at the end of this section).
+
+### Defect found and fixed: the listener allocator never released anything
+
+Every allocator run inherited the rows of the workers of the *previous*
+configuration and kept them for ever: nothing called `release`. With a
+`profile_port_min`/`profile_port_max` set by hand the range therefore filled up
+with listeners that no longer existed, and the next worker could not start:
+
+```
+$ uci set zirgozar.config.profile_port_min=10840; ... profile_port_max=10845
+(profile a prepared, then switched to b)
+No free port left in 10840-10845 for PROFILE_B_TOR_CHAIN
+```
+
+Reproduced exactly as above; the same configuration starts with the fix. A row
+is now dropped only when all three hold: the worker is not in the current plan,
+its recorded owner is gone, and nothing is listening on the port. A row whose
+owner is alive keeps its port even after its worker left the plan, so a worker
+that is being stopped can never have its listener handed to a replacement.
+Numbering inside an unchanged configuration is untouched.
+
+`test/test-profile-ports.sh` - 24 checks, **6 of them fail on the previous
+source** (the a->b switch itself, both "released" checks, "holds its own four
+listeners", "inside the range" and "once that process is gone"), verified by
+reverting only the one-line call.
+
+### Added: exit-address drift, route score, restart budget re-arm
+
+| Item | Before | Now |
+|---|---|---|
+| Public exit address | measured once, at admission | re-measured every `route_egress_secs` (900 s); `egress_prev`/`egress_changed_at` kept; change goes to the event log |
+| Route quality | latency, jitter, loss shown separately | plus a 0-100 `score` in `status`, `status json`, `health` and the event line |
+| Spent restart budget | route abandoned until somebody logged in | re-armed after `route_restart_cooldown` (1800 s) without a restart, still bounded by the same backoff and budget |
+
+The score is **reported, never acted on** - quarantine still happens only
+through the user's thresholds, so a naturally slow route is not demoted by a
+number. Re-arming alone kills nothing; the backoff still applies (both asserted).
+
+`test/test-profile-monitor.sh` - 29 checks, real stand-in workers (each owning
+its own listener, which the monitor verifies), real curl, a local HTTP server
+whose answer the test changes. **6 checks fail on the previous source** (the
+whole exit-drift group), verified by disabling only the periodic re-measure.
+The suite also pins the rule that has to keep holding: an idle route is
+`HEALTHY_BUT_UNUSED`, is never quarantined, never restarted, and the healthy
+sibling of a failing route is left alone.
+
+### Honesty fixes in the same output
+
+* `dns-gate status` and `status json` reported an empty `dns_gate` state before
+  the monitor had decided anything; that is `unknown` now, and a state change is
+  announced once, after the new state file is written.
+* The new score column is placed **before** the reason column: `IFS=$TAB` is
+  whitespace, so an empty field in the middle (a verified route has no reason)
+  collapses and shifts every field after it. Hit and fixed during this round.
+
+### Measured: the DNS wait outside `dnsmasq` mode cannot be fixed inside Xray
+
+The remaining DNS limitation was "the gate exists only in `dnsmasq` mode; in
+`direct` mode the LAN talks to the core on 1053, so a client waits for its own
+timeout". Before leaving that as an assumption it was measured against the real
+Xray 26.11.9 binary, with a dokodemo-door resolver inbound and a probe client
+that reports rcode, answers and elapsed time:
+
+| Configuration | Result |
+|---|---|
+| DNS path to the balancer's `block` fallback (today, no verified route) | UDP A and AAAA: **no reply at all** (client timed out at 12 s) |
+| Same, over **TCP** | connection **reset in 0.01 s** - a TCP resolver client already fails promptly |
+| Upstream a dead loopback UDP port (127.0.0.1:6553) reached through a normal `freedom` outbound, i.e. "fail fast instead of block" | UDP A and AAAA: **still no reply** within 12 s |
+
+So the core does not answer SERVFAIL when its upstream fails: it retries
+internally and, when every attempt has failed, says nothing to the client. The
+prompt answer can only come from a front-end resolver, which is exactly what the
+`dnsmasq`-mode gate is. For `direct` mode there are two honest options - add a
+front end to that mode as well (a topology change to an existing mode), or
+measure and document. This round documents; it does not silently change a mode
+somebody is running. Nothing in the DNS path was changed in this round.
+
+### Results in this sandbox (all re-run after the last change)
+
+| Suite | Checks | Result |
+|---|---|---|
+| `test/test-profiles.sh` | 103 | 103 passed |
+| `test/test-profile-routes.sh` | 14 | 14 passed (real Xray 26.11.9) |
+| `test/test-profile-settings.sh` | 59 | 59 passed |
+| `test/test-profile-pipes.sh` | 76 | 76 passed |
+| `test/test-profile-health.sh` | 29 | 29 passed |
+| `test/test-profile-weighted.sh` | 13 | 13 passed (real Xray, 400 real connections) |
+| `test/test-profile-dns.sh` | 10 | 10 passed |
+| `test/test-profile-ports.sh` | 24 | 24 passed (new) |
+| `test/test-profile-monitor.sh` | 29 | 29 passed (new) |
+| `test/test-package.sh` | 317 | 317 passed |
+| `test/test-config-modes.sh`, `test/test-profile-nodes.sh`, `test/test-backup.sh` | 17 / 8 / 25 | passed |
+| `node test/test-profiles-ui.js` | - | 33 controls, all read by the backend |
+| `node test/test-i18n.js` | - | Persian/Chinese/Russian complete |
+| `python3 test/test-unified-update.py`, `test/test-update-reach.sh`, `test/test-update-http.sh` | 20 / 69 | passed |
+| `shellcheck -S warning` on `zgz-profile` | - | no errors (one pre-existing SC2010) |
+
+Both new suites are registered in `test/run.sh` and in the CI step, with a
+minimum check count, and the "no suite may print `I/O error`" guard covers them.
+
+### What this round did **not** change
+
+Nothing new is claimed about: DNS beyond the REFUSED gate (still `dnsmasq` mode
+only, still not SERVFAIL), IPv6 through a real profile route (only the
+direct-leak block is tested), component health against real Tor/Psiphon/Aether
+(the stand-ins are stand-ins), LuCI/rpcd runtime on a real OpenWrt, client
+affinity (measured as unsupported by Xray 26.11.9), hardware and resource
+measurements, and real end-to-end connectivity - **0 real connection attempts,
+so the success rate remains unknown**. The package version stays 5.9.18-r2; the
+ARM APK/IPK are built by CI from this commit, not here.
+
+### Sandbox limits of this round
+
+No root, no `nft`, no `dnsmasq`, no `ucode`. `test-profile-dnsgate.sh`,
+`test-profile-ipv6.sh` and the legacy suites that need them were not run here;
+they print `skip` or fail for the same reason with and without these commits and
+are executed in CI. Nothing that needs the target router (Google WiFi AC-1304,
+IPQ4019, OpenWrt 25.12.6) was executed.

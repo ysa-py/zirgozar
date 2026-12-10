@@ -96,13 +96,21 @@ function noteFor(key) {
 	/* A download keeps its note while it runs, however long it takes. */
 	if (n && going && n.until) n.until = Date.now() + 15000;
 	if (!n || (n.until && Date.now() > n.until)) return '';
-	return E('div', { 'class': 'pwp-note ' + n.kind, 'style': 'margin:0;display:flex;gap:6px;align-items:center', 'dir': i18n.dir() },
-		going && n.kind == 'info' ? [ E('span', {}, n.text), E('bdi', { 'dir': 'ltr' }, progressPct + '%') ] : n.text);
+	var content = n.text;
+	if (going && n.kind == 'info')
+		content = [ E('span', {}, n.text), E('bdi', { 'dir': 'ltr' }, progressPct + '%') ];
+	else if (n.logLink)
+		content = [ E('span', {}, n.text), E('a', {
+			'href': L.url('admin', 'services', 'zirgozar', 'log'),
+			'style': 'text-decoration:underline'
+		}, _('View log')) ];
+	return E('div', { 'class': 'pwp-note ' + n.kind, 'style': 'margin:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center', 'dir': i18n.dir() },
+		content);
 }
 
-function say(key, text, kind) {
+function say(key, text, kind, logLink) {
 	kind = kind || 'info';
-	notes[key] = { text: text, kind: kind,
+	notes[key] = { text: text, kind: kind, logLink: logLink,
 	               until: (kind == 'warn' || kind == 'error') ? 0 : Date.now() + 15000 };
 	var box = document.querySelector('[data-note="' + key + '"]');
 	if (box) {
@@ -114,7 +122,7 @@ function say(key, text, kind) {
 
 function row(label, value, action, key) {
 	return E('div', {
-		'class': key && key.indexOf('core:') === 0 ? 'pwp-core-update-row' : '',
+		'class': key && (key === 'app' || key.indexOf('core:') === 0) ? 'pwp-core-update-row' : '',
 		'style': 'display:flex;gap:12px;align-items:center;padding:10px 0;flex-wrap:wrap;' +
 		         'border-bottom:1px solid var(--line)'
 	}, [
@@ -144,11 +152,13 @@ var xrayPicked = '';
 var lxPicked = '';
 
 function working(d) {
-	return !!(d && d.job && d.job.indexOf(CHECK_JOB) !== 0) || (actAsked && Date.now() - actAsked < 8000);
+	return !!(d && d.job) || checking(d) || (actAsked && Date.now() - actAsked < 8000);
 }
 
 /* The row a running job belongs to. */
 function jobKey(j) {
+	if (j == 'Installing all cores') return 'cores-install-all';
+	if (j == 'Updating all cores') return 'cores-update-all';
 	var m = /^Installing (.+)$/.exec(j || '');
 	if (m) return m[1] == 'dependencies' ? 'deps' : 'core:' + m[1];
 	if (j == 'Updating Zirgozar') return 'app';
@@ -156,7 +166,7 @@ function jobKey(j) {
 }
 
 function holdButtons(key) {
-	document.querySelectorAll('button.zgz-act').forEach(function(b) {
+	document.querySelectorAll('button.zgz-act, button.zgz-check').forEach(function(b) {
 		b.disabled = true;
 		b.zgzBusy = true;
 		if (b.dataset.key == key && b.dataset.icon != 'trash') b.classList.add('mk-running');
@@ -220,6 +230,7 @@ function checkUpdate(key) {
 	return function() {
 		checkAsked = Date.now();
 		checkKey = key;
+		holdButtons(key);
 		lastCore = '';
 		say(key, '', 'info');
 		return callAction('cores_latest', key === 'app' ? 'zirgozar' : key.replace(/^core:/, '')).then(function(r) {
@@ -234,13 +245,45 @@ function checkUpdate(key) {
 	};
 }
 
-function checkBtn(tone, key, busy, label) {
+function checkBtn(tone, key, busy, label, d) {
 	var b = pui.btn(label || _('Check'), tone + ' mk-small', checkUpdate(key), 'refresh');
+	b.classList.add('zgz-check');
+	b.dataset.key = key;
 	if (busy) {
 		b.classList.add('mk-running');
-		b.disabled = true;
 	}
+	b.disabled = !!(busy || working(d));
 	return b;
+}
+
+function batchCoreStatus(d) {
+	var active = String(d.core_batch_active || '');
+	if (d.job == 'Installing all cores' || d.job == 'Updating all cores') {
+		var current = /^(\S+) (\d+) (\d+)$/.exec(active);
+		var text = current ? _('Processing core %s (%s of %s).').format(ltr(current[1]), current[2], current[3]) :
+			d.job == 'Updating all cores' ? _('Checking core versions…') : _('Preparing core installation…');
+		if (current && d.progress >= 0) text += ' ' + ltr(d.progress + '%');
+		return E('div', { 'class': 'pwp-note info', 'role': 'status' }, text);
+	}
+
+	var results = d.core_batch_result || [], failures = [], summary;
+	results.forEach(function(line) {
+		var done = /^(install|update) (\d+) (\d+)$/.exec(line);
+		var room = /^(\S+) room (\d+) (\d+)$/.exec(line);
+		var error = /^(\S+) (?:check-error|error) (.+)$/.exec(line);
+		if (done) summary = done;
+		if (room) failures.push(E('li', {}, ltr(room[1]) + ' – ' + noRoom(room[2], room[3])));
+		if (error) failures.push(E('li', {}, ltr(error[1]) + ' – ' + _(error[2])));
+	});
+	if (!results.length) return '';
+	var text = !summary ? _('The core operation was interrupted.') :
+		summary[2] == '0' && summary[3] == '0' ?
+			_(summary[1] == 'install' ? 'All compatible cores are already installed.' : 'The installed cores are up to date.') :
+			_(summary[1] == 'install' ? 'Cores installed: %s. Errors: %s.' : 'Cores updated: %s. Errors: %s.').format(summary[2], summary[3]);
+	return E('div', { 'class': 'pwp-note ' + (!summary || failures.length ? 'warn' : 'ok'), 'role': 'status' }, [
+		E('div', {}, text),
+		failures.length ? E('ul', {}, failures) : ''
+	]);
 }
 
 /* The version the page was opened with, and the last update result seen. */
@@ -422,7 +465,7 @@ function render(d, early) {
 	var res = early ? lastSelf : String(d.self || '');
 	if (res.indexOf('error ') == 0 && res != lastSelf) {
 		var room = /^error room (\d+) (\d+)$/.exec(res);
-		say('app', room ? noRoom(room[1], room[2]) : _(res.slice(6)), 'error');
+		say('app', room ? noRoom(room[1], room[2]) : _(res.slice(6)), 'error', true);
 	}
 	/* The release on GitHub is the one installed: the update stopped there. */
 	if (res.trim() == 'same' && res != lastSelf)
@@ -467,6 +510,7 @@ function render(d, early) {
 	var busy = checking(d);
 	if (!early) {
 		progressKey = jobKey(d.job);
+		if (progressKey == 'cores-install-all' || progressKey == 'cores-update-all') progressKey = '';
 		progressJob = d.job || '';
 		progressPct = (d.job && d.progress >= 0) ? +d.progress : -1;
 		if (phaseJob != progressJob) {
@@ -503,7 +547,7 @@ function render(d, early) {
 		else if (!appBusy && app.latest)
 			value.push(verState(E('span', { 'style': 'color:var(--muted)' }, _('Up to date'))));
 		abox.appendChild(row('Zirgozar', value, [
-			checkBtn('primary', 'app', appBusy),
+			checkBtn('soft-blue', 'app', appBusy, null, d),
 			!appBusy && app.update && app.latest
 				? actBtn(_('Update to %s').format(appVersion(app.latest)), 'success mk-small', 'app', function() {
 					return act('app', 'app_update', '',
@@ -521,9 +565,19 @@ function render(d, early) {
 		document.activeElement.classList.contains('pwp-vsel') && !working(d);
 	if (cbox && !picking) {
 		while (cbox.firstChild) cbox.removeChild(cbox.firstChild);
-		cbox.appendChild(E('div', { 'style': 'display:flex;justify-content:flex-end;margin-bottom:8px' }, [
-			checkBtn('soft-blue', 'all-cores', checking(d, 'all-cores'), _('Check all'))
+		cbox.appendChild(E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-bottom:8px' }, [
+			checkBtn('soft-blue', 'all-cores', checking(d, 'all-cores'), _('Check all'), d),
+			actBtn(_('Install all'), 'primary mk-small', 'cores-install-all', function() {
+				return act('cores-install-all', 'cores_install_all');
+			}, 'download', d),
+			actBtn(_('Update all'), 'soft-blue mk-small', 'cores-update-all', function() {
+				return act('cores-update-all', 'cores_update_all');
+			}, 'refresh', d)
 		]));
+		cbox.appendChild(E('div', { 'data-note': 'cores-install-all' }, noteFor('cores-install-all')));
+		cbox.appendChild(E('div', { 'data-note': 'cores-update-all' }, noteFor('cores-update-all')));
+		var batchStatus = batchCoreStatus(d);
+		if (batchStatus) cbox.appendChild(batchStatus);
 		(cores.cores || []).forEach(function(c) {
 			var coreBusy = checking(d, 'core:' + c.name);
 			var checkFailed = cres.indexOf(c.name + ' check-error ') === 0;
@@ -531,7 +585,6 @@ function render(d, early) {
 			if (c.unknown) {
 				value.push(verChip('…'));
 				value.push(verState());
-				value.push(E('code', { 'title': c.path, 'style': 'font-size:11.5px;color:var(--muted)' }, c.path));
 			} else if (c.installed) {
 				value.push(verChip('【 ' + (c.version ? ltr(c.version) : _('installed')) + ' 】', 'ok'));
 				/* What the project has published, when it is not what is
@@ -544,7 +597,6 @@ function render(d, early) {
 					value.push(verState(E('span', { 'style': 'color:var(--muted)' }, _('Up to date'))));
 				else
 					value.push(verState());
-				value.push(E('code', { 'style': 'font-size:11.5px;color:var(--muted)' }, c.path));
 				if (!c.ours)
 					value.push(E('span', { 'style': 'font-size:12px;color:var(--muted)' },
 						_('(installed by another package — left alone)')));
@@ -558,12 +610,12 @@ function render(d, early) {
 
 			var actions = [];
 			if (c.arch_ok) {
-				actions.push(checkBtn('soft-blue', 'core:' + c.name, coreBusy));
+				actions.push(checkBtn('soft-blue', 'core:' + c.name, coreBusy, null, d));
 				if (!c.unknown) actions.push(actBtn(c.installed
 					? (c.update && c.latest ? _('Update to %s').format(c.latest) : _('Reinstall'))
 					: _('Install'), 'primary mk-small', 'core:' + c.name, function() {
 					var target = c.name;
-					if ((c.name == 'xray' || c.name == 'sing-box-lx') && c.installed && !(c.update && c.latest))
+					if ((c.name == 'xray' || (c.name == 'sing-box-lx' && !cores.singbox_lx_softfloat)) && c.installed && !(c.update && c.latest))
 						target = c.name + '@v' + String(c.version).replace(/^v/, '');
 					return act('core:' + c.name, 'core_install', target, downloadText(c.name));
 				}, 'download', d));
@@ -579,10 +631,10 @@ function render(d, early) {
 				}
 				/* The row is drawn afresh every few seconds; the version picked
 				   here stays picked through that. */
-				var sel = E('select', { 'class': 'pwp-vsel', 'change': function(ev) { if (c.name == 'sing-box-lx') lxPicked = ev.target.value; else xrayPicked = ev.target.value; } },
+				var sel = E('select', { 'class': 'pwp-vsel', 'dir': 'ltr', 'change': function(ev) { if (c.name == 'sing-box-lx') lxPicked = ev.target.value; else xrayPicked = ev.target.value; } },
 					versions.map(function(v) {
 						var t = v.tag.replace(/^v/, '');
-						return E('option', { 'value': v.tag }, v.pre ? _('%s (pre-release)').format(t) : t);
+						return E('option', { 'value': v.tag, 'dir': 'ltr' }, v.pre ? _('%s (pre-release)').format(t) : t);
 					}));
 				if (picked && versions.some(function(v) { return v.tag == picked; }))
 					sel.value = picked;
@@ -600,13 +652,14 @@ function render(d, early) {
 			cbox.appendChild(row({ xray: 'Xray', geoview: 'Geoview', 'sing-box-lx': 'sing-box-lx', 'warp-plus': 'warp-plus', vwarp: 'Vwarp', aether: 'Aether', mihomo: 'Mihomo', sslocal: 'ss-rust', haproxy: 'HAProxy', 'xray-patterniha': _('Xray (patterniha)'), openvpn: 'OpenVPN' }[c.name] || c.name, value, actions, 'core:' + c.name));
 		});
 		var freeRow = row(_('Free space'),
-			[ E('span', {}, cores.unknown ? '…' : bytes(cores.free)), verState(), E('code', { 'title': cores.dir || '', 'style': 'font-size:11.5px;color:var(--muted)' }, cores.dir || '') ]);
+			[ E('span', { 'class': 'pwp-free-space-value' }, cores.unknown ? '…' : bytes(cores.free)) ]);
 		freeRow.classList.add('pwp-core-update-row');
 		cbox.appendChild(freeRow);
 	}
 }
 
 return view.extend({
+	__init__: function() { return pui.mount(this); },
 	/* The settings only. What the router has installed is asked for once the
 	   page is up and filled in when it answers: waiting for it here held the
 	   whole page back - blank, and in English - for as long as the router
@@ -625,7 +678,7 @@ return view.extend({
 		   insist on a particular Xray. The routing data is on Rule Manage, as
 		   it is elsewhere. */
 		m = new form.Map('zirgozar');
-		s = m.section(form.NamedSection, 'config', 'zirgozar', _('App Path'));
+		s = m.section(form.NamedSection, 'config', 'zirgozar');
 		s.anonymous = true;
 
 		o = s.option(form.Value, 'core_dir', _('Core download folder'),
@@ -678,6 +731,7 @@ return view.extend({
 
 
 		return m.render().then(function(mapEl) {
+			var paths = E('div', { 'id': 'zgz-core-path-fields' }, mapEl);
 			var content = [
 				pui.card(_('App Update'), 'download', '#1e88e5', E('div', { 'id': 'pwp-app' })),
 				pui.card(_('Cores'), 'cpu', '#8b5cf6', E('div', {}, [
@@ -692,7 +746,10 @@ return view.extend({
 					E('div', { 'id': 'pwp-cores' })
 				])),
 				pui.card(_('Router requirements'), 'shield', '#f59e0b', E('div', { 'id': 'zgz-deps' })),
-				mapEl
+				pui.card(_('App Path'), null, '#3b82f6', E('div', {}, [
+					pui.detailsToggle(paths),
+					paths
+				]))
 			];
 			/* Asked at once, and then every ten seconds while the page is open -
 			   often enough to see a download finish. */

@@ -1,0 +1,245 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+# Part of Zirgozar - https://github.com/dreamboxone/zirgozar
+#
+# The route monitor (`zgz-profile tick`) against real stand-in workers.
+#
+# Every worker listener is a real local SOCKS5 server, owned by the process the
+# monitor believes is the worker, reached with real curl requests; the exit
+# address it reports is served by a local HTTP server whose answer this test
+# changes. That makes the behaviour below measurable rather than asserted:
+#
+#   exit drift      the address the world sees is measured again on schedule
+#                   (route_egress_secs), the old value is kept, and a change is
+#                   written to the event log instead of silently overwritten.
+#   route score     a 0-100 number from what was measured (loss, latency,
+#                   jitter, failed probes). It is reported, never acted on: a
+#                   route leaves balancing because of the thresholds the user
+#                   set, not because of its score.
+#   restart budget  a spent budget is re-armed on a clock, so a long outage does
+#                   not brick a route until somebody notices - and the restarts
+#                   themselves stay rate limited by the same backoff.
+#
+# Plus the rule that has to keep holding: an idle route is not a broken one.
+#
+# These are stand-ins for Tor / Psiphon / Aether: they prove the monitor's
+# logic, not that a real tunnel connects.
+
+unset RIG_XRAY
+. "$(dirname "$0")/rig.sh"
+rig_setup
+command -v python3 >/dev/null 2>&1 || { echo "  skip - no python3"; exit 0; }
+command -v curl >/dev/null 2>&1 || { echo "  skip - no curl"; exit 0; }
+. "$ZGZ_LIB/zgz-common.sh"
+P="$ZGZ_LIB/zgz-profile"
+
+printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
+printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+rig_set enabled 1; rig_set aether_profile c; rig_set profile_c_mode dual-reverse
+rig_set profile_port_min 32020; rig_set profile_port_max 32099
+rig_set route_probe_timeout 4
+rig_set route_probe_url http://127.0.0.1:32010/generate_204
+rig_set route_probe_url2 http://127.0.0.1:32010/generate_204
+rig_set route_egress_url http://127.0.0.1:32010/ip
+rig_set route_egress_secs 1
+rig_set route_health_interval 5
+rig_set route_fail_threshold 1
+rig_set route_recover_threshold 1
+rig_set route_quarantine_secs 10
+rig_set route_score_latency_ref 400
+
+WR="$ZGZ_RUN/workers"; mkdir -p "$WR"
+printf '203.0.113.7\n' > "$RIG/egress.txt"
+
+# The ports the allocator hands out are the ports the stand-in workers own.
+"$P" routes > "$RIG/routes.tsv"
+TOR="$(awk -F'\t' '$1 == "C_TOR_REVERSE_OUT" { print $3 }' "$RIG/routes.tsv")"
+PSI="$(awk -F'\t' '$1 == "C_PSIPHON_REVERSE_OUT" { print $3 }' "$RIG/routes.tsv")"
+for p in "$TOR" "$PSI"; do printf 'ok\n' > "$RIG/mode.$p"; done
+mode() { printf '%s\n' "$2" > "$RIG/mode.$1"; }
+
+# The site every probe and the exit-address check reaches through a tunnel.
+cat > "$RIG/site.py" <<'SITE'
+import sys, http.server
+RIG = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/ip"):
+            body = open(RIG + "/egress.txt").read().strip().encode() + b"\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(204)
+            self.end_headers()
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 32010), H).serve_forever()
+SITE
+
+# One stand-in worker per listener: it owns the port, speaks SOCKS5, forwards to
+# the site, and refuses when its mode file says so.
+cat > "$RIG/worker.py" <<'WPS'
+import socket, sys, threading
+RIG, PORT = sys.argv[1], int(sys.argv[2])
+def mode():
+    try:
+        return open("%s/mode.%d" % (RIG, PORT)).read().strip()
+    except Exception:
+        return "ok"
+def pump(a, b):
+    try:
+        while True:
+            d = a.recv(4096)
+            if not d:
+                break
+            b.sendall(d)
+    except Exception:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+def serve(c):
+    try:
+        c.recv(262)
+        c.sendall(b"\x05\x00")
+        h = c.recv(4)
+        if h[3] == 1:
+            c.recv(4)
+        elif h[3] == 3:
+            c.recv(c.recv(1)[0])
+        else:
+            c.recv(16)
+        c.recv(2)
+        if mode() == "fail":
+            c.sendall(b"\x05\x05\x00\x01\x00\x00\x00\x00\x00\x00")
+            c.close()
+            return
+        u = socket.create_connection(("127.0.0.1", 32010))
+        c.sendall(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+        threading.Thread(target=pump, args=(u, c), daemon=True).start()
+        pump(c, u)
+    except Exception:
+        pass
+    try:
+        c.close()
+    except Exception:
+        pass
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", PORT))
+s.listen(32)
+open("%s/worker.%d.ready" % (RIG, PORT), "w").write("1")
+while True:
+    conn, _ = s.accept()
+    threading.Thread(target=serve, args=(conn,), daemon=True).start()
+WPS
+
+# start_worker WORKER PORT: the process the monitor sees as the worker,
+# owning its listener and recorded with its own pid and start identity.
+start_worker() {
+	mkdir -p "$WR/$1"
+	rm -f "$RIG/worker.$2.ready"
+	python3 "$RIG/worker.py" "$RIG" "$2" >"$RIG/worker.$2.out" 2>&1 &
+	_wp=$!
+	echo "$_wp" > "$WR/$1/pid"
+	proc_start_id "$_wp" > "$WR/$1/start"
+	i=0
+	while [ ! -f "$RIG/worker.$2.ready" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	eval "WP_$(echo "$1" | tr - _)=$_wp"
+	return 0
+}
+
+python3 "$RIG/site.py" "$RIG" >"$RIG/site.out" 2>&1 & SITE=$!
+start_worker c-tor "$TOR"
+start_worker c-psiphon "$PSI"
+sleep 0.4
+trap 'kill $SITE $WP_c_tor $WP_c_psiphon 2>/dev/null' EXIT
+
+# The manifest as `run` leaves it: each worker owns its own listener.
+{
+	printf '%s\t127.0.0.1\t%s\t%s\tc\t%s\t%s\t%s\trunning\n' \
+		"$TOR" C_TOR_AETHER_OUTPUT c-tor "$WP_c_tor" "$(cat "$WR/c-tor/start")" "$(date +%s)"
+	printf '%s\t127.0.0.1\t%s\t%s\tc\t%s\t%s\t%s\trunning\n' \
+		"$PSI" C_PSIPHON_AETHER_OUTPUT c-psiphon "$WP_c_psiphon" "$(cat "$WR/c-psiphon/start")" "$(date +%s)"
+} > "$WR/port-manifest.tsv"
+
+J() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+S() { "$P" status json > "$RIG/s.json" 2>"$RIG/s.err"; }
+RS() { J "[r for r in d['routes'] if r['route']=='$1'][0]$2" < "$RIG/s.json"; }
+tick() { "$P" tick >/dev/null 2>>"$RIG/tick.err" || true; }
+st() { sed -n "s/^$2=//p" "$WR/routes/$1.state" 2>/dev/null | tail -1; }
+alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
+
+echo "== a healthy but unused route"
+tick; S
+check "$(RS C_TOR_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'a route that answers its probe is TRAFFIC_VERIFIED'
+check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 1 'and is admitted to the balancer'
+check "$(RS C_TOR_REVERSE_OUT "['usage']")" HEALTHY_BUT_UNUSED 'carrying no user traffic is reported as unused, not as a fault'
+check "$(RS C_TOR_REVERSE_OUT "['score']")" 100 'a route that answers every probe scores 100'
+check "$(RS C_PSIPHON_REVERSE_OUT "['score']")" 100 'so does its sibling'
+check "$(cat "$RIG/tick.err")" "" 'no error on stderr'
+check "$(st C_TOR_REVERSE_OUT quarantined_until)" "" 'an idle route is not quarantined'
+check "$(alive "$WP_c_tor")$(alive "$WP_c_psiphon")" alivealive 'an idle route is not restarted either'
+
+echo "== the exit address is measured, and a change is reported"
+check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 203.0.113.7 'the address the world sees is measured through the route'
+printf '198.51.100.9\n' > "$RIG/egress.txt"
+sleep 1.2
+tick; S
+check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 198.51.100.9 'a new exit address is measured on the next tick'
+check "$(RS C_TOR_REVERSE_OUT "['egress_prev']")" 203.0.113.7 'the previous address is kept, not overwritten'
+check "$("$P" events | grep -c 'C_TOR_REVERSE_OUT egress address changed 203.0.113.7 -> 198.51.100.9')" 1 'the change is in the event log'
+check "$(st C_TOR_REVERSE_OUT egress_changed_at | grep -c '^[0-9]')" 1 'the time of the change is recorded'
+
+echo "== the measurement interval is honoured"
+rig_set route_egress_secs 3600
+printf '192.0.2.55\n' > "$RIG/egress.txt"
+tick; S
+check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 198.51.100.9 'nothing is measured before the interval is due'
+check "$("$P" events | grep -c 'C_TOR_REVERSE_OUT egress address changed')" 1 'and no change is invented'
+rig_set route_egress_secs 1
+
+echo "== a failing route loses its place, its sibling does not"
+mode "$TOR" fail
+tick; S
+check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 0 'a route that fails its probe leaves the balancer'
+check "$(RS C_TOR_REVERSE_OUT "['state']")" QUARANTINED 'and is quarantined'
+check "$(RS C_TOR_REVERSE_OUT "['score'] < 60")" True 'its score drops below a working route'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'the sibling keeps its place'
+check "$(RS C_PSIPHON_REVERSE_OUT "['score']")" 100 'and its score'
+check "$(alive "$WP_c_psiphon")" alive 'the healthy sibling process was never touched'
+mode "$TOR" ok
+
+echo "== a spent restart budget is re-armed on a clock, never in a burst"
+rig_set route_restart_max 1
+rig_set route_restart_cooldown 6
+rig_set route_quarantine_secs 10
+mode "$TOR" fail
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a hung worker is restarted once'
+check "$(alive "$WP_c_tor")" gone 'the restart really ended the process'
+# procd would start it again; the test does that by hand.
+start_worker c-tor "$TOR"
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a spent budget stops the restarts'
+sleep 7
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 0 'the budget is re-armed once the cooldown has passed'
+check "$("$P" events | grep -c 'restart budget re-armed after 6s')" 1 'and the re-arming is in the event log'
+check "$(alive "$WP_c_tor")" alive 're-arming alone kills nothing: the backoff still applies'
+sleep 11
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
+mode "$TOR" ok
+
+echo "== the main switch is authoritative"
+rig_set enabled 0
+check "$("$P" tick 2>&1)" 'Main switch is off - not monitoring' 'with the main switch off the monitor does nothing'
+rig_set enabled 1
+
+rig_report

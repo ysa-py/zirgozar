@@ -34,11 +34,10 @@
 
 | Ресурс | Минимум | Рекомендуется |
 |---|---|---|
-| Свободное место для базовой установки | около 120 MB | не менее 160 MB |
 | RAM | 128 MB | 256 MB и больше |
 | CPU | архитектура со сборкой Xray | два ядра и больше |
 
-Основной пакет включает Xray и sing-box. На эталонном `arm_cortex-a7_neon-vfpv4` он занимает около 105 MB после установки, интерфейс — менее 1 MB. Наличие другого пакета `xray-core` не убирает встроенную копию; размер архива не равен установленному размеру.
+Основной пакет содержит Zirgozar и интерфейс LuCI. Установите Xray на странице обновлений. При необходимости установите sing-box отдельно и выберите его в основных настройках. Требуемое место зависит от ядра, архитектуры и зависимостей.
 
 Все перечисленные ядра, инструменты и полные данные маршрутизации занимают около 400 MB; для полной установки рекомендуется не менее 1 GB доступного хранилища. Замер включает Xray, Xray от patterniha, sing-box, sing-box-lx, Geoview, warp-plus, Vwarp, Aether с помощниками, Mihomo, shadowsocks-rust, OpenVPN и HAProxy. Кеш обновлений добавляет около 38 MB, полные геоданные — около 24 MB, облегчённая пара — около 2 MB. Подписки, история, новые версии и временная распаковка увеличивают расход; подойдут USB или extroot.
 
@@ -47,9 +46,7 @@ df -h /overlay /tmp
 du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 ```
 
-Роутеры с 32/64 MB общей flash-памяти не вмещают текущий базовый пакет. Даже 128 MB общей flash не означают 120 MB свободного записываемого места. Перенос только каталога загрузки ядер на USB не переносит два ядра из начального пакета.
-
-Работающее ядро обычно занимает 40–80 MB RAM. На маломощном роутере уменьшите **Checked at once** с 30 до 10: это снижает число параллельных рукопожатий. На эталонном устройстве с четырьмя Cortex-A7 по 717 MHz измерено 1,6 MB/s через туннель и 8,8 секунды на выбор из 98 конфигураций. Это ориентир, а не гарантия скорости.
+Работающее ядро обычно занимает 40–80 MB RAM. Лимит одновременных проверок в обоих этапах автовыбора зависит от RAM и отображается на странице конфигураций. На эталонном устройстве с четырьмя Cortex-A7 по 717 MHz измерено 1,6 MB/s через туннель и 8,8 секунды на выбор из 98 конфигураций. Это ориентир, а не гарантия скорости.
 
 ## 📦 2. Установка
 
@@ -58,7 +55,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 | 25.12 и новее | `apk` | `zirgozar-<version>.<arch>.apk` |
 | 24.10, 23.05 | `opkg` | `zirgozar_<version>_<arch>.ipk` |
 
-Архитектура указана в `DISTRIB_ARCH` файла `/etc/openwrt_release`, пакет должен ей соответствовать. Сборки охватывают 29 архитектур ARM, ARM64, MIPS, x86, RISC-V и LoongArch, включая `arm_cortex-a7_neon-vfpv4`, `aarch64_cortex-a53`, `mipsel_24kc`, `x86_64`.
+Архитектура указана в `DISTRIB_ARCH` файла `/etc/openwrt_release`, пакет должен ей соответствовать. Сборки охватывают 30 архитектур ARM, ARM64, MIPS, x86, RISC-V и LoongArch, включая `arm_cortex-a7_neon-vfpv4`, `aarch64_cortex-a53`, `mipsel_24kc`, `x86_64`.
 
 ### Через LuCI
 
@@ -401,7 +398,7 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 
 **Traffic history:** `stats_flush_minutes=5` — период записи во flash; незаписанное теряется при отключении питания. Forget all recorded traffic обнуляет историю. **Set router clock** устанавливает иранское время; неверные часы мешают TLS.
 
-**LED color:** по умолчанию выключено, нужны три согласованных независимо регулируемых RGB-канала. Проверка URL каждые 15 секунд: <200 ms зелёный, 200–299 жёлтый, 300–499 оранжевый, ≥500 красный; сбой/отключение гасит индикатор. Три границы редактируются, постоянный свет/мигание зависит от оборудования. Отключение возвращает настройки OpenWrt.
+**LED color** находится на странице «Внешний вид». Для совместимого RGB-индикатора можно добавить правила с диапазоном задержки URL-теста, цветом и режимом постоянного света или мигания. Частота мигания настраивается. Границы входят в диапазон, правила не могут пересекаться. Если подходящего правила нет или тест не удался, индикатор горит красным. Отключение функции возвращает настройки OpenWrt.
 
 ### ⬆️ 4.5 App Update — обновления
 
@@ -427,7 +424,7 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 
 | Настройка / ключ | Значение и назначение |
 |---|---|
-| GeoIP / Geosite URL | `geoip_url`, `geosite_url`; Chocolate4U (IR), также lite, Loyalsoldier, MetaCubeX, runetfreedom. |
+| GeoIP / Geosite URL | `geoip_url`, `geosite_url`; FDeghy (IR), также lite, Loyalsoldier, MetaCubeX, runetfreedom. |
 | Location / `geo_dir` | `/etc/zirgozar/geo`; полные файлы около 17 MB и 8 MB, можно USB/lite. |
 | Auto Update / `geo_update_week_mode` | Disable; день/неделя/Loop. После загрузки работающий туннель перезапускается. |
 | Time / Interval | `geo_update_time_mode=0:00`, `geo_update_interval_mode=2` часа. |
@@ -443,7 +440,7 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 | Block advertising / `block_ads` | Выключено, список `category-ads-all`. |
 | Block BitTorrent / `block_torrent` | Выключено. |
 | Refuse QUIC / `block_quic` | Выключено; помогает перейти на TCP при проблемном UDP. |
-| Rebind exceptions / `rebind_domain` | Иранские банки/службы и другие разрешённые имена с частными адресами, включая поддомены. |
+| Rebind exceptions / `rebind_domain` | Выпадающий список встроенных и пользовательских доменов. Удалять можно пользовательские записи. Исключения распространяются на поддомены. |
 | Direct IP List / `direct_ip` | Прямые адреса в обход ядра. |
 | Direct domains / `direct_domain` | Имя с поддоменами, также `full:`, `regexp:`, `keyword:`. |
 
@@ -496,7 +493,6 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 | `test_timeout` | 6 секунд на полный запрос. |
 | `fresh_seconds` | Повторно использовать измерение моложе 3600 секунд. |
 | `https_probe` | Небольшой файл GitHub для проверки HTTPS. |
-| `rebind_seeded` | `1`: исходные исключения добавлены один раз и не восстанавливаются поверх изменений. |
 | `subs_scheduled` | `1`: подписки переведены на независимые расписания. |
 
 Ручные узлы и подписки имеют стабильные ID `n…` / `s…`, поэтому перестановка/удаление не меняет другие ссылки. Для обновления с 1.0.x: вместо `stats_flush_seconds` используйте `stats_flush_minutes`, `ir_dns` заменён Direct DNS, `autostart` — главным переключателем. Стандартная подписка сохраняет 15-минутное обновление, остальные — своё расписание.
@@ -566,7 +562,7 @@ GNU AGPL v3 или новее (AGPL-3.0-or-later), полный текст в [L
 
 Благодарим **Tuhin Garai (nightcodex7)** за разработку и публикацию [luci-app-client-manager](https://github.com/nightcodex7/luci-app-client-manager). Раздел управления пользователями Zirgozar основан на этом проекте с лицензией Apache-2.0.
 
-Спасибо [patterniha](https://github.com/patterniha) за [Xray-core](https://github.com/patterniha/Xray-core) и [PattN](https://github.com/patterniha/PattN), благодаря которым поддерживаются ядро и параметры ссылок. Стандартный бесплатный публичный список **TOP 100** поддерживается [@Raydikalx](https://t.me/raydikalx). Иранские данные — [Chocolate4U/Iran-v2ray-rules](https://github.com/Chocolate4U/Iran-v2ray-rules), просмотр — [Geoview](https://github.com/snowie2000/geoview), WARP — [warp-plus](https://github.com/bepass-org/warp-plus). Проект не содержит собственных прокси-серверов: он измеряет доступность этих источников и выбирает рабочие для вашей сети.
+Спасибо [patterniha](https://github.com/patterniha) за [Xray-core](https://github.com/patterniha/Xray-core) и [PattN](https://github.com/patterniha/PattN), благодаря которым поддерживаются ядро и параметры ссылок. Подписка по умолчанию использует [Patterniha-F](https://github.com/patterniha/Free-Configs). Спасибо [@Raydikalx](https://t.me/raydikalx) за поддержку публичного списка **TOP 100**, который включался в предыдущие версии. Иранские данные — [FDeghy/Iran-v2ray-rules](https://github.com/FDeghy/Iran-v2ray-rules), форк проекта [Chocolate4U/Iran-v2ray-rules](https://github.com/Chocolate4U/Iran-v2ray-rules), просмотр — [Geoview](https://github.com/snowie2000/geoview), WARP — [warp-plus](https://github.com/bepass-org/warp-plus). Проект не содержит собственных прокси-серверов: он измеряет доступность этих источников и выбирает рабочие для вашей сети.
 
 ## 💚 11. Поддержать проект
 

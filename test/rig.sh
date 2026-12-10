@@ -14,11 +14,19 @@
 # that reimplements what it is testing proves only that two things agree.
 
 RIG_SRC="$(cd "$(dirname "$0")/.." && pwd)"
-RIG="${RIG_ROOT:-${TMPDIR:-/tmp}/zgz-rig}"
+# The default is per user. A suite run under sudo earlier in the same job
+# leaves a root-owned tree behind; a later suite run as the ordinary user must
+# not trip over it (rm: cannot remove ... Permission denied).
+RIG="${RIG_ROOT:-${TMPDIR:-/tmp}/zgz-rig-$(id -u)}"
 
 rig_setup() {
-	rm -rf "$RIG"
-	mkdir -p "$RIG/lib" "$RIG/etc" "$RIG/run" "$RIG/bin" "$RIG/core" "$RIG/var/etc"
+	rm -rf "$RIG" 2>/dev/null || true
+	# A tree that is still there and cannot be written (left by another user)
+	# is never reused: take a fresh private directory instead of half-working.
+	if [ -e "$RIG" ] && ! { [ -w "$RIG" ] && [ -w "$RIG/lib" ] 2>/dev/null; }; then
+		RIG="$(mktemp -d "${TMPDIR:-/tmp}/zgz-rig.XXXXXX")" || { echo "rig: cannot create a working directory" >&2; exit 2; }
+	fi
+	mkdir -p "$RIG/lib" "$RIG/etc" "$RIG/run" "$RIG/bin" "$RIG/core" "$RIG/var/etc" || { echo "rig: cannot create $RIG" >&2; exit 2; }
 
 	for f in "$RIG_SRC"/package/zirgozar/files/zgz-*; do
 		cp "$f" "$RIG/lib/$(basename "$f")"

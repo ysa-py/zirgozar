@@ -34,11 +34,10 @@
 
 | 资源 | 最低要求 | 建议 |
 |---|---|---|
-| 基础安装可用存储 | 约 120 MB | 至少 160 MB |
 | RAM | 128 MB | 256 MB 或更多 |
 | CPU | 有对应 Xray 构建的架构 | 双核或更多 |
 
-主包同时包含 Xray 和 sing-box。在 `arm_cortex-a7_neon-vfpv4` 参考路由器上，主包安装后约占 105 MB，界面不足 1 MB。已安装其他 `xray-core` 不会省去主包自带副本；压缩包大小也不等于安装占用。
+主软件包包含 Zirgozar 和 LuCI 界面。安装软件包后，请在应用更新页安装 Xray。如需使用 sing-box，请另行安装并在基本设置中选择。所需空间取决于核心、架构和依赖项。
 
 安装全部列出的核心、工具和完整路由数据约需 400 MB，建议至少准备 1 GB 可用存储。此测量包含 Xray、patterniha Xray、sing-box、sing-box-lx、Geoview、warp-plus、Vwarp、Aether 及其辅助文件、Mihomo、shadowsocks-rust、OpenVPN 和 HAProxy。更新缓存另约 38 MB；完整路由数据约 24 MB，精简版两文件约 2 MB。订阅、历史、后续版本和临时解压还会增加占用；完整安装适合 USB 或 extroot。
 
@@ -47,9 +46,7 @@ df -h /overlay /tmp
 du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 ```
 
-32/64 MB 总闪存装不下当前基础包；128 MB 总闪存也不代表有 120 MB 可写空间。仅把下载目录改为 USB，不会移动初始包自带的两个核心。
-
-运行核心通常占用 40–80 MB RAM。小内存设备可将配置页的 **Checked at once** 从 30 降到 10，降低并行握手压力。参考设备为四核 Cortex-A7、717 MHz，实测隧道约 1.6 MB/s，98 个配置的选择约 8.8 秒；这些不是所有设备的性能保证。
+运行核心通常占用 40–80 MB RAM。自动选择的两个阶段都按路由器内存限制并发数，配置页面会显示上限。参考设备为四核 Cortex-A7、717 MHz，实测隧道约 1.6 MB/s，98 个配置的选择约 8.8 秒；这些不是所有设备的性能保证。
 
 ## 📦 2. 安装
 
@@ -58,7 +55,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 | 25.12 及更新 | `apk` | `zirgozar-<version>.<arch>.apk` |
 | 24.10、23.05 | `opkg` | `zirgozar_<version>_<arch>.ipk` |
 
-从 `/etc/openwrt_release` 的 `DISTRIB_ARCH` 确认架构，安装包必须匹配。发布覆盖 ARM、ARM64、MIPS、x86、RISC-V、LoongArch 共 29 种架构，例如 `arm_cortex-a7_neon-vfpv4`、`aarch64_cortex-a53`、`mipsel_24kc` 和 `x86_64`。
+从 `/etc/openwrt_release` 的 `DISTRIB_ARCH` 确认架构，安装包必须匹配。发布覆盖 ARM、ARM64、MIPS、x86、RISC-V、LoongArch 共 30 种架构，例如 `arm_cortex-a7_neon-vfpv4`、`aarch64_cortex-a53`、`mipsel_24kc` 和 `x86_64`。
 
 ### 通过 LuCI 安装
 
@@ -401,7 +398,7 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 
 **Traffic history：** `stats_flush_minutes=5` 控制写闪存频率；尚未写入的数据断电会丢失。Forget all recorded traffic 清空历史并重新计数。**Set router clock** 设置伊朗时间，错误时间会影响 TLS。
 
-**LED color：** 默认关闭，仅支持匹配的三路独立调光 RGB 指示灯。开启后每 15 秒做当前连接的 URL 测试：<200 ms 绿、200–299 黄、300–499 橙、≥500 红，失败/断开则熄灭。三条边界可改，各色可按硬件支持常亮/闪烁；禁用恢复 OpenWrt 设置。
+**LED color** 位于外观设置页面。支持 RGB 的设备可添加规则，设置 URL 测试延迟范围、颜色和常亮或闪烁模式。闪烁频率可调。范围包含两个端点，规则不可重叠。无匹配规则或测试失败时为红色常亮。关闭功能后恢复 OpenWrt 指示灯设置。
 
 ### ⬆️ 4.5 App Update：更新
 
@@ -427,7 +424,7 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 
 | 选项 / 键 | 默认及作用 |
 |---|---|
-| GeoIP / Geosite URL | `geoip_url`、`geosite_url`；默认 Chocolate4U 伊朗数据，也有 lite、Loyalsoldier、MetaCubeX、runetfreedom。 |
+| GeoIP / Geosite URL | `geoip_url`、`geosite_url`；默认 FDeghy 伊朗数据，也有 lite、Loyalsoldier、MetaCubeX、runetfreedom。 |
 | Location / `geo_dir` | `/etc/zirgozar/geo`；完整文件约 17 MB 和 8 MB，可改 USB 或 lite。 |
 | Auto Update / `geo_update_week_mode` | Disable；日/周/Loop 更新，运行中会重启隧道载入。 |
 | Time / Interval | `geo_update_time_mode=0:00`、`geo_update_interval_mode=2` 小时。 |
@@ -443,7 +440,7 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 | Block advertising / `block_ads` | 关闭；使用 `category-ads-all`。 |
 | Block BitTorrent / `block_torrent` | 关闭。 |
 | Refuse QUIC / `block_quic` | 关闭；可让不能正常转发 UDP 的连接改用 TCP。 |
-| Rebind exceptions / `rebind_domain` | 伊朗银行/服务等允许返回私有地址的域名及子域。 |
+| Rebind exceptions / `rebind_domain` | 下拉列表显示内置域名和自定义域名。删除按钮适用于自定义域名。例外规则也适用于子域名。 |
 | Direct IP List / `direct_ip` | 直接绕过核心的地址。 |
 | Direct domains / `direct_domain` | 域名含子域，支持 `full:`、`regexp:`、`keyword:`。 |
 
@@ -496,7 +493,6 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 | `test_timeout` | 完整请求 6 秒。 |
 | `fresh_seconds` | 3600 秒内的测量复用。 |
 | `https_probe` | 依赖检查下载的 GitHub 小文件。 |
-| `rebind_seeded` | `1`，初始 rebind 列表已添加，不反复覆盖用户修改。 |
 | `subs_scheduled` | `1`，已迁移独立订阅计划。 |
 
 手动配置和订阅以稳定的 `n…` / `s…` ID 引用，增删排序不改变其他项引用。1.0.x 升级：`stats_flush_seconds` 改用 `stats_flush_minutes`，`ir_dns` 改 Direct DNS，`autostart` 改主开关；默认订阅仍每 15 分钟更新，其他订阅各有计划。
@@ -566,7 +562,7 @@ GNU AGPL v3 或更新版本（AGPL-3.0-or-later），全文见 [LICENSE](LICENSE
 
 感谢 **Tuhin Garai (nightcodex7)** 开发并发布 [luci-app-client-manager](https://github.com/nightcodex7/luci-app-client-manager)。Zirgozar 的用户管理功能是基于该 Apache-2.0 许可项目改编的。
 
-感谢 [patterniha](https://github.com/patterniha) 的 [Xray-core](https://github.com/patterniha/Xray-core) 和 [PattN](https://github.com/patterniha/PattN)，它们使核心及链接参数兼容成为可能。默认免费公共配置为 [@Raydikalx](https://t.me/raydikalx) 维护的 **TOP 100**；伊朗路由数据来自 [Chocolate4U/Iran-v2ray-rules](https://github.com/Chocolate4U/Iran-v2ray-rules)，查询使用 [Geoview](https://github.com/snowie2000/geoview)，WARP 使用 [warp-plus](https://github.com/bepass-org/warp-plus)。本项目不运营自己的代理服务器，只测试和选择这些来源在你所在网络可用的配置。
+感谢 [patterniha](https://github.com/patterniha) 的 [Xray-core](https://github.com/patterniha/Xray-core) 和 [PattN](https://github.com/patterniha/PattN)，它们使核心及链接参数兼容成为可能。默认订阅使用 [Patterniha-F](https://github.com/patterniha/Free-Configs)。感谢 [@Raydikalx](https://t.me/raydikalx) 维护早期版本提供的公共 **TOP 100** 列表。伊朗路由数据来自 [FDeghy/Iran-v2ray-rules](https://github.com/FDeghy/Iran-v2ray-rules)，该项目派生自 [Chocolate4U/Iran-v2ray-rules](https://github.com/Chocolate4U/Iran-v2ray-rules)，查询使用 [Geoview](https://github.com/snowie2000/geoview)，WARP 使用 [warp-plus](https://github.com/bepass-org/warp-plus)。本项目不运营自己的代理服务器，只测试和选择这些来源在你所在网络可用的配置。
 
 ## 💚 11. 支持项目
 

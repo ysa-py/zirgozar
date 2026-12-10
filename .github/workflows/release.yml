@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OPENWRT_RELEASE: '25.12.5'
+  OPENWRT_RELEASE: '25.12.6'
   SDK_TARGET: 'ipq40xx/generic'      # only the host apk tool is taken from it
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
   # syntax error in it is worse than no package at all.
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     outputs:
       xray_version: ${{ steps.xray-version.outputs.version }}
     permissions:
@@ -58,6 +58,27 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
+      - name: Check Persian and English release notes
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release '))
+        run: |
+          version=$(sed -n 's/^VERSION=//p' build/packages.inc.sh)
+          revision=$(sed -n 's/^RELEASE=//p' build/packages.inc.sh)
+          sh build/release-notes.sh "v${version}-r${revision}" >/dev/null
+
+      - name: Set up Go for the Amnezia importer
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Test the Amnezia importer
+        run: |
+          cd tools/amnezia && go test -race ./...
+          cd ../..
+          sh build/build-amnezia.sh x86_64
+          sh test/test-amnezia.sh
+          node test/test-amnezia-ui.js
+
       - name: Resolve the official Xray release
         id: xray-version
         run: |
@@ -68,8 +89,8 @@ jobs:
       - name: Test automatic Xray version selection
         run: python3 test/test-build-xray-version.py
 
-      - name: Install firewall and DNS test tools
-        run: sudo apt-get update -qq && sudo apt-get install -y nftables dnsmasq-base openvpn cmake pkg-config libjson-c-dev
+      - name: Install parser, firewall and DNS test tools
+        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn cmake pkg-config libjson-c-dev
 
       - name: Check dependency installation outcomes
         run: python3 test/test-deps-install.py
@@ -82,6 +103,11 @@ jobs:
 
       - name: Check subscription import
         run: node test/test-subs-ui.js
+
+      - name: Check complete subscription remarks
+        run: |
+          node test/test-node-labels.js
+          node test/test-nodes-ui.js
 
       - name: Check XDRIVE and inbound source filters
         env:
@@ -120,19 +146,18 @@ jobs:
           cmake --install "$tools/ucode-build"
           echo "$tools/ucode/bin" >> "$GITHUB_PATH"
           curl -fsSL --retry 3 -o "$tools/sing-box.tar.gz" \
-            https://github.com/SagerNet/sing-box/releases/download/v1.14.3/sing-box-1.14.3-linux-amd64.tar.gz
-          tar -xzf "$tools/sing-box.tar.gz" -C "$tools" --strip-components=1 sing-box-1.14.3-linux-amd64/sing-box
+            https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
+          tar -xzf "$tools/sing-box.tar.gz" -C "$tools" --strip-components=1 sing-box-1.14.8-linux-amd64/sing-box
           "$tools/sing-box" version
 
       - name: Fetch the routing data the split needs
         run: |
           set -euo pipefail
-          # The lite pair, because the tests only need the categories to exist
-          # and the full pair is twenty-five megabytes.
+          # Full country lists are needed to validate Iran, Russia and China.
           mkdir -p geo
-          base=https://raw.githubusercontent.com/Chocolate4U/Iran-v2ray-rules/release
-          curl -fsSL --retry 3 -o geo/geoip.dat   "$base/geoip-lite.dat"
-          curl -fsSL --retry 3 -o geo/geosite.dat "$base/geosite-lite.dat"
+          base=https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/release
+          curl -fsSL --retry 3 -o geo/geoip.dat   "$base/geoip.dat"
+          curl -fsSL --retry 3 -o geo/geosite.dat "$base/geosite.dat"
           ls -l geo/
 
       - name: Test package
@@ -150,6 +175,32 @@ jobs:
           sh test/test-package-install.sh
           python3 test/test-rpcd-reload.py
 
+      - name: Test sing-box-lx options and schemas
+        run: |
+          set -euo pipefail
+          for tag in 1.14.4-lx.33 1.14.4-lx.35 1.14.7-lx.50 1.15.0-lx.1-rc.1; do
+            mkdir -p ".test-tools/lx-$tag"
+            curl -fsSL --retry 3 -o ".test-tools/lx-$tag/core.tar.gz" \
+              "https://github.com/Leadaxe/sing-box-lx/releases/download/v$tag/sing-box-$tag-linux-amd64.tar.gz"
+            tar -xzf ".test-tools/lx-$tag/core.tar.gz" -C ".test-tools/lx-$tag" --strip-components=1
+          done
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-lx-options" sh test/test-lx-options.sh
+          RIG_LX_STABLE="$PWD/.test-tools/lx-1.14.4-lx.33/sing-box" \
+            RIG_LX_GUARD="$PWD/.test-tools/lx-1.14.4-lx.35/sing-box" \
+            RIG_LX_CURRENT="$PWD/.test-tools/lx-1.14.7-lx.50/sing-box" \
+            RIG_LX_NEW="$PWD/.test-tools/lx-1.15.0-lx.1-rc.1/sing-box" python3 test/test-lx-config.py
+
+      - name: Test patterniha extensions
+        run: |
+          set -euo pipefail
+          mkdir -p .test-tools/patterniha
+          curl -fsSL --retry 3 -o .test-tools/patterniha/core.zip \
+            https://github.com/patterniha/Xray-core/releases/download/v26.11.20/Xray-linux-64.zip
+          unzip -q .test-tools/patterniha/core.zip xray -d .test-tools/patterniha
+          chmod +x .test-tools/patterniha/xray
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-patterniha" \
+            RIG_PATTERNIHA_XRAY="$PWD/.test-tools/patterniha/xray" sh test/test-patterniha.sh
+
       - name: Test OpenConnect measurement and DNS package replacement
         run: |
           RIG_ROOT="$RUNNER_TEMP/zirgozar-openconnect" sh test/test-openconnect.sh
@@ -161,6 +212,7 @@ jobs:
           sudo -E env RIG_ROOT="$RUNNER_TEMP/zirgozar-openvpn-live" RIG_XRAY="$PWD/prebuilt/x86_64/xray" sh test/test-openvpn-live.sh
           RIG_ROOT="$RUNNER_TEMP/zirgozar-dnsmasq-install" sh test/test-dnsmasq-install.sh
           RIG_ROOT="$RUNNER_TEMP/zirgozar-core-check" sh test/test-core-check.sh
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-merge-mask" sh test/test-xray-merge-mask.sh
           sh test/test-finalmask-check.sh
           sh test/test-dns-bootstrap.sh
 
@@ -171,6 +223,13 @@ jobs:
 
       - name: Test IKEv2 bootstrap and service readiness
         run: sh test/test-ikev2.sh
+
+      - name: Test direct domain and IP rules
+        run: |
+          node test/test-direct-rules-ui.js
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-direct-rules" sh test/test-direct-rules.sh
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-transport" RIG_PATTERNIHA_XRAY="$PWD/.test-tools/patterniha/xray" sh test/test-transport.sh
+          python3 test/test-transport-live.py "$PWD/.test-tools/patterniha/xray"
 
       - name: Test LED control
         run: sh test/test-led.sh
@@ -184,6 +243,7 @@ jobs:
             ZGZ_GEO_DIR="$PWD/geo" \
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-sources.sh
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-profile-nodes" timeout -k 5 90 sh test/test-profile-nodes.sh
 
       - name: Test node list reload
         run: RIG_ROOT="$RUNNER_TEMP/zirgozar-nodes-reload" timeout -k 5 90 sh test/test-nodes-reload.sh
@@ -257,6 +317,18 @@ jobs:
             ZGZ_GEO_DIR="$PWD/geo" \
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-rules.sh
+
+      - name: Test cancellation while connecting
+        run: RIG_ROOT="$RUNNER_TEMP/zirgozar-start-cancel" sh test/test-start-cancel.sh
+
+      - name: Test independent L2TP access control and country bypass
+        run: |
+          set -euo pipefail
+          export RIG_XRAY="$PWD/prebuilt/x86_64/xray"
+          export RIG_SINGBOX="$PWD/.test-tools/sing-box"
+          export RIG_GEO_DIR="$PWD/geo"
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-acl-l2tp" sh test/test-acl-l2tp.sh
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-country-routing" sh test/test-country-routing.sh
 
       - name: Test acl
         run: |
@@ -344,6 +416,73 @@ jobs:
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-probe.sh
 
+      # The three-profile architecture. Each script is run for real against the
+      # real Xray fetched above, and the step fails unless the script itself
+      # reports "N passed, 0 failed" with N at least the number it must run: a
+      # script that is missing, skipped (no Xray) or that quietly ran fewer
+      # checks cannot pass this step. (A skipped test prints "skip" and exits 0.)
+      - name: Test profiles, routes, settings, DNS and update reachability
+        env:
+          RIG_XRAY: ${{ github.workspace }}/prebuilt/x86_64/xray
+          RIG_SINGBOX: ${{ github.workspace }}/.test-tools/sing-box
+          RIG_DNSMASQ: /usr/sbin/dnsmasq
+        run: |
+          set -euo pipefail
+          test -x "$RIG_XRAY"
+          test -x "$RIG_DNSMASQ"
+          "$RIG_XRAY" version | head -1
+          "$RIG_DNSMASQ" --version | head -1
+          run_suite() { # script minimum-checks
+            local out="$RUNNER_TEMP/$(basename "$1").out" n
+            RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"
+            grep -q '^  skip' "$out" && { echo "::error::$1 skipped itself"; return 1; }
+            n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
+            [ -n "$n" ] && [ "$n" -ge "$2" ] || { echo "::error::$1 did not report at least $2 passing checks and no failure (got '${n:-none}')"; return 1; }
+            echo "== $1: $n checks passed"
+          }
+          run_suite test/test-profiles.sh 103
+          run_suite test/test-profile-routes.sh 14
+          run_suite test/test-profile-settings.sh 59
+          run_suite test/test-profile-dns.sh 10
+          # Real dnsmasq + real Xray: no verified route => REFUSED at once, not silence.
+          run_suite test/test-profile-dnsgate.sh 32
+          # Weighted routing measured over real connections through a real Xray balancer.
+          run_suite test/test-profile-weighted.sh 13
+          # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).
+          run_suite test/test-profile-health.sh 29
+          # The listener allocator: a profile switch must hand its ports back,
+          # a live worker must keep its own, and eight allocators at once must
+          # never agree on a number they should not.
+          run_suite test/test-profile-ports.sh 24
+          # The route monitor: exit-address drift, the 0-100 score, and a spent
+          # restart budget being re-armed on a clock (stand-in workers, real curl).
+          run_suite test/test-profile-monitor.sh 29
+          run_suite test/test-update-reach.sh 20
+          run_suite test/test-update-http.sh 69
+          # busybox awk is what a router runs; the pipe regression needs it
+          # (without it the suite prints "skip" and this step fails).
+          command -v busybox >/dev/null || sudo apt-get install -y --no-install-recommends busybox-static >/dev/null
+          run_suite test/test-profile-pipes.sh 76
+          # No suite may emit the broken-pipe error while reporting success.
+          if grep -l 'I/O error' "$RUNNER_TEMP"/test-profile*.out "$RUNNER_TEMP"/test-update*.out 2>/dev/null; then
+            echo "::error::a suite printed 'I/O error' (broken pipe) while passing"; exit 1
+          fi
+          python3 test/test-unified-update.py
+          node test/test-profiles-ui.js
+          node test/test-i18n.js
+
+      # IPv6 must not walk around the profile routes. Real nft and network
+      # namespaces need root; the suite prints "skip" without them, and a skip
+      # fails this step.
+      - name: Test IPv6 is refused while a profile runs (real nft, namespaces)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/test-profile-ipv6.out"
+          sudo env "PATH=$PATH:/usr/sbin:/sbin" RIG_ROOT="$RUNNER_TEMP/zgz-rig-ipv6" timeout -k 5 150 sh test/test-profile-ipv6.sh 2>&1 | tee "$out"
+          if grep -q '^  skip' "$out"; then echo "::error::test-profile-ipv6.sh skipped itself"; exit 1; fi
+          n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
+          [ -n "$n" ] && [ "$n" -ge 24 ] || { echo "::error::test-profile-ipv6.sh did not report at least 24 passing checks and no failure (got '${n:-none}')"; exit 1; }
+
       # Separate from the suites above because it depends on somebody else's
       # server list being up this morning, which is not a reason to fail a
       # build. It is here because it is the only check that reads what the
@@ -364,20 +503,30 @@ jobs:
           cut -f3 live.tsv | sort | uniq -c | sort -rn
 
           # Every single one, in front of the binary that would have to run it.
-          rej=0
+          rej=0; rej_merge=0; rej_other=0
           while IFS=$'\t' read -r tag label proto host port payload; do
             case "$proto" in hysteria2|tuic) continue ;; esac
             printf '{"log":{"loglevel":"none"},"outbounds":[%s]}' \
               "$(printf '%s' "$payload" | sed 's/^{/{"tag":"proxy",/')" > one.json
             if ! ./prebuilt/x86_64/xray run -test -config one.json >one.err 2>&1; then
               rej=$((rej+1))
-              echo "Live subscription entry rejected by the core: $proto $host:$port"
-              tail -n 4 one.err | cut -c1-240
+              # Why, not just how many. A mask type only Xray-patterniha has
+              # ("unknown config id: merge") is a different finding from an
+              # entry that is malformed, and neither may be hidden or counted
+              # as working. Zirgozar selects the patterniha core for the first
+              # kind (find_xray, test/test-xray-merge-mask.sh).
+              if grep -q 'unknown config id: merge' one.err; then
+                rej_merge=$((rej_merge+1))
+              else
+                rej_other=$((rej_other+1))
+                echo "Live subscription entry rejected by the core: $proto $host:$port"
+                tail -n 4 one.err | cut -c1-240
+              fi
             fi
           done < live.tsv
-          echo "rejected by the core: $rej of $(wc -l < live.tsv)"
-          printf '### Live subscription check\n\nRejected entries: %s of %s. This external-data check is informational; deterministic config tests remain mandatory.\n' \
-            "$rej" "$(wc -l < live.tsv)" >> "$GITHUB_STEP_SUMMARY"
+          echo "rejected by the core: $rej of $(wc -l < live.tsv) (merge mask, patterniha-only: $rej_merge; other: $rej_other)"
+          printf '### Live subscription check\n\nRejected by the official core: %s of %s. Of those, %s use the FinalMask type `merge`, which only Xray-patterniha 26.10.27+ implements (Zirgozar selects that core for them), and %s are rejected for another reason. This external-data check is informational; deterministic config tests remain mandatory.\n' \
+            "$rej" "$(wc -l < live.tsv)" "$rej_merge" "$rej_other" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: test
@@ -412,6 +561,8 @@ jobs:
             openwrt_arch: arm_xscale
           - name: aarch64_cortex-a53    # filogic, rockchip, newer ARM64 routers
             openwrt_arch: aarch64_cortex-a53
+          - name: aarch64_cortex-a53_neon-vfpv4    # GL.iNet Flint 3 (QSDK)
+            openwrt_arch: aarch64_cortex-a53_neon-vfpv4
           - name: aarch64_cortex-a72    # bcm27xx, Raspberry Pi 4
             openwrt_arch: aarch64_cortex-a72
           - name: aarch64_cortex-a76    # Raspberry Pi 5
@@ -449,12 +600,23 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Fetch the Xray core for ${{ matrix.name }}
+      - name: Set up Go for the Amnezia importer
+        uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build the Amnezia importer
+        run: sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
+
+      - name: Fetch Xray for the live smoke test
+        if: matrix.name == 'x86_64'
         env:
           XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
         run: |
           set -euo pipefail
-          sh ./build/build-core.sh ${{ matrix.name }}
+          . ./build/packages.inc.sh
+          ensure_xray "$PWD" x86_64
           ls -l prebuilt/${{ matrix.openwrt_arch }}/xray
           file prebuilt/${{ matrix.openwrt_arch }}/xray
 
@@ -507,17 +669,23 @@ jobs:
           # A few hundred megabytes, fetched by every architecture at once:
           # downloads.openwrt.org has broken one such transfer off mid-way
           # over HTTP/2 (curl error 92), which --retry alone does not retry.
-          curl -fsSL --http1.1 --retry 5 --retry-all-errors --retry-delay 10 \
+          curl -fsSL --http1.1 --connect-timeout 20 --max-time 180 \
+               --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 540 \
                -o sdk.tar "$base/$name"
           mkdir -p sdk
           case "$name" in
-            *.zst) sudo apt-get update -qq && sudo apt-get install -y zstd
+            *.zst) if ! command -v unzstd >/dev/null 2>&1; then
+                     sudo -E sh build/ci-install-apt.sh zstd
+                   fi
                    tar --use-compress-program=unzstd -xf sdk.tar -C sdk --strip-components=1 ;;
             *.xz)  tar -xJf sdk.tar -C sdk --strip-components=1 ;;
           esac
 
           echo "APK_BIN=$PWD/sdk/staging_dir/host/bin/apk" >> "$GITHUB_ENV"
           "$PWD/sdk/staging_dir/host/bin/apk" --version
+
+      - name: Verify Psiphon server entries
+        run: python3 build/fetch-psiphon-entries.py package/zirgozar/files/psiphon-server-entries
 
       - name: Package for ${{ matrix.openwrt_arch }}
         env:
@@ -538,6 +706,8 @@ jobs:
           done
 
           rm -rf verify && mkdir -p verify/apk verify/ipk
+          "$APK_BIN" adbdump dist/zirgozar-*.apk > verify/apk-metadata
+          grep -Fx '  arch: ${{ matrix.openwrt_arch }}' verify/apk-metadata
           "$APK_BIN" extract --destination verify/apk --allow-untrusted --no-chown dist/zirgozar-*.apk
 
           tar -xzf dist/zirgozar_*_${{ matrix.openwrt_arch }}.ipk -C verify/ipk
@@ -550,7 +720,12 @@ jobs:
           # shipped without its executable bit is a package that installs
           # perfectly and then does nothing at all.
           for base in verify/apk verify/ipk/data; do
-            test -x "$base/usr/libexec/zirgozar/xray"
+            test ! -e "$base/usr/libexec/zirgozar/xray"
+            test ! -e "$base/usr/libexec/zirgozar/sing-box"
+            test -x "$base/etc/init.d/zirgozar-clients"
+            test -x "$base/usr/libexec/rpcd/luci.zirgozar_clients"
+            test -x "$base/usr/libexec/zgz-clients-firewall"
+            test -s "$base/etc/config/zirgozar_clients"
             test -x "$base/etc/init.d/zirgozar"
             test -x "$base/etc/init.d/zirgozar-dns"
             test -x "$base/usr/libexec/rpcd/luci.zirgozar"
@@ -559,9 +734,9 @@ jobs:
                 echo "::error::$base/usr/libexec/$s is not executable"; exit 1; }
             done
             test -s "$base/etc/zirgozar/version"
+            test -s "$base/usr/share/zirgozar/psiphon-server-entries"
           done
           echo "== every shipped helper is executable in both formats"
-          file verify/apk/usr/libexec/zirgozar/xray
 
           # The version the web interface shows has to be the version that
           # was built, not one somebody forgot to bump.
@@ -586,7 +761,10 @@ jobs:
             for module in package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/*.js; do
               cmp "$module" "$base/www/luci-static/resources/zirgozar/$(basename "$module")"
             done
-            for v in settings nodes node subscribe other update traffic geoview acl log; do
+            for font in package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/*; do
+              cmp "$font" "$base/www/luci-static/resources/zirgozar/fonts/$(basename "$font")"
+            done
+            for v in settings profiles nodes node subscribe other update traffic geoview acl log; do
               test -s "$base/www/luci-static/resources/view/zirgozar/$v.js"
             done
           done
@@ -630,6 +808,24 @@ jobs:
         with:
           path: artifacts
 
+      - name: Set up Go for the ARM soft-float build
+        uses: actions/setup-go@v6
+        with:
+          # The pinned Psiphon TLS fork checks the Go TLS struct layout at startup.
+          go-version: '1.22.10'
+          cache: false
+
+      - name: Build and test ARM cores without hardware floating point
+        run: |
+          set -euo pipefail
+          sudo -E sh build/ci-install-apt.sh qemu-user libclang-dev
+          sh build/build-amnezia.sh arm_cortex-a9
+          RIG_AMNEZIA_ARCH=arm_cortex-a9 RIG_AMNEZIA_CPU=cortex-a9,vfp=off,vfp-d32=off,neon=off sh test/test-amnezia.sh
+          sh build/build-warp-softfloat.sh warp-plus release
+          sh build/build-warp-softfloat.sh vwarp release
+          sh build/build-arm-softfloat.sh sing-box-lx release
+          sh build/build-arm-softfloat.sh aether release
+
       - name: Lay the files out for the release
         run: |
           set -euo pipefail
@@ -666,27 +862,7 @@ jobs:
           esac
           test "$tag" = "$expected"
 
-          cat > notes.md <<'NOTES'
-          Pick the package that matches your router. OpenWrt changed package
-          manager in 25.12, so both formats are here.
-
-          | Your OpenWrt | Files |
-          |---|---|
-          | 25.12 and later | `zirgozar-<version>.<arch>.apk` |
-          | 24.10, 23.05 | `zirgozar_<version>_<arch>.ipk` |
-
-          Your architecture is `DISTRIB_ARCH` in `/etc/openwrt_release`.
-
-          Then open LuCI, go to **Services -> Zirgozar**, turn on the Main switch and press **Save & Apply**.
-
-          راهنمای کامل: README.md · Full guide in English: README.en.md
-          NOTES
-          sed -i 's/^          //' notes.md
-          if [ -f ".github/release-notes/$tag.md" ]; then
-            cp ".github/release-notes/$tag.md" notes.md
-          elif [ -f ".github/release-notes/${tag%-r*}.md" ]; then
-            cp ".github/release-notes/${tag%-r*}.md" notes.md
-          fi
+          sh build/release-notes.sh "$tag" > notes.md
 
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release/* --clobber

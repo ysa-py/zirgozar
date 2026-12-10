@@ -1,0 +1,1135 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+# Part of Zirgozar - https://github.com/dreamboxone/zirgozar
+#
+# zgz-profile - the profile and worker manager.
+#
+# Three primary profiles, one LAN-facing ingress (the Xray core zgz-mkconfig
+# builds), one route registry:
+#
+#   a   Tor reverse     + Aether (MASQUE / HTTP2) + Psiphon chain -> Psiphon exit
+#   b   Psiphon reverse + Aether (MASQUE / HTTP2) + Tor chain     -> Tor exit
+#   c   mode dual-chain    one Aether process, Tor chain AND Psiphon chain,
+#                          two output listeners (the long-standing behaviour)
+#       mode dual-reverse  two Aether processes: c-tor (Tor reverse only) and
+#                          c-psiphon (Psiphon reverse only)
+#
+# Nothing here is on unless `aether_profile` names a profile. Empty means the
+# single-instance behaviour every existing installation has, untouched.
+#
+# A reverse carrier is an outer transport. A dual-reverse route's application
+# output is Aether's own, and it is labelled that way: it is never called a
+# Tor or Psiphon exit.
+#
+#   zgz-profile plan | routes | upstreams | workers | validate
+#   zgz-profile ports | release WORKER
+#   zgz-profile prepare WORKER | run WORKER
+#   zgz-profile tick | monitor | status [json] | health [json] | events
+#   zgz-profile check-settings | dns-verify | dns-status | dns-gate [status|open|close|follow]
+
+set -e
+. "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
+
+WROOT="$ZGZ_RUN/workers"            # volatile: snapshots, pids, health
+WSTATE="$ZGZ_ETC/workers"           # persistent: identities, Tor, Psiphon state
+MANIFEST="$WROOT/port-manifest.tsv"
+PLOCK="$WROOT/lock"
+REGISTRY="$WROOT/route-registry.tsv"
+ROUTES="$WROOT/routes"
+EVENTS="$WROOT/events.log"
+TAB="$(printf '\t')"
+
+die() { printf '%s\n' "$1" >&2; exit 1; }
+now() { date +%s; }
+lines() { _l="$(grep -c . "$1" 2>/dev/null)" || true; echo "${_l:-0}"; }
+
+# ------------------------------------------------------------------ plan
+
+profiles_enabled() {
+	_pe=""
+	for _p in $(cfg aether_profile ''); do
+		case "$_p" in
+			a|b|c) case " $_pe " in *" $_p "*) : ;; *) _pe="$_pe $_p" ;; esac ;;
+			*) die "Unknown profile '$_p'. There are exactly three: a, b, c." ;;
+		esac
+	done
+	echo $_pe
+}
+
+profile_c_mode() {
+	case "$(cfg profile_c_mode dual-chain)" in
+		dual-reverse) echo dual-reverse ;;
+		dual-chain|'') echo dual-chain ;;
+		*) die "Invalid profile_c_mode. Use dual-chain or dual-reverse." ;;
+	esac
+}
+
+# Bad profile settings are reported once, here, in the main shell: a die
+# inside a $(...) would only end that subshell and read as "no profiles".
+_chk="$(profiles_enabled)" || exit 1
+_chk="$(profile_c_mode)" || exit 1
+
+# worker <TAB> profile <TAB> tor <TAB> psiphon
+# One row per Aether process. dual-chain is one process on purpose: Aether
+# keeps Tor and Psiphon as separate tasks with separate listeners, and
+# splitting them would give each its own tunnel for no gain.
+plan() {
+	for _pp in $(profiles_enabled); do
+		case "$_pp" in
+			a) printf 'a\ta\treverse\tchain\n' ;;
+			b) printf 'b\tb\tchain\treverse\n' ;;
+			c)
+				if [ "$(profile_c_mode)" = dual-reverse ]; then
+					[ "$(cfg_bool profile_c_tor_enabled 1)" != 1 ] || printf 'c-tor\tc\treverse\toff\n'
+					[ "$(cfg_bool profile_c_psiphon_enabled 1)" != 1 ] || printf 'c-psiphon\tc\toff\treverse\n'
+				else
+					_ct=off; _cp=off
+					[ "$(cfg_bool profile_c_chain_tor 1)" != 1 ] || _ct=chain
+					[ "$(cfg_bool profile_c_chain_psiphon 1)" != 1 ] || _cp=chain
+					[ "$_ct$_cp" = offoff ] || printf 'c-chain\tc\t%s\t%s\n' "$_ct" "$_cp"
+				fi ;;
+		esac
+	done
+}
+
+workers() { plan | cut -f1; }
+
+# Logical listener names, in the specification's vocabulary.
+lname() { # worker role
+	case "$1:$2" in
+		a:main) echo PROFILE_A_AETHER_OUTPUT ;;
+		a:tor) echo PROFILE_A_TOR_REVERSE ;;
+		a:psiphon) echo PROFILE_A_PSIPHON_CHAIN ;;
+		b:main) echo PROFILE_B_AETHER_OUTPUT ;;
+		b:psiphon) echo PROFILE_B_PSIPHON_REVERSE ;;
+		b:tor) echo PROFILE_B_TOR_CHAIN ;;
+		c-chain:main) echo PROFILE_C_CHAIN_AETHER_OUTPUT ;;
+		c-chain:tor) echo PROFILE_C_CHAIN_TOR_OUTPUT ;;
+		c-chain:psiphon) echo PROFILE_C_CHAIN_PSIPHON_OUTPUT ;;
+		c-tor:main) echo C_TOR_AETHER_OUTPUT ;;
+		c-tor:tor) echo C_TOR_REVERSE_INTERNAL ;;
+		c-psiphon:main) echo C_PSIPHON_AETHER_OUTPUT ;;
+		c-psiphon:psiphon) echo C_PSIPHON_REVERSE_INTERNAL ;;
+		*:upstream) echo "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')_UPSTREAM" ;;
+		*) return 1 ;;
+	esac
+}
+
+# out_tag <TAB> worker <TAB> listener Xray dials <TAB> what that exit IS.
+# Chain exits are Tor/Psiphon exits. A reverse worker's output is Aether's,
+# carried by Tor or Psiphon; it is not called anything more than that.
+route_defs() {
+	plan | while IFS="$TAB" read -r _w _pf _t _s; do
+		case "$_w" in
+			a) printf 'PROFILE_A_OUT\ta\tpsiphon\tpsiphon-chain-exit\n' ;;
+			b) printf 'PROFILE_B_OUT\tb\ttor\ttor-chain-exit\n' ;;
+			c-chain)
+				[ "$_t" != chain ] || printf 'C_CHAIN_TOR_OUT\tc-chain\ttor\ttor-chain-exit\n'
+				[ "$_s" != chain ] || printf 'C_CHAIN_PSIPHON_OUT\tc-chain\tpsiphon\tpsiphon-chain-exit\n' ;;
+			c-tor) printf 'C_TOR_REVERSE_OUT\tc-tor\tmain\taether-output-via-tor-reverse-carrier\n' ;;
+			c-psiphon) printf 'C_PSIPHON_REVERSE_OUT\tc-psiphon\tmain\taether-output-via-psiphon-reverse-carrier\n' ;;
+		esac
+	done
+}
+
+# ----------------------------------------------------------------- ports
+
+lock_take() {
+	mkdir -p "$WROOT"
+	_n=0
+	while ! mkdir "$PLOCK" 2>/dev/null; do
+		_o="$(cat "$PLOCK/pid" 2>/dev/null)" || _o=""
+		_os="$(cat "$PLOCK/start" 2>/dev/null)" || _os=""
+		if [ -n "$_o" ] && ! proc_is_owned "$_o" "$_os"; then
+			# Its owner is gone, or the pid was recycled: an interrupted run.
+			rm -f "$PLOCK/pid" "$PLOCK/start"; rmdir "$PLOCK" 2>/dev/null || true
+			continue
+		fi
+		_n=$((_n + 1))
+		[ "$_n" -le 50 ] || die "Another zgz-profile run holds the lock."
+		sleep 1
+	done
+	echo "$$" > "$PLOCK/pid"; proc_start_id "$$" > "$PLOCK/start" || true
+}
+lock_drop() { rm -f "$PLOCK/pid" "$PLOCK/start"; rmdir "$PLOCK" 2>/dev/null || true; }
+
+# The manifest with every row whose owner has died marked released. A row
+# with no owner yet is a reservation (prepared, not started) and is kept.
+# port addr purpose worker profile pid startid time status
+manifest_live() {
+	[ -s "$MANIFEST" ] || return 0
+	while IFS="$TAB" read -r _mp _ma _mn _mw _mf _mpid _mst _mt _mss; do
+		[ -n "$_mp" ] || continue
+		if [ -n "$_mpid" ] && [ "$_mpid" != - ]; then
+			proc_is_owned "$_mpid" "$_mst" || { _mpid=-; _mst=-; _mss=released; }
+		fi
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_mp" "$_ma" "$_mn" "$_mw" "$_mf" "$_mpid" "$_mst" "$_mt" "$_mss"
+	done < "$MANIFEST"
+}
+
+manifest_write() { # stdin -> atomic replace
+	mkdir -p "$WROOT"
+	cat > "$MANIFEST.$$" && mv -f "$MANIFEST.$$" "$MANIFEST"
+}
+
+# Reservations left behind by a configuration this router no longer runs.
+#
+# Every profile switch used to leave a permanent row behind: nothing ever
+# released them, so a bounded profile_port_min/profile_port_max filled up with
+# ports belonging to workers that were no longer enabled and a new worker could
+# not start at all ("No free port left in 10840-10845 for PROFILE_B_TOR_CHAIN").
+#
+# A row is dropped only when it is provably free: its worker is not in the
+# current plan, its recorded owner is gone (manifest_live has already rewritten
+# a dead owner to "-"), and nothing is listening on the port. A row whose owner
+# is still alive keeps its port even when the worker has left the plan, so a
+# worker that is shutting down can never have its listener handed to a
+# replacement before it has actually closed it.
+manifest_prune() { # live manifest rows on stdin -> the rows that may stay
+	_mp_plan=" $(plan | cut -f1 | tr '\n' ' ')"
+	while IFS="$TAB" read -r _q1 _q2 _q3 _q4 _q5 _q6 _q7 _q8 _q9; do
+		[ -n "$_q1" ] || continue
+		case "$_mp_plan" in
+			*" $_q4 "*) : ;;
+			*)
+				[ "$_q6" = "-" ] || {
+					printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+					continue
+				}
+				port_in_use "$_q1" && {
+					printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+					continue
+				}
+				continue ;;
+		esac
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_q1" "$_q2" "$_q3" "$_q4" "$_q5" "$_q6" "$_q7" "$_q8" "$_q9"
+	done
+}
+
+# Ports that belong to something else in this configuration.
+reserved_ports() {
+	for _k in bridge_port:10808 aether_upstream_port:10809 aether_aux_port:10810 aether_psiphon_port:10811 aether_main_port:10812 \
+		node_socks_port:0 node_http_port:0 tproxy_port:1082 redir_port:1085 api_port:10853 dns_port:1053; do
+		_v="$(cfg "${_k%%:*}" "${_k##*:}")"
+		case "$_v" in ''|0|*[!0-9]*) : ;; *) echo "$_v" ;; esac
+	done
+	echo 1053; echo 1054
+}
+
+alloc_port() { # worker profile purpose -> port
+	_aw="$1"; _af="$2"; _an="$3"
+	_lo="$(cfg profile_port_min 10820)"; _hi="$(cfg profile_port_max 10899)"
+	for _x in "$_lo" "$_hi"; do
+		case "$_x" in ''|*[!0-9]*) die "Invalid profile port range." ;; esac
+		[ "$_x" -ge 1024 ] && [ "$_x" -le 65535 ] || die "Profile ports must be 1024-65535."
+	done
+	[ "$_lo" -lt "$_hi" ] || die "Invalid profile port range."
+	lock_take
+	_cur="$(manifest_live | manifest_prune)"
+	_have="$(printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" '$4 == w && $3 == n && !d { print $1; d = 1 }')"
+	if [ -n "$_have" ]; then
+		# Stable across restarts: Xray's configuration names this port.
+		_own="$(printf '%s\n' "$_cur" | awk -F'\t' -v p="$_have" '$1 == p && !d { print $6; d = 1 }')"
+		if ! port_in_use "$_have" || { [ -n "$_own" ] && [ "$_own" != - ]; }; then
+			printf '%s\n' "$_cur" | awk 'NF' | manifest_write; lock_drop; echo "$_have"; return 0
+		fi
+	fi
+	_taken="$({ printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" 'NF && !($4 == w && $3 == n) { print $1 }'; reserved_ports; })"
+	_p="$_lo"
+	while [ "$_p" -le "$_hi" ]; do
+		if ! printf '%s\n' "$_taken" | grep -x "$_p" >/dev/null && ! port_in_use "$_p"; then
+			{
+				printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" 'NF && !($4 == w && $3 == n)'
+				printf '%s\t127.0.0.1\t%s\t%s\t%s\t-\t-\t%s\treserved\n' "$_p" "$_an" "$_aw" "$_af" "$(now)"
+			} | manifest_write
+			lock_drop; echo "$_p"; return 0
+		fi
+		_p=$((_p + 1))
+	done
+	lock_drop
+	die "No free port left in $_lo-$_hi for $_an. Ports held by a worker of a profile that is no longer enabled are released here once that worker has gone; a worker that is still running keeps its own. Stop whatever is listening in the range, widen profile_port_min/profile_port_max, or release a worker by hand (zgz-profile release WORKER)."
+}
+
+port_of() { # worker role -> port (allocating on first use)
+	_pw="$1"; _pr="$2"
+	_pf="$(plan | awk -F'\t' -v w="$_pw" '$1 == w && !d { print $2; d = 1 }')"
+	[ -n "$_pf" ] || die "Unknown worker $_pw."
+	alloc_port "$_pw" "$_pf" "$(lname "$_pw" "$_pr")"
+}
+
+cmd_ports() {
+	[ -s "$MANIFEST" ] || { echo "no ports allocated"; return 0; }
+	printf 'PORT\tADDR\tPURPOSE\tWORKER\tPROFILE\tPID\tSTART\tALLOCATED\tSTATUS\n'
+	manifest_live
+}
+
+cmd_release() {
+	[ -n "${1:-}" ] || die "Usage: zgz-profile release WORKER"
+	lock_take
+	manifest_live | awk -F'\t' -v w="$1" 'NF && $4 != w' | manifest_write
+	lock_drop
+}
+
+# ----------------------------------------------------------------- routes
+
+# What mkconfig needs: out_tag worker port weight kind carrier
+cmd_routes() {
+	route_defs | while IFS="$TAB" read -r _tag _w _role _kind; do
+		_port="$(port_of "$_w" "$_role")" || exit 1
+		_wt="$(cfg "route_weight_$_tag" 1)"
+		case "$_wt" in ''|0|*[!0-9]*) _wt=1 ;; esac
+		_carrier=none
+		case "$_w" in a|c-tor) _carrier=tor-reverse ;; b|c-psiphon) _carrier=psiphon-reverse ;; esac
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_wt" "$_kind" "$_carrier"
+	done
+}
+
+# Weighted distribution. Xray's balancers have no weights of their own, but
+# "random" picks uniformly among the outbounds a balancer's selector matches.
+# A route that appears N times is therefore picked N times as often. The
+# weights are reduced by their greatest common divisor and, when the total is
+# still above REPLICA_CAP, scaled down proportionally (never below one copy),
+# so the resolution is 1/REPLICA_CAP and the number of outbounds is bounded.
+# tag <TAB> copies
+REPLICA_CAP=24
+cmd_replicas() {
+	cmd_routes | awk -F'\t' -v cap="$REPLICA_CAP" '
+		function gcd(a, b) { while (b) { t = a % b; a = b; b = t } return a }
+		{ tag[NR] = $1; w[NR] = $4 + 0; if (w[NR] < 1) w[NR] = 1 }
+		END {
+			g = 0; for (i = 1; i <= NR; i++) g = gcd(g, w[i])
+			if (g < 1) g = 1
+			tot = 0; for (i = 1; i <= NR; i++) { w[i] = w[i] / g; tot += w[i] }
+			for (i = 1; i <= NR; i++) {
+				n = w[i]
+				if (tot > cap) { n = int(w[i] * cap / tot + 0.5); if (n < 1) n = 1 }
+				printf "%s\t%d\n", tag[i], n
+			}
+		}'
+}
+
+# worker <TAB> port: the inbound Xray gives each worker for its initial
+# connections (the outer ones, which may leave through a standalone WARP).
+cmd_upstreams() {
+	for _w in $(workers); do
+		printf '%s\t%s\n' "$_w" "$(port_of "$_w" upstream)"
+	done
+}
+
+# a and b ask for Psiphon CDN; c keeps whatever the node says unless told.
+worker_psiphon_mode() {
+	_wm="$(cfg profile_psiphon_mode '')"
+	if [ -z "$_wm" ]; then case "$1" in a|b) _wm=cdn ;; esac; fi
+	echo "$_wm"
+}
+
+node_field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$ZGZ_ETC/bridge.json" | head -1; }
+
+# Every numeric / enumerated setting the web page can write, checked the same
+# way whether it arrived by LuCI, uci or hand-editing. An empty value means
+# "default" and is fine. Used by `check-settings` (always) and by `validate`
+# (when a profile is on, so existing installations are never newly refused).
+num_in() { # key min max
+	_v="$(cfg "$1" '')"
+	[ -n "$_v" ] || return 0
+	case "$_v" in *[!0-9]*) SET_ERR="$1 must be a whole number ($2-$3), not '$_v'."; return 1 ;; esac
+	if [ "$_v" -lt "$2" ] || [ "$_v" -gt "$3" ]; then SET_ERR="$1 must be between $2 and $3, not $_v."; return 1; fi
+	return 0
+}
+
+route_tag_known() {
+	route_defs | cut -f1 | grep -x "$1" >/dev/null
+}
+
+check_settings() {
+	SET_ERR=""
+	_m="$(cfg route_mode auto)"
+	case "$_m" in auto|failover|active-active|weighted|least-latency) : ;; *) SET_ERR="route_mode must be auto, failover, active-active, weighted or least-latency, not '$_m'."; return 1 ;; esac
+	case "$(cfg profile_c_mode dual-chain)" in dual-chain|dual-reverse|'') : ;; *) SET_ERR="profile_c_mode must be dual-chain or dual-reverse."; return 1 ;; esac
+	for _p in $(cfg aether_profile ''); do
+		case "$_p" in a|b|c) : ;; *) SET_ERR="aether_profile may only name a, b or c, not '$_p'."; return 1 ;; esac
+	done
+	case "$(cfg profile_ipv6_direct '')" in ''|0|1|on|off|true|false|yes|no|enabled|disabled) : ;; *) SET_ERR="profile_ipv6_direct must be 0 or 1."; return 1 ;; esac
+	case "$(cfg profile_psiphon_mode '')" in ''|auto|cdn|direct) : ;; *) SET_ERR="profile_psiphon_mode must be auto, cdn or direct."; return 1 ;; esac
+	num_in profile_port_min 1024 65535 && num_in profile_port_max 1024 65535 &&
+	num_in profile_max_workers 1 8 && num_in route_health_interval 5 3600 &&
+	num_in route_probe_timeout 1 60 && num_in route_fail_threshold 1 20 &&
+	num_in route_recover_threshold 1 20 && num_in route_quarantine_secs 10 86400 &&
+	num_in route_max_latency_ms 0 60000 && num_in route_min_samples 1 100 &&
+	num_in route_stall_secs 10 3600 && num_in route_restart_max 0 50 &&
+	num_in route_restart_cooldown 60 86400 && num_in route_egress_secs 1 86400 &&
+	num_in route_score_latency_ref 50 60000 || return 1
+	_pmin="$(cfg profile_port_min 10820)"; _pmax="$(cfg profile_port_max 10899)"
+	case "$_pmin$_pmax" in *[!0-9]*) SET_ERR="Listener port range is not numeric."; return 1 ;; esac
+	if [ "$_pmin" -ge "$_pmax" ]; then SET_ERR="profile_port_min ($_pmin) must be below profile_port_max ($_pmax)."; return 1; fi
+	# The allocator steps over the ports this router already uses, so a range
+	# that merely contains one is fine; what matters is that enough remain for
+	# every listener the enabled workers need (three per worker at most).
+	_need=$(( $(workers | grep -c .) * 3 ))
+	_taken=0
+	for _rp in $(reserved_ports | sort -u); do
+		if [ "$_rp" -ge "$_pmin" ] && [ "$_rp" -le "$_pmax" ]; then _taken=$((_taken + 1)); fi
+	done
+	if [ $((_pmax - _pmin + 1 - _taken)) -lt "$_need" ]; then SET_ERR="Listener range $_pmin-$_pmax has too few free ports for $_need listeners."; return 1; fi
+	for _k in route_pin route_primary; do
+		_t="$(cfg "$_k" '')"
+		[ -n "$_t" ] || continue
+		case "$_t" in *[!A-Za-z0-9_]*) SET_ERR="$_k is not a route name."; return 1 ;; esac
+		route_tag_known "$_t" || { SET_ERR="$_k names $_t, which is not a route of the enabled profiles ($(route_defs | cut -f1 | tr '\n' ' '))."; return 1; }
+	done
+	for _t in $(route_defs | cut -f1); do
+		_wv="$(cfg "route_weight_$_t" '')"
+		[ -n "$_wv" ] || continue
+		case "$_wv" in *[!0-9]*|0) SET_ERR="route_weight_$_t must be 1-100."; return 1 ;; esac
+		[ "$_wv" -le 100 ] || { SET_ERR="route_weight_$_t must be 1-100."; return 1; }
+	done
+	return 0
+}
+
+cmd_check_settings() {
+	if check_settings; then echo "ok"; return 0; fi
+	die "$SET_ERR"
+}
+
+cmd_validate() {
+	[ -n "$(profiles_enabled)" ] || { echo "no profile enabled (legacy single-instance mode)"; return 0; }
+	check_settings || die "$SET_ERR"
+	bridge_is_aether || die "Profiles need an Aether config selected as the node."
+	_proto="$(node_field protocol)"; _trans="$(node_field transport)"
+	# Resource policy: workers are never silently dropped.
+	_cnt="$(workers | grep -c .)" || _cnt=0
+	_max="$(cfg profile_max_workers 2)"
+	case "$_max" in ''|*[!0-9]*) _max=2 ;; esac
+	[ "$_cnt" -le "$_max" ] || die "$_cnt Aether workers are enabled but profile_max_workers is $_max. Raise it deliberately or disable a profile; none is dropped silently."
+	for _w in $(workers); do
+		_row="$(plan | awk -F'\t' -v w="$_w" '$1 == w')"
+		_pf="$(printf '%s' "$_row" | cut -f2)"; _t="$(printf '%s' "$_row" | cut -f3)"; _s="$(printf '%s' "$_row" | cut -f4)"
+		aether_modes_validate "$_t" "$_s" "$_proto" "$_trans" || die "Worker $_w: $ZGZ_MODE_ERR (node is $_proto/$_trans)"
+		_pm="$(worker_psiphon_mode "$_pf")"
+		psiphon_mode_valid "$_pm" || die "Invalid Psiphon connection mode '$_pm'."
+		echo "ok $_w tor=$_t psiphon=$_s protocol=$_proto/$_trans psiphon_mode=${_pm:-node}"
+	done
+}
+
+# --------------------------------------------------------------- workers
+
+cmd_prepare() {
+	_w="${1:-}"
+	[ -n "$_w" ] || die "Usage: zgz-profile prepare WORKER"
+	_row="$(plan | awk -F'\t' -v w="$_w" '$1 == w')"
+	[ -n "$_row" ] || die "Worker $_w is not part of the enabled profiles."
+	_pf="$(printf '%s' "$_row" | cut -f2)"; _t="$(printf '%s' "$_row" | cut -f3)"; _s="$(printf '%s' "$_row" | cut -f4)"
+	[ -s "$ZGZ_ETC/bridge.json" ] || die "No Aether config is selected."
+	_id="$(node_field id)"
+	case "$_id" in ''|*[!A-Za-z0-9_]*) die "Invalid Aether account identifier." ;; esac
+	aether_modes_validate "$_t" "$_s" "$(node_field protocol)" "$(node_field transport)" || die "Worker $_w: $ZGZ_MODE_ERR"
+	_pm="$(worker_psiphon_mode "$_pf")"
+	_pmain="$(port_of "$_w" main)"; _pup="$(port_of "$_w" upstream)"
+	_ptor=""; _pps=""
+	[ "$_t" = off ] || [ "$_t" = only ] || _ptor="$(port_of "$_w" tor)"
+	[ "$_s" = off ] || [ "$_s" = only ] || _pps="$(port_of "$_w" psiphon)"
+	umask 077
+	_dir="$WROOT/$_w"
+	mkdir -p "$_dir" "$WSTATE/$_w/state"
+	# This worker's own effective configuration, frozen for its lifetime.
+	cp "$ZGZ_ETC/bridge.json" "$_dir/bridge.json.new" && mv -f "$_dir/bridge.json.new" "$_dir/bridge.json"
+	{
+		printf 'worker=%s\ntor=%s\npsiphon=%s\n' "$_w" "$_t" "$_s"
+		printf 'port_main=%s\nport_upstream=%s\n' "$_pmain" "$_pup"
+		[ -z "$_ptor" ] || printf 'port_tor=%s\n' "$_ptor"
+		[ -z "$_pps" ] || printf 'port_psiphon=%s\n' "$_pps"
+		[ -z "$_pm" ] || [ "$_s" = off ] || printf 'psiphon_mode=%s\n' "$_pm"
+	} > "$_dir/override.new"
+	mv -f "$_dir/override.new" "$_dir/override"
+	[ -L "$_dir/state" ] || ln -s "$WSTATE/$_w/state" "$_dir/state"
+	# The first worker to ask inherits the identities this node already has,
+	# by copy and never over an existing file, so nothing is lost on the way
+	# in and no two workers start out holding the same key. Later workers
+	# register accounts of their own.
+	_legacy="$ZGZ_ETC/aether/$_id"
+	if [ -d "$_legacy" ] && mkdir "$_legacy/.seed-claim" 2>/dev/null; then
+		echo "$_w" > "$_legacy/.seed-claim/worker"
+		for _f in "$_legacy"/*; do
+			[ -e "$_f" ] || continue
+			[ -e "$WSTATE/$_w/state/${_f##*/}" ] || cp -R "$_f" "$WSTATE/$_w/state/${_f##*/}"
+		done
+	fi
+	echo "$_dir"
+}
+
+# The command procd supervises. It becomes zgz-aether, so the pid recorded
+# here is the pid of the process that owns the listeners.
+cmd_run() {
+	_w="${1:-}"
+	[ "$(cfg_bool enabled 0)" = 1 ] || die "Main switch is off - not starting"
+	_dir="$(cmd_prepare "$_w")" || exit 1
+	# An environment of its own: nothing AETHER_* leaks in from another worker
+	# or from the shell that started this one.
+	for _v in $(env | sed -n 's/^\(AETHER_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$_v"; done
+	lock_take
+	_st="$(proc_start_id "$$")"
+	manifest_live | awk -F'\t' -v w="$_w" -v pid="$$" -v st="$_st" 'BEGIN { OFS = "\t" } NF { if ($4 == w) { $6 = pid; $7 = st; $9 = "running" } print }' | manifest_write
+	lock_drop
+	echo "$$" > "$_dir/pid"; echo "$_st" > "$_dir/start"
+	ZGZ_WORKER_DIR="$_dir"
+	export ZGZ_WORKER_DIR
+	exec "$ZGZ_LIB/zgz-aether" run
+}
+
+# ---------------------------------------------------------------- monitor
+
+ev() { # route text
+	mkdir -p "$WROOT"
+	printf '%s %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" >> "$EVENTS"
+	if [ "$(lines "$EVENTS")" -gt 400 ]; then
+		tail -200 "$EVENTS" > "$EVENTS.new" && mv -f "$EVENTS.new" "$EVENTS"
+	fi
+}
+
+sget() { sed -n "s/^$2=//p" "$ROUTES/$1.state" 2>/dev/null | tail -1; }
+sset() { # route key value
+	mkdir -p "$ROUTES"
+	{ grep -v "^$2=" "$ROUTES/$1.state" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } > "$ROUTES/$1.state.new"
+	mv -f "$ROUTES/$1.state.new" "$ROUTES/$1.state"
+}
+
+xray_bin() { echo "${ZGZ_XRAY_BIN:-$ZGZ_OWN_DIR/xray}"; }
+xray_api() { echo "127.0.0.1:$(cfg api_port 10853)"; }
+
+# One real request through the whole route: the name is resolved at the far
+# end (socks5h), TLS is negotiated, an HTTP answer comes back. Either of two
+# independent destinations is enough; both failing is what counts as a route
+# failure, so one probe endpoint being down never condemns a route. The probe
+# talks to the worker's own listener, never through Xray: it cannot loop.
+probe_route() { # port -> "ok MS" | "fail"
+	_u1="$(cfg route_probe_url 'https://www.gstatic.com/generate_204')"
+	_u2="$(cfg route_probe_url2 'https://cp.cloudflare.com/generate_204')"
+	_tmo="$(cfg route_probe_timeout 8)"
+	for _u in "$_u1" "$_u2"; do
+		_o="$(curl -s -o /dev/null --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$_tmo" \
+			-w '%{http_code} %{time_total}' "$_u" 2>/dev/null)" || continue
+		case "${_o%% *}" in
+			200|204) printf 'ok %s\n' "$(awk -v t="${_o#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"; return 0 ;;
+		esac
+	done
+	echo fail
+}
+
+# The address the world sees for this route. Measured, never assumed, and
+# reported as measured: two routes may well show the same one.
+egress_route() { # port
+	[ "$(cfg_bool route_egress_check 1)" = 1 ] || return 0
+	_ip="$(curl -s --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time 10 "$(cfg route_egress_url 'https://api.ipify.org')" 2>/dev/null)" || return 0
+	case "$_ip" in *[!0-9a-fA-F.:]*|'') return 0 ;; esac
+	echo "$_ip"
+}
+
+# The address the world sees does change: a Tor route gets a new circuit, a
+# Psiphon CDN front moves, a WARP endpoint is re-registered. The measurement is
+# repeated (route_egress_secs) rather than taken once at admission, the previous
+# value is kept, and a change is written to the event log instead of silently
+# overwriting the number the page showed a minute ago. Reported as measured:
+# two routes may well show the same address.
+egress_update() { # route tag port
+	[ "$(cfg_bool route_egress_check 1)" = 1 ] || return 0
+	_ip="$(egress_route "$2")" || _ip=""
+	[ -n "$_ip" ] || return 0
+	_prev_ip="$(sget "$1" egress_ip)"
+	if [ -n "$_prev_ip" ] && [ "$_prev_ip" != "$_ip" ]; then
+		sset "$1" egress_prev "$_prev_ip"
+		sset "$1" egress_changed_at "$(now)"
+		ev "$1" "egress address changed $_prev_ip -> $_ip"
+	fi
+	sset "$1" egress_ip "$_ip"; sset "$1" egress_at "$(now)"
+}
+
+# A single 0-100 number for the page and the event log, from what was actually
+# measured on this route: loss, latency and jitter against a reference, plus
+# consecutive failed probes. It never decides anything by itself - quarantine
+# stays with the thresholds the user set - so a high-latency Tor route is not
+# quietly demoted by it. Latency and jitter only count once enough samples
+# exist, the same window the latency limit uses.
+route_score() { # state eligible latency jitter loss fails -> 0-100
+	awk -v st="$1" -v el="$2" -v lat="${3:-0}" -v jit="${4:-0}" -v loss="${5:-0}" -v fails="${6:-0}" \
+		-v ref="$7" -v n="${8:-0}" -v min="${9:-1}" 'BEGIN {
+		s = (el == 1) ? 100 : 40
+		if (loss > 100) loss = 100
+		s -= loss * 0.4
+		if (el == 1 && n >= min && ref > 0) {
+			if (lat > ref) { d = lat / ref - 1; if (d > 2) d = 2; s -= d * 15 }
+			if (jit > ref / 2) { d = jit / (ref / 2) - 1; if (d > 2) d = 2; s -= d * 5 }
+		}
+		if (fails > 5) fails = 5
+		s -= fails * 4
+		if (s < 0) s = 0
+		if (s > 100) s = 100
+		printf "%d", s + 0.5
+	}'
+}
+
+route_bytes() { # outbound tag -> bytes, or empty when the core cannot say
+	[ -x "$(xray_bin)" ] || return 0
+	"$(xray_bin)" api statsquery -s "$(xray_api)" -pattern "outbound>>>$1>>>traffic" 2>/dev/null |
+		awk -F: '/"value"/ { gsub(/[^0-9]/, "", $2); s += $2; f = 1 } END { if (f) print s + 0 }'
+}
+
+established_on() { # port: connections users have open on the route's listener
+	_h="$(printf '%04X' "$1")"
+	awk -v p=":$_h" '$4 == "01" && substr($2, length($2) - 4) == p { n++ } END { print n + 0 }' \
+		"${ZGZ_PROC_NET:-/proc/net}/tcp" "${ZGZ_PROC_NET:-/proc/net}/tcp6" 2>/dev/null
+}
+
+xray_has() { # tag
+	[ -x "$(xray_bin)" ] || return 1
+	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep "\"tag\": \"$1\"" >/dev/null
+}
+
+# Every copy of a route (the route itself and any weight replicas) enters and
+# leaves the balancer together: a half-removed route would keep a share of
+# the traffic while quarantined.
+route_tags() { # route tag -> all outbound tags of that route
+	if [ -s "$ROUTES/$1.outbound.json" ]; then
+		grep -o '"tag": *"[^"]*"' "$ROUTES/$1.outbound.json" | sed 's/.*: *"\(.*\)"/\1/'
+	else echo "$1"; fi
+}
+
+route_leave() { # out of the balancer; the worker and its siblings stay as they are
+	_rl_gone=0
+	for _rl_t in $(route_tags "$1"); do
+		xray_has "$_rl_t" || continue
+		"$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1 && _rl_gone=1
+	done
+	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
+	return 0
+}
+route_enter() {
+	xray_has "$1" && return 0
+	[ -s "$ROUTES/$1.outbound.json" ] || return 0
+	"$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1 && ev "$1" "re-entered balancing"
+	return 0
+}
+
+median() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)]; else print 0 }'; }
+
+tick_route() { # tag worker port kind carrier
+	_tag="$1"; _w="$2"; _port="$3"; _kind="$4"; _car="$5"
+	_dir="$WROOT/$_w"
+	_t="$(now)"
+	_failmax="$(cfg route_fail_threshold 3)"; _okmax="$(cfg route_recover_threshold 2)"
+	_qsecs="$(cfg route_quarantine_secs 300)"; _maxms="$(cfg route_max_latency_ms 0)"
+	_minsamp="$(cfg route_min_samples 5)"; _stall="$(cfg route_stall_secs 120)"
+	_rmax="$(cfg route_restart_max 5)"
+	_rcool="$(cfg route_restart_cooldown 1800)"
+	case "$_rcool" in ''|*[!0-9]*) _rcool=1800 ;; esac
+	_egs="$(cfg route_egress_secs 900)"
+	case "$_egs" in ''|*[!0-9]*) _egs=900 ;; esac
+	_sref="$(cfg route_score_latency_ref 400)"
+	case "$_sref" in ''|*[!0-9]*) _sref=400 ;; esac
+
+	_pid="$(cat "$_dir/pid" 2>/dev/null)" || _pid=""
+	_pst="$(cat "$_dir/start" 2>/dev/null)" || _pst=""
+	_proc=0; proc_is_owned "$_pid" "$_pst" && _proc=1
+	_lis=0; _own=none
+	if [ "$_proc" = 1 ] && port_in_use "$_port"; then
+		_lis=1; _own=unverified
+		_op="$(port_owner_pid "$_port" 2>/dev/null)" || _op=""
+		if [ -n "$_op" ]; then
+			# Aether's own children (Psiphon) hold some listeners: the worker
+			# or one of its children is acceptable, anybody else is not.
+			if [ "$_op" = "$_pid" ] || grep -q "^PPid:[[:space:]]*$_pid\$" "${ZGZ_PROC:-/proc}/$_op/status" 2>/dev/null; then _own=worker
+			else _lis=0; _own="foreign:$_op"; fi
+		fi
+	fi
+
+	_prev="$(sget "$_tag" state)"; _fails="$(sget "$_tag" fails)"; _oks="$(sget "$_tag" oks)"
+	_fails="${_fails:-0}"; _oks="${_oks:-0}"
+	_qu="$(sget "$_tag" quarantined_until)"; _qu="${_qu:-0}"
+
+	_probe=none; _ms=0
+	if [ "$_proc" = 1 ] && [ "$_lis" = 1 ]; then
+		_res="$(probe_route "$_port")"
+		case "$_res" in ok*) _probe=ok; _ms="${_res#ok }" ;; *) _probe=fail ;; esac
+	fi
+	if [ "$_probe" = ok ]; then _fails=0; _oks=$((_oks + 1)); elif [ "$_probe" = fail ]; then _fails=$((_fails + 1)); _oks=0; fi
+
+	# Rolling window of the last 20 probe results: latency, jitter, loss.
+	mkdir -p "$ROUTES"
+	if [ "$_probe" != none ]; then
+		{ tail -19 "$ROUTES/$_tag.samples" 2>/dev/null || true; if [ "$_probe" = ok ]; then echo "$_ms"; else echo -; fi; } > "$ROUTES/$_tag.samples.new"
+		mv -f "$ROUTES/$_tag.samples.new" "$ROUTES/$_tag.samples"
+	fi
+	_n="$(lines "$ROUTES/$_tag.samples")"
+	_good="$(grep -c '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null)" || true; _good="${_good:-0}"
+	_lat="$(grep '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null | median)" || _lat=0
+	_jit="$(grep '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null | awk 'NR == 1 { lo = hi = $1 } { if ($1 < lo) lo = $1; if ($1 > hi) hi = $1 } END { print hi - lo + 0 }')" || _jit=0
+	_loss=0; [ "$_n" -le 0 ] || _loss=$(( (_n - _good) * 100 / _n ))
+
+	# Progress: user bytes through this outbound, and connections open on it.
+	_b="$(route_bytes "$_tag")"; _pb="$(sget "$_tag" bytes)"
+	_delta=0
+	if [ -n "$_b" ] && [ -n "$_pb" ] && [ "$_b" -ge "$_pb" ]; then _delta=$((_b - _pb)); fi
+	[ -z "$_b" ] || sset "$_tag" bytes "$_b"
+	_act=0; [ "$(established_on "$_port")" -le 0 ] || _act=1
+	if [ "$_delta" -gt 0 ] || [ "$_act" = 0 ]; then sset "$_tag" progress_at "$_t"; fi
+	_since="$(sget "$_tag" progress_at)"; _since="${_since:-$_t}"
+	# Only a stall that has lasted the whole window counts as one.
+	[ $((_t - _since)) -ge "$_stall" ] || _act=0
+
+	_state="$(route_classify "$_proc" "$_lis" "$_probe" "$_fails" "$_failmax" "$_delta" "$_act")"
+	_raw="$_state"
+	_usage=in-use; [ "$_act" = 1 ] || [ "$_delta" -gt 0 ] || _usage=HEALTHY_BUT_UNUSED
+	_reason=""
+
+	# Quarantine: dead, stalled, or slower than the user's own limit over
+	# enough samples. A naturally slow route (Tor) is only ever judged against
+	# a limit somebody configured, and only when there is one.
+	_quar=0
+	case "$_state" in
+		FAILED) _quar=1; _reason="process, listener or probe failure" ;;
+		ACTIVE_WITHOUT_EXPECTED_PROGRESS) _quar=1; _reason="connections open, no bytes for ${_stall}s and probe failing" ;;
+	esac
+	if [ "$_maxms" -gt 0 ] && [ "$_good" -ge "$_minsamp" ] && [ "$_lat" -gt "$_maxms" ]; then _quar=1; _reason="median latency ${_lat}ms over the limit of ${_maxms}ms"; fi
+
+	if [ "$_qu" -gt 0 ]; then
+		# Quarantined: out until the cooldown has passed AND complete-route
+		# probes have succeeded the required number of times in a row.
+		if [ "$_t" -lt "$_qu" ]; then _state=QUARANTINED; _reason="cooldown until $_qu"
+		elif [ "$_probe" = ok ] && [ "$_oks" -ge "$_okmax" ] && { [ "$_maxms" -le 0 ] || [ "$_lat" -le "$_maxms" ]; }; then
+			sset "$_tag" quarantined_until 0; _qu=0; route_enter "$_tag"
+			ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
+		else _state=RECOVERING; _reason="needs $_okmax verified probes after the cooldown (have $_oks)"; fi
+	elif [ "$_quar" = 1 ]; then
+		sset "$_tag" quarantined_until $((_t + _qsecs)); _qu=$((_t + _qsecs))
+		route_leave "$_tag"; ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
+	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
+		route_enter "$_tag"
+		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
+			egress_update "$_tag" "$_port"
+			_ip="$(sget "$_tag" egress_ip)"
+			ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
+		else
+			# Still admitted: measure the exit address again when it is due.
+			_ea="$(sget "$_tag" egress_at)"; _ea="${_ea:-0}"
+			case "$_ea" in ''|*[!0-9]*) _ea=0 ;; esac
+			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
+		fi
+	else
+		# Not verified: not in balancing, and nothing is routed around it.
+		route_leave "$_tag"
+	fi
+
+	# Repair is bounded and local: only a hung worker (alive, past the failure
+	# threshold) is stopped, with exponential backoff and a budget, and procd
+	# - itself bounded - starts it again. A dead worker is procd's to restart;
+	# an idle or pending one is nobody's.
+	if [ "$_raw" = FAILED ] && [ "$_proc" = 1 ]; then
+		_rs="$(sget "$_tag" restarts)"; _rs="${_rs:-0}"; _last="$(sget "$_tag" last_restart)"; _last="${_last:-0}"
+		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
+		_back=$((10 * (1 << _e)))
+		if [ "$_rs" -ge "$_rmax" ]; then
+			# A long outage must not brick the route until somebody notices.
+			# The budget is re-armed on a clock - never in a burst - so a
+			# router left alone still recovers while the restart rate stays
+			# bounded by the same exponential backoff.
+			if [ $((_t - _last)) -ge "$_rcool" ]; then
+				_rs=0; sset "$_tag" restarts 0
+				ev "$_tag" "restart budget re-armed after ${_rcool}s without a restart"
+			else
+				_reason="restart budget of $_rmax used; re-armed after ${_rcool}s without a restart"
+			fi
+		fi
+		if [ "$_rs" -ge "$_rmax" ]; then :
+		elif [ $((_t - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
+			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_t"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
+		fi
+	fi
+	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ]; then sset "$_tag" restarts 0; fi
+
+	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && _el=1
+	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
+	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"; sset "$_tag" score "$_score"
+	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$_score" "$_reason"
+}
+
+# ------------------------------------------------------------- DNS gate
+#
+# Lookups from the LAN reach the core through the isolated resolver (dnsmasq,
+# port dnsmasq_port) and the core's resolver port. With no verified route the
+# central balancer's fallback is "block", so the core never answers - and the
+# resolver, whose only upstream is the core, would leave every client waiting
+# for its own timeout. Measured here: no reply at all within 12 s.
+#
+# The gate closes that gap without opening any other path. The resolver's one
+# upstream sits in a servers-file; while no route is admitted the file is empty
+# and dnsmasq answers REFUSED at once (measured 0.00 s, A and AAAA alike); when
+# a verified route is admitted again the upstream is written back. The upstream
+# is only ever the core: nothing here adds a direct or ISP resolver, and the
+# resolver is neither replaced nor restarted. REFUSED (rcode 5) is the answer
+# dnsmasq gives, not SERVFAIL; both are prompt, neither is cached as a name.
+GATE_FILE="$ZGZ_RUN/resolver.servers"
+GATE_STATE="$WROOT/dns-gate"
+
+dns_gate_pid() { # the isolated resolver's own dnsmasq, or nothing
+	_gp="$(cat "$ZGZ_RUN/resolver.pid" 2>/dev/null)" || return 1
+	case "$_gp" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$(cat "${ZGZ_PROC:-/proc}/$_gp/comm" 2>/dev/null)" = dnsmasq ] || return 1
+	tr '\000' '\n' < "${ZGZ_PROC:-/proc}/$_gp/cmdline" 2>/dev/null | grep -Fx -- "--conf-file=$ZGZ_RUN/resolver.conf" >/dev/null || return 1
+	grep -Fx "servers-file=$GATE_FILE" "$ZGZ_RUN/resolver.conf" >/dev/null 2>&1 || return 1
+	echo "$_gp"
+}
+
+# "unknown" until the monitor has decided anything: an empty string would read
+# as a state of its own in the JSON the page parses, and "unknown" is what it
+# actually is.
+dns_gate_state() {
+	_gs_v="$(sed -n 's/^state=//p' "$GATE_STATE" 2>/dev/null | tail -1)" || _gs_v=""
+	echo "${_gs_v:-unknown}"
+}
+
+dns_gate_apply() { # open|closed reason
+	_want="$1"; _why="$2"; mkdir -p "$WROOT"
+	_gp="$(dns_gate_pid)" || {
+		# No isolated resolver in this DNS mode: nothing to gate, and nothing is claimed.
+		printf 'state=unavailable\nreason=%s\n' "the isolated resolver is not running (DNS mode $(cfg dns_mode dnsmasq))" > "$GATE_STATE"
+		return 0
+	}
+	if [ "$_want" = open ]; then _body="server=127.0.0.1#$(cfg dns_port 1053)"
+	else _body="# zirgozar: no verified route - lookups are refused, not forwarded"; fi
+	_cur="$(cat "$GATE_FILE" 2>/dev/null)" || _cur=""
+	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
+		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
+		kill -HUP "$_gp" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
+		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+		ev dns-gate "resolver ${_want}: $_why"
+		return 0
+	fi
+	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+}
+
+# Follows the registry: open while at least one route (the pinned one, when
+# there is a pin) is admitted, closed while none is.
+dns_gate_follow() {
+	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
+	_gpin="$(cfg route_pin '')"
+	_gn="$(awk -F'\t' -v pin="$_gpin" '$5 == 1 && (pin == "" || $1 == pin) { n++ } END { print n + 0 }' "$REGISTRY" 2>/dev/null)" || _gn=0
+	if [ "${_gn:-0}" -gt 0 ]; then dns_gate_apply open "$_gn verified route(s) admitted"
+	else dns_gate_apply closed "no verified route is admitted"; fi
+}
+
+cmd_dns_gate() {
+	case "${1:-status}" in
+		status) printf '{"state":"%s","reason":"%s","resolver":%s}\n' "$(dns_gate_state || true)" \
+			"$(sed -n 's/^reason=//p' "$GATE_STATE" 2>/dev/null | tail -1 | tr -d '"\\')" "$(dns_gate_pid >/dev/null 2>&1 && echo true || echo false)" ;;
+		open) dns_gate_apply open "opened by hand" ;;
+		close) dns_gate_apply closed "closed by hand" ;;
+		follow) dns_gate_follow ;;
+		*) die "Usage: zgz-profile dns-gate [status|open|close|follow]" ;;
+	esac
+}
+
+cmd_tick() {
+	[ "$(cfg_bool enabled 0)" = 1 ] || { echo "Main switch is off - not monitoring"; return 0; }
+	mkdir -p "$WROOT" "$ROUTES"
+	cmd_routes > "$WROOT/routes.tsv"
+	while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
+		tick_route "$_tag" "$_w" "$_port" "$_kind" "$_car"
+	done < "$WROOT/routes.tsv" > "$REGISTRY.new"
+	mv -f "$REGISTRY.new" "$REGISTRY"
+	dns_gate_follow || true
+	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
+}
+
+cmd_monitor() {
+	_iv="$(cfg route_health_interval 30)"
+	case "$_iv" in ''|*[!0-9]*) _iv=30 ;; esac
+	[ "$_iv" -ge 5 ] || _iv=5
+	# The main switch is authoritative: the monitor ends with it and never
+	# turns anything on.
+	# Whatever ends the monitor, the resolver is left open: a closed gate with
+	# nobody to reopen it would turn a stopped monitor into a dead resolver.
+	# The sleep runs in the background and is waited for: a shell only runs its
+	# trap once the foreground command has finished, and procd gives a stopping
+	# service seconds, not a whole interval.
+	_sp=""
+	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_apply open "the monitor stopped" || true; exit 0' TERM INT HUP
+	dns_gate_apply open "the monitor started; the first tick decides" || true
+	while [ "$(cfg_bool enabled 0)" = 1 ]; do
+		cmd_tick >/dev/null 2>&1 || true
+		sleep "$_iv" & _sp=$!
+		wait "$_sp" || true
+		_sp=""
+	done
+	dns_gate_apply open "the main switch is off" || true
+}
+
+cmd_status_json() {
+	printf '{"profiles":"%s","profile_c_mode":"%s","mode":"%s","pin":"%s","routes":[' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)" "$(cfg route_pin '')"
+	_f=1
+	if [ -s "$REGISTRY" ]; then
+		while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
+			[ "$_f" = 1 ] || printf ','
+			_f=0
+			case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
+			_ec="$(sget "$_tag" egress_changed_at)"; case "$_ec" in ''|*[!0-9]*) _ec=0 ;; esac
+			printf '{"route":"%s","worker":"%s","port":%s,"state":"%s","eligible":%s,"latency_ms":%s,"jitter_ms":%s,"loss_pct":%s,"score":%s,"usage":"%s","exit_kind":"%s","carrier":"%s","listener_owner":"%s","reason":"%s","egress_ip":"%s","egress_prev":"%s","egress_changed_at":%s}' \
+				"$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_score" "$_usage" "$_kind" "$_car" "$_own" "$(printf '%s' "$_reason" | tr -d '"\\')" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" egress_prev)" "${_ec:-0}"
+		done < "$REGISTRY"
+	fi
+	printf '],"dns_gate":"%s"}\n' "$(dns_gate_state || true)"
+}
+
+cmd_status() {
+	if [ "${1:-}" = json ]; then cmd_status_json; return 0; fi
+	printf 'profiles: %s   profile C mode: %s   balancing: %s\n' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)"
+	[ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
+	printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s\n' ROUTE WORKER PORT STATE ELIG LAT JIT LOSS SCORE EXIT
+	while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
+		case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
+		printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s (carrier %s)\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "${_lat}ms" "${_jit}ms" "${_loss}%" "$_score" "$_kind" "$_car"
+		_rn="$(sget "$_tag" egress_prev)"
+		[ -z "$_rn" ] && [ -z "$(sget "$_tag" egress_ip)" ] || printf '  egress %s%s\n' "$(sget "$_tag" egress_ip)" "${_rn:+ (was $_rn)}"
+	done < "$REGISTRY"
+}
+
+
+# ----------------------------------------------------------------- health
+#
+# `health` answers "which layer is broken?" and changes nothing: it never
+# admits, removes or restarts anything (the monitor alone does that, with its
+# thresholds and budget). Each layer of a route is measured on its own with a
+# real request through that layer's own listener, and a layer below a broken one
+# is reported "blocked", not "failed" - a Tor carrier that is down must not be
+# reported as an Aether fault, and an application exit that fails while Aether
+# works is an exit fault. Values: ok | failed | blocked | not_applicable.
+# Anything this machine cannot observe is "unobservable" or "unknown" with the
+# reason; nothing is filled in.
+#
+#   worker        the worker process is alive and owns its listener
+#   carrier       the Tor / Psiphon reverse carrier's own listener answers
+#                 a real HTTPS request (reverse workers only)
+#   aether        the Aether tunnel answers through its own output listener
+#                 (chain workers) or, for a reverse worker whose output IS
+#                 Aether's, through the route listener
+#   app_exit      the chain exit (Tor / Psiphon) answers through the route
+#                 listener (chain routes only; a reverse output is not an exit)
+port_peek() { # worker role -> the listener's port if it exists; never allocates
+	_pk_n="$(lname "$1" "$2")" || return 0
+	manifest_live | awk -F'\t' -v w="$1" -v n="$_pk_n" '$4 == w && $3 == n && !d { print $1; d = 1 }'
+}
+
+health_probe() { # port outfile
+	if [ -n "$1" ] && port_in_use "$1"; then probe_route "$1" > "$2"; else echo "fail" > "$2"; fi
+}
+
+hres() { case "$1" in ok*) echo ok ;; fail*) echo failed ;; *) echo unknown ;; esac; }
+
+cmd_health() {
+	_hjson=0; [ "${1:-}" = json ] && _hjson=1
+	_hd="$WROOT/health.$$"; mkdir -p "$_hd"
+	trap 'rm -rf "$_hd"' EXIT
+	route_defs > "$_hd/defs"
+	[ -s "$_hd/defs" ] || { if [ "$_hjson" = 1 ]; then echo '{"overall":"no_profile","routes":[]}'; else echo "no profile is enabled"; fi; return 0; }
+
+	# Real requests, one background job per layer, so the whole command takes
+	# about one probe timeout and not routes x layers x timeouts.
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_rp="$(port_peek "$_w" "$_role")"
+		case "$_w" in a|c-tor) _car=tor ;; b|c-psiphon) _car=psiphon ;; *) _car="" ;; esac
+		[ -z "$_car" ] || health_probe "$(port_peek "$_w" "$_car")" "$_hd/$_tag.carrier" &
+		if [ "$_role" = main ]; then
+			health_probe "$_rp" "$_hd/$_tag.aether" &
+		else
+			health_probe "$(port_peek "$_w" main)" "$_hd/$_tag.aether" &
+			health_probe "$_rp" "$_hd/$_tag.exit" &
+		fi
+	done < "$_hd/defs"
+
+	# Global layers while the probes run.
+	_xr=unknown
+	if [ -x "$(xray_bin)" ]; then
+		if "$(xray_bin)" api lso -s "$(xray_api)" >/dev/null 2>&1; then _xr=ok; else _xr=failed; fi
+	fi
+	_gs="$(dns_gate_state || true)"; _gs="${_gs:-none}"
+	_dnsmasq=failed; [ -z "$(dns_gate_pid)" ] || _dnsmasq=ok
+	_corednspt=failed; ! port_in_use "$(cfg dns_port 1053)" || _corednspt=ok
+	_fw=unknown; _v6enf=unknown
+	if command -v nft >/dev/null 2>&1; then
+		if _t="$(nft list table inet zirgozar 2>/dev/null)"; then
+			_fw=ok
+			case "$(ipv6_effective)" in
+				off) _v6enf=not_enforced ;;
+				*) if printf '%s\n' "$_t" | grep 'nfproto ipv6' >/dev/null; then _v6enf=yes; else _v6enf=no; fi ;;
+			esac
+		else _fw=absent; fi
+	fi
+	_mem="$(awk '/^MemAvailable:/ { print $2; f = 1 } END { if (!f) print 0 }' /proc/meminfo 2>/dev/null)"; _mem="${_mem:-0}"
+	_load="$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"; _load="${_load:-0}"
+	_press=ok; [ "$_mem" -ge 40960 ] || _press=low_memory
+	_procs=0; _fds=0; _conn=0; _foreign=0
+	for _w in $(workers); do
+		_pid="$(cat "$WROOT/$_w/pid" 2>/dev/null)" || _pid=""
+		_pst="$(cat "$WROOT/$_w/start" 2>/dev/null)" || _pst=""
+		if proc_is_owned "$_pid" "$_pst"; then
+			_procs=$((_procs + 1))
+			_f="$(ls "${ZGZ_PROC:-/proc}/$_pid/fd" 2>/dev/null | grep -c .)" || true; _fds=$((_fds + ${_f:-0}))
+		fi
+	done
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_c="$(established_on "$(port_peek "$_w" "$_role")")"; _conn=$((_conn + ${_c:-0}))
+	done < "$_hd/defs"
+	[ ! -s "$REGISTRY" ] || _foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+
+	wait
+	: > "$_hd/rows"; _healthy=0; _total=0
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_total=$((_total + 1))
+		_pid="$(cat "$WROOT/$_w/pid" 2>/dev/null)" || _pid=""
+		_pst="$(cat "$WROOT/$_w/start" 2>/dev/null)" || _pst=""
+		_rp="$(port_peek "$_w" "$_role")"
+		_L_w=failed
+		if proc_is_owned "$_pid" "$_pst" && [ -n "$_rp" ] && port_in_use "$_rp"; then _L_w=ok; fi
+		_L_c=not_applicable; _L_a=failed; _L_e=not_applicable
+		[ ! -f "$_hd/$_tag.carrier" ] || _L_c="$(hres "$(cat "$_hd/$_tag.carrier")")"
+		_L_a="$(hres "$(cat "$_hd/$_tag.aether" 2>/dev/null)")"
+		[ ! -f "$_hd/$_tag.exit" ] || _L_e="$(hres "$(cat "$_hd/$_tag.exit")")"
+		# Dependency order: worker -> carrier -> aether -> app_exit. A broken
+		# layer makes everything after it "blocked": it was not at fault.
+		_bad=""
+		for _ly in w c a e; do
+			eval "_v=\$_L_$_ly"
+			if [ -n "$_bad" ]; then
+				[ "$_v" = not_applicable ] || eval "_L_$_ly=blocked"
+			elif [ "$_v" = failed ]; then
+				case "$_ly" in w) _bad=worker ;; c) _bad=carrier ;; a) _bad=aether ;; e) _bad=app_exit ;; esac
+			fi
+		done
+		_inb=unknown
+		[ ! -x "$(xray_bin)" ] || [ "$_xr" != ok ] || { if xray_has "$_tag"; then _inb=yes; else _inb=no; fi; }
+		_verd=healthy; [ -z "$_bad" ] || _verd="${_bad}_failure"
+		[ "$_verd" != healthy ] || _healthy=$((_healthy + 1))
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_kind" "$_L_w" "$_L_c" "$_L_a" "$_L_e" "$_verd" "$_inb" \
+			"$(sget "$_tag" state)" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" restarts)" "$(sget "$_tag" score)" >> "$_hd/rows"
+	done < "$_hd/defs"
+
+	_overall=healthy
+	if [ "$_xr" = failed ]; then _overall=core_failure
+	elif [ "$_healthy" -eq 0 ]; then _overall=fail_closed_no_route
+	elif [ "$_healthy" -lt "$_total" ]; then _overall=degraded; fi
+
+	if [ "$_hjson" = 1 ]; then
+		printf '{"overall":"%s","routes_healthy":%s,"routes_total":%s,"xray":"%s","dns":{"gate":"%s","resolver":"%s","core_listener":"%s"},"firewall":"%s","ipv6":{"mode":"%s","enforced":"%s"},' \
+			"$_overall" "$_healthy" "$_total" "$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf '"warp":{"standalone":"unobservable","aether_native":"unobservable","reason":"neither has a listener or state of its own; they are only seen through the aether layer"},'
+		printf '"listeners":{"foreign_owner":%s},"resources":{"mem_available_kb":%s,"load1":"%s","pressure":"%s","worker_processes":%s,"worker_fds":%s,"route_connections":%s},"routes":[' \
+			"$_foreign" "$_mem" "$_load" "$_press" "$_procs" "$_fds" "$_conn"
+		_f=1
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst _sc; do
+			[ "$_f" = 1 ] || printf ','; _f=0
+			case "$_sc" in ''|*[!0-9]*) _sc=0 ;; esac
+			printf '{"route":"%s","worker":"%s","exit_kind":"%s","layers":{"worker":"%s","carrier":"%s","aether":"%s","app_exit":"%s"},"verdict":"%s","in_balancer":"%s","monitor_state":"%s","egress_ip":"%s","restarts":%s,"score":%s}' \
+				"$_tag" "$_w" "$_kind" "$_a" "$_b" "$_c" "$_d" "$_v" "$_i" "${_rs:-none}" "$_eip" "${_rst:-0}" "$_sc"
+		done < "$_hd/rows"
+		printf ']}\n'
+	else
+		printf 'overall: %s (%s of %s routes healthy)\n' "$_overall" "$_healthy" "$_total"
+		printf 'xray: %s   dns gate: %s   resolver: %s   core dns listener: %s   firewall: %s   ipv6: %s (enforced: %s)\n' \
+			"$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf 'resources: mem available %s kB (%s)   load %s   worker processes %s   worker fds %s   route connections %s   foreign listener owners %s\n' \
+			"$_mem" "$_press" "$_load" "$_procs" "$_fds" "$_conn" "$_foreign"
+		printf 'warp: standalone and Aether-native are unobservable on their own (seen only through the aether layer)\n'
+		printf '%-24s %-8s %-8s %-8s %-8s %-8s %s\n' ROUTE WORKER CARRIER AETHER APP_EXIT BALANCER VERDICT
+		while IFS="$TAB" read -r _tag _w _kind _a _b _c _d _v _i _rs _eip _rst _sc; do
+			printf '%-24s %-8s %-8s %-8s %-8s %-8s %s (score %s/100)\n' "$_tag" "$_a" "$_b" "$_c" "$_d" "$_i" "$_v" "${_sc:-0}"
+		done < "$_hd/rows"
+	fi
+}
+
+# ------------------------------------------------------------ DNS verify
+# DNS through each route, proven independently of every other route and of
+# the router's resolver. The lookup is a DNS-over-HTTPS request made through
+# the route's own listener (socks5h, so the resolver's name is resolved at the
+# far end too). Only an answer obtained that way is reported as protected. If
+# the route's listener is down curl fails and the result is "fail": there is no
+# second attempt that could leave by the ISP's way, and no result is taken from
+# the local resolver, which may well have been answered directly.
+dns_verify_one() { # port family(A|AAAA) -> "ok MS" | "fail" | "empty"
+	_url="$(cfg route_dns_verify_url 'https://cloudflare-dns.com/dns-query')"
+	_name="$(cfg route_dns_verify_name 'example.com')"
+	_o="$(curl -s --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$(cfg route_probe_timeout 8)" \
+		-H 'accept: application/dns-json' -w '\n%{http_code} %{time_total}' \
+		"$_url?name=$_name&type=$2" 2>/dev/null)" || { echo fail; return 0; }
+	_meta="$(printf '%s\n' "$_o" | tail -n 1)"
+	_body="$(printf '%s\n' "$_o" | sed '$d')"
+	[ "${_meta%% *}" = 200 ] || { echo fail; return 0; }
+	printf '%s' "$_body" | grep '"Status" *: *0' >/dev/null || { echo fail; return 0; }
+	if [ "$2" = A ]; then _ty=1; else _ty=28; fi
+	if printf '%s' "$_body" | grep "\"type\" *: *${_ty}[,}]" >/dev/null; then
+		printf 'ok %s\n' "$(awk -v t="${_meta#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"
+	else
+		echo empty
+	fi
+}
+
+cmd_dns_verify() {
+	[ -n "$(profiles_enabled)" ] || die "no profile enabled"
+	mkdir -p "$WROOT"
+	_f=1; _out="$WROOT/dns-verify.json.new"
+	printf '{"checked":%s,"routes":[' "$(now)" > "$_out"
+	cmd_routes | while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
+		_a="$(dns_verify_one "$_port" A)"; _aaaa="$(dns_verify_one "$_port" AAAA)"
+		# protected means: the IPv4 lookup was answered through this route.
+		# IPv6 is reported on its own; an empty AAAA answer is not a failure
+		# of the route and a failed one is not hidden.
+		_prot=false; case "$_a" in ok*) _prot=true ;; esac
+		# Each family is reported on its own. `protected` keeps its old meaning
+		# (IPv4 answered through this route) and says so in `protected_scope`;
+		# IPv6 is "protected" only when a real AAAA record came back through
+		# this route's listener. An empty AAAA answer proves nothing about IPv6
+		# connectivity, and a failed one is never hidden by a working A.
+		case "$_a" in ok*) _v4=protected ;; empty) _v4=empty ;; *) _v4=failed ;; esac
+		case "$_aaaa" in ok*) _v6=protected ;; empty) _v6=empty ;; *) _v6=failed ;; esac
+		case "$_v4:$_v6" in
+			protected:protected) _ov=dual-stack-protected ;;
+			protected:empty) _ov=ipv4-protected-ipv6-unverified ;;
+			protected:failed) _ov=ipv4-protected-ipv6-failed ;;
+			*) _ov=failed ;;
+		esac
+		_v6p=false; [ "$_v6" != protected ] || _v6p=true
+		printf '%s{"route":"%s","worker":"%s","port":%s,"a":"%s","aaaa":"%s","protected":%s,"protected_scope":"ipv4","ipv4":"%s","ipv6":"%s","ipv6_protected":%s,"overall":"%s"}' \
+			"$([ -s "$_out" ] && grep '"route"' "$_out" >/dev/null && echo ,)" "$_tag" "$_w" "$_port" "$_a" "$_aaaa" "$_prot" "$_v4" "$_v6" "$_v6p" "$_ov" >> "$_out"
+		ev "$_tag" "dns-verify a=$_a aaaa=$_aaaa ipv4=$_v4 ipv6=$_v6 overall=$_ov"
+	done
+	printf ']}\n' >> "$_out"
+	mv -f "$_out" "$WROOT/dns-verify.json"
+	cat "$WROOT/dns-verify.json"
+}
+
+cmd_events() { tail -50 "$EVENTS" 2>/dev/null || true; }
+
+case "${1:-}" in
+	plan) plan ;;
+	workers) workers ;;
+	routes) cmd_routes ;;
+	replicas) cmd_replicas ;;
+	route-leave) shift; route_leave "${1:?route tag}" ;;
+	route-enter) shift; route_enter "${1:?route tag}" ;;
+	route-tags) shift; route_tags "${1:?route tag}" ;;
+	upstreams) cmd_upstreams ;;
+	validate) cmd_validate ;;
+	ports) cmd_ports ;;
+	release) shift; cmd_release "$@" ;;
+	prepare) shift; cmd_prepare "$@" ;;
+	run) shift; cmd_run "$@" ;;
+	tick) cmd_tick ;;
+	monitor) cmd_monitor ;;
+	status) shift; cmd_status "$@" ;;
+	events) cmd_events ;;
+	check-settings) cmd_check_settings ;;
+	health) shift; cmd_health "$@" ;;
+	dns-verify) cmd_dns_verify ;;
+	dns-gate) shift; cmd_dns_gate "$@" ;;
+	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events|check-settings|dns-verify|dns-status|dns-gate" ;;
+esac
