@@ -480,3 +480,23 @@ not done. `zgz-profile dns-gate` continues to report `unavailable` in that mode
 instead of implying that a gate exists, and the honest position is the one in
 the list above: in `dns_mode direct` the client wait on a fail-closed lookup is
 not fixed.
+
+## Route event history: `zgz-profile events` (Round 8)
+
+The monitor already wrote one line per thing it did — a route leaving the
+balancer, a quarantine, a restart, a re-arm — and `events` printed the last
+fifty of them and nothing else. That reads well while everything is happening
+now and answers nothing about this morning.
+
+    zgz-profile events            # the last fifty lines, exactly as before
+    zgz-profile events 20         # the last twenty
+    zgz-profile events p-main     # only the lines that mention p-main
+    zgz-profile events quarantine 5
+    zgz-profile events json       # the same selection as JSON
+
+The JSON form is three fields per event (`time`, `kind`, `message`) with quotes,
+backslashes and tabs escaped, an empty or missing log is `[]`, and the count is
+clamped to what the rotated log can hold. `test/test-profile-events.sh`
+(21 checks) seeds the log through the monitor's own writer and parses the JSON
+with Python rather than matching strings, so a malformed field fails the suite.
+It is read-only and adds no daemon: the file was already there.

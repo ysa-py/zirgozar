@@ -1110,7 +1110,57 @@ cmd_dns_verify() {
 	cat "$WROOT/dns-verify.json"
 }
 
-cmd_events() { tail -50 "$EVENTS" 2>/dev/null || true; }
+# Event history. `events` on its own is what it always was: the last fifty
+# lines. `events 20` is the last twenty, `events p-main` only the lines that
+# mention that route tag (or worker, or `quarantine`, or any other word), and
+# `events json` the same selection as JSON for anything that has to read it
+# rather than print it. The log is written by the monitor with a timestamp, a
+# kind and one sentence, and rotated to its last two hundred lines at four
+# hundred, so no argument here can return more than the file holds.
+cmd_events() {
+	local n=50 pat="" json=0 a
+	for a in "$@"; do
+		case "$a" in
+			json|--json|-j) json=1 ;;
+			''|*[!0-9]*) pat="$a" ;;
+			*) n="$a" ;;
+		esac
+	done
+	case "$n" in ''|*[!0-9]*) n=50 ;; esac
+	[ "$n" -ge 1 ] || n=50
+	[ "$n" -le 400 ] || n=400
+	if [ ! -f "$EVENTS" ]; then
+		[ "$json" = 0 ] || echo '[]'
+		return 0
+	fi
+	if [ "$json" = 1 ]; then
+		if [ -n "$pat" ]; then
+			grep -F -- "$pat" "$EVENTS" | tail -n "$n"
+		else
+			tail -n "$n" "$EVENTS"
+		fi | awk '
+			BEGIN { printf "[" ; f = 0 }
+			{
+				t = substr($0, 1, 19)
+				r = substr($0, 21)
+				k = r; sub(/ .*/, "", k)
+				m = r; sub(/^[^ ]* ?/, "", m)
+				gsub(/\\/, "\\\\", m); gsub(/"/, "\\\"", m)
+				gsub(/\t/, " ", m)
+				if (f) printf ","
+				f = 1
+				printf "{\"time\":\"%s\",\"kind\":\"%s\",\"message\":\"%s\"}", t, k, m
+			}
+			END { print "]" }'
+		return 0
+	fi
+	if [ -n "$pat" ]; then
+		grep -F -- "$pat" "$EVENTS" | tail -n "$n"
+	else
+		tail -n "$n" "$EVENTS"
+	fi
+	return 0
+}
 
 case "${1:-}" in
 	plan) plan ;;
@@ -1129,11 +1179,11 @@ case "${1:-}" in
 	tick) cmd_tick ;;
 	monitor) cmd_monitor ;;
 	status) shift; cmd_status "$@" ;;
-	events) cmd_events ;;
+	events) shift; cmd_events "$@" ;;
 	check-settings) cmd_check_settings ;;
 	health) shift; cmd_health "$@" ;;
 	dns-verify) cmd_dns_verify ;;
 	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events|check-settings|dns-verify|dns-status|dns-gate" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events [N|PATTERN|json]|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac

@@ -446,6 +446,9 @@ jobs:
           # The wait that ends a profile start: an allocator refusal is not a
           # slow worker, and a cancelled start does not wait four minutes.
           run_suite test/test-profile-start.sh 23
+          # Route event history: the last fifty lines unchanged, plus a count, a
+          # word and a JSON form that is parsed rather than eyeballed.
+          run_suite test/test-profile-events.sh 21
           run_suite test/test-profile-dns.sh 10
           # Real dnsmasq + real Xray: no verified route => REFUSED at once, not silence.
           run_suite test/test-profile-dnsgate.sh 32
