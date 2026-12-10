@@ -52,6 +52,7 @@ TEST_CFG="$ZGZ_RUN/test.json"
 ALIVE="$ZGZ_RUN/alive.tsv"
 RESULTS="$ZGZ_RUN/results.tsv"
 ATTEMPTS="$ZGZ_RUN/attempts"
+UNPROBED="$ZGZ_RUN/unprobed"
 # Servers no core on this router can use. Kept for the life of a boot, so
 # the same dud is never checked twice, and forgotten across one, so a core
 # upgrade gets to change the answer.
@@ -165,7 +166,7 @@ sift_one() {
 			echo x >> "$ATTEMPTS"
 			# Nothing was handshaken: counted apart, so that the log never
 			# reports these as servers that "answered a handshake".
-			echo "$_tag" >> "$ZGZ_RUN/unprobed"
+			echo "$_tag" >> "${UNPROBED:-/dev/null}"
 			return 0
 			;;
 	esac
@@ -196,7 +197,7 @@ cmd_sift() {
 	[ -s "$ZGZ_CANDIDATES" ] || { warn "no candidates to sift"; return 1; }
 	: > "$ALIVE"
 	: > "$ATTEMPTS"
-	: > "$ZGZ_RUN/unprobed"
+	: > "${UNPROBED:-/dev/null}"
 	_total="$(count "$ZGZ_CANDIDATES")"
 	progress prefilter "$_total" 0 0 0 0
 
@@ -238,7 +239,7 @@ cmd_sift() {
 	sort -n "$ALIVE" -o "$ALIVE" 2>/dev/null || true
 	_alive="$(count "$ALIVE")"
 	progress prefilter "$_total" "$_total" "$_alive" 0 0
-	_unprobed="$(count "$ZGZ_RUN/unprobed")"
+	_unprobed="$(count "${UNPROBED:-/dev/null}")"
 	log "reachable: $((_alive - _unprobed)) of $((_total - _unprobed)) servers answered a handshake"
 	[ "$_unprobed" -eq 0 ] || log "$_unprobed more (UDP, helper or tunnel based - Aether, WireGuard, Hysteria2 ...) have no handshake to make and go straight to the request test"
 
