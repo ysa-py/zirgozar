@@ -189,5 +189,6 @@ check "$(old v5.9.18-r2 5.9.18-r2)" not-older 'a leading v is ignored'
 grep -q 'ver_older "\$_new" "\$_have"' "$SRC" && ok 'install_self refuses an older release over a newer installation' || bad 'install_self does not check for a downgrade'
 grep -q 'update_allow_downgrade' "$SRC" && ok 'a downgrade needs the explicit update_allow_downgrade switch' || bad 'no explicit downgrade switch'
 grep -q 'No published release was found in' "$SRC" && ok 'a repository with no release is reported as such (HTTP 404), not as "unreachable"' || bad 'no 404 message in install_self'
+grep -q 'No published release was found in \$SELF_REPO (HTTP \$_st)' "$SRC" && ok 'the no-release message reports the real HTTP status (404 or 410), not a hard-coded 404' || bad 'no-release message does not use the real status'
 grep -q 'self_fail "GitHub could not be reached."' "$SRC" && ok 'with no answer at all the update still fails' || bad 'the unreachable case no longer fails'
 rig_report

@@ -370,7 +370,7 @@ jobs:
           run_suite test/test-profile-settings.sh 59
           run_suite test/test-profile-dns.sh 10
           run_suite test/test-update-reach.sh 20
-          run_suite test/test-update-http.sh 68
+          run_suite test/test-update-http.sh 69
           # busybox awk is what a router runs; the pipe regression needs it
           # (without it the suite prints "skip" and this step fails).
           command -v busybox >/dev/null || sudo apt-get install -y --no-install-recommends busybox-static >/dev/null

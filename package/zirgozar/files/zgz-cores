@@ -1395,10 +1395,11 @@ $_b/$_n"
 	if [ -z "$_urls" ]; then
 		# What GitHub actually answered, not a guess: a repository that has
 		# published nothing is not an outage, and a rate limit is not a 404.
-		case "$(cat "$ZGZ_RUN/update-status" 2>/dev/null)" in
-			404|410) self_fail "No published release was found in $SELF_REPO (HTTP 404)."; return 1 ;;
-			429|403) self_fail "GitHub refused the update check: rate limited or blocked (HTTP $(cat "$ZGZ_RUN/update-status")). Try again later."; return 1 ;;
-			5[0-9][0-9]) self_fail "GitHub had a server error (HTTP $(cat "$ZGZ_RUN/update-status")). Try again later."; return 1 ;;
+		_st="$(cat "$ZGZ_RUN/update-status" 2>/dev/null)"
+		case "$_st" in
+			404|410) self_fail "No published release was found in $SELF_REPO (HTTP $_st)."; return 1 ;;
+			429|403) self_fail "GitHub refused the update check: rate limited or blocked (HTTP $_st). Try again later."; return 1 ;;
+			5[0-9][0-9]) self_fail "GitHub had a server error (HTTP $_st). Try again later."; return 1 ;;
 		esac
 		self_fail "GitHub could not be reached."; return 1
 	fi
