@@ -2198,7 +2198,7 @@ first_hop_is_chained() {
 # How a node's own server name is resolved: through the core's DNS - which
 # sends it to the direct resolver - rather than through the router's.
 node_domain_strategy() {
-	if [ "$(cfg ipv6 off)" = "block" ]; then echo UseIPv4; else echo UseIP; fi
+	if [ "$(ipv6_effective)" = "block" ]; then echo UseIPv4; else echo UseIP; fi
 	return 0
 }
 
@@ -2802,4 +2802,23 @@ route_action() {
 # workers of zgz-profile run instead of the single "bridge" instance.
 profiles_on() {
 	bridge_is_aether && [ -n "$(cfg aether_profile '')" ]
+}
+
+# The IPv6 mode the firewall and the core configuration actually use.
+#
+# `ipv6 off` means "leave IPv6 alone": forwarded IPv6 then goes out of the
+# router the way it always did, past every tunnel, and a successful IPv4
+# (A) path says nothing about it. That is upstream's long-standing meaning and
+# existing installations keep it. While a profile is running the promise is the
+# opposite - nothing leaves except through a verified route - so `off` is
+# treated as `block` (IPv6 refused at once, clients fall back to IPv4) unless
+# the operator has said so explicitly with profile_ipv6_direct=1. `block` and
+# `proxy` are always honoured as written.
+ipv6_effective() {
+	_ie="$(cfg ipv6 off)"
+	if [ "$_ie" = "off" ] && profiles_on && [ "$(cfg_bool profile_ipv6_direct 0)" != 1 ]; then
+		_ie=block
+	fi
+	echo "$_ie"
+	return 0
 }

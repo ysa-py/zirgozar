@@ -316,6 +316,7 @@ check_settings() {
 	for _p in $(cfg aether_profile ''); do
 		case "$_p" in a|b|c) : ;; *) SET_ERR="aether_profile may only name a, b or c, not '$_p'."; return 1 ;; esac
 	done
+	case "$(cfg profile_ipv6_direct '')" in ''|0|1|on|off|true|false|yes|no|enabled|disabled) : ;; *) SET_ERR="profile_ipv6_direct must be 0 or 1."; return 1 ;; esac
 	case "$(cfg profile_psiphon_mode '')" in ''|auto|cdn|direct) : ;; *) SET_ERR="profile_psiphon_mode must be auto, cdn or direct."; return 1 ;; esac
 	num_in profile_port_min 1024 65535 && num_in profile_port_max 1024 65535 &&
 	num_in profile_max_workers 1 8 && num_in route_health_interval 5 3600 &&
