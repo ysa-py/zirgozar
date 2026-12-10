@@ -123,43 +123,140 @@ asset_for() {
 # not be reached" used to be the only thing said, whether the name did not
 # resolve, the connection was refused, TLS broke or GitHub answered with an
 # error; the cause is now in the log and in $ZGZ_RUN/update-diag.
-gh_reason() {
-	case "$1" in
-		6)  echo "name lookup failed (DNS)" ;;
-		7)  echo "connection refused or network unreachable" ;;
-		22) echo "the server answered with an HTTP error (rate limit or missing file)" ;;
-		28) echo "timed out" ;;
-		35|51|58|59|60|77|83|90) echo "TLS negotiation or certificate check failed" ;;
-		52|55|56) echo "connection broken during the transfer" ;;
-		*)  echo "curl exit status $1" ;;
+gh_reason() { # curl-exit-status [http-status]
+	case "${2:-}" in
+		404|410) echo "HTTP $2: not found - the release or file does not exist" ;;
+		401)     echo "HTTP 401: GitHub refused the credentials" ;;
+		403)     echo "HTTP 403: refused or rate limited" ;;
+		429)     echo "HTTP 429: rate limited" ;;
+		5[0-9][0-9]) echo "HTTP $2: GitHub server error" ;;
+		[45][0-9][0-9]) echo "HTTP $2: the server refused the request" ;;
+		*)
+			case "$1" in
+				5)  echo "the proxy name did not resolve" ;;
+				6)  echo "name lookup failed (DNS)" ;;
+				7)  echo "connection refused or network unreachable" ;;
+				18) echo "incomplete download (the server closed the connection early)" ;;
+				22) echo "the server answered with an HTTP error (status not reported)" ;;
+				28) echo "timed out" ;;
+				35|51|58|59|60|77|83|90) echo "TLS negotiation or certificate check failed" ;;
+				52) echo "the server sent nothing" ;;
+				55|56) echo "connection reset or broken during the transfer" ;;
+				97) echo "the proxy refused the connection request" ;;
+				*)  echo "curl exit status $1" ;;
+			esac ;;
 	esac
 }
 
+# What a failed transfer means for the next step, from curl's exit status and
+# the HTTP status taken from its header dump (curl's own 22 says only "some HTTP
+# error"):
+#   missing   404/410. A stable answer: neither a retry nor another route
+#             changes it.
+#   limited   429, or 403 that says the allowance is spent. Worth another try
+#             after the pause the server asks for, if that pause is short.
+#   retry     5xx that mean "try again" (500 502 503 504) and transport
+#             failures that are transient: DNS, refused, reset, timeout, a body
+#             cut short.
+#   final     anything else - 400, 401, other 403, 451, a bad certificate, a
+#             malformed URL. Another request would get the same answer; only
+#             the proxy, if there is one, is tried once.
+gh_class() { # curl-exit-status http-status ratelimit-remaining
+	case "$2" in
+		404|410) echo missing; return ;;
+		429) echo limited; return ;;
+		403) [ "${3:-}" = 0 ] && echo limited || echo final; return ;;
+		500|502|503|504) echo retry; return ;;
+		[45][0-9][0-9]) echo final; return ;;
+	esac
+	case "$1" in
+		5|6|7|18|28|35|52|55|56|97) echo retry ;;
+		*) echo final ;;
+	esac
+}
+
+# The last HTTP status in a curl -D dump (redirects leave several), and a header's value.
+gh_hdr_status() { [ -s "$1" ] && sed -n 's/^HTTP\/[0-9.]*[ ]\{1,\}\([0-9][0-9][0-9]\).*/\1/p' "$1" | tail -n 1; return 0; }
+gh_hdr_value() { [ -s "$1" ] && awk -F: -v n="$2" 'tolower($1) == n { v = $2; sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v) } END { print v }' "$1"; return 0; }
+
+# A proxy address with any user:password removed, for the log and the page.
+gh_proxy_show() { printf '%s' "$1" | sed 's#^\([A-Za-z0-9]*://\)[^/@]*@#\1#'; }
+
 # curl with a bounded retry, an exponential pause between tries, and - only
 # when update_proxy names one (socks5h://HOST:PORT or http://HOST:PORT) - the
-# same request once more through it. Never an unbounded loop, never silent:
-# the last reason is kept. A 404 is an answer, not an outage, and is not
-# retried. The output is whatever curl writes, so callers use it exactly as
-# they used curl.
+# same request once more through it. At most three rounds, never silent: the
+# reason for the last failure of the direct request and of the proxied one are
+# both kept ($ZGZ_RUN/update-diag), and the final HTTP status, if there was
+# one, in $ZGZ_RUN/update-status. A 404 or 410 is an answer, not an outage, and
+# is not retried and not sent through the proxy; 429 and 5xx are retried within
+# the same bound, waiting as long as the server asks if that is short. The
+# output is whatever curl writes, so callers use it exactly as they used curl.
 gh_curl() {
-	_gn=0; _gd=2; _grc=0
+	_gn=0; _gd=2; _grc=0; _gst=""
 	_gpx="$(cfg update_proxy '')"
 	case "$_gpx" in ''|socks5h://*|socks5://*|http://*) : ;; *) _gpx="" ;; esac
+	_ghd="$ZGZ_RUN/update-hdr.$$"
+	rm -f "$ZGZ_RUN/update-status"
 	while [ "$_gn" -lt 3 ]; do
+		_gn=$((_gn + 1)); _gwait=""; _gnote=""; _gretry=0
+		rm -f "$_ghd"
 		_grc=0
-		curl -fsSL --connect-timeout 15 --max-time 45 "$@" 2>/dev/null && { rm -f "$ZGZ_RUN/update-diag"; return 0; }
-		_grc=$?
-		if [ -n "$_gpx" ]; then
-			curl -fsSL --proxy "$_gpx" --connect-timeout 15 --max-time 60 "$@" 2>/dev/null && { rm -f "$ZGZ_RUN/update-diag"; return 0; }
+		curl -fsSL -D "$_ghd" --connect-timeout 15 --max-time 45 "$@" 2>/dev/null || _grc=$?
+		if [ "$_grc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
+		_gst="$(gh_hdr_status "$_ghd")"
+		_gcl="$(gh_class "$_grc" "$_gst" "$(gh_hdr_value "$_ghd" x-ratelimit-remaining)")"
+		_gnote="direct: $(gh_reason "$_grc" "$_gst")"
+		case "$_gcl" in retry|limited) _gretry=1 ;; esac
+		if [ "$_gcl" = limited ]; then
+			_gra="$(gh_hdr_value "$_ghd" retry-after)"
+			case "$_gra" in ''|*[!0-9]*) _gra="" ;; esac
+			# a pause the server asks for is honoured only while it is short
+			if [ -n "$_gra" ] && [ "$_gra" -gt 30 ]; then _gretry=0; _gnote="$_gnote (asked to wait ${_gra}s - not waiting that long)"; fi
+			[ -z "$_gra" ] || [ "$_gra" -gt 30 ] || _gwait="$_gra"
 		fi
-		printf '%s attempt %s: %s\n' "$(date +%H:%M:%S 2>/dev/null)" "$((_gn + 1))" "$(gh_reason "$_grc")" > "$ZGZ_RUN/update-diag" 2>/dev/null
-		# 22 may be a rate limit (worth one more try) or a 404 (not).
-		_gn=$((_gn + 1))
+		if [ -n "$_gpx" ] && [ "$_gcl" != missing ]; then
+			rm -f "$_ghd"
+			_gprc=0
+			# A proxy carrying a password goes by the environment, not the
+			# command line, so it is not in the process list.
+			if [ "${_gpx#*@}" != "$_gpx" ]; then
+				ALL_PROXY="$_gpx" curl -fsSL -D "$_ghd" --connect-timeout 15 --max-time 60 "$@" 2>/dev/null || _gprc=$?
+			else
+				curl -fsSL -D "$_ghd" --proxy "$_gpx" --connect-timeout 15 --max-time 60 "$@" 2>/dev/null || _gprc=$?
+			fi
+			if [ "$_gprc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
+			_gpst="$(gh_hdr_status "$_ghd")"
+			_gpcl="$(gh_class "$_gprc" "$_gpst" "$(gh_hdr_value "$_ghd" x-ratelimit-remaining)")"
+			# The proxy's own failure is what is reported last, not the direct one it followed.
+			_gnote="$_gnote; via $(gh_proxy_show "$_gpx"): $(gh_reason "$_gprc" "$_gpst")"
+			_grc="$_gprc"; _gst="$_gpst"; _gcl="$_gpcl"
+			case "$_gpcl" in retry|limited) _gretry=1 ;; missing) _gretry=0 ;; esac
+		fi
+		rm -f "$_ghd"
+		printf '%s attempt %s: %s\n' "$(date +%H:%M:%S 2>/dev/null)" "$_gn" "$_gnote" > "$ZGZ_RUN/update-diag" 2>/dev/null
+		[ -z "$_gst" ] || printf '%s\n' "$_gst" > "$ZGZ_RUN/update-status" 2>/dev/null
+		[ "$_gretry" = 1 ] || break
 		[ "$_gn" -lt 3 ] || break
-		sleep "$_gd"; _gd=$((_gd * 2))
+		sleep "${_gwait:-$_gd}"; _gd=$((_gd * 2))
 	done
-	warn "update: GitHub: $(gh_reason "$_grc")"
+	rm -f "$_ghd"
+	warn "update: GitHub: $_gnote"
 	return "$_grc"
+}
+
+# True when version $1 is strictly older than $2. Versions look like
+# 5.9.18-r2 (a leading v is ignored); a missing -rN counts as r0, and every
+# component is compared as a number, so 5.10.0 is newer than 5.9.18.
+ver_older() {
+	awk -v a="$1" -v b="$2" '
+		function key(v,   p, n, i, o) {
+			sub(/^v/, "", v); sub(/-r/, ".", v)
+			n = split(v, p, ".")
+			o = ""
+			for (i = 1; i <= 5; i++) o = o sprintf("%08d", (i <= n) ? p[i] + 0 : 0)
+			return o
+		}
+		BEGIN { exit !(key(a) < key(b)) }'
 }
 
 latest_tag() {
@@ -1295,7 +1392,16 @@ $_b/$_n"
 			tr ',' '\n' |
 			sed -n 's/.*"browser_download_url"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p')"
 	fi
-	[ -n "$_urls" ] || { self_fail "GitHub could not be reached."; return 1; }
+	if [ -z "$_urls" ]; then
+		# What GitHub actually answered, not a guess: a repository that has
+		# published nothing is not an outage, and a rate limit is not a 404.
+		case "$(cat "$ZGZ_RUN/update-status" 2>/dev/null)" in
+			404|410) self_fail "No published release was found in $SELF_REPO (HTTP 404)."; return 1 ;;
+			429|403) self_fail "GitHub refused the update check: rate limited or blocked (HTTP $(cat "$ZGZ_RUN/update-status")). Try again later."; return 1 ;;
+			5[0-9][0-9]) self_fail "GitHub had a server error (HTTP $(cat "$ZGZ_RUN/update-status")). Try again later."; return 1 ;;
+		esac
+		self_fail "GitHub could not be reached."; return 1
+	fi
 
 	# The release is the one already here: nothing is downloaded and nothing
 	# installed. A page left open from before the last update still offered
@@ -1305,6 +1411,14 @@ $_b/$_n"
 	_have="$(cat "$ZGZ_VERSION_FILE" 2>/dev/null)"
 	_new="$(printf '%s\n' "$_urls" | sed -n 's#.*/releases/download/v\{0,1\}\([^/]*\)/.*#\1#p' | head -1)"
 	case "$_new" in ''|*-r[0-9]*) : ;; *) _new="$_new-r1" ;; esac
+	# An older release is never put over a newer installation - not by this
+	# fork's releases, not by a repository set in update_repo, not by a mirror
+	# that lags. Only a deliberate update_allow_downgrade=1 permits it.
+	if [ -n "$_have" ] && [ -n "$_new" ] && ver_older "$_new" "$_have" && [ "$(cfg_bool update_allow_downgrade 0)" != 1 ]; then
+		log "update: the latest release $_new is older than the installed $_have - not installing it"
+		self_fail "The latest release ($_new) is older than the installed version ($_have). Nothing was changed."
+		return 1
+	fi
 	if [ -n "$_have" ] && [ "$_have" = "$_new" ]; then
 		printf 'same\n' > "$SELF_RESULT"
 		rm -f "$ZGZ_RUN/self-update-phase"

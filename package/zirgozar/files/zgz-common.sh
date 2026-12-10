@@ -1138,7 +1138,32 @@ download_checked() {
 	# file growing towards it.
 	printf '%s %s\n' "$_size" "$_dl_part" > "$ZGZ_RUN/download" 2>/dev/null || true
 	for _dl_try in "$_url" $(mirrors_for "$_url"); do
-		if curl -fsSL --connect-timeout 15 --max-time 900 --retry 2 -o "$_dl_part" "$_dl_try"; then
+		rm -f "$ZGZ_RUN/download-status"
+		_dl_hd="$ZGZ_RUN/download-hdr.$$"; rm -f "$_dl_hd"
+		_dl_rc=0
+		curl -fsSL -D "$_dl_hd" --connect-timeout 15 --max-time 900 --retry 2 -o "$_dl_part" "$_dl_try" || _dl_rc=$?
+		if [ "$_dl_rc" != 0 ]; then
+			# The release's own address, and only that, may go through the
+			# update proxy the user named - the same rule gh_curl follows, and
+			# never for a 404 (a missing file is missing through any route).
+			_dl_st="$(sed -n 's/^HTTP\/[0-9.]*[ ]\{1,\}\([0-9][0-9][0-9]\).*/\1/p' "$_dl_hd" 2>/dev/null | tail -n 1)"
+			_dl_px="$(cfg update_proxy '')"
+			case "$_dl_try:$_dl_px" in
+				https://github.com/*:socks5h://*|https://github.com/*:socks5://*|https://github.com/*:http://*)
+					case "$_dl_st" in 404|410) : ;; *)
+						rm -f "$_dl_part" "$_dl_hd"
+						if [ "${_dl_px#*@}" != "$_dl_px" ]; then
+							ALL_PROXY="$_dl_px" curl -fsSL -D "$_dl_hd" --connect-timeout 15 --max-time 900 --retry 2 -o "$_dl_part" "$_dl_try" && _dl_rc=0 || _dl_rc=$?
+						else
+							curl -fsSL -D "$_dl_hd" --proxy "$_dl_px" --connect-timeout 15 --max-time 900 --retry 2 -o "$_dl_part" "$_dl_try" && _dl_rc=0 || _dl_rc=$?
+						fi
+						[ "$_dl_rc" = 0 ] || _dl_st="$(sed -n 's/^HTTP\/[0-9.]*[ ]\{1,\}\([0-9][0-9][0-9]\).*/\1/p' "$_dl_hd" 2>/dev/null | tail -n 1)" ;;
+					esac ;;
+			esac
+			[ -z "$_dl_st" ] || printf '%s\n' "$_dl_st" > "$ZGZ_RUN/download-status" 2>/dev/null
+		fi
+		rm -f "$_dl_hd"
+		if [ "$_dl_rc" = 0 ]; then
 			_dl_ok=1
 			[ "$_dl_try" = "$_url" ] || log "$_url was unreachable - took it from $_dl_try instead"
 			break
@@ -1150,8 +1175,11 @@ download_checked() {
 	# said in the reader's language; the address is in the log.
 	if [ "$_dl_ok" != "1" ]; then
 		rm -f "$_dl_part"
-		say_message "The download failed: the server did not answer, or the connection broke half way."
-		warn "download failed: $_url"
+		case "$(cat "$ZGZ_RUN/download-status" 2>/dev/null)" in
+			404|410) say_message "The download failed: the file does not exist on the server (HTTP 404)." ;;
+			*) say_message "The download failed: the server did not answer, or the connection broke half way." ;;
+		esac
+		warn "download failed: $_url (HTTP $(cat "$ZGZ_RUN/download-status" 2>/dev/null || echo -))"
 		return 1
 	fi
 	# Half a file is worse than none: it looks installed and fails later.
