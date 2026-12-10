@@ -193,10 +193,10 @@ alloc_port() { # worker profile purpose -> port
 	[ "$_lo" -lt "$_hi" ] || die "Invalid profile port range."
 	lock_take
 	_cur="$(manifest_live)"
-	_have="$(printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" '$4 == w && $3 == n { print $1; exit }')"
+	_have="$(printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" '$4 == w && $3 == n && !d { print $1; d = 1 }')"
 	if [ -n "$_have" ]; then
 		# Stable across restarts: Xray's configuration names this port.
-		_own="$(printf '%s\n' "$_cur" | awk -F'\t' -v p="$_have" '$1 == p { print $6; exit }')"
+		_own="$(printf '%s\n' "$_cur" | awk -F'\t' -v p="$_have" '$1 == p && !d { print $6; d = 1 }')"
 		if ! port_in_use "$_have" || { [ -n "$_own" ] && [ "$_own" != - ]; }; then
 			printf '%s\n' "$_cur" | awk 'NF' | manifest_write; lock_drop; echo "$_have"; return 0
 		fi
@@ -204,7 +204,7 @@ alloc_port() { # worker profile purpose -> port
 	_taken="$({ printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" 'NF && !($4 == w && $3 == n) { print $1 }'; reserved_ports; })"
 	_p="$_lo"
 	while [ "$_p" -le "$_hi" ]; do
-		if ! printf '%s\n' "$_taken" | grep -qx "$_p" && ! port_in_use "$_p"; then
+		if ! printf '%s\n' "$_taken" | grep -x "$_p" >/dev/null && ! port_in_use "$_p"; then
 			{
 				printf '%s\n' "$_cur" | awk -F'\t' -v w="$_aw" -v n="$_an" 'NF && !($4 == w && $3 == n)'
 				printf '%s\t127.0.0.1\t%s\t%s\t%s\t-\t-\t%s\treserved\n' "$_p" "$_an" "$_aw" "$_af" "$(now)"
@@ -219,7 +219,7 @@ alloc_port() { # worker profile purpose -> port
 
 port_of() { # worker role -> port (allocating on first use)
 	_pw="$1"; _pr="$2"
-	_pf="$(plan | awk -F'\t' -v w="$_pw" '$1 == w { print $2; exit }')"
+	_pf="$(plan | awk -F'\t' -v w="$_pw" '$1 == w && !d { print $2; d = 1 }')"
 	[ -n "$_pf" ] || die "Unknown worker $_pw."
 	alloc_port "$_pw" "$_pf" "$(lname "$_pw" "$_pr")"
 }
@@ -281,7 +281,7 @@ num_in() { # key min max
 }
 
 route_tag_known() {
-	route_defs | cut -f1 | grep -qx "$1"
+	route_defs | cut -f1 | grep -x "$1" >/dev/null
 }
 
 check_settings() {
@@ -478,7 +478,7 @@ established_on() { # port: connections users have open on the route's listener
 
 xray_has() { # tag
 	[ -x "$(xray_bin)" ] || return 1
-	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep -q "\"tag\": \"$1\""
+	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep "\"tag\": \"$1\"" >/dev/null
 }
 
 route_leave() { # out of the balancer; the worker and its siblings stay as they are
@@ -676,9 +676,9 @@ dns_verify_one() { # port family(A|AAAA) -> "ok MS" | "fail" | "empty"
 	_meta="$(printf '%s\n' "$_o" | tail -n 1)"
 	_body="$(printf '%s\n' "$_o" | sed '$d')"
 	[ "${_meta%% *}" = 200 ] || { echo fail; return 0; }
-	printf '%s' "$_body" | grep -q '"Status" *: *0' || { echo fail; return 0; }
+	printf '%s' "$_body" | grep '"Status" *: *0' >/dev/null || { echo fail; return 0; }
 	if [ "$2" = A ]; then _ty=1; else _ty=28; fi
-	if printf '%s' "$_body" | grep -q "\"type\" *: *$_ty[,}]"; then
+	if printf '%s' "$_body" | grep "\"type\" *: *$_ty[,}]" >/dev/null; then
 		printf 'ok %s\n' "$(awk -v t="${_meta#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"
 	else
 		echo empty
