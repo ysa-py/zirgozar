@@ -280,6 +280,14 @@ router (not done, see below).
 * **`roundRobin` and observatory**: see the measurement above. No outbound the
   observatory has not reported healthy is ever chosen, so a balancer built on it
   is not a weighting mechanism; `random` over copies is.
+* **A broken pipe in CI itself.** The release workflow ran
+  `"$RIG_XRAY" version | head -1` under `set -o pipefail`: `head` exits after the
+  first line, the core is left with SIGPIPE, and the whole step dies with exit
+  141 - which happened once, on a push run whose identical pull-request twin
+  passed, so it looked like a mystery flake. Three other
+  `<producer> | head -1` pipelines in the same file had the same shape. All four
+  now write to a file and read it back, which is what the suite guard in this
+  repository already demanded of its tests.
 * **Lint.** `shellcheck -i SC2010` is clean for the profile scripts: the
   per-worker file-descriptor count in `zgz-profile health` used
   `ls ... | grep -c .` and now counts a glob, which is also one fewer process

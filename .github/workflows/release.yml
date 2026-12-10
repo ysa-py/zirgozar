@@ -430,8 +430,14 @@ jobs:
           set -euo pipefail
           test -x "$RIG_XRAY"
           test -x "$RIG_DNSMASQ"
-          "$RIG_XRAY" version | head -1
-          "$RIG_DNSMASQ" --version | head -1
+          # Not through a pipe into head: head exits after the first line, the
+          # writer is left with a broken pipe, and `set -o pipefail` turns that
+          # into exit 141 for the whole step. It happened here once, on a run
+          # whose identical pull-request twin passed.
+          "$RIG_XRAY" version > "$RUNNER_TEMP/xray.version" 2>&1 || true
+          head -1 "$RUNNER_TEMP/xray.version"
+          "$RIG_DNSMASQ" --version > "$RUNNER_TEMP/dnsmasq.version" 2>&1 || true
+          head -1 "$RUNNER_TEMP/dnsmasq.version"
           run_suite() { # script minimum-checks
             local out="$RUNNER_TEMP/$(basename "$1").out" n
             RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"
@@ -498,8 +504,9 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          sub=$(sed -n "s/.*option url '\(https[^']*\)'.*/\1/p" \
-                package/zirgozar/files/zirgozar.config | head -1)
+          # awk with an exit, not `sed | head -1`: the same broken-pipe trap.
+          sub=$(awk -F"'" '/option url /{print $2; exit}' \
+                package/zirgozar/files/zirgozar.config)
           echo "source: $sub"
           curl -fsSL --retry 3 -o live.txt "$sub"
           echo "lines: $(grep -c . live.txt)"
@@ -666,9 +673,12 @@ jobs:
         run: |
           set -euo pipefail
           base="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${SDK_TARGET}"
-          name=$(curl -fsSL "$base/" \
+          # Written to a file and read back, for the same reason: grep keeps
+          # writing while head has already closed the pipe.
+          curl -fsSL "$base/" \
                  | grep -o 'openwrt-sdk-[^"]*\.Linux-x86_64\.tar\.\(xz\|zst\)' \
-                 | head -1)
+                 > "$RUNNER_TEMP/sdk.names"
+          name=$(sed -n '1p' "$RUNNER_TEMP/sdk.names")
           [ -n "$name" ] || { echo "::error::no SDK found under $base"; exit 1; }
           echo "SDK: $name"
 
