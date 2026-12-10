@@ -267,3 +267,71 @@ suites run only in CI.
 | Real LuCI/rpcd runtime | Node stand-in only | PARTIAL |
 | Hardware and resources | no device | BLOCKED |
 | Real end-to-end VPN | no device, credentials or authorisation; success rate **unknown** (0 real attempts) | BLOCKED |
+
+## Round 5: verification of head `3d74e21` (evidence, no new feature claims)
+
+This round re-inspected the remote state and re-ran the suites; no source defect
+was reproduced, so no source change was made. Only this section was added.
+
+### State of the remote (read from the GitHub API, not from memory)
+
+- `feature/unified-three-profile-orchestration` and `integration/v5.9.18-r2`
+  both point at `3d74e21`. PR #1 and PR #2 are open, `mergeable: true`
+  (`mergeable_state: unstable` only while non-required checks were running).
+  Neither was merged by this work.
+- Package version in both Makefiles: `5.9.18-r2` (the earlier `5.8.12-r2` statements
+  in rounds 1-3 are historical; round 4 reconciled the version by a real upstream merge).
+- CI for `3d74e21`: push run 48599195087 and pull_request run 48599216041, both
+  `success`; job `test` success; all 29 `build (<arch>)` jobs success, including
+  `arm_cortex-a7_neon-vfpv4`. Skipped steps (not passed): the per-arch
+  "Fetch Xray for the live smoke test" and "Start it for real" run only on x86_64;
+  "Stop superseded builds" and the release-notes check are master/release only.
+
+### Suites re-run in a clean clone (sandbox, no root, no Xray/dnsmasq/nft)
+
+| Suite | Result |
+|---|---|
+| test-profiles.sh | 103 passed, 0 failed |
+| test-profile-settings.sh | 59 passed, 0 failed |
+| test-profile-pipes.sh | 76 passed, 0 failed |
+| test-profile-health.sh | 29 passed, 0 failed |
+| test-profiles-ui.js (30 controls) | pass |
+| test-i18n.js | pass |
+| test-unified-update.py | pass |
+| test-profile-routes.sh | **skipped** (no Xray binary here); passed in CI |
+
+Suites needing Xray, dnsmasq, nft or root (`routes`, `dns`, `dnsgate`, `weighted`,
+`nodes`, `ipv6`) were not run in this round's sandbox; their last results are the
+round-4 table above plus the CI `test` job for `3d74e21`.
+
+### Artifact for the target (CI run 48599195087, code commit `3d74e21`)
+
+Artifact `zirgozar-arm_cortex-a7_neon-vfpv4`, downloaded and inspected:
+
+| File | sha256 |
+|---|---|
+| zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk | `bd579f9dafa0aa063a7e773c773c29c1c69c5e9a766961b9b06a965228270952` |
+| zirgozar-5.9.18-r2.apk | `e9d9080803683e01f945293db1d8e17ae390484904426e205a0e3122effff75d` |
+| luci-app-zirgozar_5.9.18-r2_all.ipk | `648d63aa9f5363abce6c1c5d4d5eec8ddceae8c0942b2292ea7d02d8c243dc6b` |
+| luci-app-zirgozar-5.9.18-r2.apk | `8edad13f2520c0c8a5fd57dad4ecec2fa68c5c6f65fe5e9f9c95a92c26cf3335` |
+
+Verified from the ipk control/data: `Version: 5.9.18-r2`, `Architecture:
+arm_cortex-a7_neon-vfpv4`, `Replaces: luci-app-zirgozar`; ships
+`/usr/libexec/zgz-profile`, `/usr/libexec/zgz-xray-profile` and
+`/www/luci-static/resources/view/zirgozar/profiles.js`; the bundled Go binary
+`zgz-amnezia` is ELF ARM. **The Xray binary is not inside the package** (it is
+fetched on the device), so "embedded Xray architecture/version" could not be
+verified from the package and is not claimed. These checksums belong to the build
+of `3d74e21`; later commits on this branch are documentation-only and a rebuild
+may produce different bytes.
+
+### Status of the original requirements (unchanged by this round)
+
+PASS (CI/local): version 5.9.18-r2, weighted routing (statistical), IPv6 direct-leak
+fix, profile suites, updater retry/downgrade protection, 30-control UI.
+PARTIAL: DNS reliability (REFUSED in dnsmasq mode only, not SERVFAIL; other modes
+have no gate), IPv6 through a real route, independent health with real services,
+real LuCI/rpcd runtime. NOT IMPLEMENTED: client affinity (unsupported by Xray
+26.11.9, measured). BLOCKED: device version check, hardware/resource
+measurements, real Tor/Psiphon/Aether end-to-end (success rate **unknown**, 0 real
+attempts). Not production-ready: the required runtime evidence does not exist.
