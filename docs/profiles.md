@@ -261,9 +261,12 @@ router (not done, see below).
   tag, `v5.9.19-r1`, that is **not** merged. The downgrade refusal in
   `install_self` still applies.
 * **DNS failure response.** In `dns_mode dnsmasq` a lookup with no verified route
-  is answered **REFUSED** at once (not SERVFAIL; see the DNS section). Other DNS
-  modes have no resolver in front of the core, so there the client wait is not
-  fixed and `dns-gate` reports `unavailable`.
+  is answered **REFUSED** at once (not SERVFAIL; see the DNS section), and the
+  opt-in `dns_direct_front` gives `dns_mode direct` the same answer by putting
+  the same resolver in front of the core (see "The direct-mode front" below).
+  With that option off - the default, and what `direct` has always meant - there
+  is no resolver in front of the core, the client wait is not fixed, and
+  `dns-gate` reports `unavailable` rather than pretending.
 * **IPv6 data plane.** While a profile runs, `ipv6 off` is enforced as `block`
   (see "IPv6 while a profile runs"). Verified with real nft and real IPv6
   TCP/UDP through a router namespace. IPv6 through the profile routes
@@ -500,3 +503,52 @@ clamped to what the rotated log can hold. `test/test-profile-events.sh`
 (21 checks) seeds the log through the monitor's own writer and parses the JSON
 with Python rather than matching strings, so a malformed field fails the suite.
 It is read-only and adds no daemon: the file was already there.
+
+## The direct-mode front: the same fast refusal, opt-in (`dns_direct_front`)
+
+`dns_mode direct` means the core answers the LAN itself: the redirect points at
+`dns_port`, there is no resolver in the path, and therefore nothing that can
+refuse a lookup. While no route is verified the core blocks, and the client
+waits for an answer that cannot come. That is not a bug in the gate; it is what
+the mode is.
+
+`option dns_direct_front '1'` changes only where the LAN's queries are sent: to
+the isolated resolver on `dnsmasq_port`, the same resolver, rendered by the same
+`zgz-dns-local` and with the same single upstream — the core — that `dnsmasq`
+mode uses. Because that resolver already carries the gate's servers-file, a
+lookup with no verified route is refused at once exactly as it is in `dnsmasq`
+mode. Nothing else moves: no direct or ISP resolver is ever added, the firewall
+guard is unchanged, DHCP is untouched, and switching the option back off returns
+the router to the old path on the next apply.
+
+It is **off by default** on purpose. `direct` documented itself as "no second
+daemon in the path"; making that true-by-default would be a silent behaviour
+change for everyone who chose it, so it is a setting with a visible control on
+the DNS tab rather than a quiet fix.
+
+`zgz-dns plan` reports the decision without touching anything — which mode, which
+port the LAN is sent to, whether a front is used, whether the resolver it would
+need is installed, and the core port:
+
+    mode=direct
+    target=1054
+    front=yes
+    resolver=present
+    core=1053
+
+### What is verified, and what is not
+
+* `test/test-dns.sh` drives the real `zgz-dns` through its real guard renderer
+  and asserts the LAN port for each case: the default still renders
+  `redirect to :1053` and starts no resolver; the front renders
+  `redirect to :1054` and starts the resolver; `plan` reports both; a front
+  whose port equals the core's port is refused before anything is written.
+* The refusal itself is proven end to end — real dnsmasq, real Xray, real
+  `zgz-profile dns-gate`, UDP and TCP, A and AAAA, no second upstream — by
+  `test/test-profile-dnsgate.sh`, which is the same resolver and the same
+  servers-file the front uses.
+* **Not run**: the two halves have not been exercised in one command on a
+  router, i.e. `dns_mode direct` + front + a real client on a real LAN. The
+  composition is argued from two tested halves, and it is a setting a user has
+  to turn on, so nothing about an existing installation changed. That is the
+  honest status: PARTIAL, not PASS.

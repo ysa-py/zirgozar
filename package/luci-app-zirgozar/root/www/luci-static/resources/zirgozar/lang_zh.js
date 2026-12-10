@@ -830,6 +830,8 @@ return baseclass.extend({ strings: {
 	"Keeps local device and DHCP names working. Internet lookups use the tunnel DNS without inheriting the router’s upstream servers. DHCP name changes may take up to five seconds to appear. “Straight into the tunnel” omits local names.": "保持本地设备和DHCP名称的运行. Internet lookups使用隧道 DNS而不继承路由器的上游服务器. DHCP名称的更改可能需要5秒才能出现. \" 直入隧道\"省略了本地名称.",
 	"Through dnsmasq (recommended)": "通过dnsmasq(建议)",
 	"Straight into the tunnel": "直接进入隧道",
+	"Refuse lookups at once in this mode": "在此模式下立即拒绝查询",
+	"Sent straight into the tunnel, the core answers the LAN itself, so while no route is verified a client waits for an answer that cannot come. This puts the isolated resolver in front of the core here as well, and it is that resolver that refuses the lookup immediately. It adds the resolver to the path; the tunnel, its upstream and the firewall are unchanged.": "直接送入隧道时,由核心自己应答局域网,因此在没有已验证路由时,客户端会等待一个不可能到来的答复。此选项在该模式下也把独立的解析器放在核心前面,由它立即拒绝查询。它会把该解析器加入路径;隧道、其上游和防火墙不变。",
 	"Leave alone": "保持不变",
 	"Force DNS through the router": "通过路由器强制 DNS",
 	"Some devices ignore the router and ask 8.8.8.8 or 1.1.1.1 themselves. Those questions leave without the tunnel, so the answer is whatever the censor wants it to be, and the device then connects to it — looking perfectly healthy while doing so. This drags such queries back to the router. Leave it on unless a device on your network genuinely has to reach a DNS server of its own.": "有些设备忽略了路由器,自己询问8.8.8.8或1.1.1。这些问题没有隧道,所以答案是检查者想要它是什么,然后设备就连接到它上——在这样做的时候看起来很健康。这把这样的查询拖回了路由器。离开它,除非您网络上的某个设备真的必须到达自己的DNS服务器。",

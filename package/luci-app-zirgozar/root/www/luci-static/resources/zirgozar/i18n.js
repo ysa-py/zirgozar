@@ -920,6 +920,8 @@ var FA = {
 		'نام دستگاه‌ها و DHCP حفظ می‌شود و دامنه‌های اینترنتی از DNS تونل پاسخ می‌گیرند؛ DNSهای بالادستی قبلی روتر به این مسیر منتقل نمی‌شوند. نمایش تغییر نام دستگاه‌های DHCP ممکن است تا پنج ثانیه زمان ببرد. حالت «DNS از طریق هسته تونل» نام‌های محلی را پشتیبانی نمی‌کند.',
 	'Through dnsmasq (recommended)': 'از راه dnsmasq (پیشنهادی)',
 	'Straight into the tunnel': 'DNS از طریق هسته تونل',
+	'Refuse lookups at once in this mode': 'رد فوری جست‌وجوی نام در این حالت',
+	'Sent straight into the tunnel, the core answers the LAN itself, so while no route is verified a client waits for an answer that cannot come. This puts the isolated resolver in front of the core here as well, and it is that resolver that refuses the lookup immediately. It adds the resolver to the path; the tunnel, its upstream and the firewall are unchanged.': 'در این حالت هسته خودش به شبکه محلی پاسخ می‌دهد، پس تا وقتی هیچ مسیری تایید نشده باشد کاربر منتظر پاسخی می‌ماند که نمی‌آید. با این گزینه ریزالور جداگانه در این حالت هم جلوی هسته قرار می‌گیرد و همان ریزالور جست‌وجو را بی‌درنگ رد می‌کند. ریزالور به مسیر اضافه می‌شود؛ تونل، بالادست آن و محافظ تغییری نمی‌کند.',
 	'Leave alone': 'حفظ تنظیمات DNS روتر',
 	'Force DNS through the router': 'اجبار DNS از راه روتر',
 	'Some devices ignore the router and ask 8.8.8.8 or 1.1.1.1 themselves. Those questions leave without the tunnel, so the answer is whatever the censor wants it to be, and the device then connects to it — looking perfectly healthy while doing so. This drags such queries back to the router. Leave it on unless a device on your network genuinely has to reach a DNS server of its own.':

@@ -844,6 +844,11 @@ return view.extend({
 		o.value('off', _('Leave alone'));
 		o.default = 'dnsmasq';
 
+		o = s.taboption('dns', form.Flag, 'dns_direct_front', _('Refuse lookups at once in this mode'),
+			_('Sent straight into the tunnel, the core answers the LAN itself, so while no route is verified a client waits for an answer that cannot come. This puts the isolated resolver in front of the core here as well, and it is that resolver that refuses the lookup immediately. It adds the resolver to the path; the tunnel, its upstream and the firewall are unchanged.'));
+		o.depends('dns_mode', 'direct');
+		o.default = '0';
+
 		o = s.taboption('dns', form.ListValue, 'direct_dns_protocol', _('Direct DNS Protocol'),
 			_('Direct DNS answers for everything that goes straight out, and for the names of the nodes themselves — which can never be looked up through the tunnel they are the way into. Auto uses the router’s own upstream, then the ISP’s.'));
 		o.value('', _('Auto'));
