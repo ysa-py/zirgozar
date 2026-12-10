@@ -40,6 +40,7 @@ sh test/test-tunnel-connect.sh || rc=1
 sh test/test-openvpn-test.sh || rc=1
 sh test/test-dnsmasq-install.sh || rc=1
 sh test/test-core-check.sh || rc=1
+sh test/test-xray-merge-mask.sh || rc=1
 sh test/test-finalmask-check.sh || rc=1
 sh test/test-patterniha.sh || rc=1
 sh test/test-lx-options.sh || rc=1

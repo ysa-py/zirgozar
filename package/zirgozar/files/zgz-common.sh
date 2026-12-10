@@ -418,6 +418,16 @@ find_xray() {
 	_xpool="$_pref $(xray_by_version)"
 	_pattern_min=''
 	if [ -s "$_cfg" ]; then
+		# FinalMask type "merge" is not in the official Xray-core (26.11.9
+		# answers "unknown config id: merge"). It is in Xray-patterniha from
+		# 26.10.27 (26.10.22 and older refuse it - bisected against the
+		# published binaries). Public free-config lists publish it in the link's
+		# fm= field, so without this line such a node was only ever offered to
+		# the official core, failed there, and ended in the generic "no xray can
+		# run the generated configuration" instead of using the core that
+		# supports it, or saying which one is needed. It is the lowest floor in
+		# this chain on purpose: every later check may raise it.
+		if grep -qE '"type"[[:space:]]*:[[:space:]]*"merge"' "$_cfg"; then _pattern_min=26.10.27; fi
 		if grep -q '"skipHostsWhenFakeEnable"[[:space:]]*:[[:space:]]*true' "$_cfg"; then _pattern_min=26.11.9; fi
 		if grep -q '"close"[[:space:]]*:[[:space:]]*{' "$_cfg"; then _pattern_min=26.11.12; fi
 		if grep -qE '"(tcpHandshakeTimeout|tlsHandshakeTimeout|tcpKeepAliveCount|successDefinition|tcp4|tcp6|udp4|udp6|removeHeaderSpace)"|"(failedDialFallbackDialerProxy|noResponseFallbackDialerProxy|noIPFallbackDialerProxy)"|"dialMode"[[:space:]]*:[[:space:]]*"[^"]*oob[46]\.' "$_cfg"; then _pattern_min=26.11.20; fi

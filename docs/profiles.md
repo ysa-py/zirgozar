@@ -347,3 +347,14 @@ budget), so a healthy idle route is never touched by it. Layers are probed in
 parallel. Verified by `test/test-profile-health.sh` (29 checks): one layer broken
 at a time yields that layer's verdict only, siblings stay healthy and their
 processes alive, no state file changes, all-broken is fail-closed. Not in LuCI.
+
+## Public subscription compatibility (measured)
+
+Of 400 VLESS records parsed from the public list the CI reads, the official
+Xray-core 26.11.9 rejected 133. All 133 had the same single cause, a FinalMask
+of type `merge`, which only Xray-patterniha implements (first in 26.10.27; the
+same 133 were all accepted by patterniha 26.11.20). They are valid for the fork,
+unsupported by the official core. A configuration containing a `merge` mask now
+requires Xray-patterniha 26.10.27 or newer, and Zirgozar says so instead of
+failing generically. This was a configuration-acceptance test only; it says
+nothing about whether those servers work.

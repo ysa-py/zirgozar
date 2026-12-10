@@ -335,3 +335,50 @@ real LuCI/rpcd runtime. NOT IMPLEMENTED: client affinity (unsupported by Xray
 26.11.9, measured). BLOCKED: device version check, hardware/resource
 measurements, real Tor/Psiphon/Aether end-to-end (success rate **unknown**, 0 real
 attempts). Not production-ready: the required runtime evidence does not exist.
+
+## Round 6 - the 133 of 400 live subscription rejections (investigated, fixed)
+
+Reproduced locally, against the same list the CI step reads
+(`patterniha/Free-Configs/main/configs.txt`, parsed by the shipped
+`zgz-parse` into 400 VLESS records) and the official Xray-core 26.11.9 binary:
+
+| Measurement | Result |
+|---|---|
+| Entries parsed | 400 (all `vless`) |
+| Rejected by official Xray 26.11.9 `run -test` | **133** (reproduces the CI figure) |
+| Distinct error among the 133 | exactly one: `failed to build mask with type merge > unknown config id: merge` |
+| Common shape of the 133 | all `ws` + `tls`, all carry `finalmask.tcp = [{"type":"merge", ...}]` |
+| The same 133 against Xray-patterniha 26.11.20 | **133 accepted, 0 rejected** |
+| Earliest Xray-patterniha accepting `merge` (bisected on published binaries) | **26.10.27** (26.10.22 and older refuse it) |
+
+**Origin.** The `merge` mask is in the external source itself
+(`fm={"tcp":[{"type":"merge","settings":{"times":100,"delayMs":30,"maxBytes":16384}}]}`
+in the published link). It is not invented or corrupted by `zgz-parse`, which
+copies a well-formed `fm` object as written. It is **not** invalid data and
+**not** a parser or Mask-handling defect: it is a mask type only the patterniha
+fork implements. Entries are therefore *unsupported by the official core*, not
+*malformed*. They were neither dropped nor labelled working.
+
+**Project defect found and fixed.** `find_xray` raised the core requirement to
+Xray-patterniha for other fork-only features by pattern, but not for `merge`.
+On a router using the official core such a node was offered only to cores that
+cannot run it and ended in the generic "no xray can run the generated
+configuration". Now a configuration containing a `"type":"merge"` mask has a
+floor of Xray-patterniha **26.10.27**; the patterniha core is selected when
+installed and recent enough, otherwise the user is told which core and version
+is required. Any later, higher requirement in the same configuration still
+wins. Regression test: `test/test-xray-merge-mask.sh` (8 checks; 3 of them fail
+on the pre-fix source). The CI live-list step now reports how many rejections
+are the `merge` kind and how many have another cause.
+
+**Not verified.** Whether any of these 133 servers actually carries traffic.
+Only configuration acceptance by the core was tested; there were 0 real
+connection attempts through them.
+
+**Sandbox limits of this round.** `ucode`, `nft`, `dnsmasq` and root were not
+available, so suites that need them (for example the legacy-flatten check in
+`test-core-check.sh`, 4 checks in `test-aether.sh`) fail identically with and
+without this change (baselines compared: 38/1 and 67/4). They run in CI.
+Nothing else in this directive (DNS modes, IPv6 through real routes, component
+health with real Tor/Psiphon/Aether, rpcd runtime, hardware) was changed or
+newly verified in this round; those items keep the status given above.

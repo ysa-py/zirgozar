@@ -212,6 +212,7 @@ jobs:
           sudo -E env RIG_ROOT="$RUNNER_TEMP/zirgozar-openvpn-live" RIG_XRAY="$PWD/prebuilt/x86_64/xray" sh test/test-openvpn-live.sh
           RIG_ROOT="$RUNNER_TEMP/zirgozar-dnsmasq-install" sh test/test-dnsmasq-install.sh
           RIG_ROOT="$RUNNER_TEMP/zirgozar-core-check" sh test/test-core-check.sh
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-merge-mask" sh test/test-xray-merge-mask.sh
           sh test/test-finalmask-check.sh
           sh test/test-dns-bootstrap.sh
 
@@ -495,20 +496,30 @@ jobs:
           cut -f3 live.tsv | sort | uniq -c | sort -rn
 
           # Every single one, in front of the binary that would have to run it.
-          rej=0
+          rej=0; rej_merge=0; rej_other=0
           while IFS=$'\t' read -r tag label proto host port payload; do
             case "$proto" in hysteria2|tuic) continue ;; esac
             printf '{"log":{"loglevel":"none"},"outbounds":[%s]}' \
               "$(printf '%s' "$payload" | sed 's/^{/{"tag":"proxy",/')" > one.json
             if ! ./prebuilt/x86_64/xray run -test -config one.json >one.err 2>&1; then
               rej=$((rej+1))
-              echo "Live subscription entry rejected by the core: $proto $host:$port"
-              tail -n 4 one.err | cut -c1-240
+              # Why, not just how many. A mask type only Xray-patterniha has
+              # ("unknown config id: merge") is a different finding from an
+              # entry that is malformed, and neither may be hidden or counted
+              # as working. Zirgozar selects the patterniha core for the first
+              # kind (find_xray, test/test-xray-merge-mask.sh).
+              if grep -q 'unknown config id: merge' one.err; then
+                rej_merge=$((rej_merge+1))
+              else
+                rej_other=$((rej_other+1))
+                echo "Live subscription entry rejected by the core: $proto $host:$port"
+                tail -n 4 one.err | cut -c1-240
+              fi
             fi
           done < live.tsv
-          echo "rejected by the core: $rej of $(wc -l < live.tsv)"
-          printf '### Live subscription check\n\nRejected entries: %s of %s. This external-data check is informational; deterministic config tests remain mandatory.\n' \
-            "$rej" "$(wc -l < live.tsv)" >> "$GITHUB_STEP_SUMMARY"
+          echo "rejected by the core: $rej of $(wc -l < live.tsv) (merge mask, patterniha-only: $rej_merge; other: $rej_other)"
+          printf '### Live subscription check\n\nRejected by the official core: %s of %s. Of those, %s use the FinalMask type `merge`, which only Xray-patterniha 26.10.27+ implements (Zirgozar selects that core for them), and %s are rejected for another reason. This external-data check is informational; deterministic config tests remain mandatory.\n' \
+            "$rej" "$(wc -l < live.tsv)" "$rej_merge" "$rej_other" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: test
