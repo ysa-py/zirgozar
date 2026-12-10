@@ -160,7 +160,10 @@ try:
     # recovery: C-TOR returns, and answers again without anything being restarted
     routes['C_TOR_REVERSE_OUT'] = Route('C_TOR_REVERSE_OUT'); routes['C_TOR_REVERSE_OUT'].start()
     got = set()
-    for n in range(40):
+    # Re-admission waits for Xray's observatory to probe the returned route
+    # again; a loaded CI runner needs well over 40 s for that once in a while.
+    # The loop leaves at the first answer, so a healthy run costs nothing.
+    for n in range(90):
         got.add(q('c%d.example.com' % n).get('ip'))
         if ANSWER['C_TOR_REVERSE_OUT'] in got: break
         time.sleep(1)
