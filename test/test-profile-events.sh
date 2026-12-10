@@ -85,7 +85,11 @@ assert d and all(e["kind"] == "quarantine" for e in d), d[:1]
 else
 	echo "  skip - no python3 to parse with"
 fi
-check "$("$P" events json | head -c 1)" '[' 'an empty selection is still valid JSON'
+# Through a file, not a pipe into head: head closes the pipe after one byte and
+# the writer is left reporting a broken pipe.
+"$P" events json > "$RIG/e.json" 2>"$RIG/e.err"
+check "$(cut -c1 "$RIG/e.json")" '[' 'an empty selection is still valid JSON'
+check "$(cat "$RIG/e.err")" '' 'and the writer was not left with a broken pipe'
 : > "$EV"
 check "$("$P" events json)" '[]' 'an empty log is an empty array'
 check "$("$P" events | wc -l | tr -d ' ')" 0 'and an empty text answer, not an error'

@@ -174,7 +174,11 @@ rig_set dns_direct_front 1
 H; check "$(J "d['dns']['mode']+'/'+d['dns']['front']+'/'+d['dns']['client_port']" < "$RIG/h.json")" 'direct/yes/1054' 'direct mode with the opt-in front: LAN goes to the resolver'
 rig_set dns_direct_front 0
 rig_set dns_mode dnsmasq
-H; "$P" health | grep -q 'dns mode: dnsmasq   front resolver: yes' && ok 'the text form says the same thing' || bad 'the text form does not report the dns mode'
+# Written to a file, then read: piping straight into grep -q closes the pipe
+# as soon as it matches, and the printf that was still writing reports
+# "I/O error" - which this repository treats as a defect wherever it appears.
+H; "$P" health > "$RIG/h.txt" 2>/dev/null
+grep -q 'dns mode: dnsmasq   front resolver: yes' "$RIG/h.txt" && ok 'the text form says the same thing' || bad 'the text form does not report the dns mode'
 rig_set aether_profile ''
 rig_set aether_profile 'a c'
 "$P" health >"$RIG/h.txt" 2>&1; check "$(head -1 "$RIG/h.txt" | cut -d' ' -f1)" overall: 'text form has the overall line'
