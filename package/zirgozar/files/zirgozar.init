@@ -485,6 +485,44 @@ wait_for_port() {
 	return 1
 }
 
+# The listeners the profile workers were told to open, one port per line. The
+# allocator is asked once: it is the thing that hands out the ports, and when
+# it refuses - the range is spent, the manifest cannot be written - it says so
+# on stderr and prints nothing on stdout. That reason is kept, because it is
+# the only useful thing there is to report in that case.
+profile_route_ports() {
+	"$ZGZ_LIB/zgz-profile" routes 2>"$ZGZ_RUN/profile.routes.err" | cut -f3
+}
+
+profile_alloc_reason() {
+	local line
+	line="$(tail -1 "$ZGZ_RUN/profile.routes.err" 2>/dev/null)"
+	printf '%s\n' "${line:-zgz-profile routes printed nothing}"
+}
+
+# Wait for the first route listener, at most one interval per second.
+#   0  a listener is up
+#   1  nothing came up within the limit (the workers are the ones to look at)
+#   2  no port could be allocated (nothing was ever going to come up)
+#   3  the main switch was turned off during the wait
+# A stop is honoured at once, as it is in every other branch of the caller:
+# this wait used to run its full four minutes with the switch already off, and
+# then report a failed start for a tunnel the user had cancelled.
+profile_wait_ready() {
+	local limit="${1:-240}" ports n=0 p
+	ports="$(profile_route_ports)"
+	[ -n "$ports" ] || return 2
+	while [ "$n" -lt "$limit" ]; do
+		switched_off && return 3
+		for p in $ports; do
+			port_in_use "$p" && return 0
+		done
+		n=$((n + 1))
+		sleep 1
+	done
+	return 1
+}
+
 # A start that did not bring the tunnel up. The isolated DNS guard otherwise
 # keeps lookups pointed at a listener whose tunnel is not there.
 # Under the Kill switch the devices have no way out anyway, and it stays.
@@ -561,13 +599,18 @@ service_started() {
 		# started, not that the route works: the monitor verifies each route
 		# with a real request, and until it has, the balancer has nothing alive
 		# to choose and blocks rather than sending anything direct.
-		_pok=0; _pn=0
-		_pports="$("$ZGZ_LIB/zgz-profile" routes | cut -f3)"
-		while [ "$_pok" = 0 ] && [ "$_pn" -lt 240 ]; do
-			for _pp in $_pports; do port_in_use "$_pp" && _pok=1; done
-			[ "$_pok" = 1 ] || { sleep 1; _pn=$((_pn + 1)); }
-		done
-		if [ "$_pok" != 1 ]; then
+		_pr=0
+		profile_wait_ready 240 || _pr=$?
+		if [ "$_pr" = 3 ]; then
+			abandon_start
+			return 1
+		elif [ "$_pr" = 2 ]; then
+			log "no profile route could be allocated: $(profile_alloc_reason)"
+			say_status failed
+			say_message "No Aether route could be allocated, so no worker had a port to listen on. Run zgz-profile routes: the reason it prints is in the Runtime Logs page."
+			start_failed
+			return 1
+		elif [ "$_pr" != 0 ]; then
 			log "no profile route started listening"
 			say_status failed
 			say_message "No Aether profile worker started within four minutes. Run zgz-profile status and check the Runtime Logs page."

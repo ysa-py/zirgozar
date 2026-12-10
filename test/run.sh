@@ -47,7 +47,13 @@ sh test/test-lx-options.sh || rc=1
 sh test/test-dns-bootstrap.sh || rc=1
 sh test/test-balancing.sh || rc=1
 sh test/test-balancing-worker.sh || rc=1
-for t in test/test-package.sh test/test-led.sh test/test-package-install.sh test/test-sources.sh test/test-profile-nodes.sh test/test-schedule.sh test/test-backup.sh test/test-connectivity.sh test/test-health.sh test/test-dns.sh test/test-versions.sh test/test-stats.sh test/test-rules.sh test/test-acl.sh test/test-config.sh test/test-encrypted-dns.sh test/test-config-modes.sh test/test-aether.sh test/test-l2tp.sh test/test-ikev2.sh test/test-exit-cache.sh test/test-wan-isp.sh test/test-probe.sh test/test-profiles.sh test/test-profile-routes.sh test/test-profile-health.sh test/test-profile-ports.sh test/test-profile-monitor.sh; do
+# The profile suites run under the release build with a check-count floor, so
+# a suite that skipped itself or ran half its checks fails there. They are
+# listed here too, otherwise `sh test/run.sh` says "all suites passed" for a
+# machine that never ran them: CI was stricter than the command the README
+# tells a contributor to run. Those that need a core, dnsmasq or root print
+# "skip" here and are counted as passing, which is why the floors exist.
+for t in test/test-package.sh test/test-led.sh test/test-package-install.sh test/test-sources.sh test/test-profile-nodes.sh test/test-schedule.sh test/test-backup.sh test/test-connectivity.sh test/test-health.sh test/test-dns.sh test/test-versions.sh test/test-stats.sh test/test-rules.sh test/test-acl.sh test/test-config.sh test/test-encrypted-dns.sh test/test-config-modes.sh test/test-aether.sh test/test-l2tp.sh test/test-ikev2.sh test/test-exit-cache.sh test/test-wan-isp.sh test/test-probe.sh test/test-profiles.sh test/test-profile-routes.sh test/test-profile-health.sh test/test-profile-ports.sh test/test-profile-monitor.sh test/test-profile-start.sh test/test-profile-settings.sh test/test-profile-dns.sh test/test-profile-dnsgate.sh test/test-profile-weighted.sh test/test-profile-pipes.sh test/test-profile-ipv6.sh; do
 	echo
 	echo "######## $t"
 	sh "$t" || rc=1

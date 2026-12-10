@@ -443,6 +443,9 @@ jobs:
           run_suite test/test-profiles.sh 103
           run_suite test/test-profile-routes.sh 14
           run_suite test/test-profile-settings.sh 59
+          # The wait that ends a profile start: an allocator refusal is not a
+          # slow worker, and a cancelled start does not wait four minutes.
+          run_suite test/test-profile-start.sh 23
           run_suite test/test-profile-dns.sh 10
           # Real dnsmasq + real Xray: no verified route => REFUSED at once, not silence.
           run_suite test/test-profile-dnsgate.sh 32

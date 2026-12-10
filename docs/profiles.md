@@ -274,6 +274,26 @@ router (not done, see below).
   Standalone WARP and Aether-native WARP have no listener or state of their own
   and are reported `unobservable`, never `ok`.
 
+* **`roundRobin` and observatory**: see the measurement above. No outbound the
+  observatory has not reported healthy is ever chosen, so a balancer built on it
+  is not a weighting mechanism; `random` over copies is.
+* **Local test command.** Until Round 8 `sh test/run.sh` did not run six of the
+  profile suites that CI runs (`test-profile-settings`, `-dns`, `-dnsgate`,
+  `-weighted`, `-pipes`, `-ipv6`), so "all suites passed" locally was a weaker
+  statement than the same words from CI. They are in `run.sh` now. The suites
+  that need a core, dnsmasq or root print `skip` there and still count as
+  passing locally; the check-count floors exist only in CI.
+* **One flake, not fixed.** In a full local run under load, one of the eight
+  concurrent allocators in `test/test-profile-ports.sh` failed once (3 checks);
+  the same suite passed 24/24 three times in isolation and in CI. The lock wait
+  semantics were left alone rather than changed on a single observation - but
+  the failure mode is real: an allocation that waits too long for the lock
+  reports a failure instead of an answer.
+* **This sandbox has no `ucode`**, so `test-dns.sh`, `test-wan-isp.sh`,
+  `test-aether.sh`, `test-connectivity.sh` and `test-core-check.sh` fail here
+  with the same checks failing at the parent commit `3d698c8` (verified with a
+  worktree). CI installs `ucode` and is green there; nothing in this round
+  changed those scripts.
 * **No hardware was available.** Nothing here was run on a Google WiFi AC-1304
   or any router. No Tor, Psiphon or WARP traffic was exercised, so no public
   egress, failover-time, CPU, memory, throughput, latency or jitter figure for
@@ -289,7 +309,7 @@ router (not done, see below).
   `route_pin` (one route or nothing) or `failover` with `route_primary` for a
   predictable path. Static per-client routing rules (`source` CIDR) would work
   but need a client list this package does not keep, so no control was invented.
-* `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections). It is per connection, not per packet or per byte.
+* `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections; a second, independent run of the same configuration gave 74.8% of 400, and 75% is what the copies ask for). It is per connection, not per packet or per byte. `roundRobin` cannot be used instead: see "Why the weights are copies" below.
 
 
 ## DNS when no route is verified: fast refusal (`route_dns_failfast`)
@@ -391,3 +411,67 @@ unsupported by the official core. A configuration containing a `merge` mask now
 requires Xray-patterniha 26.10.27 or newer, and Zirgozar says so instead of
 failing generically. This was a configuration-acceptance test only; it says
 nothing about whether those servers work.
+
+## The end of a profile start: four outcomes, not two (Round 8)
+
+`service_started` waits for the first route listener before it reports `ready`.
+That wait had two faults that no log showed.
+
+**A spent port range looked like a slow worker.** `zgz-profile routes` refuses
+when it cannot write the manifest or when the range has no free port, and then
+prints nothing on stdout. The wait read the empty answer as "no listener yet",
+slept the full four minutes, and told the user that no profile worker had
+started - advice that sends them to look at processes that were never the
+problem, and only after four minutes. It now asks once, notices the empty
+answer, and reports the allocator's own sentence, at once, in the log.
+
+**A cancelled start ran its full course.** Every other branch of that wait
+checked the main switch and abandoned; this one did not. Turning the tunnel off
+during those four minutes therefore ended in `failed` and an error message for
+a start the user had already stopped. The switch is now checked each interval.
+
+`profile_wait_ready` returns what actually happened - `0` a listener is up, `1`
+the limit expired, `2` nothing could be allocated, `3` the switch went off -
+and the caller has a branch and its own message for each; "within four minutes"
+is said only where a worker really was the thing that did not come up.
+`test/test-profile-start.sh` (23 checks, and CI fails the step below that floor)
+drives all four with a stand-in allocator and a `ZGZ_PROC_NET` fixture, and
+counts wait intervals to prove that a refusal sleeps zero times and that a
+cancellation stops at the next interval.
+
+## Why the weights are copies, and why not `roundRobin` (measured, Round 8)
+
+Two strategies were measured on a real Xray 26.11.9 with two identical local
+exits behind one balancer and 400 connections through it:
+
+| strategy | configuration | outcome |
+| --- | --- | --- |
+| `random` | route A listed three times, B once | 74.8% of connections reached A (both exits reached; the earlier run of the same shape gave 77.0%) |
+| `roundRobin` | `observatory.subjectSelector` matching no outbound | neither exit saw a single connection: without observatory-healthy outbounds the balancer chooses nothing |
+
+So `roundRobin` cannot carry a weight at all, and Xray's balancers have no
+weight parameter of their own. Copies plus `random` remain the method, and the
+75% in the table is the reduction of 3:1, not a tuned constant.
+
+One configuration detail, learned the hard way: `balancers` must be nested
+inside `routing`. A top-level `balancers` key is accepted by the parser and then
+rejected at startup with `failed to create server > app/router: balancer bal not
+found`, which is easy to misread as a routing-rule problem.
+
+## DNS refusal in `direct` mode: why it is still a timeout (Round 8)
+
+The fast `REFUSED` that `route_dns_failfast` provides exists because the
+isolated resolver sits in front of the core, and a resolver that is told to stop
+can refuse at once. In `dns_mode direct` the LAN redirect points straight at the
+core's own listener (`dns_port`, 1053), so there is no such place to refuse:
+the client waits for the core, and the core has nothing to answer with.
+
+Giving `direct` mode the same fast refusal would mean putting the isolated
+resolver in front of the core for that mode as well - which is the definition of
+`dnsmasq` mode. That is a behaviour change to a documented mode (a new daemon in
+the path, a new way for DNS to be down) taken on the strength of reasoning
+rather than a test on a router, and no router was available. It was therefore
+not done. `zgz-profile dns-gate` continues to report `unavailable` in that mode
+instead of implying that a gate exists, and the honest position is the one in
+the list above: in `dns_mode direct` the client wait on a fail-closed lookup is
+not fixed.
