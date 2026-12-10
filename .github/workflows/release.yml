@@ -353,10 +353,13 @@ jobs:
         env:
           RIG_XRAY: ${{ github.workspace }}/prebuilt/x86_64/xray
           RIG_SINGBOX: ${{ github.workspace }}/.test-tools/sing-box
+          RIG_DNSMASQ: /usr/sbin/dnsmasq
         run: |
           set -euo pipefail
           test -x "$RIG_XRAY"
+          test -x "$RIG_DNSMASQ"
           "$RIG_XRAY" version | head -1
+          "$RIG_DNSMASQ" --version | head -1
           run_suite() { # script minimum-checks
             local out="$RUNNER_TEMP/$(basename "$1").out" n
             RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 150 sh "$1" 2>&1 | tee "$out"
@@ -369,6 +372,8 @@ jobs:
           run_suite test/test-profile-routes.sh 14
           run_suite test/test-profile-settings.sh 59
           run_suite test/test-profile-dns.sh 10
+          # Real dnsmasq + real Xray: no verified route => REFUSED at once, not silence.
+          run_suite test/test-profile-dnsgate.sh 32
           run_suite test/test-update-reach.sh 20
           run_suite test/test-update-http.sh 69
           # busybox awk is what a router runs; the pipe regression needs it

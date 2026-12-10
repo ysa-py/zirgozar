@@ -124,7 +124,14 @@ cmd_config() {
 	printf 'port=%s\npid-file=%s/resolver.pid\n' "$port" "$ZGZ_RUN"
 	printf 'no-resolv\nno-poll\nbind-dynamic\ninterface=lo\ncache-size=150\n'
 	for dev in $(lan_devices); do printf 'interface=%s\n' "$dev"; done
-	printf 'server=127.0.0.1#%s\naddn-hosts=%s/resolver.hosts\n' "$core" "$ZGZ_RUN"
+	# The one forwarding upstream lives in a servers-file, which dnsmasq reads
+	# again on SIGHUP without a restart. zgz-profile empties it while no route
+	# is verified, so that lookups are refused at once instead of waiting for a
+	# core that will never answer, and fills it again when a route returns.
+	# (Re)writing it here always starts the resolver open.
+	printf 'server=127.0.0.1#%s\n' "$core" > "$ZGZ_RUN/resolver.servers.new" || return 1
+	chmod 644 "$ZGZ_RUN/resolver.servers.new" && mv -f "$ZGZ_RUN/resolver.servers.new" "$ZGZ_RUN/resolver.servers" || return 1
+	printf 'servers-file=%s/resolver.servers\naddn-hosts=%s/resolver.hosts\n' "$ZGZ_RUN" "$ZGZ_RUN"
 	if ir_dns_target >/dev/null 2>&1 && [ -n "$(ir_dns_uid)" ]; then
 		set -- $(ir_dns_target)
 		printf 'user=zirgozar-dns\ngroup=zirgozar-dns\n'

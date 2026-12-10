@@ -36,6 +36,8 @@ return baseclass.extend({ strings: {
 	"Listeners and owners": "监听端口与所属进程",
 	"Loss": "丢包",
 	"Manual pinning: only this route is used and nothing else, even if it fails. The route must belong to an enabled profile.": "手动固定:仅使用这条路由,即使它失败也不使用其他路由。该路由必须属于已启用的配置。",
+	"Refuse DNS lookups at once when no route is verified": "在没有已验证路由时立即拒绝 DNS 查询",
+	"While no route is admitted, the protected resolver answers REFUSED immediately instead of leaving every client to time out. Lookups never go to a direct or ISP resolver either way.": "在没有任何路由被接纳期间，受保护的解析器会立即返回 REFUSED，而不是让客户端等到超时。无论哪种情况，查询都不会发往直连或运营商的解析器。",
 	"Measure each route's public egress address": "测量每条路由的公网出口地址",
 	"Must be above the first port.": "必须大于起始端口。",
 	"No recovery events yet.": "暂无恢复事件。",

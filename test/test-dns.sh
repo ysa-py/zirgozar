@@ -119,7 +119,8 @@ printf '0 aa:bb:cc:dd:ee:ff 192.168.2.30 laptop *\n1 aa:bb:cc:dd:ee:00 192.168.2
 rig_set lan_zone lo
 sh "$RIG/lib/zgz-dns-local" config > "$RIG/run/resolver.conf"
 sh "$RIG/lib/zgz-dns-local" hosts
-check "$(grep '^server=' "$RIG/run/resolver.conf")" 'server=127.0.0.1#1053' 'isolated resolver has exactly one forwarding upstream'
+check "$(grep '^server=' "$RIG/run/resolver.conf"; cat "$RIG/run/resolver.servers")" 'server=127.0.0.1#1053' 'isolated resolver has exactly one forwarding upstream (in its servers-file)'
+check "$(grep '^servers-file=' "$RIG/run/resolver.conf")" "servers-file=$RIG/run/resolver.servers" 'the upstream is a servers-file that SIGHUP re-reads (zgz-profile dns-gate)'
 if grep -Eq '^(conf-|resolv-file|dhcp-range|enable-ra|enable-tftp)' "$RIG/run/resolver.conf"; then bad 'unsafe system directives copied'; else ok 'upstream includes and DHCP/RA/TFTP directives are excluded'; fi
 grep -q '^host-record=printer.lan,192.168.2.9' "$RIG/run/resolver.conf" && ok 'local records survive included files' || bad 'included local records lost'
 grep -q '^192.168.2.30 laptop laptop.lan$' "$RIG/run/resolver.hosts" && ok 'live DHCP names are imported' || bad 'live DHCP name missing'
@@ -207,7 +208,7 @@ sh "$RIG/lib/zgz-dns-local" config > "$RIG/run/split.conf"
 grep -q '^user=zirgozar-dns$' "$RIG/run/split.conf" && ok 'split resolver uses its own account' || bad 'split resolver shares a UID'
 splitfile=$(sed -n 's/^conf-file=//p' "$RIG/run/split.conf")
 grep -q '/aparat.com/example.ir/ir/192.0.2.53#53' "$splitfile" && ok 'only Iranian zones have the direct upstream' || bad 'Iranian upstream missing'
-check "$(grep '^server=127' "$RIG/run/split.conf")" 'server=127.0.0.1#1053' 'foreign upstream remains core-only'
+check "$(grep '^server=127' "$RIG/run/split.conf"; cat "$RIG/run/resolver.servers")" 'server=127.0.0.1#1053' 'foreign upstream remains core-only'
 if grep -q 'cloudflare.com' "$splitfile"; then bad 'foreign zone entered direct list'; else ok 'foreign names have no direct fallback'; fi
 cp "$RIG/run/split.conf" "$RIG/run/split-first.conf"
 sh "$RIG/lib/zgz-dns-local" config > "$RIG/run/split.conf"

@@ -42,7 +42,7 @@ var KEYS = [ 'aether_profile', 'profile_c_mode', 'profile_c_chain_tor', 'profile
 	'route_mode', 'route_pin', 'route_primary', 'profile_max_workers', 'profile_port_min',
 	'profile_port_max', 'route_health_interval', 'route_probe_timeout', 'route_fail_threshold',
 	'route_recover_threshold', 'route_quarantine_secs', 'route_max_latency_ms', 'route_min_samples',
-	'route_stall_secs', 'route_restart_max', 'route_egress_check' ]
+	'route_stall_secs', 'route_restart_max', 'route_egress_check', 'route_dns_failfast' ]
 	.concat(ROUTES.map(function(r) { return 'route_weight_' + r[0]; }));
 
 var STATE_CLASS = {
@@ -219,6 +219,9 @@ return view.extend({
 		});
 		o = s.taboption('health', form.Flag, 'route_egress_check', _('Measure each route\'s public egress address'),
 			_('A request through each route to an address-echo service. The result is shown as measured; two routes may well show the same address.'));
+		o.default = '1'; o.rmempty = false;
+		o = s.taboption('health', form.Flag, 'route_dns_failfast', _('Refuse DNS lookups at once when no route is verified'),
+			_('While no route is admitted, the protected resolver answers REFUSED immediately instead of leaving every client to time out. Lookups never go to a direct or ISP resolver either way.'));
 		o.default = '1'; o.rmempty = false;
 
 		var view = this;

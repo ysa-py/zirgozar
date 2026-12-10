@@ -76,6 +76,8 @@ var FA = {
 	'Listeners and owners': 'شنونده‌ها و مالکان',
 	'Loss': 'اتلاف بسته',
 	'Manual pinning: only this route is used and nothing else, even if it fails. The route must belong to an enabled profile.': 'سنجاق دستی: فقط همین مسیر استفاده می‌شود و هیچ مسیر دیگری، حتی اگر از کار بیفتد. مسیر باید متعلق به یک پروفایل فعال باشد.',
+	'Refuse DNS lookups at once when no route is verified': 'هنگامی که مسیر تاییدشده‌ای وجود ندارد، پرس‌وجوهای DNS بلافاصله رد شوند',
+	'While no route is admitted, the protected resolver answers REFUSED immediately instead of leaving every client to time out. Lookups never go to a direct or ISP resolver either way.': 'تا زمانی که هیچ مسیری پذیرفته نشده است، مبدل محافظت‌شده بلافاصله REFUSED پاسخ می‌دهد و مشتری‌ها را تا پایان مهلت منتظر نمی‌گذارد. در هر دو حالت پرس‌وجوها هرگز به مبدل مستقیم یا سرویس‌دهنده اینترنت نمی‌روند.',
 	'Measure each route\'s public egress address': 'اندازه‌گیری نشانی عمومی خروجی هر مسیر',
 	'Must be above the first port.': 'باید بزرگ‌تر از پورت اول باشد.',
 	'No recovery events yet.': 'هنوز رویداد بازیابی ثبت نشده است.',

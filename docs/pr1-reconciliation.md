@@ -155,3 +155,43 @@ Evidence (fetched from `dreamboxone/zirgozar`, the upstream):
 | 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no credentials/network authorisation) |
 | 13 | Regression tests | PASS for the new defects; environment-dependent suites still not run here |
 | 14 | CI / artifacts / docs | see the CI result recorded in the PR after the push |
+
+
+## Round 4 (this commit): fast DNS refusal, test wiring, status
+
+Re-inspected first: the branch was five commits past `37997d5`; run 48574308372 /
+48574325584 (head `08e5618`) were green, so the earlier rounds' work was kept.
+
+### DNS: no verified route => prompt refusal - FIXED, measured
+
+See "DNS when no route is verified" in `docs/profiles.md`. Reproduced with real
+Xray 26.11.9: a lookup through the resolver front end got **no reply in 12 s**
+(dnsmasq) and none in 20 s (Xray's own port). Root cause: Xray's `dns` outbound
+answers only rcode errors, a blackholed upstream is a plain error, so nothing is
+sent back. Repair: `servers-file` + monitor-driven gate (`zgz-profile dns-gate`),
+REFUSED in 0.00 s measured over UDP/TCP and A/AAAA. New suite
+`test/test-profile-dnsgate.sh` (32 checks, real Xray + real dnsmasq + the real
+`zgz-profile` and `zgz-dns-local`); `test/test-dns.sh` updated for the servers-file
+layout (its three UID failures are environmental, identical before and after).
+
+One more defect found while writing it: a shell runs a trap only after the
+foreground command ends, so a monitor stopped by procd mid-`sleep` would have
+ended (SIGKILL) with the gate closed. The monitor now sleeps in the background
+and waits; the suite checks that SIGTERM ends it in under 3 s with the gate open.
+
+### Status of the original requirements after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| 3 | Version reconciliation to 5.9.18-r2 | BLOCKED (unchanged: 19 conflicting hunks in 15 files, no way to run upstream's 15 environment-dependent suites here; no downgrade over a newer install - see above) |
+| 4 | printf I/O error | PASS (unchanged) |
+| 5 | Update repair | PASS against a local HTTP server and real curl; NOT verified against github.com failures live |
+| 6 | DNS fast failure | PASS for DNS mode `dnsmasq` (REFUSED 0.00 s, measured, real dnsmasq/Xray); other DNS modes have no front end: unavailable, reported as such |
+| 7 | IPv4/IPv6 | PARTIAL: DNS reported per family (PASS); closed gate refuses A and AAAA alike (PASS); IPv6 firewall and forwarding not exercised (no nft/root here) |
+| 8 | Carrier / Aether / WARP independent diagnostics, dependency-aware recovery | NOT IMPLEMENTED beyond the existing monitor (listener ownership, complete-route probe, bounded restart). Not attempted blind: it cannot be validated without real Tor/Psiphon workers |
+| 9 | Exact weighted balancing, client affinity | NOT IMPLEMENTED (unchanged; `weighted` is leastLoad cost bias, documented as an approximation) |
+| 10 | LuCI on a real rpcd | PARTIAL (Node stand-in; now 30 controls - `route_dns_failfast` added with 4 languages) |
+| 11 | Hardware / resource validation | BLOCKED (no device) |
+| 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no network authorisation); stand-in SOCKS routes are not reported as real |
+| 13 | Regression tests | PASS for the defects above; environment-dependent suites still not run here |
+| 14 | CI / artifacts / docs | see the CI result recorded in the PR for the pushed commit |

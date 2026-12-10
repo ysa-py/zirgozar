@@ -244,3 +244,46 @@ router (not done, see below).
   on the outbound it was given. No packet-level multipath exists.
 * `weighted` uses Xray `leastLoad` cost bias, not exact proportional shares.
 * Fast SERVFAIL on a blackholed resolver lookup is not implemented (see DNS).
+
+
+## DNS when no route is verified: fast refusal (`route_dns_failfast`)
+
+**The defect (measured, not assumed).** With every route out of the balancer the
+central balancer's fallback is `block`. The core then never answers a lookup,
+and the isolated resolver in front of it (dnsmasq on `dnsmasq_port`, 1054),
+whose only upstream is the core (`dns_port`, 1053), leaves the client waiting:
+a real Xray 26.11.9 plus real dnsmasq 2.90 gave **no reply at all within 12-20 s**
+(`test/test-profile-dnsgate.sh` asserts this "before" state, so the fix is
+always measured against a real problem). Xray cannot be told to answer a
+generic upstream failure with an rcode (its `dns` outbound replies only to
+rcode errors; `rcode://` is not an accepted server address in 26.11.9), so the
+fix is in the resolver in front of it.
+
+**The repair.** The resolver's single upstream moved into a `servers-file`
+(`/var/run/zirgozar/resolver.servers`), which dnsmasq re-reads on SIGHUP without
+a restart. `zgz-profile`'s monitor follows its own registry: while at least one
+route (the pinned route, when there is a pin) is admitted the file holds
+`server=127.0.0.1#<dns_port>`; while none is, it holds no server and dnsmasq
+answers **REFUSED immediately** - measured 0.00 s for A and AAAA, over UDP and
+TCP. When a route is admitted again the upstream is written back and lookups
+flow through the route. Properties, each asserted by the test:
+
+* The only upstream ever written is the core. No direct, ISP or public
+  resolver is added; the tests also check dnsmasq's and Xray's logs for any
+  other destination.
+* Ports 1053 and 1054, DHCP and the system dnsmasq are untouched. The resolver
+  process is not restarted or replaced (same PID before and after).
+* A healthy route is undisturbed: the gate only closes when the registry has
+  no admitted route, and one admitted route keeps it open.
+* The answer is REFUSED (rcode 5), not SERVFAIL: dnsmasq's own reply for "no
+  upstream". It is prompt and is not a cacheable name error (NXDOMAIN would be
+  wrong - clients would remember it after recovery).
+* Ending the monitor, however (SIGTERM, switch off), leaves the gate open; the
+  sleep is interruptible so procd's stop is honoured at once. Starting the
+  resolver always writes the file open.
+* `dns-gate status` reports `open`, `closed` or `unavailable` (no isolated
+  resolver in this DNS mode - nothing is claimed). `route_dns_failfast 0`
+  (LuCI: *Profiles -> Health*) keeps the old behaviour.
+* Not covered: DNS modes with no isolated resolver (`dns_mode` other than
+  `dnsmasq`), where clients talk to the core directly; there the delay
+  remains and `dns-gate` reports `unavailable`.

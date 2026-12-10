@@ -36,6 +36,8 @@ return baseclass.extend({ strings: {
 	"Listeners and owners": "Слушатели и владельцы",
 	"Loss": "Потери",
 	"Manual pinning: only this route is used and nothing else, even if it fails. The route must belong to an enabled profile.": "Ручное закрепление: используется только этот маршрут и никакой другой, даже если он откажет. Маршрут должен принадлежать включённому профилю.",
+	"Refuse DNS lookups at once when no route is verified": "Немедленно отклонять DNS-запросы, пока нет проверенного маршрута",
+	"While no route is admitted, the protected resolver answers REFUSED immediately instead of leaving every client to time out. Lookups never go to a direct or ISP resolver either way.": "Пока ни один маршрут не допущен, защищённый резолвер сразу отвечает REFUSED, а не заставляет клиентов ждать тайм-аута. В любом случае запросы никогда не уходят на прямой или провайдерский резолвер.",
 	"Measure each route's public egress address": "Измерять публичный адрес выхода каждого маршрута",
 	"Must be above the first port.": "Должен быть больше первого порта.",
 	"No recovery events yet.": "Событий восстановления пока нет.",

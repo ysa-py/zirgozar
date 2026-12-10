@@ -26,7 +26,7 @@
 #   zgz-profile ports | release WORKER
 #   zgz-profile prepare WORKER | run WORKER
 #   zgz-profile tick | monitor | status [json] | events
-#   zgz-profile check-settings | dns-verify | dns-status
+#   zgz-profile check-settings | dns-verify | dns-status | dns-gate [status|open|close|follow]
 
 set -e
 . "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
@@ -611,6 +611,74 @@ tick_route() { # tag worker port kind carrier
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$_reason"
 }
 
+# ------------------------------------------------------------- DNS gate
+#
+# Lookups from the LAN reach the core through the isolated resolver (dnsmasq,
+# port dnsmasq_port) and the core's resolver port. With no verified route the
+# central balancer's fallback is "block", so the core never answers - and the
+# resolver, whose only upstream is the core, would leave every client waiting
+# for its own timeout. Measured here: no reply at all within 12 s.
+#
+# The gate closes that gap without opening any other path. The resolver's one
+# upstream sits in a servers-file; while no route is admitted the file is empty
+# and dnsmasq answers REFUSED at once (measured 0.00 s, A and AAAA alike); when
+# a verified route is admitted again the upstream is written back. The upstream
+# is only ever the core: nothing here adds a direct or ISP resolver, and the
+# resolver is neither replaced nor restarted. REFUSED (rcode 5) is the answer
+# dnsmasq gives, not SERVFAIL; both are prompt, neither is cached as a name.
+GATE_FILE="$ZGZ_RUN/resolver.servers"
+GATE_STATE="$WROOT/dns-gate"
+
+dns_gate_pid() { # the isolated resolver's own dnsmasq, or nothing
+	_gp="$(cat "$ZGZ_RUN/resolver.pid" 2>/dev/null)" || return 1
+	case "$_gp" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$(cat "${ZGZ_PROC:-/proc}/$_gp/comm" 2>/dev/null)" = dnsmasq ] || return 1
+	tr '\000' '\n' < "${ZGZ_PROC:-/proc}/$_gp/cmdline" 2>/dev/null | grep -Fx -- "--conf-file=$ZGZ_RUN/resolver.conf" >/dev/null || return 1
+	grep -Fx "servers-file=$GATE_FILE" "$ZGZ_RUN/resolver.conf" >/dev/null 2>&1 || return 1
+	echo "$_gp"
+}
+
+dns_gate_state() { sed -n 's/^state=//p' "$GATE_STATE" 2>/dev/null | tail -1; }
+
+dns_gate_apply() { # open|closed reason
+	_want="$1"; _why="$2"; mkdir -p "$WROOT"
+	_gp="$(dns_gate_pid)" || {
+		# No isolated resolver in this DNS mode: nothing to gate, and nothing is claimed.
+		printf 'state=unavailable\nreason=%s\n' "the isolated resolver is not running (DNS mode $(cfg dns_mode dnsmasq))" > "$GATE_STATE"
+		return 0
+	}
+	if [ "$_want" = open ]; then _body="server=127.0.0.1#$(cfg dns_port 1053)"
+	else _body="# zirgozar: no verified route - lookups are refused, not forwarded"; fi
+	_cur="$(cat "$GATE_FILE" 2>/dev/null)" || _cur=""
+	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
+		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
+		kill -HUP "$_gp" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
+		[ "$(dns_gate_state)" = "$_want" ] || ev dns-gate "resolver ${_want}: $_why"
+	fi
+	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+}
+
+# Follows the registry: open while at least one route (the pinned one, when
+# there is a pin) is admitted, closed while none is.
+dns_gate_follow() {
+	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
+	_gpin="$(cfg route_pin '')"
+	_gn="$(awk -F'\t' -v pin="$_gpin" '$5 == 1 && (pin == "" || $1 == pin) { n++ } END { print n + 0 }' "$REGISTRY" 2>/dev/null)" || _gn=0
+	if [ "${_gn:-0}" -gt 0 ]; then dns_gate_apply open "$_gn verified route(s) admitted"
+	else dns_gate_apply closed "no verified route is admitted"; fi
+}
+
+cmd_dns_gate() {
+	case "${1:-status}" in
+		status) printf '{"state":"%s","reason":"%s","resolver":%s}\n' "$(dns_gate_state || true)" \
+			"$(sed -n 's/^reason=//p' "$GATE_STATE" 2>/dev/null | tail -1 | tr -d '"\\')" "$(dns_gate_pid >/dev/null 2>&1 && echo true || echo false)" ;;
+		open) dns_gate_apply open "opened by hand" ;;
+		close) dns_gate_apply closed "closed by hand" ;;
+		follow) dns_gate_follow ;;
+		*) die "Usage: zgz-profile dns-gate [status|open|close|follow]" ;;
+	esac
+}
+
 cmd_tick() {
 	[ "$(cfg_bool enabled 0)" = 1 ] || { echo "Main switch is off - not monitoring"; return 0; }
 	mkdir -p "$WROOT" "$ROUTES"
@@ -619,6 +687,7 @@ cmd_tick() {
 		tick_route "$_tag" "$_w" "$_port" "$_kind" "$_car"
 	done < "$WROOT/routes.tsv" > "$REGISTRY.new"
 	mv -f "$REGISTRY.new" "$REGISTRY"
+	dns_gate_follow || true
 	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
 }
 
@@ -628,10 +697,21 @@ cmd_monitor() {
 	[ "$_iv" -ge 5 ] || _iv=5
 	# The main switch is authoritative: the monitor ends with it and never
 	# turns anything on.
+	# Whatever ends the monitor, the resolver is left open: a closed gate with
+	# nobody to reopen it would turn a stopped monitor into a dead resolver.
+	# The sleep runs in the background and is waited for: a shell only runs its
+	# trap once the foreground command has finished, and procd gives a stopping
+	# service seconds, not a whole interval.
+	_sp=""
+	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_apply open "the monitor stopped" || true; exit 0' TERM INT HUP
+	dns_gate_apply open "the monitor started; the first tick decides" || true
 	while [ "$(cfg_bool enabled 0)" = 1 ]; do
 		cmd_tick >/dev/null 2>&1 || true
-		sleep "$_iv"
+		sleep "$_iv" & _sp=$!
+		wait "$_sp" || true
+		_sp=""
 	done
+	dns_gate_apply open "the main switch is off" || true
 }
 
 cmd_status_json() {
@@ -645,7 +725,7 @@ cmd_status_json() {
 				"$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$(printf '%s' "$_reason" | tr -d '"\\')" "$(sget "$_tag" egress_ip)"
 		done < "$REGISTRY"
 	fi
-	printf ']}\n'
+	printf '],"dns_gate":"%s"}\n' "$(dns_gate_state || true)"
 }
 
 cmd_status() {
@@ -737,6 +817,7 @@ case "${1:-}" in
 	events) cmd_events ;;
 	check-settings) cmd_check_settings ;;
 	dns-verify) cmd_dns_verify ;;
+	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|upstreams|validate|ports|release|prepare|run|tick|monitor|status|events|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac
