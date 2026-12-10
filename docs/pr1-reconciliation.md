@@ -508,3 +508,107 @@ No root, no `nft`, no `dnsmasq`, no `ucode`. `test-profile-dnsgate.sh`,
 they print `skip` or fail for the same reason with and without these commits and
 are executed in CI. Nothing that needs the target router (Google WiFi AC-1304,
 IPQ4019, OpenWrt 25.12.6) was executed.
+
+## Round 8 — the state of PR #1 and of the work after it (2026-12-10)
+
+PR #1 is **merged**, not open. It was merged into `master` at
+`2026-12-10T19:40:33Z` (merge commit `2e6489aa5429be134928e416fc78a0b63b6506c1`,
+which contains the audited head `3d698c8d8e353f0de1f3b8e341fe06f3a0db51d9`).
+Branch `feature/unified-three-profile-orchestration` still exists and still
+points at `3d698c8`; PR #2 (`integration/v5.9.18-r2`, `592bb78`) stays closed.
+The earlier statement in this file that PR #1 and PR #2 shared a head is out of
+date and is withdrawn: they never shared one after Round 4, and PR #1 no longer
+has an open head at all.
+
+Further work therefore goes on a new branch and a new pull request, since a
+merged PR cannot be reopened and nothing is force-pushed:
+
+* branch `profile-start-honesty`, three commits on top of `master` @ `2e6489a`
+* head `4019656255fb43e813878e9c2d3a16b143f45394`
+* PR **#3**, open against `master`
+
+### What changed after the merge
+
+1. `2d865ad` — **profile start**: `profile_wait_ready` distinguishes an
+   allocator refusal (`zgz-profile routes` printing its reason on stderr and
+   nothing on stdout) from a worker that never bound, reports the allocator's
+   own sentence at once instead of after four minutes, and honours the main
+   switch during the wait so a cancelled start ends `idle`, not `failed`.
+   `test/test-profile-start.sh`, 23 checks.
+2. `8d3af48` — **SC2010** in `zgz-profile health` (per-worker fd count is a
+   glob now: no fork per worker, no `ls | grep`), and
+   `test/test-profile-ports.sh` prints the eight concurrent allocators' stderr
+   when one of them fails instead of only counting it.
+3. `4019656` — **`zgz-profile events`**: no argument still the last fifty
+   lines; a number, a word (route tag, worker, `quarantine`), and `json` on
+   request. `test/test-profile-events.sh`, 21 checks.
+
+`test/run.sh` also runs the six profile suites that only CI ran before, so a
+local "all suites passed" now means what CI means.
+
+### Verification of this head
+
+| suite | checks |
+| --- | --- |
+| `test-profiles.sh` | 103 |
+| `test-profile-pipes.sh` | 76 |
+| `test-profile-settings.sh` | 59 |
+| `test-profile-health.sh` | 29 |
+| `test-profile-monitor.sh` | 29 |
+| `test-profile-ports.sh` | 24 |
+| `test-profile-start.sh` | 23 (new) |
+| `test-profile-events.sh` | 21 (new) |
+| `test-profile-routes.sh` | 14 |
+| `test-profile-weighted.sh` | 13 |
+| `test-profile-dns.sh` | 10 |
+| **total, run locally on this head** | **401 passed, 0 failed** |
+
+`test-profiles-ui.js`: 33 controls, all read by the backend, limits match,
+rollback, four languages, menu/ACL/rpcd — passed. `test-i18n.js`: complete
+Chinese and Russian catalogs, Persian direction — passed.
+`test-unified-update.py`: all unified/legacy updater cases — passed.
+`test-profile-dnsgate.sh` (32) and `test-profile-ipv6.sh` (24+ under root) were
+not run here — no dnsmasq in this sandbox and no root nft; CI ran both and the
+workflow fails on a skip or a short count.
+
+CI for this head: push run `48636399553` **success**, pull-request run
+`48636414035` **success** (29 architecture builds each, the target
+`arm_cortex-a7_neon-vfpv4` among them).
+
+### Packages built from this head
+
+Artifact `zirgozar-arm_cortex-a7_neon-vfpv4`, id `16452228233`, from run
+`48636399553` (8 048 353 bytes):
+
+| file | SHA-256 |
+| --- | --- |
+| `zirgozar-5.9.18-r2.apk` | `240c3e22496676189b7e43cd0699857e6a8e2ec39d4b800b90f46bf06f01b0cc` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | `a43a96c9f5ec57cf3ac4cc17a14b163b05d910df7ad9fd0167da331b7a7c9493` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | `3fe90b406b9a492b747b1a9689c33826faa06463a9dd7556d765a23663ed3e23` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | `4a05e2d16653a8e2c13a352e9fff8d93ebd9a61981eea17cf01501810040e420` |
+
+The IPK was unpacked here: `Architecture: arm_cortex-a7_neon-vfpv4`,
+`Version: 5.9.18-r2`, `Installed-Size: 10535817`, and it carries
+`/usr/libexec/rpcd/luci.zirgozar`, `/usr/libexec/rpcd/luci.zirgozar_clients`,
+`/usr/share/rpcd/acl.d/luci-app-zirgozar.json`, `/usr/libexec/zgz-profile` and
+`/etc/init.d/zirgozar-clients`. The APK starts with the v3 signature block
+(`AD`), which this sandbox cannot unpack; CI verifies it with real apk tooling.
+
+### Re-measured on this head
+
+* Live subscription (2026-12-10): 400 records parsed, each one handed to real
+  Xray 26.11.9 → **133 rejected, all 133 `unknown config id: merge`, 0 for any
+  other reason**.
+* Weighted 3:1 over 400 real connections: 74.8% (a second run; 77.0% earlier).
+  `roundRobin` with an unmatched observatory selector chose no outbound at all,
+  so copies + `random` remain the mechanism.
+
+### Still not verified (unchanged by this round)
+
+No hardware: no Google WiFi AC-1304, no real Tor/Psiphon/Aether/WARP traffic, so
+no real connection success rate, no failover time, no CPU/RAM/throughput/jitter
+figure on the target. `dns_mode direct` still cannot answer `REFUSED` at once
+(see `docs/profiles.md`). IPv6 through a real composite route is still unproven
+(the enforcement side is tested with real nft and namespaces in CI). LuCI was
+tested against the same rig the backend uses, not against a live rpcd on a
+router.
