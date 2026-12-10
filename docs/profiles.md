@@ -399,13 +399,16 @@ reverse output is not called an exit). Values: `ok`, `failed`, `blocked` (a laye
 before it failed, so it was not at fault), `not_applicable`. The verdict names the
 first failed layer (`carrier_failure`, `aether_failure`, `app_exit_failure`,
 `worker_failure`). Global: Xray (`api lso`; `unknown` with no core to ask),
-DNS gate/resolver/core listener, firewall table, IPv6 enforcement (is a reject or
-tproxy rule really present), foreign listener owners, memory/load/worker
-processes/fds/connections. `overall` is `healthy`, `degraded`,
+DNS gate/resolver/core listener, the DNS mode and whether a front resolver sits
+in front of the core at all (`dns.mode`, `dns.front`, and `dns.client_port` - the
+port a LAN query actually lands on: 1054 through the resolver in `dnsmasq` mode
+or with `dns_direct_front`, 1053 straight at the core otherwise), firewall table,
+IPv6 enforcement (is a reject or tproxy rule really present), foreign listener
+owners, memory/load/worker processes/fds/connections. `overall` is `healthy`, `degraded`,
 `fail_closed_no_route` or `core_failure`. It never admits, removes, restarts or
 kills anything (the monitor does that, with its thresholds, cooldowns and restart
 budget), so a healthy idle route is never touched by it. Layers are probed in
-parallel. Verified by `test/test-profile-health.sh` (29 checks): one layer broken
+parallel. Verified by `test/test-profile-health.sh` (33 checks): one layer broken
 at a time yields that layer's verdict only, siblings stay healthy and their
 processes alive, no state file changes, all-broken is fail-closed. Not in LuCI.
 

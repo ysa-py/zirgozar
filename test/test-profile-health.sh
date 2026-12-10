@@ -162,6 +162,20 @@ check "$(J "d['routes_healthy']" < "$RIG/h.json")" 0 'zero healthy routes counte
 echo "== no profile"
 rig_set aether_profile ''
 H; check "$(J "d['overall']" < "$RIG/h.json")" no_profile 'no profile enabled: says so'
+
+# Where a client's query lands, and whether anything can refuse it: the mode
+# decides, and health says which it is instead of leaving it to be inferred.
+rig_set aether_profile c
+rig_set dns_mode dnsmasq
+H; check "$(J "d['dns']['mode']+'/'+d['dns']['front']+'/'+d['dns']['client_port']" < "$RIG/h.json")" 'dnsmasq/yes/1054' 'dnsmasq mode: LAN goes to the resolver, which can refuse'
+rig_set dns_mode direct
+H; check "$(J "d['dns']['mode']+'/'+d['dns']['front']+'/'+d['dns']['client_port']" < "$RIG/h.json")" 'direct/no/1053' 'direct mode, front off: LAN goes to the core, no gate to close'
+rig_set dns_direct_front 1
+H; check "$(J "d['dns']['mode']+'/'+d['dns']['front']+'/'+d['dns']['client_port']" < "$RIG/h.json")" 'direct/yes/1054' 'direct mode with the opt-in front: LAN goes to the resolver'
+rig_set dns_direct_front 0
+rig_set dns_mode dnsmasq
+H; "$P" health | grep -q 'dns mode: dnsmasq   front resolver: yes' && ok 'the text form says the same thing' || bad 'the text form does not report the dns mode'
+rig_set aether_profile ''
 rig_set aether_profile 'a c'
 "$P" health >"$RIG/h.txt" 2>&1; check "$(head -1 "$RIG/h.txt" | cut -d' ' -f1)" overall: 'text form has the overall line'
 grep -q '^ROUTE' "$RIG/h.txt" && ok 'text form has the layer table' || bad 'text table missing'

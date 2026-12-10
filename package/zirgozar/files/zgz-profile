@@ -954,6 +954,20 @@ cmd_health() {
 	_gs="$(dns_gate_state || true)"; _gs="${_gs:-none}"
 	_dnsmasq=failed; [ -z "$(dns_gate_pid)" ] || _dnsmasq=ok
 	_corednspt=failed; ! port_in_use "$(cfg dns_port 1053)" || _corednspt=ok
+	# Where a LAN client's query actually lands, and whether there is anything
+	# in front of the core that could refuse it: the gate can only be closed in
+	# front of the core, so the mode decides whether a gate exists at all.
+	# Reported rather than left for the reader to infer from two other fields.
+	_dmode="$(cfg dns_mode dnsmasq)"; _dfront=no; _dport=""
+	case "$_dmode" in
+		dnsmasq) _dfront=yes; _dport="$(cfg dnsmasq_port 1054)" ;;
+		direct)
+			if [ "$(cfg_bool dns_direct_front 0)" = 1 ]; then
+				_dfront=yes; _dport="$(cfg dnsmasq_port 1054)"
+			else
+				_dport="$(cfg dns_port 1053)"
+			fi ;;
+	esac
 	_fw=unknown; _v6enf=unknown
 	if command -v nft >/dev/null 2>&1; then
 		if _t="$(nft list table inet zirgozar 2>/dev/null)"; then
@@ -1023,8 +1037,8 @@ cmd_health() {
 	elif [ "$_healthy" -lt "$_total" ]; then _overall=degraded; fi
 
 	if [ "$_hjson" = 1 ]; then
-		printf '{"overall":"%s","routes_healthy":%s,"routes_total":%s,"xray":"%s","dns":{"gate":"%s","resolver":"%s","core_listener":"%s"},"firewall":"%s","ipv6":{"mode":"%s","enforced":"%s"},' \
-			"$_overall" "$_healthy" "$_total" "$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf '{"overall":"%s","routes_healthy":%s,"routes_total":%s,"xray":"%s","dns":{"gate":"%s","resolver":"%s","core_listener":"%s","mode":"%s","front":"%s","client_port":"%s"},"firewall":"%s","ipv6":{"mode":"%s","enforced":"%s"},' \
+			"$_overall" "$_healthy" "$_total" "$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_dmode" "$_dfront" "${_dport:-none}" "$_fw" "$(ipv6_effective)" "$_v6enf"
 		printf '"warp":{"standalone":"unobservable","aether_native":"unobservable","reason":"neither has a listener or state of its own; they are only seen through the aether layer"},'
 		printf '"listeners":{"foreign_owner":%s},"resources":{"mem_available_kb":%s,"load1":"%s","pressure":"%s","worker_processes":%s,"worker_fds":%s,"route_connections":%s},"routes":[' \
 			"$_foreign" "$_mem" "$_load" "$_press" "$_procs" "$_fds" "$_conn"
@@ -1040,6 +1054,8 @@ cmd_health() {
 		printf 'overall: %s (%s of %s routes healthy)\n' "$_overall" "$_healthy" "$_total"
 		printf 'xray: %s   dns gate: %s   resolver: %s   core dns listener: %s   firewall: %s   ipv6: %s (enforced: %s)\n' \
 			"$_xr" "$_gs" "$_dnsmasq" "$_corednspt" "$_fw" "$(ipv6_effective)" "$_v6enf"
+		printf 'dns mode: %s   front resolver: %s   client queries land on: %s\n' \
+			"$_dmode" "$_dfront" "${_dport:-nothing}"
 		printf 'resources: mem available %s kB (%s)   load %s   worker processes %s   worker fds %s   route connections %s   foreign listener owners %s\n' \
 			"$_mem" "$_press" "$_load" "$_procs" "$_fds" "$_conn" "$_foreign"
 		printf 'warp: standalone and Aether-native are unobservable on their own (seen only through the aether layer)\n'
