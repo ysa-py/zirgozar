@@ -621,3 +621,73 @@ figure on the target. `dns_mode direct` still cannot answer `REFUSED` at once
 (the enforcement side is tested with real nft and namespaces in CI). LuCI was
 tested against the same rig the backend uses, not against a live rpcd on a
 router.
+
+## Round 9 — the direct-mode front, health reporting, and a CI trap (2026-12-10)
+
+Head at the start of this round was `3fcd3d2`; PR #3 open, PR #1 merged.
+Four commits were added on branch `profile-start-honesty`:
+
+| commit | what |
+| --- | --- |
+| `526ec1a` | `dns_direct_front`: an opt-in front resolver for `dns_mode direct`, `zgz-dns plan`, tests |
+| `0eb70d1` | `zgz-profile health`: `dns.mode`, `dns.front`, `dns.client_port` (29 → 33 checks) |
+| `90a0fe9` | tests: no `\| grep -q` / `\| head` on the script (CI's own broken-pipe guard caught mine) |
+| `b6c80d9` | CI: the workflow's own `\| head -1` pipelines, exit 141 under `pipefail` |
+
+### The DNS gap this closes, and what it does not
+
+`dns_mode direct` puts the core itself in front of the LAN, so while no route is
+verified there is nothing that can refuse a lookup: the client waits. That is
+the mode, not a fault in the gate. `option dns_direct_front '1'` now sends the
+LAN to the isolated resolver instead — the same resolver, same renderer, same
+single upstream (the core) — which already carries the gate's servers-file, so
+the refusal is immediate. Off by default, with a control on the DNS tab and
+strings in all four languages, so no existing installation changes behaviour.
+
+Verified: `zgz-dns`'s real guard renderer produces `redirect to :1053` and no
+resolver by default, `:1054` and the resolver with the front on, `plan` reports
+both, and a front on the core's own port is refused before anything is written
+(`test-dns.sh`, 100 checks pass; the four failures are this sandbox's missing
+`ucode` and are present at the parent commit). The refusal itself is proven end
+to end by `test-profile-dnsgate.sh` (32 checks, real dnsmasq, real Xray). **Not
+run**: both halves in one command on a router. Status: PARTIAL.
+
+### A CI failure that was not the code
+
+The push run for `0eb70d1` failed while its pull-request twin passed. The cause
+was the harness: `"$RIG_XRAY" version | head -1` under `set -o pipefail` — `head`
+exits, the core takes SIGPIPE, exit 141. Three more `| head -1` pipelines in the
+workflow had the same shape. All four now write to a file and read back. The
+health suite also grew the same bug in its own new check (`health | grep -q`),
+which the step's "no suite may print I/O error" guard caught; it reads a file
+now too.
+
+### Verification of the final code head `b6c80d9`
+
+* push run `48663552049` **success**, pull-request run `48663561409` **success**
+* suites, with CI floors: profiles 103, routes 14, settings 59, start 23,
+  events 21, dns 10, dnsgate 32, weighted 13, health **33**, ports 24,
+  monitor 29, update-reach 20, update-http 69, pipes 76, ipv6 ≥ 24
+* local: `test-dns.sh` 100 passed / 4 failed (no `ucode` here, same at the
+  parent commit), health 33/0, events 22/0, start 23/0
+* packages from `b6c80d9`, artifact **`16463693328`** (8 059 319 bytes):
+
+| file | SHA-256 |
+| --- | --- |
+| `zirgozar-5.9.18-r2.apk` | `c2ba5afe15762a634a863aa6e725de06e65226deb12d9c9f74925bfbae8e4aff` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | `a023d765cd6f5a932ab2ae2ccd5c487dd3278cb74a74dd3e3538ce30e47175ef` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | `9fbcc3306ae21bc0f8105b2d4b6ae81fa488a345430998ac92bca81887a5d2f2` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | `36c114fb1dfa352a7ff9b2808dc112c5c58a834ab6d0426a35186205b27574dc` |
+
+The IPK unpacks to `Architecture: arm_cortex-a7_neon-vfpv4`,
+`Version: 5.9.18-r2`, `Installed-Size: 10542592` and 162 files — the last
+number unchanged, the size larger by the two scripts that grew this round,
+which is the expected shape.
+
+### Still not verified
+
+No hardware: no real Tor/Psiphon/Aether/WARP connection, so no success rate,
+failover time or CPU/RAM figure. IPv6 is enforced under real nft but has never
+carried a packet through a composite route. LuCI was tested against the same rig
+the backend uses, not against a live rpcd on a router. `dns_direct_front` was
+not exercised end to end on a LAN.
