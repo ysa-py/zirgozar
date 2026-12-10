@@ -21,6 +21,18 @@ for (const key of ['core:xray', 'core:sing-box', 'core:haproxy', 'all-cores'])
 	assert.ok(idle({job:'Checking for new versions: all-cores'}, key));
 assert.ok(!idle({job:'Checking for new versions: all-cores'}, 'app'));
 console.log('Update checks: only the selected component animates, including generic transitional jobs');
+const workingSource = source.slice(source.indexOf('function working('), source.indexOf('\nfunction holdButtons('));
+const policy = new Function(
+	'var actAsked=0, checkAsked=0, checkKey="", CHECK_JOB="Checking for new versions";' +
+	body + workingSource + '\nreturn {working, jobKey, startCheck: () => { checkAsked = Date.now(); }};')();
+assert.ok(!policy.working({}));
+assert.ok(policy.working({job:'Checking for new versions: all-cores'}));
+assert.ok(policy.working({job:'Updating all cores', core_batch_active:'check'}));
+assert.ok(policy.working({job:'Updating all cores', core_batch_active:'xray 1 2'}));
+assert.equal(policy.jobKey('Installing all cores'), 'cores-install-all');
+assert.equal(policy.jobKey('Updating all cores'), 'cores-update-all');
+policy.startCheck();
+assert.ok(policy.working({}), 'manual install locks before the router acknowledges the check');
 const downloadSource = source.slice(source.indexOf('function downloadText('), source.indexOf('\nfunction noteFor('));
 let language = 'fa';
 const downloadText = new Function('_', 'i18n', 'ltr', downloadSource + '\nreturn downloadText;')(
@@ -72,13 +84,13 @@ assert.equal(recentLxVersions.length,4,'filter preserves upstream list');
 console.log('LX selector: latest prerelease and stable only, including empty and single-channel lists passed');
 
 const selectorSource = source.slice(source.indexOf("var versions = c.name == 'sing-box-lx'"), source.indexOf("\n\t\t\tif (c.installed && c.ours"));
-function selector(name, versions, picked, installedVersion) {
+function selector(name, versions, picked, installedVersion, prerelease = '%s (pre-release)') {
  const actions = [], calls = [];
  const E = (tag, attrs, children) => ({tag, ...attrs, children, value: children?.[0]?.value});
  const run = new Function('latestXrayVersions','latestLxVersions','c','cores','E','_','actBtn','act','downloadText','actions','d','lxPicked','xrayPicked',
   selectorSource + '; return { actions, lxPicked, xrayPicked };');
  const result = run(latestXrayVersions, latestLxVersions, {name, arch_ok:true, installed:!!installedVersion, version:installedVersion}, {singbox_lx_versions:versions,xray_versions:versions}, E,
-  key => ({format:v => key.replace('%s',v)}),
+  key => ({format:v => (key === '%s (pre-release)' ? prerelease : key).replace('%s',v)}),
   (label, style, key, click) => ({label,key,click}),
   (...args) => calls.push(args), name => name, actions, {}, picked, '');
  return {...result, calls};
@@ -87,7 +99,13 @@ const lxVersions = [{tag:'v1.14.3-lx.24-rc.1',pre:true},{tag:'v1.14.3-lx.23',pre
 assert.equal(selector('sing-box-lx',lxVersions,'').actions[0].value,lxVersions[1].tag);
 assert.equal(selector('sing-box-lx',lxVersions,'','1.14.3-lx.24-rc.1').actions[0].value,lxVersions[0].tag);
 const lx = selector('sing-box-lx', lxVersions, lxVersions[1].tag);
-assert.equal(lx.actions[0].children[0].children, '1.14.3-lx.24-rc.1 (pre-release)');
+for (const label of ['%s (pre-release)', '%s (پ‌.ا.)', '%s (释放前)', '%s (предварительный релиз)']) {
+ const select = selector('sing-box-lx', lxVersions, '', undefined, label).actions[0];
+ assert.equal(select.dir, 'ltr');
+ assert.deepEqual(select.children.map(option => [option.dir, option.children]), [
+  ['ltr', label.replace('%s', '1.14.3-lx.24-rc.1')], ['ltr', '1.14.3-lx.23']
+ ]);
+}
 assert.equal(lx.actions[0].value, lxVersions[1].tag);
 lx.actions[1].click();
 assert.deepEqual(lx.calls[0].slice(0,3), ['core:sing-box-lx','core_install','sing-box-lx@v1.14.3-lx.23']);
@@ -99,14 +117,15 @@ assert.equal(selector('sing-box-lx',[],'').actions.length,0);
 console.log('LX versions: stable and prerelease selections target the matching core and survive redraws');
 
 const installSource = source.slice(source.indexOf('var target = c.name;'), source.indexOf("\n\t\t\t	}, 'download', d));",source.indexOf('var target = c.name;')));
-const installTarget = new Function('c','act','downloadText', installSource);
+const installTarget = new Function('c','act','downloadText','cores', installSource);
 for (const name of ['sing-box-lx','xray']) {
  const version = name == 'sing-box-lx' ? '1.14.3-lx.24-rc.1' : '26.10.21';
- const reinstall = installTarget({name,version,installed:true,update:false,latest:'v1.14.3-lx.23'}, (...args)=>args[2],()=> '');
+ const reinstall = installTarget({name,version,installed:true,update:false,latest:'v1.14.3-lx.23'}, (...args)=>args[2],()=> '',{});
  assert.equal(reinstall,name+'@v'+version);
- const update = installTarget({name,version,installed:true,update:true,latest:'newer'}, (...args)=>args[2],()=> '');
+ const update = installTarget({name,version,installed:true,update:true,latest:'newer'}, (...args)=>args[2],()=> '',{});
  assert.equal(update,name);
 }
+assert.equal(installTarget({name:'sing-box-lx',version:'1.14.4-lx.36',installed:true,update:false}, (...args)=>args[2],()=> '',{singbox_lx_softfloat:true}), 'sing-box-lx');
 console.log('Reinstall preserves the installed LX prerelease; explicit version selection remains available');
 
 const recentXray = [{tag:'v26.11.2',pre:true},{tag:'v26.11.1',pre:true},{tag:'v26.10.31',pre:false},{tag:'v26.10.30',pre:false},{tag:'v26.1.23',pre:false}];

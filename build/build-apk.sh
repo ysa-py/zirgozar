@@ -8,8 +8,8 @@
 #
 #   ./build/build-apk.sh [openwrt-arch] [path-to-apk-binary]
 #
-# Neither package compiles anything, so the only thing an OpenWrt SDK is
-# really needed for is `apk mkpkg`. This performs the same steps
+# The cores are prebuilt and the Amnezia importer is cross-compiled with Go;
+# the OpenWrt SDK supplies `apk mkpkg`. This performs the same steps
 # include/package-pack.mk performs - file list, conffiles and checksums,
 # install and removal scripts - and then calls it.
 
@@ -44,9 +44,7 @@ fi
 	exit 1
 }
 
-CORE="$ROOT/prebuilt/$ARCH/xray"
-ensure_xray "$ROOT" "$ARCH"
-[ -f "$CORE" ] || { echo "missing xray: $CORE (run build/build-core.sh)"; exit 1; }
+sh "$ROOT/build/build-amnezia.sh" "$ARCH"
 
 echo ">>> apk tool : $APK"
 echo ">>> arch     : $ARCH"
@@ -145,6 +143,7 @@ finalize() {
 		--info "maintainer:$MAINTAINER" \
 		--info "depends:$deps" \
 		"$@" \
+		--script "pre-install:$adir/pre-upgrade" \
 		--script "post-install:$adir/post-install" \
 		--script "pre-upgrade:$adir/pre-upgrade" \
 		--script "post-upgrade:$adir/post-upgrade" \
@@ -155,7 +154,7 @@ finalize() {
 	echo ">>> built $(basename "$out") ($(du -h "$out" | cut -f1))"
 }
 
-stage_zgz "$WORK" "$ROOT" "$CORE"
+stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia"
 stage_luci_assets "$WORK" "$ROOT"
 finalize zirgozar "$ARCH" "$ZGZ_DEPS" "$ZGZ_DESC"
 

@@ -302,7 +302,7 @@ function dnsBootstrapControls(endpoint, bootstrap, storedParts, toURL, onHost, o
 	return {resolve:resolve,setIP:setIP};
 }
 function remoteDohFields(s) {
-	function stored(sid){return uci.get('zirgozar',sid,'remote_dns_doh') || 'https://8.8.8.8/dns-query';}
+	function stored(sid){return uci.get('zirgozar',sid,'remote_dns_doh') || 'https://1.1.1.1/dns-query';}
 	function history(sid){var h=uci.get('zirgozar',sid,'remote_dns_doh_custom');return Array.isArray(h)?h:(h?[h]:[]);}
 	var dynamic=DOH_PRESETS.filter(function(p){return dohValidate(p[0],'')!==true;}).map(function(p){return p[0];});
 	var choices=DOH_PRESETS.map(function(p){return p[0];});
@@ -374,6 +374,7 @@ function remoteTlsFields(s){
 	return {provider:provider,address:address,bootstrap:bootstrap,certificate:certificate,resolve:controller.resolve};
 }
 return view.extend({
+	__init__: function() { return pui.mount(this); },
 	load: function() {
 		return Promise.all([
 			uci.load('zirgozar').catch(function() { return null; }),
@@ -487,13 +488,24 @@ return view.extend({
 		nodeChoices(o);
 		subChoices(o);
 
+		o = s.taboption('main', form.Value, 'hysteria_hop_interval', _('Default Hysteria port hopping interval'),
+			_('Seconds or a range such as 20-40. A value set on the config takes priority.'));
+		o.placeholder = '30';
+		o.validate = function(section, value) {
+			if (!value) return true;
+			var range = /^([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$/.exec(value);
+			return !!range && (!range[2] || Number(range[1]) <= Number(range[2])) ||
+				_('Enter positive seconds or an ascending range.');
+		};
+
 		o = s.taboption('main', form.Flag, 'preproxy_enabled', _('Preproxy'),
-			_('Every node the tunnel may choose dials out through this node first — the pre-proxy. For a node that cannot be reached from here directly, or to hide which nodes are being used. With it on, the first-pass handshake is skipped, because no node is reached directly.'));
+			_('Every node the tunnel may choose dials out through this node first — the pre-proxy. For a node that cannot be reached from here directly, or to hide which nodes are being used. With it on, the first-pass handshake is skipped, because no node is reached directly.') + ' ' +
+			_('The pre-proxy must use a protocol Xray supports directly. L2TP and IKEv2 cannot be pre-proxies; they can be the main connection or balancing members.'));
 		o.default = '0';
 		o.rmempty = false;
 
 		o = s.taboption('main', form.ListValue, 'preproxy_node', _('Preproxy Node'),
-			_('Nodes added by hand on the Configs page.'));
+			_('Nodes added by hand on the Configs page.') + ' ' + _('The pre-proxy must use a protocol Xray supports directly. L2TP and IKEv2 cannot be pre-proxies; they can be the main connection or balancing members.'));
 		o.depends('preproxy_enabled', '1');
 		nodeChoices(o);
 
@@ -728,7 +740,7 @@ return view.extend({
 		so.default = '0';
 		so.editable = true;
 
-		so = sr.option(form.ListValue, 'preproxy', _('Preproxy'));
+		so = sr.option(form.ListValue, 'preproxy', _('Preproxy'), _('The pre-proxy must use a protocol Xray supports directly. L2TP and IKEv2 cannot be pre-proxies; they can be the main connection or balancing members.'));
 		so.value('', _('Close (Not use)'));
 		nodeChoices(so);
 		so.editable = true;
@@ -820,7 +832,7 @@ return view.extend({
 		o.default = '0';
 
 		o = s.taboption('shunt', form.ListValue, 'default_preproxy', _('Default Preproxy'),
-			_('When the Default row goes to a node, it is reached through this node first.'));
+			_('When the Default row goes to a node, it is reached through this node first.') + ' ' + _('The pre-proxy must use a protocol Xray supports directly. L2TP and IKEv2 cannot be pre-proxies; they can be the main connection or balancing members.'));
 		o.value('', _('Close (Not use)'));
 		nodeChoices(o);
 
@@ -846,6 +858,10 @@ return view.extend({
 		o.depends('direct_dns_protocol', 'udp');
 		o.depends('direct_dns_protocol', 'tcp');
 
+		o = s.taboption('dns', form.Flag, 'direct_dns_native_udp', _('Use Xray local UDP DNS'),
+			_('Use udp+local for direct DNS on port 53. Remote DNS stays on its configured route. Requires Xray-patterniha 26.11.22 or newer.'));
+		o.depends('direct_dns_protocol', 'udp');
+
 		o = s.taboption('dns', form.ListValue, 'direct_dns_query_strategy', _('Direct Query Strategy'));
 		o.value('UseIP');
 		o.value('UseIPv4');
@@ -864,7 +880,7 @@ return view.extend({
 
 		o = s.taboption('dns', form.Value, 'remote_dns', _('Remote DNS'));
 		o.datatype = 'or(ipaddr,ipaddrport(1))';
-		o.default = '8.8.8.8';
+		o.default = '1.1.1.1';
 		o.value('1.1.1.1', '1.1.1.1 (CloudFlare)');
 		o.value('1.1.1.2', '1.1.1.2 (CloudFlare-Security)');
 		o.value('8.8.4.4', '8.8.4.4 (Google)');
@@ -910,6 +926,10 @@ return view.extend({
 			_('Answers with a made-up address and lets the tunnel find the real one at the far end, which saves a lookup on every new site. Only takes effect with “Straight into the tunnel” above: with dnsmasq in front, the router’s own lookups would be made up too, and nothing the router fetches for itself would work.'));
 		o.default = '0';
 		o.rmempty = false;
+
+		o = s.taboption('dns', form.Flag, 'dns_skip_hosts_when_fake', _('Skip static hosts for FakeDNS'),
+			_('Ignore static hosts for FakeDNS queries. Requires Xray-patterniha 26.11.9 or newer.'));
+		o.default = '0';
 
 		o = s.taboption('dns', form.ListValue, 'remote_dns_query_strategy', _('Remote Query Strategy'));
 		o.value('UseIP');
@@ -963,7 +983,7 @@ return view.extend({
 			}, 'download');
 			/* Not returned to the button: the file chooser can be closed
 			   without a word, and the button would turn for ever. */
-			var up = pui.btn(_('Restore'), 'soft-blue mk-small', function(ev) {
+			var up = pui.btn(_('Restore'), 'primary mk-small', function(ev) {
 				var b = ev.currentTarget;
 				backupRestore().then(function(r) {
 					if (!r) return;
