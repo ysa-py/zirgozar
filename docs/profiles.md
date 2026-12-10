@@ -184,7 +184,55 @@ The user-facing sentence is unchanged, so existing translations still match.
 Checksums were already verified before install and a failed update was already
 never reported as success; both remain covered by `test/test-unified-update.py`.
 
+### Update failures are now told apart by HTTP status (`gh_curl`)
+
+curl's `--fail` reports every HTTP error as exit status 22, so the earlier
+retry loop could not tell a 404 from an outage. `gh_curl` now dumps the response
+headers (`-D`) and decides from the real status
+(`test/test-update-http.sh`, real curl against a local HTTP server, 68 checks):
+
+| Answer | Behaviour |
+|---|---|
+| 404, 410 | asked once; not retried; not sent through `update_proxy`; reported as "not found" |
+| 401, other 403, 451, 501, TLS/certificate errors | asked once (the proxy, if any, once) |
+| 429; 403 with `x-ratelimit-remaining: 0` | retried, at most three rounds; `Retry-After` honoured only while it is 30 s or less |
+| 500, 502, 503, 504, DNS, refused, reset, timeout, body cut short (curl 18) | retried, at most three rounds, 2 s then 4 s |
+
+Both the direct and the proxied failure are recorded in
+`/var/run/zirgozar/update-diag`; the returned status is the last attempt's, and
+the final HTTP status (when there was one) is in `update-status`. Proxy
+credentials never reach the log or the diagnostics and a proxy with a password
+is passed by environment, not on the command line. `install_self` says
+"No published release was found in <repo> (HTTP 404)" for a repository that has
+published nothing, and **refuses to install a release older than the installed
+version** unless `update_allow_downgrade` is `1`. Release downloads
+(`download_checked`) record the status and may use `update_proxy` for
+`github.com` addresses (never after a 404).
+
+## IPv4 / IPv6 reporting in `dns-verify`
+
+Each route reports `ipv4` (`protected|empty|failed`), `ipv6`
+(`protected|empty|failed`), `ipv6_protected` and `overall`
+(`dual-stack-protected`, `ipv4-protected-ipv6-unverified`,
+`ipv4-protected-ipv6-failed`, `failed`). IPv6 is `protected` only when a real
+AAAA record came back through that route's own listener; an empty AAAA proves
+nothing and a failed one is never masked by a working A. `protected` keeps its
+earlier meaning (IPv4) and carries `protected_scope: "ipv4"`. This is a
+DNS-resolution check; it does not test IPv6 forwarding or the IPv6 firewall on a
+router (not done, see below).
+
 ## Not done / not verified (honest list)
+
+* **Version 5.9.18-r2 is not reconciled** - see `docs/pr1-reconciliation.md`
+  ("Version reconciliation"). This branch is 5.8.12-r2.
+* **The DNS client delay while every route is down is not fixed.** Only the
+  diagnosis is documented; a local DNS front end that answers SERVFAIL promptly
+  was designed but not implemented (it would sit between dnsmasq and port 1053
+  and needs on-router testing).
+* IPv6 firewall behaviour and IPv6 direct-fallback prevention on a router are
+  untested; only the DNS-resolution side is covered.
+* Carrier / Aether / Tor / Psiphon / WARP diagnostics are not separated into
+  independent health checks; the route monitor is as described under Health model.
 
 * **No hardware was available.** Nothing here was run on a Google WiFi AC-1304
   or any router. No Tor, Psiphon or WARP traffic was exercised, so no public

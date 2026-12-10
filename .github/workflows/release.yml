@@ -367,9 +367,18 @@ jobs:
           }
           run_suite test/test-profiles.sh 103
           run_suite test/test-profile-routes.sh 14
-          run_suite test/test-profile-settings.sh 51
+          run_suite test/test-profile-settings.sh 59
           run_suite test/test-profile-dns.sh 10
           run_suite test/test-update-reach.sh 20
+          run_suite test/test-update-http.sh 68
+          # busybox awk is what a router runs; the pipe regression needs it
+          # (without it the suite prints "skip" and this step fails).
+          command -v busybox >/dev/null || sudo apt-get install -y --no-install-recommends busybox-static >/dev/null
+          run_suite test/test-profile-pipes.sh 76
+          # No suite may emit the broken-pipe error while reporting success.
+          if grep -l 'I/O error' "$RUNNER_TEMP"/test-profile*.out "$RUNNER_TEMP"/test-update*.out 2>/dev/null; then
+            echo "::error::a suite printed 'I/O error' (broken pipe) while passing"; exit 1
+          fi
           python3 test/test-unified-update.py
           node test/test-profiles-ui.js
           node test/test-i18n.js

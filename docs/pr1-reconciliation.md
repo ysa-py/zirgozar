@@ -73,3 +73,85 @@ Both `test (pull_request)` and `test (push)` failed in the step
   `test-i18n.js` and `test-unified-update.py` pass; the suite also passes with
   an unwritable stale `/tmp/zgz-rig-<uid>` present. Not run locally: ARM build,
   OpenWrt packaging, on-router and live-network tests (no hardware or SDK here).
+
+## Round 3 (head after `8b455f6`): defects fixed, version reconciliation, what stays open
+
+### `printf: printf: I/O error` - reproduced, root cause, repair
+
+* CI log of run 48562996864 shows `zgz-profile: 84/85: printf: printf: I/O
+  error` 15 times, not two (lines 84-85 are the two `printf` rows of the
+  `dual-reverse` plan).
+* **Root cause:** `port_of()` read `plan()` with `awk '... { print $2; exit }'`,
+  and `route_tag_known()` used `grep -q` on `route_defs()`. A consumer that
+  leaves early closes the pipe; the producer's next `printf` gets EPIPE. With
+  SIGPIPE at its default the producer is killed silently (and truncated); with
+  SIGPIPE ignored - a CI runner, procd/rpcd - dash prints the error. **busybox
+  awk (the one OpenWrt ships) exits at `exit` at once; mawk drains its input
+  first**, which is why it did not show on every machine.
+* **Reproduced** with `trap '' PIPE` and busybox awk in front of the path: 9
+  errors in 3 runs of `zgz-profile routes` (a mawk-only run printed none).
+* **Repair:** every consumer reads to the end (`!d { ...; d = 1 }`,
+  `grep ... >/dev/null`), including the `xray api` and DNS-over-HTTPS probes.
+  No message is filtered. `test/test-profile-pipes.sh` (76 checks) runs the real
+  script under SIGPIPE-ignored + busybox awk for every profile combination, pin
+  and primary, requires empty stderr as well as the exit code, and checks that
+  an unknown pin is still refused with exactly one line. Against the old script
+  it fails 8 checks; now 0. CI also fails if any suite output contains
+  `I/O error`.
+
+### Update path
+
+See "Update failures are now told apart by HTTP status" in `docs/profiles.md`.
+The real-curl suite found one more defect while being written (a 200 response
+with a cut-short body was labelled "the server refused the request"); fixed.
+`test-package.sh` caught that the new `update_allow_downgrade` option had no
+shipped default; added.
+
+### IPv4 / IPv6
+
+`dns-verify` reports the two families separately (see `docs/profiles.md`);
+`test-profile-settings.sh` 59 checks (8 new).
+
+### Version reconciliation: 5.8.12-r2 (this branch) vs 5.9.18-r2 - BLOCKED
+
+Evidence (fetched from `dreamboxone/zirgozar`, the upstream):
+
+* `ysa-py/zirgozar` is a fork; its `master` and `upstream/master` are both
+  **5.8.12-r2**. Upstream's `master` was never advanced; the later versions live
+  on **tags** only: `v5.9.18-r2` (commit `95d3302`, `PKG_VERSION 5.9.18`,
+  `PKG_RELEASE 2`) and a newer `v5.9.19-r1` (`966c3e8`) published later the same
+  day-range. So the target `5.9.18-r2` is real, but it is not the newest.
+* `v5.9.18-r2` is 95 commits and 275 files (+15915/-1967) away from the merge
+  base `c959367`.
+* A trial `git merge v5.9.18-r2` (aborted, nothing committed, nothing pushed)
+  conflicts in 15 files / 19 hunks, among them the files this PR changes most:
+  `zgz-aether` (1), `zgz-common.sh` (1), `zgz-cores` (1), `zgz-mkconfig` (2),
+  `Makefile`, `build/packages.inc.sh` (2), the menu and ACL JSON, the three
+  language catalogues, `test/run.sh`, `release.yml`.
+* **Decision:** not merged. The conflicts are in the code that generates the
+  routing configuration and starts Aether; resolving them correctly needs
+  upstream's own suites (15 of which cannot run in the available sandbox -
+  no `ucode`, `sing-box`, root/nft) and a real device, so a merge here would be
+  unverified. A version string was not changed. A device already on 5.9.18-r2
+  is protected from this branch's older packages by the new downgrade refusal
+  in `install_self` (and the OpenWrt package managers refuse a lower version).
+* Recommended path: merge `v5.9.19-r1` (or `v5.9.18-r2`) into a separate
+  branch, resolve the 19 hunks keeping both sides, run the full CI plus
+  `test-profile*.sh`, then fast-forward this PR.
+
+### Status of the original requirements after this round
+
+| # | Requirement | Status |
+|---|---|---|
+| 3 | Version reconciliation | BLOCKED (analysis and trial merge only; see above) |
+| 4 | printf I/O error | PASS (reproduced, fixed, regression test, CI guard) |
+| 5 | Update repair | PASS for the bounded-retry/status/proxy/downgrade logic (real curl, local server); NOT verified against github.com failures live |
+| 6 | DNS fast SERVFAIL | NOT IMPLEMENTED (fail-closed already; delay remains) |
+| 7 | IPv4/IPv6 reporting | PARTIAL (DNS resolution per family PASS; IPv6 firewall / forwarding untested) |
+| 8 | Independent carrier/Aether/WARP diagnostics | NOT IMPLEMENTED beyond the existing route monitor |
+| 9 | Exact weighted balancing, client affinity | NOT IMPLEMENTED (documented limits unchanged) |
+| 10 | LuCI on a real rpcd | PARTIAL (Node stand-in, 29 controls; no router) |
+| 11 | Hardware / resource validation | BLOCKED (no device) |
+| 12 | Real Tor / Psiphon / Aether end-to-end | BLOCKED (no device, no credentials/network authorisation) |
+| 13 | Regression tests | PASS for the new defects; environment-dependent suites still not run here |
+| 14 | CI / artifacts / docs | see the CI result recorded in the PR after the push |
