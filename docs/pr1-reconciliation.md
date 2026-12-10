@@ -48,3 +48,28 @@ Statuses: PASS verified, PARTIAL implemented but incompletely verified, FAIL,
 NOT IMPLEMENTED, BLOCKED (needs hardware / external access).
 
 See the final section, updated after the CI run on the pushed commit.
+
+## CI failure on head `14daaab` - root cause and repair
+
+Both `test (pull_request)` and `test (push)` failed in the step
+"Test profiles, routes, settings, DNS and update reachability" with
+`rm: cannot remove '/tmp/zgz-rig/lib/...': Permission denied`,
+`cp: cannot create regular file ...` and
+`test/test-profiles.sh: 28: cannot create /tmp/zgz-rig/uci.conf: Permission denied`.
+
+* **Cause (introduced by this PR's CI step, reproducible):** earlier steps run
+  `sudo -E ... sh test/test-package.sh` and `... test-probe.sh` with the
+  default rig directory `/tmp/zgz-rig`, leaving a root-owned tree. The new
+  profile step runs as the unprivileged runner user against the same default
+  path, so `rig_setup` could neither delete nor recreate it.
+* **Repair:** `test/rig.sh` now defaults to a per-user directory
+  (`zgz-rig-<uid>`), and if a stale tree it cannot write is found it takes a
+  fresh `mktemp -d` directory and aborts loudly (exit 2) rather than limping on.
+  The workflow gives every profile suite its own `RIG_ROOT` under
+  `$RUNNER_TEMP`.
+* **Verified locally** with real Xray 26.11.9: `test-profiles` 103/0,
+  `test-profile-routes` 14/0, `test-profile-settings` 51/0,
+  `test-profile-dns` 10/0, `test-update-reach` 20/0, `test-profiles-ui.js`,
+  `test-i18n.js` and `test-unified-update.py` pass; the suite also passes with
+  an unwritable stale `/tmp/zgz-rig-<uid>` present. Not run locally: ARM build,
+  OpenWrt packaging, on-router and live-network tests (no hardware or SDK here).
