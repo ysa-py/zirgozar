@@ -56,11 +56,18 @@ exit_identity() { echo current-connection; }
 printf 'identity=current-connection\ncc=DE\nip=192.0.2.10\n' > "$ZGZ_RUN/exit"
 printf 'new 1 1\n' > "$ZGZ_RUN/connectivity"
 mkdir -p "$ZGZ_RUN/connectivity.lock"
-detach() { printf '%s\n' "$*" > "$ZGZ_RUN/detach.calls"; }
+# Record every scheduled task: WAN-ISP refresh can legitimately follow the
+# connectivity refresh. Overwriting this file made the assertion host/timing
+# dependent and blamed the lock even though its worker had been scheduled.
+wan_isp_identity() { echo test-wan; }
+: > "$ZGZ_RUN/detach.calls"
+detach() { printf '%s\n' "$*" >> "$ZGZ_RUN/detach.calls"; }
 answer="$(method_state)"
 case "$answer" in *'"connectivity":"checking"'*) ok 'expired success is checking rather than a fresh connection' ;; *) bad 'missing checking state' ;; esac
 case "$answer" in *'"exit_cc":"DE"'*) ok 'same-connection country remains visible while checking' ;; *) bad 'country vanished while checking' ;; esac
-case "$(cat "$ZGZ_RUN/detach.calls")" in *'connectivity'*) ok 'existing lock still schedules worker for stale-lock recovery' ;; *) bad 'lock prevents recovery' ;; esac
+if grep -q ' connectivity$' "$ZGZ_RUN/detach.calls"; then ok 'existing lock still schedules worker for stale-lock recovery'; else bad 'lock prevents recovery'; fi
+check "$(grep -c ' connectivity$' "$ZGZ_RUN/detach.calls")" 1 'connectivity refresh is scheduled exactly once'
+check "$(grep -c ' wan-isp$' "$ZGZ_RUN/detach.calls")" 1 'a later WAN-ISP refresh does not hide the connectivity call'
 printf 'new %s 0\n' "$(date +%s)" > "$ZGZ_RUN/connectivity"
 answer="$(method_state)"
 case "$answer" in *'"connectivity":"failed"'*) ok 'failed check is distinct from connection establishment' ;; *) bad 'missing failed-check state' ;; esac

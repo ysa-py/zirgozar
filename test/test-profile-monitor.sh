@@ -310,6 +310,17 @@ check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" 0 'and no quarantine is in
 tick
 check "$(cat "$RIG/tick.err")" "" 'and the next tick is quiet too'
 
+echo "== decimal padding and integer overflow in persisted state"
+printf 'oks=0008\nfails=0009\nquarantined_until=999999999999999999999999\n' \
+	>> "$WR/routes/C_PSIPHON_REVERSE_OUT.state"
+: > "$RIG/tick.err"
+tick; S
+check "$(cat "$RIG/tick.err")" "" 'padded or oversized counters do not abort a tick'
+check "$(st C_PSIPHON_REVERSE_OUT oks)" 9 'a padded success counter increments as decimal'
+check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" 0 'an overflowing quarantine timestamp is repaired'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'overflow does not quarantine a verified route'
+check "$(alive "$WP_c_psiphon")" alive 'numeric state repair does not restart the worker'
+
 echo "== the main switch is authoritative"
 rig_set enabled 0
 check "$("$P" tick 2>&1)" 'Main switch is off - not monitoring' 'with the main switch off the monitor does nothing'

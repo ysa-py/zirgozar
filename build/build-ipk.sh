@@ -114,8 +114,7 @@ finalize() {
 	tar -C "$cdir" -czf "$asm/control.tar.gz" --owner=0 --group=0 .
 
 	out="$DIST/${name}_${PKGVER}_${arch}.ipk"
-	rm -f "$out"
-	tar -C "$asm" -czf "$out" --owner=0 --group=0 \
+	publish_archive "$out" tar -C "$asm" -czf - --owner=0 --group=0 \
 		./debian-binary ./data.tar.gz ./control.tar.gz
 
 	echo ">>> built $(basename "$out") ($(du -h "$out" | cut -f1))"

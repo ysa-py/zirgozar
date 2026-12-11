@@ -61,6 +61,23 @@ ensure_xray() {
 	fi
 }
 
+# Publish only a complete, nonempty archive. Keep the previous package on
+# command failure or interruption; the temporary file shares its filesystem.
+# The producer writes the archive to stdout (diagnostics belong on stderr).
+publish_archive() (
+	out="$1"; shift
+	tmp="$(mktemp "${out}.tmp.XXXXXX")" || exit 1
+	trap 'rm -f "$tmp"' EXIT
+	trap 'exit 1' HUP INT TERM
+	if "$@" > "$tmp"; then
+		[ -s "$tmp" ] || { echo "empty package output: $out" >&2; exit 1; }
+		chmod 0644 "$tmp" && mv -f "$tmp" "$out"
+	else
+		rc=$?
+		exit "$rc"
+	fi
+)
+
 # stage_zgz <staging-root> <source-root> <amnezia-binary>
 stage_zgz() {
 	work="$1"; root="$2"; amnezia="$3"

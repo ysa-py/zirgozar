@@ -563,3 +563,62 @@ need is installed, and the core port:
   composition is argued from two tested halves, and it is a setting a user has
   to turn on, so nothing about an existing installation changed. That is the
   honest status: PARTIAL, not PASS.
+
+
+## Continuation: decimal state and bounded settings
+
+The numeric guard in the previous round accepted digit-only values without
+checking whether shell arithmetic could use them. `0008` passes that check but
+is invalid octal in ash/dash arithmetic; a decimal string larger than a signed
+64-bit integer also passes it but cannot be compared safely. `num_or` now strips
+leading zero padding and checks the signed 64-bit boundary in smaller pieces.
+Valid large byte counters remain supported, including 19-digit signed values.
+Malformed or overflowing persisted state uses the existing fallback/repair path.
+
+Monitor UCI durations, thresholds and score factors additionally have a signed
+32-bit ceiling (2147483647), before multiplication. This is an arithmetic safety
+boundary, not a change to the UI ranges; every UI-supported value still fits.
+Unusable hand edits use their documented default and the existing
+`settings_ignored` diagnostic instead of silently disabling a protection.
+No existing configuration is deleted or rewritten by this reader.
+
+Regression coverage: `test-profile-numbers.sh` (20 checks), including zero
+padding, signed limits, oversized strings and reporting; `test-profile-monitor.sh`
+now has 64 checks, including a healthy worker with padded counters and an
+oversized quarantine timestamp. Its sibling remains independently supervised.
+These are local stand-in workers, not live Tor/Psiphon/Aether connections.
+
+## Atomic package publication
+
+Both builders write a private temporary archive beside the destination, require
+a successful producer and nonempty output, then rename it into place. A failed,
+empty or interrupted build leaves the previous package intact and removes its
+temporary output. APK uses the real tool's `--stdout` mode, also avoiding an
+observed SDK `--output` failure on the workspace filesystem (the same SDK could
+write to `/tmp`). `test-package-publish.sh` exercises failure, interruption,
+permissions, cleanup and successful replacement (17 checks); CI runs it too.
+This is atomic publication per file, not a transaction across all four packages.
+Package authenticity continues to depend on the established checksum/signing
+policy; a successful producer alone is not an authenticity guarantee.
+
+The offline APK ownership/migration test explicitly permits non-repository
+packages in its disposable roots: apk-tools 3.0.5 otherwise rejects the fixture
+because those roots have no persistent repository/cache. Production updater
+policy is unchanged; package scripts are disabled in this host-only migration
+test. Host installation does not establish router compatibility.
+
+Local execution:
+
+```sh
+RIG_XRAY=/path/to/xray sh test/run.sh
+# Optional, once packages exist and a compatible apk tool is available:
+RIG_APK=/path/to/apk RIG_PACKAGE_DIST=/path/to/packages \
+  RIG_PACKAGE_ARCH=arm_cortex-a7_neon-vfpv4 sh test/run.sh
+```
+
+The local runner now also executes the profile UI and translation checks and
+never describes skipped checks as passed. Full hardware acceptance, LAN DNS,
+composite-route IPv6, live rpcd, and real VPN success rates still require the
+actual authorized router and network. No such hardware result is introduced by
+this continuation. Historical CI/package references above describe their own
+commits, not newly built artifacts.

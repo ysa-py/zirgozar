@@ -2802,9 +2802,24 @@ port_owner_pid() {
 # is how a stray word in a state file used to quarantine a healthy route.
 num_or() { # value fallback
 	case "$1" in
-		''|*[!0-9]*) printf '%s\n' "$2" ;;
-		*) printf '%s\n' "$1" ;;
+		''|*[!0-9]*) printf '%s\n' "$2"; return 0 ;;
 	esac
+	# Shell arithmetic treats a leading zero as octal (08 aborts ash/dash).
+	# Strip padding before bounding the value to signed 64-bit ash arithmetic,
+	# including on 32-bit OpenWrt. Check a 19-digit value in smaller pieces so
+	# the check itself never asks the shell to parse an overflowing integer.
+	local _num _prefix
+	_num="${1#"${1%%[!0]*}"}"
+	_num="${_num:-0}"
+	if [ "${#_num}" -gt 19 ]; then printf '%s\n' "$2"; return 0; fi
+	if [ "${#_num}" -eq 19 ]; then
+		_prefix="${_num%?}"
+		if [ "$_prefix" -gt 922337203685477580 ] ||
+			{ [ "$_prefix" -eq 922337203685477580 ] && [ "${_num#"$_prefix"}" -gt 7 ]; }; then
+			printf '%s\n' "$2"; return 0
+		fi
+	fi
+	printf '%s\n' "$_num"
 }
 
 route_classify() {

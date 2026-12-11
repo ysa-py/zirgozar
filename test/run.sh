@@ -14,9 +14,19 @@
 # without a core and a great deal more with one, which is why the release
 # build sets RIG_XRAY.
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 rc=0
+if [ -n "${RIG_APK:-}" ] && [ -n "${RIG_PACKAGE_DIST:-}" ]; then
+	python3 test/test-unified-packages.py --apk "$RIG_APK" \
+		--arch "${RIG_PACKAGE_ARCH:-arm_cortex-a7_neon-vfpv4}" --dist "$RIG_PACKAGE_DIST" || rc=1
+else
+	echo "  skip - package-manager migration needs RIG_APK and RIG_PACKAGE_DIST"
+fi
+sh test/test-package-publish.sh || rc=1
+sh test/test-profile-numbers.sh || rc=1
+node test/test-profiles-ui.js || rc=1
+node test/test-i18n.js || rc=1
 sh test/test-start-cancel.sh || rc=1
 sh test/test-acl-l2tp.sh || rc=1
 sh test/test-country-routing.sh || rc=1
@@ -61,7 +71,7 @@ done
 
 echo
 if [ "$rc" = "0" ]; then
-	echo "######## all suites passed"
+	echo "######## no suite returned failure; inspect skip lines for unexecuted checks"
 else
 	echo "######## something failed"
 fi

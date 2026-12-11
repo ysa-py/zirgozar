@@ -128,11 +128,10 @@ finalize() {
 	chmod 755 "$adir"/post-install "$adir"/post-upgrade "$adir"/pre-deinstall "$adir"/pre-upgrade
 
 	out="$DIST/$name-$PKGVER.apk"
-	rm -f "$out"
 	set --
 	[ "$name" != zirgozar ] || set -- --info "replaces:luci-app-zirgozar"
 
-	"$APK" mkpkg \
+	publish_archive "$out" "$APK" mkpkg \
 		--info "name:$name" \
 		--info "version:$PKGVER" \
 		--info "description:$desc" \
@@ -149,7 +148,7 @@ finalize() {
 		--script "post-upgrade:$adir/post-upgrade" \
 		--script "pre-deinstall:$adir/pre-deinstall" \
 		--files "$idir" \
-		--output "$out"
+		--stdout
 
 	echo ">>> built $(basename "$out") ($(du -h "$out" | cut -f1))"
 }

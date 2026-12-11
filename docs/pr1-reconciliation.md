@@ -545,7 +545,9 @@ merged PR cannot be reopened and nothing is force-pushed:
    request. `test/test-profile-events.sh`, 21 checks.
 
 `test/run.sh` also runs the six profile suites that only CI ran before, so a
-local "all suites passed" now means what CI means.
+local runner includes those suites. This does **not** make local skips passes:
+CI additionally enforces minimum check counts. The runner now says no suite
+returned failure and explicitly directs readers to its skip lines.
 
 ### Verification of this head
 

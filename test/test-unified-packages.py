@@ -88,7 +88,11 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
     main_apk = DIST / f'zirgozar-{version}.apk'
     compat_apk = DIST / f'luci-app-zirgozar-{version}.apk'
     assert 1024 <= compat_apk.stat().st_size < 32768, 'Old downloaders require at least 1024 bytes'
-    prefix = [args.apk, '--root', work / 'apk-root', '--arch', args.arch, '--allow-untrusted',
+    # This disposable root deliberately has no persistent APK cache/repository.
+    # APK 3.0.5 refuses local fixtures there unless this is explicit; that is a
+    # persistence policy, not a corrupt package. Never apply this to production.
+    prefix = [args.apk, '--root', work / 'apk-root', '--arch', args.arch,
+              '--allow-untrusted', '--force-non-repository',
               '--no-scripts', '--no-network']
     command(*prefix, '--initdb', 'add', dependency, old_package('zirgozar', 'apk'),
             old_package('luci-app-zirgozar', 'apk'))
@@ -104,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
     assert (work / 'apk-root' / ui).exists(), 'Removing compatibility package must not remove UI'
     print('PASS: real apk split-to-unified upgrade, settings and ownership after shim removal')
     print('PASS: compatibility package does not pin or block a later main-only upgrade')
-    fresh = [args.apk, '--root', work / 'apk-fresh', '--arch', args.arch, '--allow-untrusted',
+    fresh = [args.apk, '--root', work / 'apk-fresh', '--arch', args.arch, '--allow-untrusted', '--force-non-repository',
              '--no-scripts', '--no-network']
     command(*fresh, '--initdb', 'add', dependency, main_apk)
     assert (work / 'apk-fresh' / ui).exists()

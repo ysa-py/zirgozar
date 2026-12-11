@@ -348,15 +348,19 @@ num_in() { # key min max
 # substitution is recorded so `status` says what was ignored instead of leaving
 # the user with a protection that quietly does nothing.
 cfg_num() { # key default
+	local _v _num
 	_v="$(cfg "$1" '')"
-	case "$_v" in
-		'') printf '%s\n' "$2" ;;
-		*[!0-9]*) cfg_num_ignored "$1" "$_v" "$2"; printf '%s\n' "$2" ;;
-		# A whole number is used exactly as written, even one outside the range
-		# the page accepts: it cannot break the shell, and a value edited into
-		# UCI on purpose should mean what it says.
-		*) printf '%s\n' "$_v" ;;
-	esac
+	[ -n "$_v" ] || { printf '%s\n' "$2"; return 0; }
+	_num="$(num_or "$_v" '')"
+	# Settings are durations, thresholds and score factors, not byte counters.
+	# Bound them before products (e.g. latency_ref * 100) and comparisons.
+	# All UI-supported values fit; unusable hand edits remain visible.
+	if [ -n "$_num" ] && [ "$_num" -le 2147483647 ]; then
+		printf '%s\n' "$_num"
+	else
+		cfg_num_ignored "$1" "$_v" "$2"
+		printf '%s\n' "$2"
+	fi
 }
 
 # key=value|used-instead, one line per option, for the pass in progress.
