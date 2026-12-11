@@ -236,7 +236,7 @@ gh_curl() {
 		_gn=$((_gn + 1)); _gwait=""; _gnote=""; _gretry=0
 		rm -f "$_ghd"
 		_grc=0
-		curl -fsSL -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_CHECK_TIMEOUT:-45}" "$@" 2>/dev/null || _grc=$?
+		curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_CHECK_TIMEOUT:-45}" "$@" 2>/dev/null || _grc=$?
 		if [ "$_grc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
 		_gst="$(gh_hdr_status "$_ghd")"
 		_gcl="$(gh_class "$_grc" "$_gst" "$(gh_hdr_value "$_ghd" x-ratelimit-remaining)")"
@@ -255,9 +255,9 @@ gh_curl() {
 			# A proxy carrying a password goes by the environment, not the
 			# command line, so it is not in the process list.
 			if [ "${_gpx#*@}" != "$_gpx" ]; then
-				ALL_PROXY="$_gpx" curl -fsSL -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
+				ALL_PROXY="$_gpx" curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
 			else
-				curl -fsSL -D "$_ghd" --proxy "$_gpx" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
+				curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --proxy "$_gpx" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
 			fi
 			if [ "$_gprc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
 			_gpst="$(gh_hdr_status "$_ghd")"
@@ -331,7 +331,7 @@ softfloat_release_url() {
 
 core_archive_checksum() {
 	local want got
-	want="$(curl -fsSL --connect-timeout 15 --max-time 45 "$1.sha256" | awk 'NR == 1 {print $1}')"
+	want="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 45 "$1.sha256" | awk 'NR == 1 {print $1}')"
 	got="$(sha256sum "$2" | awk '{print $1}')"
 	[ "${#want}" = 64 ] && [ "$want" = "$got" ] || return 1
 	return 0
@@ -388,7 +388,7 @@ install_xray() {
 			core_install_error xray "the archive download failed" "" "$_xdownload_error"
 			exit 1
 		fi
-		if _xdigest="$(curl -fsSL --connect-timeout 15 --max-time 60 "$_url.dgst" 2>&1)"; then
+		if _xdigest="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 "$_url.dgst" 2>&1)"; then
 			_xwant="$(printf '%s\n' "$_xdigest" |
 				sed -n 's/^SHA2-256=[[:space:]]*\([0-9a-fA-F]\{64\}\)[[:space:]]*$/\1/p' | head -1 | tr 'A-F' 'a-f')"
 		else
@@ -497,9 +497,8 @@ install_aether() (
 
 # patterniha's Xray, beside the official one in a file of its own, from its
 # newest release and checked against the checksum published with it. The
-# official build stays where it is: find_xray offers each configuration to
-# every Xray on the router and runs the first that accepts it, so a node that
-# only this build will take is carried by this build.
+# official build stays where it is. The fork can be selected explicitly or
+# used for configurations that need its features.
 install_xray_patterniha() {
 	_asset="$(asset_for xray-patterniha)"
 	[ "$_asset" != "-" ] && [ -n "$_asset" ] || {
@@ -517,7 +516,7 @@ install_xray_patterniha() {
 	need_room $((_size * 3)) || return 1
 	log "installing patterniha's Xray"
 	download_checked "$_url" "$_zip" "$_size" || return 1
-	_want="$(curl -fsSL --connect-timeout 15 --max-time 60 "$_url.dgst" 2>/dev/null |
+	_want="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 "$_url.dgst" 2>/dev/null |
 		sed -n 's/^SHA2-256=[[:space:]]*\([0-9a-fA-F]\{64\}\).*/\1/p' | head -1 | tr 'A-F' 'a-f')"
 	_got="$(sha256sum "$_zip" 2>/dev/null | awk '{ print $1 }')"
 	if [ "${#_want}" != 64 ]; then
@@ -604,7 +603,7 @@ install_singbox() {
 		# The archive is written on flash beside where the program goes,
 		# never in memory, so that how far it has got can be shown.
 		printf '%s %s\n' "$_size" "$_target.tgz" > "$ZGZ_RUN/download" 2>/dev/null || true
-		if ! curl -fsSL --connect-timeout 20 --max-time "${ZGZ_CORE_DOWNLOAD_TIMEOUT:-900}" \
+		if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time "${ZGZ_CORE_DOWNLOAD_TIMEOUT:-900}" \
 			"$@" -o "$_target.tgz" "$_url" 2>/dev/null ||
 			{ [ "$_asset" = arm-softfloat ] && ! core_archive_checksum "$_url" "$_target.tgz"; } ||
 			! tar -xzO -f "$_target.tgz" "$_name/sing-box" > "$_bin" 2>/dev/null; then
@@ -718,7 +717,7 @@ install_sslocal() {
 	need_room $((_size * 6)) "$(dirname "$_target")" || return 1
 	mkdir -p "$(dirname "$_target")"
 	download_checked "$_url" "$_txz" "$_size" || return 1
-	_want="$(curl -fsSL --connect-timeout 15 --max-time 60 "$_url.sha256" 2>/dev/null |
+	_want="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 "$_url.sha256" 2>/dev/null |
 		awk 'NR == 1 && $1 ~ /^[0-9a-fA-F]+$/ { print tolower($1) }')"
 	_got="$(sha256sum "$_txz" 2>/dev/null | awk '{ print $1 }')"
 	if [ "${#_want}" != 64 ]; then
@@ -790,7 +789,7 @@ install_warpplus() {
 	need_room $((_size * 4)) "$(dirname "$_target")" || return 1
 	download_checked "$_url" "$_zip" "$_size" || return 1
 
-	_want="$(curl -fsSL --connect-timeout 15 --max-time 60 "$_url.dgst" 2>/dev/null |
+	_want="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 "$_url.dgst" 2>/dev/null |
 		sed -n 's/^SHA2-256=[[:space:]]*\([0-9a-fA-F]\{64\}\).*/\1/p' | head -1 | tr 'A-F' 'a-f')"
 	_got="$(sha256sum "$_zip" 2>/dev/null | awk '{ print $1 }')"
 	if [ "${#_want}" != 64 ]; then
@@ -997,6 +996,26 @@ pkg_latest() {
 	return 0
 }
 
+apk_core_add() {
+	if apk add --help 2>&1 | grep -q -- '--cache-predownload'; then
+		bounded 180 apk --cache-packages --cache-predownload --progress-fd 3 add "$@" 3>"$ZGZ_RUN/apk-progress"
+	else
+		bounded 180 apk add "$@"
+	fi
+}
+
+apk_core_reinstall() {
+	local package="$1" installed
+	if apk add --help 2>&1 | grep -q -- '--cache-predownload'; then
+		installed="$(apk list --installed "$package" | awk -v prefix="$package-" 'index($1, prefix) == 1 { print substr($1, length(prefix) + 1); exit }')"
+		[ -n "$installed" ] || return 1
+		bounded 180 apk --cache-packages --progress-fd 3 cache download "$package=$installed" 3>"$ZGZ_RUN/apk-progress" || return
+		bounded 180 apk --cache-packages --progress-fd 3 fix --reinstall "$package" 3>>"$ZGZ_RUN/apk-progress"
+	else
+		bounded 180 apk fix --reinstall "$package"
+	fi
+}
+
 install_openvpn() {
 	local manager file rc=0
 	_op="$(ovpn_pkg)"
@@ -1009,9 +1028,11 @@ install_openvpn() {
 	fi
 	if [ -z "${ZGZ_CORE_RELEASE:-}" ]; then pkg_refresh "$manager" "$file" partial || return 1; fi
 	case "$manager" in
-		apk) if [ -n "$_had" ]; then bounded 180 apk add -u "$_op" >>"$file" 2>&1 || rc=$?
-		     else bounded 180 apk add "$_op" >>"$file" 2>&1 || rc=$?; fi ;;
-		opkg) if [ -n "$_had" ]; then bounded 180 opkg upgrade "$_op" >>"$file" 2>&1 || rc=$?
+		apk) if [ "${1:-}" = reinstall ]; then apk_core_reinstall "$_op" >>"$file" 2>&1 || rc=$?
+		     elif [ -n "$_had" ]; then apk_core_add -u "$_op" >>"$file" 2>&1 || rc=$?
+		     else apk_core_add "$_op" >>"$file" 2>&1 || rc=$?; fi ;;
+		opkg) if [ "${1:-}" = reinstall ]; then bounded 180 opkg --force-reinstall install "$_op" >>"$file" 2>&1 || rc=$?
+		      elif [ -n "$_had" ]; then bounded 180 opkg upgrade "$_op" >>"$file" 2>&1 || rc=$?
 		      else bounded 180 opkg install "$_op" >>"$file" 2>&1 || rc=$?; fi ;;
 	esac
 	if [ "$rc" != 0 ]; then pkg_failure "$file"; return 1; fi
@@ -1038,8 +1059,10 @@ install_haproxy() {
 	[ "$manager" != none ] || { say_message "This router has neither opkg nor apk, so HAProxy cannot be installed automatically."; return 1; }
 	if [ -z "${ZGZ_CORE_RELEASE:-}" ]; then pkg_refresh "$manager" "$file" partial || return 1; fi
 	case "$manager" in
-		apk) bounded 180 apk add -u haproxy >>"$file" 2>&1 || rc=$? ;;
-		opkg) if [ -n "$(haproxy_path)" ]; then bounded 180 opkg upgrade haproxy >>"$file" 2>&1 || rc=$?
+		apk) if [ "${1:-}" = reinstall ]; then apk_core_reinstall haproxy >>"$file" 2>&1 || rc=$?
+		     else apk_core_add -u haproxy >>"$file" 2>&1 || rc=$?; fi ;;
+		opkg) if [ "${1:-}" = reinstall ]; then bounded 180 opkg --force-reinstall install haproxy >>"$file" 2>&1 || rc=$?
+		      elif [ -n "$had" ]; then bounded 180 opkg upgrade haproxy >>"$file" 2>&1 || rc=$?
 		      else bounded 180 opkg install haproxy >>"$file" 2>&1 || rc=$?; fi ;;
 	esac
 	if [ "$rc" != 0 ]; then pkg_failure "$file"; return 1; fi
@@ -1185,7 +1208,7 @@ XRAY_PINNED=v26.1.23
 
 xray_releases() {
 	local releases
-	releases="$(curl -fsSL --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-8}" \
+	releases="$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-8}" \
 		--max-time "${ZGZ_CORE_CHECK_TIMEOUT:-25}" \
 		"https://api.github.com/repos/${1:-$XRAY_REPO}/releases?per_page=10" 2>/dev/null)" || return 0
 	printf '%s\n' "$releases" | tr ',' '\n' | awk '
@@ -1400,17 +1423,49 @@ installed_core_path() {
 	[ ! -x "$path" ] || printf '%s\n' "$path"
 }
 
+zirgozar_storage_bytes() (
+	# Count the private directories once, then add package files and any
+	# installed core outside those directories.
+	{
+		for path in "$@"; do
+			[ -n "$path" ] && readlink -f "$path"
+		done
+		for package in zirgozar luci-app-zirgozar; do
+			for manifest in "/lib/apk/packages/$package.list" "/usr/lib/opkg/info/$package.list"; do
+				[ ! -r "$manifest" ] || cat "$manifest"
+			done
+		done
+	} | awk 'NF && !seen[$0]++' | (
+		set --
+		[ ! -d "$ZGZ_OWN_DIR" ] || set -- "$@" "$ZGZ_OWN_DIR"
+		[ ! -d "$ZGZ_ETC" ] || set -- "$@" "$ZGZ_ETC"
+		while IFS= read -r path; do
+			case "$path" in
+				"$ZGZ_OWN_DIR"/*|"$ZGZ_ETC"/*) continue ;;
+			esac
+			if [ -f "$path" ] || [ -L "$path" ]; then set -- "$@" "$path"; fi
+		done
+		if [ "$#" -gt 0 ]; then
+			du -skc "$@" 2>/dev/null | awk '$2 == "total" { printf "%.0f\n", $1 * 1024 }'
+		fi
+	)
+)
+
 cmd_list() {
-	local name sep=''
+	local name path used sep=''
+	set --
 	printf '{"dir":"%s","free":%s,"arch":"%s","cores":[' \
 		"$(json_escape "$DIR")" "$(free_bytes "$DIR")" \
 		"$(json_escape "$(openwrt_arch)")"
 	for name in $CORE_NAMES; do
 		printf '%s' "$sep"
-		one "$name" "$(installed_core_path "$name")"
+		path="$(installed_core_path "$name")"
+		one "$name" "$path"
+		[ -z "$path" ] || set -- "$@" "$path"
 		sep=,
 	done
-	printf ']'
+	used="$(zirgozar_storage_bytes "$@")"
+	printf '],"used_bytes":%s' "${used:-null}"
 	# This program itself, for the App Update page: what is installed and
 	# what has been published. It is updated by installing the new package,
 	# not from here - a package manager is the only thing that can replace a
@@ -1454,7 +1509,7 @@ cmd_list_cached() {
 	_cset="$(grep "option core_" /etc/config/zirgozar 2>/dev/null)"
 	_cpaths="$(printf '%s\n' "$_cset" | sed -n "s/.*option core_[a-z_]* '\(\/[^']*\)'.*/\1/p")"
 	_key="$( { printf '%s\n' "$_cset"
-		ls -lLi "$ZGZ_OWN_DIR" "$DIR" "$DIR/aether" /usr/bin/xray /usr/local/bin/xray /usr/sbin/openvpn /usr/sbin/haproxy \
+		ls -lLi "$ZGZ_ETC" "$ZGZ_OWN_DIR" "$DIR" "$DIR/aether" /usr/bin/xray /usr/local/bin/xray /usr/sbin/openvpn /usr/sbin/haproxy \
 			$_cpaths "$LATEST_CACHE" "$XRAY_VERSIONS" "$LX_VERSIONS" "$ZGZ_VERSION_FILE" 2>/dev/null; } | md5sum)"
 	_key="${_key%% *}"
 	if [ -n "$_key" ] && [ "$(head -1 "$_lc" 2>/dev/null)" = "$_key" ]; then
@@ -1687,13 +1742,10 @@ $_b/$_n"
 			self_fail "Could not install dnsmasq-full. See the dependency installation log."; return 1;
 		}
 	fi
-	# The release is not signed with a key this router knows, so apk has to
-	# be told to take it; the checksums above are what vouch for it. The
-	# `|| _rc=$?` because under set -e a bare failure would end the script
-	# before it could say why.
+	# Capture a failed transaction so the package manager error is reported.
 	_rc=0
 	if [ "$_pm" = "apk" ]; then
-		apk add --allow-untrusted "$@" \
+		apk add "$@" \
 			>"$SELF_DIR/log" 2>&1 || _rc=$?
 	else
 		opkg install "$@" \
@@ -1790,7 +1842,7 @@ cmd_batch() (
 	active="$ZGZ_RUN/core-batch-active"
 	results="$ZGZ_RUN/core-batch-result"
 	work="$(mktemp -d "$ZGZ_RUN/core-batch.XXXXXX")" || return 1
-	trap 'rm -rf "$work"; rm -f "$active" "$ZGZ_RUN/download"' EXIT
+	trap 'rm -rf "$work"; rm -f "$active" "$ZGZ_RUN/download" "$ZGZ_RUN/apk-progress"' EXIT
 	trap 'exit 1' HUP INT TERM
 	printf 'started\n' > "$results"
 	: > "$work/queue"
@@ -1845,7 +1897,7 @@ cmd_batch() (
 			detail="$(head -1 "$work/install-result" 2>/dev/null)" || detail=''
 			printf '%s\n' "${detail:-$name error Core installation failed. See the installation log.}" >> "$results"
 		fi
-		rm -f "$ZGZ_RUN/download"
+		rm -f "$ZGZ_RUN/download" "$ZGZ_RUN/apk-progress"
 	done < "$work/queue"
 	printf '%s %s %s\n' "$mode" "$success" "$failed" >> "$results"
 )
@@ -1879,9 +1931,9 @@ case "${1:-list}" in
 			aether) install_aether || _rc=$? ;;
 			mihomo) install_mihomo || _rc=$? ;;
 			sslocal) install_sslocal || _rc=$? ;;
-			haproxy) ZGZ_PACKAGE_ERROR_FILE="$ZGZ_RUN/core-package.error" install_haproxy || _rc=$? ;;
+			haproxy) ZGZ_PACKAGE_ERROR_FILE="$ZGZ_RUN/core-package.error" install_haproxy "${3:-}" || _rc=$? ;;
 			openvpn)
-				ZGZ_PACKAGE_ERROR_FILE="$ZGZ_RUN/core-package.error" install_openvpn || _rc=$?
+				ZGZ_PACKAGE_ERROR_FILE="$ZGZ_RUN/core-package.error" install_openvpn "${3:-}" || _rc=$?
 				if [ "$_rc" != 0 ] && grep -qi 'no space left' "$ZGZ_RUN/ovpn-install.log" 2>/dev/null; then
 					printf '0 %s\n' "$(free_bytes /)" > "$ZGZ_RUN/no-room"
 				fi
@@ -1897,6 +1949,8 @@ case "${1:-list}" in
 			_core_error="$(head -1 "$ZGZ_RUN/core-package.error" 2>/dev/null)"
 			[ -n "$_core_error" ] || _core_error="$(head -1 "$ZGZ_MESSAGE" 2>/dev/null)"
 			printf '%s error %s\n' "$2" "$_core_error" > "$CORE_RESULT"
+		elif [ "$_rc" = 0 ] && [ "${3:-}" = reinstall ]; then
+			printf '%s ok reinstall %s\n' "$2" "$$" > "$CORE_RESULT"
 		fi
 		exit "$_rc"
 		;;

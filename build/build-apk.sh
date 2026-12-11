@@ -8,6 +8,8 @@
 #
 #   ./build/build-apk.sh [openwrt-arch] [path-to-apk-binary]
 #
+# Set ZGZ_APK_SIGN_KEY to the path of a private PEM key to sign the APKs.
+#
 # The cores are prebuilt and the Amnezia importer is cross-compiled with Go;
 # the OpenWrt SDK supplies `apk mkpkg`. This performs the same steps
 # include/package-pack.mk performs - file list, conffiles and checksums,
@@ -28,6 +30,11 @@ fi
 
 ARCH="${1:-arm_cortex-a7_neon-vfpv4}"
 APK="${2:-$APK_BIN}"
+SIGN_KEY="${ZGZ_APK_SIGN_KEY:-}"
+if [ -n "$SIGN_KEY" ] && [ ! -r "$SIGN_KEY" ]; then
+	echo "Cannot read the APK signing key." >&2
+	exit 1
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/build/packages.inc.sh"
@@ -130,6 +137,7 @@ finalize() {
 	out="$DIST/$name-$PKGVER.apk"
 	set --
 	[ "$name" != zirgozar ] || set -- --info "replaces:luci-app-zirgozar"
+	[ -z "$SIGN_KEY" ] || set -- "$@" --sign-key "$SIGN_KEY"
 
 	publish_archive "$out" "$APK" mkpkg \
 		--info "name:$name" \
@@ -155,6 +163,7 @@ finalize() {
 
 stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia"
 stage_luci_assets "$WORK" "$ROOT"
+install -D -m 0644 "$ROOT/build/keys/zirgozar.pem" "$WORK/zirgozar/etc/apk/keys/zirgozar.pem"
 finalize zirgozar "$ARCH" "$ZGZ_DEPS" "$ZGZ_DESC"
 
 stage_luci "$WORK" "$ROOT"

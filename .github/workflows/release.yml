@@ -20,7 +20,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
@@ -31,20 +32,16 @@ env:
   SDK_TARGET: 'ipq40xx/generic'      # only the host apk tool is taken from it
 
 jobs:
-  # Everything that can be checked without building a package. It runs first
-  # and the build waits on it, because a package that ships a script with a
-  # syntax error in it is worse than no package at all.
-  test:
+  cancel-superseded:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       xray_version: ${{ steps.xray-version.outputs.version }}
     permissions:
-      contents: read
       actions: write
     steps:
       - name: Stop superseded builds on master
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -55,8 +52,23 @@ jobs:
                 gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/force-cancel" || true
               fi
             done
+  security:
+    uses: ./.github/workflows/security.yml
+  # Everything that can be checked without building a package. It runs first
+  # and the build waits on it, because a package that ships a script with a
+  # syntax error in it is worse than no package at all.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      xray_version: ${{ steps.xray-version.outputs.version }}
+    permissions:
+      contents: read
+    steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check Persian and English release notes
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release '))
@@ -66,10 +78,14 @@ jobs:
           sh build/release-notes.sh "v${version}-r${revision}" >/dev/null
 
       - name: Set up Go for the Amnezia importer
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: stable
           cache: false
+
+      - name: Fuzz Amnezia configuration decoding
+        working-directory: tools/amnezia
+        run: go test -run='^$' -fuzz=FuzzDecodeLink -fuzztime=30s -parallel=2
 
       - name: Test the Amnezia importer
         run: |
@@ -90,7 +106,18 @@ jobs:
         run: python3 test/test-build-xray-version.py
 
       - name: Install parser, firewall and DNS test tools
-        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev
+        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev haproxy apache2-utils
+
+      - name: Test security hardening
+        run: |
+          python3 test/test-crypto-hardening.py
+          python3 test/test-server-wireguard.py
+          RIG_HAPROXY_LIVE=1 python3 test/test-haproxy-console.py
+          RIG_ROOT="$RUNNER_TEMP/zirgozar-legacy-consent" sh test/test-legacy-consent.sh
+          node test/test-wifi-mac-validation.js
+
+      - name: Fuzz subscription parser
+        run: python3 test/test-parser-fuzz.py
 
       - name: Check dependency installation outcomes
         run: python3 test/test-deps-install.py
@@ -115,7 +142,7 @@ jobs:
           node test/test-node-labels.js
           node test/test-nodes-ui.js
 
-      - name: Check XDRIVE and inbound source filters
+      - name: Check XDRIVE client routing
         env:
           XRAY_VERSION: ${{ steps.xray-version.outputs.version }}
         run: |
@@ -125,7 +152,7 @@ jobs:
             "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
           unzip -q .test-tools/xdrive/core.zip xray -d .test-tools/xdrive
           chmod +x .test-tools/xdrive/xray
-          RIG_XDRIVE_XRAY="$PWD/.test-tools/xdrive/xray" node test/test-xdrive.js
+          RIG_XDRIVE_LIVE=1 node test/test-xdrive.js
 
       - name: Fetch a core to check against
         env:
@@ -155,6 +182,17 @@ jobs:
             https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
           tar -xzf "$tools/sing-box.tar.gz" -C "$tools" --strip-components=1 sing-box-1.14.8-linux-amd64/sing-box
           "$tools/sing-box" version
+
+      - name: Test live WireGuard server
+        run: |
+          sudo env RIG_SINGBOX="$PWD/.test-tools/sing-box" RIG_WIREGUARD_LIVE=1 \
+            RIG_WIREGUARD_TARGET=192.168.249.1 unshare -n sh -ec '
+            ip link set lo up
+            ip link add testnet type dummy
+            ip address add 192.168.249.1/24 dev testnet
+            ip link set testnet up
+            ip route add default dev testnet
+            python3 test/test-server-wireguard.py'
 
       - name: Fetch the routing data the split needs
         run: |
@@ -556,7 +594,7 @@ jobs:
             "$rej" "$(wc -l < live.tsv)" "$rej_merge" "$rej_other" >> "$GITHUB_STEP_SUMMARY"
 
   build:
-    needs: test
+    needs: [test, security]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -625,10 +663,12 @@ jobs:
 
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go for the Amnezia importer
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: stable
           cache: false
@@ -717,28 +757,54 @@ jobs:
       - name: Verify Psiphon server entries
         run: python3 build/fetch-psiphon-entries.py package/zirgozar/files/psiphon-server-entries
 
-      - name: Package for ${{ matrix.openwrt_arch }}
+      - name: Build and sign APK packages for ${{ matrix.openwrt_arch }}
         env:
           XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
+          RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
+          ZGZ_RELEASE_APK_KEY: ${{ secrets.ZGZ_RELEASE_APK_KEY }}
         run: |
           set -euo pipefail
-          # as root so packaged files are owned by root:root
-          sudo -E sh ./build/build-apk.sh "${{ matrix.openwrt_arch }}" "$APK_BIN"
-          sudo -E sh ./build/build-ipk.sh "${{ matrix.openwrt_arch }}"
-          ls -l dist/
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/zirgozar-apk-key.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          if [ "$RELEASE_BUILD" = true ]; then
+            test -n "$ZGZ_RELEASE_APK_KEY" || { echo "::error::ZGZ_RELEASE_APK_KEY is required for releases"; exit 1; }
+            printf '%s\n' "$ZGZ_RELEASE_APK_KEY" > "$key"
+          else
+            openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key"
+          fi
+          unset ZGZ_RELEASE_APK_KEY
+          umask 022
+          keys="$RUNNER_TEMP/zirgozar-apk-keys"
+          mkdir -p "$keys"
+          openssl pkey -in "$key" -pubout -out "$keys/zirgozar.pem"
+          if [ "$RELEASE_BUILD" = true ]; then
+            cmp "$keys/zirgozar.pem" build/keys/zirgozar.pem
+          fi
+          mkdir -p dist
+          # Package files must be owned by root:root.
+          sudo -E ZGZ_APK_SIGN_KEY="$key" sh ./build/build-apk.sh "${{ matrix.openwrt_arch }}" "$APK_BIN"
+          cp "$keys/zirgozar.pem" dist/zirgozar-build.pem
+          echo "ZGZ_APK_KEYS_DIR=$keys" >> "$GITHUB_ENV"
+
+      - name: Build IPK packages for ${{ matrix.openwrt_arch }}
+        env:
+          XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
+        run: sudo -E sh ./build/build-ipk.sh "${{ matrix.openwrt_arch }}"
 
       - name: Verify the packages
         run: |
           set -euo pipefail
           for f in dist/*.apk; do
             echo "== $f"
-            "$APK_BIN" adbdump "$f" | grep -E '^[[:space:]]*(name|version|arch):' || true
+            "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$f"
+            "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" adbdump "$f" | grep -E '^[[:space:]]*(name|version|arch):' || true
           done
 
           rm -rf verify && mkdir -p verify/apk verify/ipk
-          "$APK_BIN" adbdump dist/zirgozar-*.apk > verify/apk-metadata
+          "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" adbdump dist/zirgozar-*.apk > verify/apk-metadata
           grep -Fx '  arch: ${{ matrix.openwrt_arch }}' verify/apk-metadata
-          "$APK_BIN" extract --destination verify/apk --allow-untrusted --no-chown dist/zirgozar-*.apk
+          "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" extract --destination verify/apk --no-chown dist/zirgozar-*.apk
 
           tar -xzf dist/zirgozar_*_${{ matrix.openwrt_arch }}.ipk -C verify/ipk
           mkdir -p verify/ipk/data verify/ipk/control
@@ -778,7 +844,7 @@ jobs:
           # The main package owns the complete UI. The old package name is
           # kept only as a compatibility package without UI files.
           rm -rf verifyl && mkdir -p verifyl/apk verifyl/ipk
-          "$APK_BIN" extract --destination verifyl/apk --allow-untrusted --no-chown dist/luci-app-zirgozar-*.apk
+          "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" extract --destination verifyl/apk --no-chown dist/luci-app-zirgozar-*.apk
           tar -xzf dist/luci-app-zirgozar_*_all.ipk -C verifyl/ipk
           mkdir -p verifyl/ipk/data && tar -xzf verifyl/ipk/data.tar.gz -C verifyl/ipk/data
           for base in verifyl/apk verifyl/ipk/data; do
@@ -806,8 +872,9 @@ jobs:
             echo "== menu entry $view.js is in the package"
           done
 
-          # both formats must ship exactly the same tree
-          ( cd verify/apk && find . -type f | grep -v '^./lib/apk' | sort ) > apk.list
+          # The trusted release key is specific to APK.
+          cmp build/keys/zirgozar.pem verify/apk/etc/apk/keys/zirgozar.pem
+          ( cd verify/apk && find . -type f ! -path './lib/apk/*' ! -path './etc/apk/keys/zirgozar.pem' | sort ) > apk.list
           ( cd verify/ipk/data && find . -type f | sort ) > ipk.list
           diff apk.list ipk.list
           echo "== both formats ship $(wc -l < ipk.list) identical paths"
@@ -815,31 +882,47 @@ jobs:
       - name: Verify unified package migration
         run: |
           sudo python3 test/test-unified-packages.py \
-            --apk "$APK_BIN" --arch "${{ matrix.openwrt_arch }}" --dist dist
+            --apk "$APK_BIN" --arch "${{ matrix.openwrt_arch }}" --dist dist \
+            --apk-public-key "$ZGZ_APK_KEYS_DIR/zirgozar.pem"
+
+      - name: Normalize and verify final signed packages
+        run: |
+          set -euo pipefail
+          sudo python3 build/package-chunks.py dist
+          for package in dist/*.apk; do
+            "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$package"
+          done
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zirgozar-${{ matrix.openwrt_arch }}
           path: |
             dist/*.apk
             dist/*.ipk
+            dist/zirgozar-build.pem
 
   release:
     needs: build
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release '))
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Collect every architecture
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
 
       - name: Set up Go for the ARM soft-float build
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           # The pinned Psiphon TLS fork checks the Go TLS struct layout at startup.
           go-version: '1.22.10'
@@ -873,9 +956,28 @@ jobs:
             for f in "$dir"/*.ipk; do cp -f "$f" "release/$(basename "$f")"; done
           done
           ls -l release/
-          python3 build/package-chunks.py release
+          cp build/keys/zirgozar.pem release/zirgozar.pem
+          python3 build/package-chunks.py release --index-only
           printf 'unified-v1\n' > release/PACKAGE_LAYOUT
           (cd release && sha256sum * > SHA256SUMS)
+
+      - name: Attest final release assets
+        id: provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: release/*
+
+      - name: Verify and attach signed release provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -s "$BUNDLE_PATH"
+          for package in release/*.apk release/*.ipk; do
+            gh attestation verify "$package" --repo "$GITHUB_REPOSITORY" --bundle "$BUNDLE_PATH"
+          done
+          cp "$BUNDLE_PATH" release/release-provenance.sigstore.json
 
       - name: Publish the release
         env:

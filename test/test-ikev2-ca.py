@@ -107,10 +107,22 @@ with tempfile.TemporaryDirectory() as directory:
     loaded = [r['data'] for r in calls if r['command'] == 'load-cert']
     assert loaded == [dict(type='X509', flag='CA', data=pem('SVNTVUVS'))], loaded
     conn = next(r['data'] for r in calls if r['command'] == 'load-conn')
-    remote = conn['zirgozar-zgzikev2t']['remote']
+    connection = conn['zirgozar-zgzikev2t']
+    proposals = '-'.join(connection['proposals']).split('-')
+    assert 'modp2048' in proposals
+    assert all(int(group[4:]) >= 2048 for group in proposals if group.startswith('modp'))
+    esp = connection['children']['zirgozar-zgzikev2t']['esp_proposals']
+    assert all('modp2048' in proposal for proposal in esp[:2]), esp
+    assert all('modp' not in proposal and 'ecp' not in proposal for proposal in esp[2:]), esp
+    assert esp[0].startswith('aes256gcm16-'), esp
+    remote = connection['remote']
+    assert remote['auth'] == 'pubkey-rsa-2048-ecdsa-256', remote
     assert remote['cacerts'] == [pem('U1lTVEVN')], remote
     assert remote['id'] == '%any'
-    assert not any(r['command'] == 'load-cert' for r in requests(account | {'psk': 'test-key'}))
+    psk_calls = requests(account | {'psk': 'test-key'})
+    assert not any(r['command'] == 'load-cert' for r in psk_calls)
+    psk_conn = next(r['data']['zirgozar-zgzikev2t'] for r in psk_calls if r['command'] == 'load-conn')
+    assert psk_conn['remote']['auth'] == 'psk'
     assert not any(r['command'] == 'load-cert' for r in requests(account, 'stop'))
     (issuers / 'issuer.pem').unlink()
     assert not any(r['command'] == 'load-cert' for r in requests(account))

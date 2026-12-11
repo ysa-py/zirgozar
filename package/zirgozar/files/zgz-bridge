@@ -348,10 +348,10 @@ ovpn_config() {
 	_ovb="$(find_openvpn)"
 	_ohas=""
 	if [ -n "$_oc" ] && [ "$_oc" != "none" ]; then
-		if "$_ovb" --show-ciphers 2>/dev/null | grep -qi "^$_oc[[:space:]]"; then
+		if "$_ovb" --show-ciphers 2>/dev/null | grep -qi "^${_oc}[[:space:]]"; then
 			_ohas=1
 		elif ! grep -q '^providers[[:space:]]' "$_ovf.new" &&
-		     "$_ovb" --providers legacy default --show-ciphers 2>/dev/null | grep -qi "^$_oc[[:space:]]"; then
+		     "$_ovb" --providers legacy default --show-ciphers 2>/dev/null | grep -qi "^${_oc}[[:space:]]"; then
 			echo "providers legacy default" >> "$_ovf.new"
 			_ohas=1
 		else
@@ -402,6 +402,7 @@ EOF
 
 cmd_config() {
 	cmd_needed || { echo "no bridge needed" >&2; return 1; }
+	legacy_require "$(cat "$NODE")" || return 1
 	if [ "$(bridge_type)" = xray-profile ]; then
 		xray_profile_command >/dev/null || return 1
 		echo "$PROFILE_CONFIG"
@@ -494,6 +495,7 @@ cmd_config() {
 # is a procd instance like any other and gets its respawning for free.
 cmd_command() {
 	cmd_needed || return 1
+	legacy_require "$(cat "$NODE")" || return 1
 	if [ "$(bridge_type)" = xray-profile ]; then
 		xray_profile_command
 		return $?

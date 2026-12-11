@@ -1,0 +1,58 @@
+# Cryptography and credential handling / رمزنگاری و اطلاعات احراز هویت
+
+## Scope and known limitations
+
+Zirgozar orchestrates independent protocol engines, including Xray, sing-box, OpenVPN and strongSwan. Amnezia key generation uses Go's crypto/rand and X25519 implementation. The WireGuard server uses the sing-box key generation command. The application uses Math.random for interface identifiers and port suggestions and MD5 for change detection.
+
+The WireGuard server delegates key generation and authenticated encryption to sing-box. Peer authentication uses Curve25519 public keys. [WireGuard protocol](https://www.wireguard.com/protocol/) · [Formal verification](https://www.wireguard.com/formal-verification/)
+
+Legacy compatibility modes (including PPTP, plain L2TP, static-key OpenVPN and optional certificate-verification bypass) are not appropriate for security-sensitive traffic. Prefer authenticated modern TLS, WireGuard or appropriately configured IKEv2. An upstream protocol's use of AES does not alone establish authenticated encryption, adequate key length, or forward secrecy. The Amnezia importer retains the provider's RSA PKCS#1 v1.5 and AES-CBC envelope inside certificate-validated HTTPS. It rejects HTTP endpoints and RSA envelope keys shorter than 2048 bits. TLS 1.2 is restricted to ECDHE with AEAD; Go manages TLS 1.3 suites. The inner provider envelope is not independently forward-secret and requires upstream coordination to change. The project does not claim uniform PFS, universally enforceable minimum key lengths, or independent cryptographic validation.
+
+## Open-source cryptographic implementations
+
+The application delegates cryptographic operations to source-available free/open-source implementations. The following upstream projects document the implementation and applicable licenses:
+
+- [Xray-core](https://github.com/XTLS/Xray-core) and [Patterniha Xray](https://github.com/patterniha/Xray-core) (MPL-2.0).
+- [sing-box](https://github.com/SagerNet/sing-box/blob/HEAD/LICENSE) and [sing-box-lx](https://github.com/Leadaxe/sing-box-lx/blob/HEAD/LICENSE) (GPL-3.0-or-later; see upstream naming terms).
+- [Aether](https://github.com/CluvexStudio/Aether), [Mihomo](https://github.com/MetaCubeX/mihomo), [shadowsocks-rust](https://github.com/shadowsocks/shadowsocks-rust), [warp-plus](https://github.com/bepass-org/warp-plus) and [Vwarp](https://github.com/voidr3aper-anon/Vwarp).
+- [OpenVPN](https://github.com/OpenVPN/openvpn/blob/HEAD/COPYING), [strongSwan](https://github.com/strongswan/strongswan/blob/HEAD/COPYING), [HAProxy](https://github.com/haproxy/haproxy/blob/HEAD/LICENSE), [OpenConnect](https://github.com/openconnect/openconnect), [PPP](https://github.com/ppp-project/ppp), [Tailscale client](https://github.com/tailscale/tailscale), [WireGuard tools](https://github.com/WireGuard/wireguard-tools) and [AmneziaWG Go](https://github.com/amnezia-vpn/amneziawg-go).
+- [Go standard library](https://github.com/golang/go), [OpenSSL](https://github.com/openssl/openssl), [curl](https://github.com/curl/curl/blob/HEAD/COPYING) and browser Web Crypto implementations.
+
+This is evidence about the availability of open-source implementations, not a full dependency license or binary-provenance audit. External VPN providers and control planes have separate terms and security properties. The availability of open-source source code alone does not establish protocol review, cryptographic strength, or correct deployment.
+
+## Package delivery
+
+The official release and core download paths use HTTPS with TLS 1.2 or newer, with HTTPS-only redirect restrictions in the core updater and delta downloader. HTTPS-origin downloads through the shared downloader cannot downgrade to HTTP. Explicit legacy HTTP subscription URLs remain supported and are outside the package-delivery guarantee. Native APK verification and signed build provenance are separate from transport security. A checksum delivered over HTTPS alone is not a digital signature.
+
+## Forward secrecy and compatibility policy
+
+| Mechanism | Current policy | Remaining limitation |
+| --- | --- | --- |
+| WireGuard server | Uses the upstream WireGuard Noise handshake, ephemeral session keys and periodic rekeying. | Security depends on the deployed engine and endpoint keys. |
+| Amnezia API HTTPS | TLS 1.2 with ECDHE/AEAD or TLS 1.3, with certificate validation. | The provider-controlled inner RSA/AES envelope is unchanged; transport PFS does not make the envelope independently forward-secret. |
+| IKEv2 | Strong key exchange groups; prefer AEAD and CHILD_SA proposals with DH on rekey. | Non-DH CHILD_SA proposals remain available for interoperability. Initial CHILD_SA keys derive from IKE_SA; rekey PFS is not guaranteed for every peer. |
+| OpenVPN | TLS 1.2 minimum, preferred certificate profile, disabled compression for reviewed modern profiles; explicit consent for identified legacy options. | Negotiation is peer-dependent; static-key and custom profiles can lack PFS. |
+| L2TP/IPsec | MODP 2048 IKE proposals; compatibility ESP proposals. | No independent CHILD_SA PFS guarantee. SHA-1 HMAC compatibility is not the same as collision resistance for SHA-1 signatures. |
+| Imported proxy configurations and custom core JSON | Existing legacy transport approval applies to its documented scope. | No universal PFS or cipher validation; an imported node can use static credentials, no TLS, or certificate bypass. |
+
+Preserving optional legacy and third-party interoperability is necessary for users whose endpoints cannot negotiate modern alternatives. Removing these options or changing provider wire protocols unilaterally would break those connections. Prefer authenticated WireGuard or modern authenticated TLS; avoid legacy modes for sensitive traffic. These controls reduce default transport risk but do not establish universal PFS or compliance across every supported engine. The OpenSSF `crypto_pfs` and `crypto_weaknesses` criteria remain Unmet with documented rationale until further review.
+
+## Server credentials
+
+The server stores its own private key and each client's public key. The WireGuard client generates and retains its private key. The server configuration, its generated runtime file and backups that contain the router key are private to the router administrator. Backups containing settings from the former password-based server do not restore those settings.
+
+The WireGuard server does not use inbound password verifiers. Credentials that the Zirgozar client uses to connect to somebody else's server are outbound credentials. Separately, the optional HAProxy statistics console now accepts only a bcrypt verifier (`console_password_hash`, cost 12–14, unique salt generated by the administrator's local password tool). It uses HAProxy `userlist ... password` and authenticated read-only statistics instead of cleartext `stats auth`. It binds only to IPv4 loopback; remote access requires an authenticated SSH local port forward. Missing, invalid or conflicting settings leave the console disabled without stopping balancing. Upgrade and backup handling remove the obsolete plaintext option. Administrators must generate a new unique password (maximum 72 bytes) and hash locally, rotate any previously reused password, and destroy older backup copies containing the old password. The project still stores outbound credentials where required by third-party protocols; these are distinct from inbound password verification. The OpenSSF password criterion remains under review until tests and release verification are complete.
+
+## فارسی
+
+زیرگذر برای عملیات رمزنگاری از کتابخانه‌ها و هسته‌های موجود استفاده می‌کند. سرور وایرگارد کلید خصوصی روتر و کلید عمومی هر کاربر را نگه می‌دارد. کلید خصوصی کاربر روی دستگاه خودش ساخته می‌شود و همان‌جا می‌ماند. فایل تنظیمات سرور و نسخهٔ پشتیبان آن به کلید خصوصی روتر دسترسی دارند و باید خصوصی بمانند. پروتکل‌های قدیمی کلاینت، تنظیمات غیرفعال‌سازی اعتبارسنجی گواهی و تبادل سرویس Amnezia به بررسی جداگانه نیاز دارند. برای دریافت بسته‌ها تغییر مسیر از HTTPS به HTTP در مسیرهای مشخص‌شده مسدود می‌شود. این اقدامات معادل ممیزی مستقل نیستند.
+
+## خلاصه محرمانگی پیشرو
+
+سرور وایرگارد از تبادل کلید موقت پروتکل WireGuard استفاده می‌کند. ارتباط HTTPS امنزیا در TLS 1.2 فقط با ECDHE و AEAD برقرار می‌شود، اما سازوکار داخلی RSA/AES سرویس تغییر نکرده است. در IKEv2 اولویت با تبادل کلید تازه برای بازکلیدگذاری CHILD_SA است، ولی گزینه سازگاری برای سرورهای قدیمی باقی می‌ماند. از این رو محرمانگی پیشرو برای تمام کانفیگ‌ها تضمین نمی‌شود. کنسول اختیاری HAProxy اکنون فقط هش bcrypt با هزینه 12 تا 14 می‌پذیرد و روی آدرس محلی روتر در دسترس است. برای دسترسی از دستگاه دیگر از انتقال پورت SSH استفاده کنید. گذرواژه قدیمی حذف می‌شود؛ نسخه‌های پشتیبان قدیمی باید جداگانه پاک شوند.
+
+## Legacy transport consent (initial scope)
+
+PPTP, L2TP without IPsec, SSTP with certificate-warning behavior, and reviewed legacy OpenVPN profile options are blocked before authentication unless the administrator explicitly accepts the warning from the Configs page. Approval is bound to the exact parsed configuration and policy revision by a SHA-256 digest; no raw credential is written to the approval store. Unchecked approval lasts until reboot; remembered approval persists for that exact configuration. Changing its payload invalidates approval. Basic Settings provides revocation of all approvals and restarts the enabled tunnel. Existing configurations remain stored, but covered legacy connections require consent after upgrading. This policy does not provide complete cryptographic validation of arbitrary core JSON, all cipher suites, key lengths, certificate contents, or provider-specific exchanges; these remain open review items. The OpenSSF cryptographic criteria are not marked Met by this change alone.
+
+در مرحله اول، اتصال‌های PPTP، L2TP بدون IPsec، SSTP با رفتار فعلی گواهی و تنظیمات قدیمی OpenVPN فقط پس از پذیرش خطر مجاز هستند. تایید برای محتوای همان کانفیگ است؛ بدون انتخاب ذخیره، تا راه‌اندازی مجدد روتر معتبر است. لغو تاییدها در تنظیمات اصلی انجام می‌شود. این کنترل به معنی اعتبارسنجی کامل رمزنگاری همه هسته‌ها نیست.

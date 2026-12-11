@@ -10,7 +10,7 @@
 # VERSION follows the Solar Hijri date: 1405/08/26 becomes 5.8.26.
 # RELEASE starts at 1 each day and increases for further releases that day.
 # The main zirgozar package always includes the complete LuCI interface.
-VERSION=5.9.18
+VERSION=5.9.19
 RELEASE=2
 PKGVER="$VERSION-r$RELEASE"
 LICENSE="AGPL-3.0-or-later"
@@ -89,7 +89,7 @@ stage_zgz() {
 	install -m 0755 "$amnezia" "$i/usr/libexec/zirgozar/zgz-amnezia"
 	install -m 0644 "$f/zirgozar.config"   "$i/etc/config/zirgozar"
 	install -m 0644 "$f/zirgozar_clients.config" "$i/etc/config/zirgozar_clients"
-	install -m 0644 "$f/zirgozar_server.config" "$i/etc/config/zirgozar_server"
+	install -m 0600 "$f/zirgozar_server.config" "$i/etc/config/zirgozar_server"
 	# An untouched copy, for Restore defaults in Basic Settings: the one in
 	# /etc/config is the reader's from the first save on.
 	install -d "$i/usr/share/zirgozar"
@@ -154,6 +154,9 @@ if [ -f "\$upgrade_configs" ]; then
 	tar -xf "\$upgrade_configs" -C "\$config_stage" || exit 1
 	for config in zirgozar zirgozar_server zirgozar_clients; do
 		[ -f "\$config_stage/\$config" ] || continue
+		if [ "\$config" = zirgozar_server ]; then
+			chmod 0600 "\$config_stage/\$config" || exit 1
+		fi
 		mv -f "\$config_stage/\$config" "/etc/config/\$config" || exit 1
 		[ "\$config" != zirgozar ] || existing_config=1
 	done
@@ -208,6 +211,8 @@ if [ -f /usr/libexec/zirgozar/sing-box.keep ]; then
 	mv -f /usr/libexec/zirgozar/sing-box.keep /usr/libexec/zirgozar/sing-box
 fi
 postinst_step 15 /usr/libexec/zgz-router migrate-xray-path
+postinst_step 15 /usr/libexec/zgz-server remove-legacy
+/usr/libexec/zgz-lb retire-console-password || { echo 'zirgozar: could not retire the old HAProxy console password' >&2; exit 1; }
 postinst_step 15 /usr/libexec/zgz-router rebind
 # one set of crontab entries, however often this package is reinstalled
 touch /etc/crontabs/root

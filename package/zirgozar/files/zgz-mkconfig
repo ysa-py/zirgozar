@@ -85,6 +85,7 @@ dns_port="$(cfg dns_port 1053)"
 api_port="$(cfg api_port 10853)"
 route_countries="$(direct_countries)"
 block_ads="$(cfg_bool block_ads 0)"
+block_porn="$(cfg_bool block_porn 0)"
 block_torrent="$(cfg_bool block_torrent 0)"
 loglevel="$(cfg loglevel warning)"
 # The switch for the core's own log. Off is a core that says nothing.
@@ -104,17 +105,19 @@ if [ "${1:-}" = "nogeo" ]; then
 	FORCE_NO_GEO=1
 	route_countries=""
 	block_ads=0
+	block_porn=0
 fi
 
 # The split needs both files. Anything less and the rules below stay out.
 geo=""
-if [ -n "$route_countries" ] || [ "$block_ads" = "1" ]; then
+if [ -n "$route_countries" ] || [ "$block_ads" = "1" ] || [ "$block_porn" = "1" ]; then
 	geo="$(geo_dir)" || geo=""
 	if [ -z "$geo" ]; then
-		say_message "Routing data is missing. Country bypass and ad blocking need geoip.dat and geosite.dat; download them on the App Update page. Country traffic uses the tunnel until the data is available."
+		say_message "Routing data is missing. Country bypass, ad blocking and adult site blocking need geoip.dat and geosite.dat; download them on the App Update page. Country traffic uses the tunnel until the data is available."
 		warn "geo files missing - routing everything through the tunnel"
 		route_countries=""
 		block_ads=0
+		block_porn=0
 	fi
 fi
 
@@ -277,6 +280,10 @@ esac
 
 # `[ test ] && command` as a whole statement is a trap under set -e: when the
 # test is false the statement returns non-zero and takes the script with it.
+if [ "$block_porn" = "1" ]; then
+	add_rule '{"type":"field","domain":["geosite:category-porn"],"outboundTag":"block"}'
+fi
+
 if [ "$block_torrent" = "1" ]; then
 	add_rule '{"type":"field","protocol":["bittorrent"],"outboundTag":"block"}'
 fi
@@ -1130,6 +1137,13 @@ validate_balancing_chain() {
 	esac
 }
 if [ "$(sed -n 's/^protocol=//p' "$ZGZ_BEST_META" 2>/dev/null | tail -1)" = "balancing" ]; then
+	# All members of one subscription must see the same parsed list, even
+	# when a subscription refresh overlaps this build.
+	ZGZ_RESOLVE_DIR="$(mktemp -d "$ZGZ_RUN/balancing-resolve.XXXXXX")" ||
+		config_error "Could not create a temporary directory for balancing members."
+	export ZGZ_RESOLVE_DIR
+	trap 'rm -rf -- "$ZGZ_RESOLVE_DIR"' EXIT
+	trap 'exit 1' HUP INT TERM
 	active_balancing="$(sed -n 's/^tag=//p' "$ZGZ_BEST_META" 2>/dev/null | tail -1)"
 	if [ -z "$(uci -q get "zirgozar.$active_balancing.link" 2>/dev/null)" ]; then
 		active_balancing="$("$ZGZ_LIB/zgz-nodes" origin "$active_balancing" 2>/dev/null)" || active_balancing=""
@@ -1186,8 +1200,8 @@ $(printf '%s\n' "$_bal_fb" | sed -e 's/^[[:space:]]*//' -e "s/^{/{\"tag\":\"$bal
 				}
 				;;
 		esac
-		_bal_probe="$(uci -q get "zirgozar.$active_balancing.probeInterval" 2>/dev/null)" || _bal_probe="1m"
-		printf '%s\n' "$_bal_probe" | grep -Eq '^[1-9][0-9]*(s|m|h)$' || _bal_probe="1m"
+		_bal_probe="$(uci -q get "zirgozar.$active_balancing.probeInterval" 2>/dev/null)" || _bal_probe="10m"
+		printf '%s\n' "$_bal_probe" | grep -Eq '^[1-9][0-9]*(s|m|h)$' || _bal_probe="10m"
 		_bal_url="$(uci -q get "zirgozar.$active_balancing.probeUrl" 2>/dev/null)" || _bal_url="https://www.google.com/generate_204"
 		case "$_bal_strategy" in
 			# random and roundRobin also require an observatory when a
@@ -1459,7 +1473,7 @@ rm -f "$ZGZ_RUN/dns_hosts.tsv"
 # What the Direct DNS answers for: the names that go straight out, and the
 # names of every node this configuration dials - its own, its pre-proxy's,
 # and those of the Access Control rules.
-node_names="$(printf '%s\n%s\n%s\n%s\n%s\n' "$proxy_out" "$chain_outs" "$acl_outbounds" "$socks_outbounds" "$shunt_outbounds" |
+node_names="$(printf '%s\n' "$proxy_out" "$chain_outs" "$acl_outbounds" "$socks_outbounds" "$shunt_outbounds" "$balancing_outbounds" |
 	grep -oE '"(address|endpoint)":"[^"]*"' | sed 's/^"[a-z]*":"//; s/"$//' |
 	sed 's/:[0-9]*$//' | grep '[a-zA-Z]' | grep -v -e '^\[' -e ':' | sort -u |
 	awk 'NF { printf "%s\"full:%s\"", (n++ ? "," : ""), $0 }')"
