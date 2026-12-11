@@ -136,23 +136,28 @@ route_defs() {
 # ----------------------------------------------------------------- ports
 
 lock_take() {
-	mkdir -p "$WROOT"
-	_n=0
-	while ! mkdir "$PLOCK" 2>/dev/null; do
+	local _n=0 _o _os
+	mkdir -p "$WROOT" || die "Could not create profile worker state."
+	command -v flock >/dev/null 2>&1 || die "Profile port allocation requires the flock package."
+	# Never unlink this inode: kernel locks survive process crashes without a
+	# PID/start publication window or competing stale-directory reapers.
+	exec 9>"$PLOCK.flock" || die "Could not open the profile allocator lock."
+	flock -x -w 50 9 || die "Could not acquire the profile allocator lock."
+	# An in-flight command from before an upgrade still uses the directory
+	# protocol. Do not interfere with it, and never delete its mutable files.
+	while [ -d "$PLOCK" ]; do
 		_o="$(cat "$PLOCK/pid" 2>/dev/null)" || _o=""
 		_os="$(cat "$PLOCK/start" 2>/dev/null)" || _os=""
-		if [ -n "$_o" ] && ! proc_is_owned "$_o" "$_os"; then
-			# Its owner is gone, or the pid was recycled: an interrupted run.
-			rm -f "$PLOCK/pid" "$PLOCK/start"; rmdir "$PLOCK" 2>/dev/null || true
-			continue
+		if [ -n "$_o" ]; then
+			kill -0 "$_o" 2>/dev/null || break
+			if [ -n "$_os" ] && ! proc_is_owned "$_o" "$_os"; then break; fi
 		fi
 		_n=$((_n + 1))
-		[ "$_n" -le 50 ] || die "Another zgz-profile run holds the lock."
+		[ "$_n" -le 50 ] || die "A legacy zgz-profile command still holds its allocator lock."
 		sleep 1
 	done
-	echo "$$" > "$PLOCK/pid"; proc_start_id "$$" > "$PLOCK/start" || true
 }
-lock_drop() { rm -f "$PLOCK/pid" "$PLOCK/start"; rmdir "$PLOCK" 2>/dev/null || true; }
+lock_drop() { flock -u 9; exec 9>&-; }
 
 # The manifest with every row whose owner has died marked released. A row
 # with no owner yet is a reservation (prepared, not started) and is kept.

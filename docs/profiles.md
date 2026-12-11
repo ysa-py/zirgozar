@@ -622,3 +622,28 @@ composite-route IPv6, live rpcd, and real VPN success rates still require the
 actual authorized router and network. No such hardware result is introduced by
 this continuation. Historical CI/package references above describe their own
 commits, not newly built artifacts.
+
+## Allocator race reproduced in continuation CI
+
+Push run `48718935234` at `99765d7` failed its existing eight-way allocator
+regression: one allocator lost `workers/lock/pid`, and contenders did not all
+observe the same routes. This is a real race, not a reason to retry CI until it
+passes. The directory lock published PID before start identity; a contender
+could read a live PID with no identity, declare it stale and remove the live
+lock. Concurrent stale-directory reapers also lack an atomic compare/delete.
+
+The allocator now uses an exclusive kernel `flock` on a permanent inode,
+released explicitly when done and by the kernel when its last descriptor
+closes. It never unlinks that inode or reaps another owner's mutable files.
+A still-running pre-upgrade directory-lock owner is allowed to finish first;
+a dead legacy owner does not block new commands. `flock` is now a declared
+package dependency in both packaging paths and the prerequisite installer.
+A manual scripts-only deployment without it fails closed with an installation
+diagnostic; it never allocates without a lock. The target OpenWrt 25.12.6 base
+feed publishes `flock-2.41.5-r1.apk` for this architecture.
+
+`test-profile-lock.sh` delays identity publication to reproduce the original
+window deterministically (six of eight old contenders overlapped locally).
+Its eight checks cover concurrent exclusion, SIGKILL recovery and live/dead
+legacy-owner migration. The existing 24-check port regression remains unchanged;
+no floor is lowered, and CI adds an eight-check floor for the new lock suite.

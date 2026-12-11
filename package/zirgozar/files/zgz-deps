@@ -92,7 +92,7 @@ wanted() {
 		printf 'ikev2://required\n' | link_wanted
 		return 0
 	fi
-	echo "dnsmasq-full curl ca-bundle ip-full"
+	echo "dnsmasq-full curl ca-bundle ip-full flock"
 	case "$(firewall_backend)" in
 		nft) echo "kmod-nft-tproxy kmod-nft-socket" ;;
 		ipt) echo "iptables-mod-tproxy iptables-mod-conntrack-extra" ;;
