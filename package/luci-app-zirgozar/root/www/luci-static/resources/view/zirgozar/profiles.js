@@ -70,6 +70,16 @@ function parse(text, fallback) {
 	try { return JSON.parse(text); } catch (e) { return fallback; }
 }
 
+/* How long ago something was measured, in one short token: a verification from
+ * three days ago must not read like one from a minute ago. */
+function agoText(at) {
+	var s = Math.max(0, Math.round(Date.now() / 1000 - at));
+	if (s < 90) return s + 's';
+	if (s < 5400) return Math.round(s / 60) + 'm';
+	if (s < 172800) return Math.round(s / 3600) + 'h';
+	return Math.round(s / 86400) + 'd';
+}
+
 function statusTable(data) {
 	var st = parse(data.status, { routes: [] }), dns = parse(data.dns, { routes: [] });
 	var dnsBy = {};
@@ -97,6 +107,15 @@ function statusTable(data) {
 	if (!rows.length)
 		rows = [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td', 'colspan': 10 },
 			E('em', {}, _('No route has been measured yet. Enable a profile, save, and start the service.')))) ];
+	/* The DNS column is the result of a check somebody asked for, and it stays
+	 * on disk: the age belongs next to it, or an old answer reads as a current
+	 * one. */
+	var checked = parseInt(dns.checked, 10);
+	if (!(checked > 0)) checked = 0;
+	rows.push(E('tr', { 'class': 'tr' }, E('td', { 'class': 'td', 'colspan': 10 },
+		E('em', {}, checked
+			? _('DNS through each route was verified') + ' ' + agoText(checked) + ' ' + _('ago')
+			: _('DNS through these routes has not been verified yet')))));
 	return E('table', { 'class': 'table' }, [ head ].concat(rows));
 }
 
@@ -250,6 +269,15 @@ return view.extend({
 					notes.push(E('div', { 'class': 'alert-message danger' }, [ E('strong', {}, _('Invalid settings') + ': '), d.settings_message ]));
 				else if (d.valid === 0 && (uci.get('zirgozar', 'config', 'aether_profile') || '') !== '')
 					notes.push(E('div', { 'class': 'alert-message warning' }, [ E('strong', {}, _('Profiles cannot start yet') + ': '), d.message ]));
+				/* The monitor replaces a value it cannot compare with a number and
+				 * records it; without this the setting would look applied while the
+				 * protection it belongs to is off. */
+				var ignored = parse(d.status, {}).settings_ignored || [];
+				if (ignored.length)
+					notes.push(E('div', { 'class': 'alert-message warning' }, [
+						E('strong', {}, _('Ignored settings') + ': '),
+						ignored.map(function(i) { return i.option + '=' + i.value + ' (' + _('using') + ' ' + i.using + ')'; }).join(', ')
+					]));
 				alertBox.replaceChildren.apply(alertBox, notes);
 				var table = statusTable(d);
 				var old = box.querySelector('table');

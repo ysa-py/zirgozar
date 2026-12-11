@@ -364,6 +364,8 @@ kill_stale_tester() {
 prune_batch() {
 	_list="$1"
 	_kept="$_list.kept"
+	# Asked once, not per server: the answer is about the router, not the node.
+	_have_core=0; core_present && _have_core=1
 	: > "$_kept"
 	while IFS="	" read -r tag label proto host port payload; do
 		[ -n "$tag" ] || continue
@@ -376,9 +378,13 @@ prune_batch() {
 			"$(measure_dns)" > "$ZGZ_RUN/one.json"
 		if test_core "$ZGZ_RUN/one.json" >/dev/null 2>&1; then
 			printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tag" "$label" "$proto" "$host" "$port" "$payload" >> "$_kept"
-		else
+		elif [ "$_have_core" = 1 ]; then
 			echo "$tag" >> "$REJECTED"
 			log "dropping $host:$port - no core on this router can use it"
+		else
+			# Nothing to test it with. Kept, and not written down as rejected.
+			printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tag" "$label" "$proto" "$host" "$port" "$payload" >> "$_kept"
+			log "keeping $host:$port - no core is installed to test it with"
 		fi
 	done < "$_list"
 	rm -f "$ZGZ_RUN/one.json" "$ZGZ_RUN/one.tsv"
@@ -424,6 +430,11 @@ run_batch() {
 	[ -s "$_list" ] || return 0
 	# Measured by the core the tunnel runs on - see test_core.
 	if ! build_batch_config "$_list" || ! _xray="$(test_core "$TEST_CFG")"; then
+		# A missing core is not a fact about these servers. Say which it is.
+		if ! core_present; then
+			warn "no core is installed: these servers were not tested and are kept. Install Xray on the App Update page."
+			return 1
+		fi
 		prune_batch "$_list"
 		if [ ! -s "$_list" ]; then
 			warn "no server in this batch can be used by any core on this router"

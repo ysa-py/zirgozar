@@ -542,18 +542,32 @@ valid_dns_port() {
 
 dns_settings() {
 	mode="$(cfg dns_mode dnsmasq)"
+	front=0
 	local core
 	case "$mode" in
 		off) return 0 ;;
-		dnsmasq) target="$(cfg dnsmasq_port 1054)" ;;
-		direct) target="$(cfg dns_port 1053)" ;;
+		dnsmasq) target="$(cfg dnsmasq_port 1054)"; front=1 ;;
+		direct)
+			target="$(cfg dns_port 1053)"
+			# Opt-in, and off by default: `direct_modes` has always meant "the
+			# core answers the LAN itself", with no second daemon in the path.
+			# When it is asked for, the isolated resolver stands in front of the
+			# core exactly as it does in dnsmasq mode - same renderer, same
+			# servers-file - so a fail-closed lookup is REFUSED at once instead
+			# of waiting for a core that will not answer. Nothing else changes
+			# about the mode: the resolver's only upstream is still the core,
+			# and no direct or ISP resolver is ever added.
+			if [ "$(cfg_bool dns_direct_front 0)" = 1 ]; then
+				target="$(cfg dnsmasq_port 1054)"
+				front=1
+			fi ;;
 		*) warn "Invalid DNS mode: $mode"
 		   say_message "حالت DNS نامعتبر است."
 		   return 1 ;;
 	esac
 	core="$(cfg dns_port 1053)"
 	if ! valid_dns_port "$target" || ! valid_dns_port "$core" ||
-	   { [ "$mode" = dnsmasq ] && [ "$target" -eq "$core" ]; }; then
+	   { [ "$front" = 1 ] && [ "$target" -eq "$core" ]; }; then
 		warn "Invalid DNS ports for $mode (resolver: $target, core: $core)"
 		say_message "پورت‌های DNS باید بین ۱۰۲۴ و ۶۵۵۳۵ باشند و پورت ریزالور و هسته یکسان نباشند."
 		return 1
@@ -562,7 +576,7 @@ dns_settings() {
 }
 
 cmd_up() {
-	local mode target
+	local mode target front
 	dns_settings || return 1
 	if [ "$mode" = off ]; then cmd_down; return $?; fi
 	"$ZGZ_LIB/zgz-dns-local" prepare || { dns_failed "could not prepare independent Iranian DNS"; return 1; }
@@ -570,7 +584,7 @@ cmd_up() {
 	DNS_GUARD_VERIFIED=1
 	remove_legacy_domain_bypass || { dns_failed "could not remove the legacy domain firewall shortcut"; return 1; }
 	legacy_cleanup || { dns_failed "could not migrate the system resolver"; return 1; }
-	if [ "$mode" = dnsmasq ]; then
+	if [ "$front" = 1 ]; then
 		private_up "$target" || { dns_failed "isolated resolver did not accept its configuration or open both DNS sockets"; return 1; }
 	else
 		private_stop || { dns_failed "could not stop the isolated resolver"; return 1; }
@@ -581,6 +595,23 @@ cmd_up() {
 	rm -f "$ZGZ_RUN/dns.failed" "$ZGZ_RUN/dns.loaded"
 	[ "${ZGZ_DNS_QUIET:-0}" = 1 ] || log "DNS is isolated from the system upstream settings (port $target)"
 	return 0
+}
+
+# What this router would do, and why, without touching anything. Read-only:
+# nothing is started, stopped or written. `zgz-profile dns-gate` reports the
+# gate's own state; this reports the mode's decision.
+cmd_plan() {
+	local resolver=none
+	dns_settings || return 1
+	case "$mode" in
+		off) resolver=not-needed ;;
+		*) if [ "$front" = 1 ]; then
+			if command -v dnsmasq >/dev/null 2>&1; then resolver=present; else resolver=missing; fi
+		   else resolver=not-needed; fi ;;
+	esac
+	printf 'mode=%s\ntarget=%s\nfront=%s\nresolver=%s\ncore=%s\n' \
+		"$mode" "${target:-}" "$([ "$front" = 1 ] && echo yes || echo no)" \
+		"$resolver" "$(cfg dns_port 1053)"
 }
 
 cmd_refresh_local() {
@@ -637,6 +668,7 @@ case "${1:-}" in
 	down) dns_lock && cmd_down ;;
 	refresh-local) dns_lock && cmd_refresh_local ;;
 	validate) dns_settings ;;
+	plan) cmd_plan ;;
 	where) dnsmasq_confdir ;;
-	*) echo "usage: $0 up|down|refresh-local|validate|where" >&2; exit 1 ;;
+	*) echo "usage: $0 up|down|refresh-local|validate|plan|where" >&2; exit 1 ;;
 esac

@@ -865,6 +865,20 @@ test_core() {
 	return 0
 }
 
+# Is there any core on this router at all? `test_core` answers a different
+# question - can this core run *this* configuration - and the two were being
+# confused: a batch that failed because no core binary was installed went
+# through prune_batch, which offers every server on its own, gets the same
+# answer for the same reason, and writes each one down as a server "no core on
+# this router can use it". That list is kept for the life of a boot, so a
+# missing dependency quietly deleted the user's servers from every later
+# ordering. A router with no core has no opinion about a server.
+core_present() {
+	_cp_sb="$(engine_singbox_path 2>/dev/null)" && [ -n "$_cp_sb" ] && [ -x "$_cp_sb" ] && return 0
+	find_xray "" >/dev/null 2>&1 && return 0
+	return 1
+}
+
 # The configuration for the engine asked for, on stdout.
 #
 #   core_config [xray|singbox] [nogeo]
@@ -2781,6 +2795,33 @@ port_owner_pid() {
 #
 # A route that carried nothing is not a broken route. Silence only counts
 # against it when connections are open on it AND a fresh probe also failed.
+# A value from a file, a counter or a command, fit to compare with a number:
+# anything that is not a whole number becomes the fallback. The monitor keeps
+# its counters in files that outlive an upgrade, a restored backup or a power
+# cut, and `[ abc -gt 0 ]` is an error in ash rather than a false answer - which
+# is how a stray word in a state file used to quarantine a healthy route.
+num_or() { # value fallback
+	case "$1" in
+		''|*[!0-9]*) printf '%s\n' "$2"; return 0 ;;
+	esac
+	# Shell arithmetic treats a leading zero as octal (08 aborts ash/dash).
+	# Strip padding before bounding the value to signed 64-bit ash arithmetic,
+	# including on 32-bit OpenWrt. Check a 19-digit value in smaller pieces so
+	# the check itself never asks the shell to parse an overflowing integer.
+	local _num _prefix
+	_num="${1#"${1%%[!0]*}"}"
+	_num="${_num:-0}"
+	if [ "${#_num}" -gt 19 ]; then printf '%s\n' "$2"; return 0; fi
+	if [ "${#_num}" -eq 19 ]; then
+		_prefix="${_num%?}"
+		if [ "$_prefix" -gt 922337203685477580 ] ||
+			{ [ "$_prefix" -eq 922337203685477580 ] && [ "${_num#"$_prefix"}" -gt 7 ]; }; then
+			printf '%s\n' "$2"; return 0
+		fi
+	fi
+	printf '%s\n' "$_num"
+}
+
 route_classify() {
 	_rc_proc="$1"; _rc_lis="$2"; _rc_probe="$3"; _rc_fails="${4:-0}"; _rc_max="${5:-3}"; _rc_tr="${6:-0}"; _rc_act="${7:-0}"
 	[ "$_rc_proc" = 1 ] || { echo FAILED; return 0; }

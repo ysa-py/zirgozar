@@ -90,10 +90,16 @@ jobs:
         run: python3 test/test-build-xray-version.py
 
       - name: Install parser, firewall and DNS test tools
-        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn cmake pkg-config libjson-c-dev
+        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev
 
       - name: Check dependency installation outcomes
         run: python3 test/test-deps-install.py
+
+      - name: Check atomic package publication
+        run: sh test/test-package-publish.sh
+
+      - name: Check persisted profile numbers
+        run: sh test/test-profile-numbers.sh
 
       - name: Check empty config choices
         run: node test/test-ui.js
@@ -430,8 +436,14 @@ jobs:
           set -euo pipefail
           test -x "$RIG_XRAY"
           test -x "$RIG_DNSMASQ"
-          "$RIG_XRAY" version | head -1
-          "$RIG_DNSMASQ" --version | head -1
+          # Not through a pipe into head: head exits after the first line, the
+          # writer is left with a broken pipe, and `set -o pipefail` turns that
+          # into exit 141 for the whole step. It happened here once, on a run
+          # whose identical pull-request twin passed.
+          "$RIG_XRAY" version > "$RUNNER_TEMP/xray.version" 2>&1 || true
+          head -1 "$RUNNER_TEMP/xray.version"
+          "$RIG_DNSMASQ" --version > "$RUNNER_TEMP/dnsmasq.version" 2>&1 || true
+          head -1 "$RUNNER_TEMP/dnsmasq.version"
           run_suite() { # script minimum-checks
             local out="$RUNNER_TEMP/$(basename "$1").out" n
             RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"
@@ -442,10 +454,20 @@ jobs:
           }
           run_suite test/test-profiles.sh 103
           run_suite test/test-profile-routes.sh 14
+          run_suite test/test-package-publish.sh 17
+          run_suite test/test-profile-numbers.sh 20
           run_suite test/test-profile-settings.sh 59
+          # The wait that ends a profile start: an allocator refusal is not a
+          # slow worker, and a cancelled start does not wait four minutes.
+          run_suite test/test-profile-start.sh 23
+          # Route event history: the last fifty lines unchanged, plus a count, a
+          # word and a JSON form that is parsed rather than eyeballed.
+          run_suite test/test-profile-events.sh 21
           run_suite test/test-profile-dns.sh 10
-          # Real dnsmasq + real Xray: no verified route => REFUSED at once, not silence.
-          run_suite test/test-profile-dnsgate.sh 32
+          # Real dnsmasq + real Xray: no verified route => REFUSED at once, not
+          # silence, and the direct-mode front sends the LAN to that same gated
+          # resolver with one upstream (the core).
+          run_suite test/test-profile-dnsgate.sh 41
           # Weighted routing measured over real connections through a real Xray balancer.
           run_suite test/test-profile-weighted.sh 13
           # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).
@@ -454,9 +476,13 @@ jobs:
           # a live worker must keep its own, and eight allocators at once must
           # never agree on a number they should not.
           run_suite test/test-profile-ports.sh 24
+          run_suite test/test-profile-lock.sh 8
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
-          run_suite test/test-profile-monitor.sh 29
+          run_suite test/test-profile-monitor.sh 64
+          # A router with no core has no opinion about a server: a missing
+          # dependency must not delete the user's servers.
+          run_suite test/test-probe-coreless.sh 12
           run_suite test/test-update-reach.sh 20
           run_suite test/test-update-http.sh 69
           # busybox awk is what a router runs; the pipe regression needs it
@@ -492,8 +518,9 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          sub=$(sed -n "s/.*option url '\(https[^']*\)'.*/\1/p" \
-                package/zirgozar/files/zirgozar.config | head -1)
+          # awk with an exit, not `sed | head -1`: the same broken-pipe trap.
+          sub=$(awk -F"'" '/option url /{print $2; exit}' \
+                package/zirgozar/files/zirgozar.config)
           echo "source: $sub"
           curl -fsSL --retry 3 -o live.txt "$sub"
           echo "lines: $(grep -c . live.txt)"
@@ -660,9 +687,12 @@ jobs:
         run: |
           set -euo pipefail
           base="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${SDK_TARGET}"
-          name=$(curl -fsSL "$base/" \
+          # Written to a file and read back, for the same reason: grep keeps
+          # writing while head has already closed the pipe.
+          curl -fsSL "$base/" \
                  | grep -o 'openwrt-sdk-[^"]*\.Linux-x86_64\.tar\.\(xz\|zst\)' \
-                 | head -1)
+                 > "$RUNNER_TEMP/sdk.names"
+          name=$(sed -n '1p' "$RUNNER_TEMP/sdk.names")
           [ -n "$name" ] || { echo "::error::no SDK found under $base"; exit 1; }
           echo "SDK: $name"
 

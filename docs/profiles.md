@@ -261,9 +261,12 @@ router (not done, see below).
   tag, `v5.9.19-r1`, that is **not** merged. The downgrade refusal in
   `install_self` still applies.
 * **DNS failure response.** In `dns_mode dnsmasq` a lookup with no verified route
-  is answered **REFUSED** at once (not SERVFAIL; see the DNS section). Other DNS
-  modes have no resolver in front of the core, so there the client wait is not
-  fixed and `dns-gate` reports `unavailable`.
+  is answered **REFUSED** at once (not SERVFAIL; see the DNS section), and the
+  opt-in `dns_direct_front` gives `dns_mode direct` the same answer by putting
+  the same resolver in front of the core (see "The direct-mode front" below).
+  With that option off - the default, and what `direct` has always meant - there
+  is no resolver in front of the core, the client wait is not fixed, and
+  `dns-gate` reports `unavailable` rather than pretending.
 * **IPv6 data plane.** While a profile runs, `ipv6 off` is enforced as `block`
   (see "IPv6 while a profile runs"). Verified with real nft and real IPv6
   TCP/UDP through a router namespace. IPv6 through the profile routes
@@ -274,6 +277,39 @@ router (not done, see below).
   Standalone WARP and Aether-native WARP have no listener or state of their own
   and are reported `unobservable`, never `ok`.
 
+* **`roundRobin` and observatory**: see the measurement above. No outbound the
+  observatory has not reported healthy is ever chosen, so a balancer built on it
+  is not a weighting mechanism; `random` over copies is.
+* **A broken pipe in CI itself.** The release workflow ran
+  `"$RIG_XRAY" version | head -1` under `set -o pipefail`: `head` exits after the
+  first line, the core is left with SIGPIPE, and the whole step dies with exit
+  141 - which happened once, on a push run whose identical pull-request twin
+  passed, so it looked like a mystery flake. Three other
+  `<producer> | head -1` pipelines in the same file had the same shape. All four
+  now write to a file and read it back, which is what the suite guard in this
+  repository already demanded of its tests.
+* **Lint.** `shellcheck -i SC2010` is clean for the profile scripts: the
+  per-worker file-descriptor count in `zgz-profile health` used
+  `ls ... | grep -c .` and now counts a glob, which is also one fewer process
+  per worker on a router.
+* **Local test command.** Until Round 8 `sh test/run.sh` did not run six of the
+  profile suites that CI runs (`test-profile-settings`, `-dns`, `-dnsgate`,
+  `-weighted`, `-pipes`, `-ipv6`), so "all suites passed" locally was a weaker
+  statement than the same words from CI. They are in `run.sh` now. The suites
+  that need a core, dnsmasq or root print `skip` there and still count as
+  passing locally; the check-count floors exist only in CI.
+* **One flake, not reproducible.** In a full local run under load, one of the
+  eight concurrent allocators in `test/test-profile-ports.sh` failed once (3
+  checks). It then passed 24/24 four more times under deliberate CPU load and
+  in CI, and the lock is a bounded wait of 50 one-second attempts, so a lock
+  timeout does not explain it. The suite now prints the allocators' stderr when
+  any of them fails instead of only counting it, so the next occurrence comes
+  with its own reason. Lock semantics were not changed on a single observation.
+* **This sandbox has no `ucode`**, so `test-dns.sh`, `test-wan-isp.sh`,
+  `test-aether.sh`, `test-connectivity.sh` and `test-core-check.sh` fail here
+  with the same checks failing at the parent commit `3d698c8` (verified with a
+  worktree). CI installs `ucode` and is green there; nothing in this round
+  changed those scripts.
 * **No hardware was available.** Nothing here was run on a Google WiFi AC-1304
   or any router. No Tor, Psiphon or WARP traffic was exercised, so no public
   egress, failover-time, CPU, memory, throughput, latency or jitter figure for
@@ -289,7 +325,7 @@ router (not done, see below).
   `route_pin` (one route or nothing) or `failover` with `route_primary` for a
   predictable path. Static per-client routing rules (`source` CIDR) would work
   but need a client list this package does not keep, so no control was invented.
-* `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections). It is per connection, not per packet or per byte.
+* `weighted` is a uniform `random` balancer over weight *copies* of each route (weights reduced by their gcd, at most 24 copies in total). Xray has no native weights; the share is statistical and is measured by `test/test-profile-weighted.sh` (3:1 gave 77.0% of 400 real connections; a second, independent run of the same configuration gave 74.8% of 400, and 75% is what the copies ask for). It is per connection, not per packet or per byte. `roundRobin` cannot be used instead: see "Why the weights are copies" below.
 
 
 ## DNS when no route is verified: fast refusal (`route_dns_failfast`)
@@ -371,13 +407,16 @@ reverse output is not called an exit). Values: `ok`, `failed`, `blocked` (a laye
 before it failed, so it was not at fault), `not_applicable`. The verdict names the
 first failed layer (`carrier_failure`, `aether_failure`, `app_exit_failure`,
 `worker_failure`). Global: Xray (`api lso`; `unknown` with no core to ask),
-DNS gate/resolver/core listener, firewall table, IPv6 enforcement (is a reject or
-tproxy rule really present), foreign listener owners, memory/load/worker
-processes/fds/connections. `overall` is `healthy`, `degraded`,
+DNS gate/resolver/core listener, the DNS mode and whether a front resolver sits
+in front of the core at all (`dns.mode`, `dns.front`, and `dns.client_port` - the
+port a LAN query actually lands on: 1054 through the resolver in `dnsmasq` mode
+or with `dns_direct_front`, 1053 straight at the core otherwise), firewall table,
+IPv6 enforcement (is a reject or tproxy rule really present), foreign listener
+owners, memory/load/worker processes/fds/connections. `overall` is `healthy`, `degraded`,
 `fail_closed_no_route` or `core_failure`. It never admits, removes, restarts or
 kills anything (the monitor does that, with its thresholds, cooldowns and restart
 budget), so a healthy idle route is never touched by it. Layers are probed in
-parallel. Verified by `test/test-profile-health.sh` (29 checks): one layer broken
+parallel. Verified by `test/test-profile-health.sh` (33 checks): one layer broken
 at a time yields that layer's verdict only, siblings stay healthy and their
 processes alive, no state file changes, all-broken is fail-closed. Not in LuCI.
 
@@ -391,3 +430,220 @@ unsupported by the official core. A configuration containing a `merge` mask now
 requires Xray-patterniha 26.10.27 or newer, and Zirgozar says so instead of
 failing generically. This was a configuration-acceptance test only; it says
 nothing about whether those servers work.
+
+## The end of a profile start: four outcomes, not two (Round 8)
+
+`service_started` waits for the first route listener before it reports `ready`.
+That wait had two faults that no log showed.
+
+**A spent port range looked like a slow worker.** `zgz-profile routes` refuses
+when it cannot write the manifest or when the range has no free port, and then
+prints nothing on stdout. The wait read the empty answer as "no listener yet",
+slept the full four minutes, and told the user that no profile worker had
+started - advice that sends them to look at processes that were never the
+problem, and only after four minutes. It now asks once, notices the empty
+answer, and reports the allocator's own sentence, at once, in the log.
+
+**A cancelled start ran its full course.** Every other branch of that wait
+checked the main switch and abandoned; this one did not. Turning the tunnel off
+during those four minutes therefore ended in `failed` and an error message for
+a start the user had already stopped. The switch is now checked each interval.
+
+`profile_wait_ready` returns what actually happened - `0` a listener is up, `1`
+the limit expired, `2` nothing could be allocated, `3` the switch went off -
+and the caller has a branch and its own message for each; "within four minutes"
+is said only where a worker really was the thing that did not come up.
+`test/test-profile-start.sh` (23 checks, and CI fails the step below that floor)
+drives all four with a stand-in allocator and a `ZGZ_PROC_NET` fixture, and
+counts wait intervals to prove that a refusal sleeps zero times and that a
+cancellation stops at the next interval.
+
+## Why the weights are copies, and why not `roundRobin` (measured, Round 8)
+
+Two strategies were measured on a real Xray 26.11.9 with two identical local
+exits behind one balancer and 400 connections through it:
+
+| strategy | configuration | outcome |
+| --- | --- | --- |
+| `random` | route A listed three times, B once | 74.8% of connections reached A (both exits reached; the earlier run of the same shape gave 77.0%) |
+| `roundRobin` | `observatory.subjectSelector` matching no outbound | neither exit saw a single connection: without observatory-healthy outbounds the balancer chooses nothing |
+
+So `roundRobin` cannot carry a weight at all, and Xray's balancers have no
+weight parameter of their own. Copies plus `random` remain the method, and the
+75% in the table is the reduction of 3:1, not a tuned constant.
+
+One configuration detail, learned the hard way: `balancers` must be nested
+inside `routing`. A top-level `balancers` key is accepted by the parser and then
+rejected at startup with `failed to create server > app/router: balancer bal not
+found`, which is easy to misread as a routing-rule problem.
+
+## DNS refusal in `direct` mode: why it is still a timeout (Round 8)
+
+The fast `REFUSED` that `route_dns_failfast` provides exists because the
+isolated resolver sits in front of the core, and a resolver that is told to stop
+can refuse at once. In `dns_mode direct` the LAN redirect points straight at the
+core's own listener (`dns_port`, 1053), so there is no such place to refuse:
+the client waits for the core, and the core has nothing to answer with.
+
+Giving `direct` mode the same fast refusal would mean putting the isolated
+resolver in front of the core for that mode as well - which is the definition of
+`dnsmasq` mode. That is a behaviour change to a documented mode (a new daemon in
+the path, a new way for DNS to be down) taken on the strength of reasoning
+rather than a test on a router, and no router was available. It was therefore
+not done. `zgz-profile dns-gate` continues to report `unavailable` in that mode
+instead of implying that a gate exists, and the honest position is the one in
+the list above: in `dns_mode direct` the client wait on a fail-closed lookup is
+not fixed.
+
+## Route event history: `zgz-profile events` (Round 8)
+
+The monitor already wrote one line per thing it did — a route leaving the
+balancer, a quarantine, a restart, a re-arm — and `events` printed the last
+fifty of them and nothing else. That reads well while everything is happening
+now and answers nothing about this morning.
+
+    zgz-profile events            # the last fifty lines, exactly as before
+    zgz-profile events 20         # the last twenty
+    zgz-profile events p-main     # only the lines that mention p-main
+    zgz-profile events quarantine 5
+    zgz-profile events json       # the same selection as JSON
+
+The JSON form is three fields per event (`time`, `kind`, `message`) with quotes,
+backslashes and tabs escaped, an empty or missing log is `[]`, and the count is
+clamped to what the rotated log can hold. `test/test-profile-events.sh`
+(21 checks) seeds the log through the monitor's own writer and parses the JSON
+with Python rather than matching strings, so a malformed field fails the suite.
+It is read-only and adds no daemon: the file was already there.
+
+## The direct-mode front: the same fast refusal, opt-in (`dns_direct_front`)
+
+`dns_mode direct` means the core answers the LAN itself: the redirect points at
+`dns_port`, there is no resolver in the path, and therefore nothing that can
+refuse a lookup. While no route is verified the core blocks, and the client
+waits for an answer that cannot come. That is not a bug in the gate; it is what
+the mode is.
+
+`option dns_direct_front '1'` changes only where the LAN's queries are sent: to
+the isolated resolver on `dnsmasq_port`, the same resolver, rendered by the same
+`zgz-dns-local` and with the same single upstream — the core — that `dnsmasq`
+mode uses. Because that resolver already carries the gate's servers-file, a
+lookup with no verified route is refused at once exactly as it is in `dnsmasq`
+mode. Nothing else moves: no direct or ISP resolver is ever added, the firewall
+guard is unchanged, DHCP is untouched, and switching the option back off returns
+the router to the old path on the next apply.
+
+It is **off by default** on purpose. `direct` documented itself as "no second
+daemon in the path"; making that true-by-default would be a silent behaviour
+change for everyone who chose it, so it is a setting with a visible control on
+the DNS tab rather than a quiet fix.
+
+`zgz-dns plan` reports the decision without touching anything — which mode, which
+port the LAN is sent to, whether a front is used, whether the resolver it would
+need is installed, and the core port:
+
+    mode=direct
+    target=1054
+    front=yes
+    resolver=present
+    core=1053
+
+### What is verified, and what is not
+
+* `test/test-dns.sh` drives the real `zgz-dns` through its real guard renderer
+  and asserts the LAN port for each case: the default still renders
+  `redirect to :1053` and starts no resolver; the front renders
+  `redirect to :1054` and starts the resolver; `plan` reports both; a front
+  whose port equals the core's port is refused before anything is written.
+* The refusal itself is proven end to end — real dnsmasq, real Xray, real
+  `zgz-profile dns-gate`, UDP and TCP, A and AAAA, no second upstream — by
+  `test/test-profile-dnsgate.sh`, which is the same resolver and the same
+  servers-file the front uses.
+* **Not run**: the two halves have not been exercised in one command on a
+  router, i.e. `dns_mode direct` + front + a real client on a real LAN. The
+  composition is argued from two tested halves, and it is a setting a user has
+  to turn on, so nothing about an existing installation changed. That is the
+  honest status: PARTIAL, not PASS.
+
+
+## Continuation: decimal state and bounded settings
+
+The numeric guard in the previous round accepted digit-only values without
+checking whether shell arithmetic could use them. `0008` passes that check but
+is invalid octal in ash/dash arithmetic; a decimal string larger than a signed
+64-bit integer also passes it but cannot be compared safely. `num_or` now strips
+leading zero padding and checks the signed 64-bit boundary in smaller pieces.
+Valid large byte counters remain supported, including 19-digit signed values.
+Malformed or overflowing persisted state uses the existing fallback/repair path.
+
+Monitor UCI durations, thresholds and score factors additionally have a signed
+32-bit ceiling (2147483647), before multiplication. This is an arithmetic safety
+boundary, not a change to the UI ranges; every UI-supported value still fits.
+Unusable hand edits use their documented default and the existing
+`settings_ignored` diagnostic instead of silently disabling a protection.
+No existing configuration is deleted or rewritten by this reader.
+
+Regression coverage: `test-profile-numbers.sh` (20 checks), including zero
+padding, signed limits, oversized strings and reporting; `test-profile-monitor.sh`
+now has 64 checks, including a healthy worker with padded counters and an
+oversized quarantine timestamp. Its sibling remains independently supervised.
+These are local stand-in workers, not live Tor/Psiphon/Aether connections.
+
+## Atomic package publication
+
+Both builders write a private temporary archive beside the destination, require
+a successful producer and nonempty output, then rename it into place. A failed,
+empty or interrupted build leaves the previous package intact and removes its
+temporary output. APK uses the real tool's `--stdout` mode, also avoiding an
+observed SDK `--output` failure on the workspace filesystem (the same SDK could
+write to `/tmp`). `test-package-publish.sh` exercises failure, interruption,
+permissions, cleanup and successful replacement (17 checks); CI runs it too.
+This is atomic publication per file, not a transaction across all four packages.
+Package authenticity continues to depend on the established checksum/signing
+policy; a successful producer alone is not an authenticity guarantee.
+
+The offline APK ownership/migration test explicitly permits non-repository
+packages in its disposable roots: apk-tools 3.0.5 otherwise rejects the fixture
+because those roots have no persistent repository/cache. Production updater
+policy is unchanged; package scripts are disabled in this host-only migration
+test. Host installation does not establish router compatibility.
+
+Local execution:
+
+```sh
+RIG_XRAY=/path/to/xray sh test/run.sh
+# Optional, once packages exist and a compatible apk tool is available:
+RIG_APK=/path/to/apk RIG_PACKAGE_DIST=/path/to/packages \
+  RIG_PACKAGE_ARCH=arm_cortex-a7_neon-vfpv4 sh test/run.sh
+```
+
+The local runner now also executes the profile UI and translation checks and
+never describes skipped checks as passed. Full hardware acceptance, LAN DNS,
+composite-route IPv6, live rpcd, and real VPN success rates still require the
+actual authorized router and network. No such hardware result is introduced by
+this continuation. Historical CI/package references above describe their own
+commits, not newly built artifacts.
+
+## Allocator race reproduced in continuation CI
+
+Push run `48718935234` at `99765d7` failed its existing eight-way allocator
+regression: one allocator lost `workers/lock/pid`, and contenders did not all
+observe the same routes. This is a real race, not a reason to retry CI until it
+passes. The directory lock published PID before start identity; a contender
+could read a live PID with no identity, declare it stale and remove the live
+lock. Concurrent stale-directory reapers also lack an atomic compare/delete.
+
+The allocator now uses an exclusive kernel `flock` on a permanent inode,
+released explicitly when done and by the kernel when its last descriptor
+closes. It never unlinks that inode or reaps another owner's mutable files.
+A still-running pre-upgrade directory-lock owner is allowed to finish first;
+a dead legacy owner does not block new commands. `flock` is now a declared
+package dependency in both packaging paths and the prerequisite installer.
+A manual scripts-only deployment without it fails closed with an installation
+diagnostic; it never allocates without a lock. The target OpenWrt 25.12.6 base
+feed publishes `flock-2.41.5-r1.apk` for this architecture.
+
+`test-profile-lock.sh` delays identity publication to reproduce the original
+window deterministically (six of eight old contenders overlapped locally).
+Its eight checks cover concurrent exclusion, SIGKILL recovery and live/dead
+legacy-owner migration. The existing 24-check port regression remains unchanged;
+no floor is lowered, and CI adds an eight-check floor for the new lock suite.

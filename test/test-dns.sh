@@ -116,6 +116,40 @@ reset_dns
 run_dns success
 grep -q 'redirect to :1053' "$RIG/run/guard.nft" && ok 'direct mode targets core port' || bad 'direct mode target incorrect'
 if grep -q private-start "$RIG/run/events"; then bad 'direct mode started private resolver'; else ok 'direct mode stops private resolver'; fi
+# direct mode with the opt-in front resolver: the LAN is answered through the
+# isolated resolver, which is what makes a fail-closed lookup refusable at once.
+# Off by default, and the default must stay exactly what it was.
+rig_set dns_mode direct
+rig_set dns_direct_front 0
+reset_dns
+run_dns success
+grep -q 'redirect to :1053' "$RIG/run/guard.nft" && ok 'direct mode with the front off still targets the core' || bad 'direct mode target changed under the default'
+if grep -q private-start "$RIG/run/events"; then bad 'the default started a resolver nothing asked for'; else ok 'the default starts no resolver'; fi
+check "$(sh -c '. "$RIG/dns-functions"; dns_settings >/dev/null && echo "$mode/$target/$front"')" 'direct/1053/0' 'the decision is direct, core port, no front'
+check "$(sh -c '. "$RIG/dns-functions"; cmd_plan' | sed -n 's/^resolver=//p')" not-needed 'the default asks for no resolver at all'
+rig_set dns_direct_front 1
+reset_dns
+run_dns success
+grep -q 'redirect to :1054' "$RIG/run/guard.nft" && ok 'the front sends LAN DNS to the isolated port' || bad 'the front did not take the LAN path'
+grep -q private-start "$RIG/run/events" && ok 'and the isolated resolver is started for it' || bad 'the front was chosen but no resolver started'
+check "$(sh -c '. "$RIG/dns-functions"; dns_settings >/dev/null && echo "$mode/$target/$front"')" 'direct/1054/1' 'the decision is direct, resolver port, front on'
+check "$(sh -c '. "$RIG/dns-functions"; cmd_plan' | sed -n 's/^front=//p')" yes 'plan says so without starting anything'
+_rv="$(sh -c '. "$RIG/dns-functions"; cmd_plan' | sed -n 's/^resolver=//p')"
+case "$_rv" in
+	present|missing) ok 'and says whether the resolver it now needs is installed' ;;
+	*) bad "plan gave no answer about the resolver: $_rv" ;;
+esac
+if command -v dnsmasq >/dev/null 2>&1; then
+	check "$_rv" present 'this machine has dnsmasq, so plan says present'
+else
+	check "$_rv" missing 'this machine has no dnsmasq, so plan says missing'
+fi
+# A front whose port is the core's own port is not a front: refused, not run.
+rig_set dnsmasq_port 1053
+reset_dns
+if run_dns success || [ -e "$RIG/run/events" ]; then bad 'a front on the core port was accepted'; else ok 'a front on the core port is refused'; fi
+rig_set dnsmasq_port 1054
+rig_set dns_direct_front 0
 rig_set dns_mode dnsmasq
 reset_dns
 run_dns success

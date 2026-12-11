@@ -94,6 +94,8 @@ rig_set() {
 	printf '%s=%s\n' "$1" "$2" >> "$RIG/uci.conf"
 }
 
+rig_unset() { sed -i "/^$1=/d" "$RIG/uci.conf" 2>/dev/null || true; }
+
 rig_clear() { : > "$RIG/uci.conf"; }
 
 PASS=0
