@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Inventory ShellCheck warning-level findings and reject new occurrences."""
+import argparse
 from collections import Counter
 import json
 import os
@@ -24,11 +25,20 @@ def shell_type(name, source):
             return "bash"
     return "sh" if name.endswith(".sh") else None
 
-def diagnostics(name, source, shell):
+def target_shell_type(name, source):
+    """The shipped OpenWrt scripts use BusyBox ash, including rc.common init scripts."""
+    if not name.startswith("package/zirgozar/files/"):
+        return None
+    first = source.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+    if first == "#!/bin/sh /etc/rc.common" or shell_type(name, source) == "sh":
+        return "busybox"
+    return None
+
+def diagnostics(name, source, shell, binary="shellcheck"):
     # Identical stdin invocation for base and head. Do not execute source,
     # load user configuration or follow source directives outside the file.
     result = subprocess.run(
-        ["shellcheck", "--norc", "--format=json", "--severity=warning", "--shell=" + shell, "-"],
+        [binary, "--norc", "--format=json", "--severity=warning", "--shell=" + shell, "-"],
         input=source, capture_output=True, cwd=ROOT, timeout=60,
     )
     if result.returncode not in (0, 1):
@@ -102,10 +112,13 @@ def parse_bases(value):
         bases.append(item)
     return bases or [INITIAL_BASE]
 
-def scan(base, output):
+def scan(base, output, target_busybox=False, binary="shellcheck"):
     # One revision, or several separated by commas. The upstream-sync pull
     # request passes the fork base and the upstream tip: a warning that
     # upstream already carries is not new, one the fork adds still is.
+    select_shell = target_shell_type if target_busybox else shell_type
+    profile = "OpenWrt BusyBox" if target_busybox else "POSIX/Bash portability"
+    version = subprocess.check_output([binary, "--version"], text=True).strip()
     bases = parse_bases(base)
     base = ",".join(bases)
     baselines = [load_baseline(item) for item in bases]
@@ -119,20 +132,23 @@ def scan(base, output):
         if not path.is_file() or path.is_symlink():
             continue
         source = path.read_bytes()
-        shell = shell_type(name, source)
+        shell = select_shell(name, source)
         if not shell:
             continue
         checked += 1
-        current = diagnostics(name, source, shell)
+        if target_busybox:
+            # Parse the source in the actual shell family without executing it.
+            subprocess.run(["busybox", "ash", "-n"], input=source, check=True, timeout=30)
+        current = diagnostics(name, source, shell, binary)
         if not current:
             continue
         lists = []
         for historical in baselines:
             if name in historical:
                 old = git("cat-file", "blob", historical[name])
-                old_shell = shell_type(name, old)
+                old_shell = select_shell(name, old)
                 if old_shell == shell:
-                    lists.append(current if old == source else diagnostics(name, old, old_shell))
+                    lists.append(current if old == source else diagnostics(name, old, old_shell, binary))
         previous = merge_previous(lists) if len(lists) > 1 else (lists[0] if lists else [])
         added, remaining = classify(current, previous)
         new.extend(added)
@@ -140,10 +156,11 @@ def scan(base, output):
     if not checked:
         raise RuntimeError("No shell scripts were checked")
     report = {"baseline": base, "head": git("rev-parse", "HEAD").decode().strip(),
+              "profile": profile, "shellcheck_version": version,
               "scripts_checked": checked, "new_findings": new, "retained_findings": retained}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n")
-    summary = (f"## ShellCheck warning policy\n\n"
+    summary = (f"## ShellCheck warning policy: {profile}\n\n"
                f"Checked {checked} scripts at warning severity. "
                f"New findings: **{len(new)}**; retained findings: **{len(retained)}**.\n\n"
                "Existing findings are inventoried, not certified safe. Errors always fail.\n")
@@ -157,4 +174,11 @@ def scan(base, output):
     return int(bool(new))
 
 if __name__ == "__main__":
-    sys.exit(scan(sys.argv[1], Path(sys.argv[2])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--busybox-shellcheck", metavar="BINARY",
+                        help="additional OpenWrt-specific scan using a BusyBox-aware ShellCheck")
+    args = parser.parse_args()
+    sys.exit(scan(args.base, args.output, bool(args.busybox_shellcheck),
+                  args.busybox_shellcheck or "shellcheck"))

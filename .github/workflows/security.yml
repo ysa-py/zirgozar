@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install ShellCheck
-        run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
+        run: sudo apt-get update -qq && sudo apt-get install -y shellcheck busybox-static
       - name: Scan shell scripts (error severity)
         shell: bash
         run: |
@@ -86,6 +86,41 @@ jobs:
           path: ${{ runner.temp }}/zirgozar-warnings.json
           if-no-files-found: warn
           retention-days: 30
+      - name: Verify OpenWrt shell compatibility and inventory BusyBox warnings
+        if: ${{ !cancelled() }}
+        env:
+          WARNING_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '3ea0de455c7f6868e67c66e379c8fa267158e597' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Noble's packaged ShellCheck 0.9.0 has no BusyBox dialect.
+          # Keep it for the original report; verify a fixed upstream release
+          # before running the separate target-specific analysis.
+          work="$(mktemp -d "$RUNNER_TEMP/zirgozar-shellcheck.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          archive="$work/shellcheck.tar.xz"
+          curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 120 \
+            -o "$archive" 'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz'
+          printf '%s  %s\n' '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198' "$archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$work" shellcheck-v0.11.0/shellcheck
+          binary="$work/shellcheck-v0.11.0/shellcheck"
+          "$binary" --version
+          # Check the supported ash constructs explicitly, without running any router code.
+          busybox ash -c 'f() { local value=ok; [ "$value" = ok ]; }; f'
+          touch "$work/older"
+          sleep 1
+          touch "$work/newer"
+          busybox ash -c '[ "$1" -nt "$2" ]' ash "$work/newer" "$work/older"
+          python3 build/check-shell-warnings.py "$WARNING_BASE" "$RUNNER_TEMP/zirgozar-busybox-warnings.json" --busybox-shellcheck "$binary"
+      - name: Upload BusyBox warning inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zirgozar-busybox-warnings
+          path: ${{ runner.temp }}/zirgozar-busybox-warnings.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Set up Go for static analysis
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -110,22 +145,85 @@ jobs:
               elif path.suffix == ".py":
                   compile(path.read_bytes(), str(path), "exec")
           PY
-      # The gitleaks CLI, pinned by version and SHA-256, instead of
-      # gitleaks-action (which still targets the deprecated Node.js 20).
-      - name: Scan for leaked secrets
+      - name: Analyze JavaScript and Python warning inventory
         if: ${{ !cancelled() }}
         env:
-          GITLEAKS_VERSION: '8.30.1'
-          GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+          WARNING_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'a41291634ae7896496f26f3075ff6b1ff4141780' }}
+        shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/gitleaks"
-          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
-          # full history (fetch-depth: 0), secrets redacted in the log
-          "$RUNNER_TEMP/gitleaks/gitleaks" git --no-banner --redact --verbose .
+          work="$(mktemp -d "$RUNNER_TEMP/zirgozar-lint.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          report="$RUNNER_TEMP/zirgozar-language-warnings"
+          mkdir -p "$report"
+          # CI-only tools; never execute dependency install scripts.
+          npm --prefix "$work" install --ignore-scripts --no-audit --no-fund --save-exact eslint@9.39.5
+          cp "$work/package-lock.json" "$report/eslint-package-lock.json"
+          python3 -m venv "$work/venv"
+          # PyPI's published hash for the manylinux x86_64 wheel, not ARM/musl.
+          # https://pypi.org/project/ruff/0.15.7/#files
+          test "$(uname -m)" = x86_64
+          printf '%s\n' 'ruff==0.15.7 --hash=sha256:dce0896488562f09a27b9c91b1f58a097457143931f3c4d519690dea54e624c5' > "$work/requirements.txt"
+          "$work/venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$work/requirements.txt"
+          python3 test/test-language-warnings.py "$work/node_modules/.bin/eslint" "$work/venv/bin/ruff"
+          python3 build/check-language-warnings.py "$WARNING_BASE" "$report" "$work/node_modules/.bin/eslint" "$work/venv/bin/ruff"
+      - name: Upload language warning inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zirgozar-language-warnings
+          path: ${{ runner.temp }}/zirgozar-language-warnings/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Scan for leaked secrets with checksum-pinned native Gitleaks
+        if: ${{ !cancelled() }}
+        env:
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/zirgozar-gitleaks.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          test "$(uname -m)" = x86_64
+          archive="$work/gitleaks.tar.gz"
+          curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 120 \
+            -o "$archive" 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz'
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$work" gitleaks
+          binary="$work/gitleaks"
+          "$binary" version
+          # A clean and a deliberately synthetic positive control ensure that
+          # switching away from the Node wrapper cannot silently disable scanning.
+          fixture="$work/fixture"
+          git init -q "$fixture"
+          printf '%s\n' 'public fixture' > "$fixture/check.txt"
+          git -C "$fixture" add check.txt
+          git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm clean
+          "$binary" git --redact=100 --no-banner --exit-code 23 "$fixture"
+          # Construct an artificial token at runtime; it is not a real credential.
+          printf 'token=%s%s\n' 'ghp_' 'aB7dE9fG2hJ4kL6mN8pQ0rS3tU5vW1xYz9C4' > "$fixture/check.txt"
+          git -C "$fixture" add check.txt
+          git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm synthetic
+          if "$binary" git --redact=100 --no-banner --exit-code 23 "$fixture"; then
+            echo 'Gitleaks failed to detect the synthetic control' >&2
+            exit 1
+          else
+            rc=$?
+            test "$rc" -eq 23
+          fi
+          echo 'Native Gitleaks clean and positive controls passed'
+          # Scan the checked-out PR merge, including its branch commits, or the
+          # complete pushed range. On manual/scheduled runs, or if the base is
+          # not an ancestor (e.g. force push), scan all available history.
+          opts='--full-history --all --diff-filter=tuxdb'
+          if [[ "$SCAN_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file -e "$SCAN_BASE^{commit}" 2>/dev/null &&
+             git merge-base --is-ancestor "$SCAN_BASE" HEAD; then
+            opts="--full-history --diff-merges=first-parent $SCAN_BASE..HEAD"
+          fi
+          "$binary" git --redact=100 --no-banner --exit-code 1 \
+            --gitleaks-ignore-path .gitleaksignore --log-opts "$opts" .
       - name: Scan recognized dependencies for critical known vulnerabilities
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

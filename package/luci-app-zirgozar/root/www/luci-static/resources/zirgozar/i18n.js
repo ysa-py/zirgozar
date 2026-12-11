@@ -47,6 +47,8 @@ var CATALOGS = { zh: zh.strings, ru: ru.strings };
 var FA = {
 	'Security warning': 'هشدار امنیتی',
 	'PPTP uses obsolete authentication and encryption.': 'پروتکل PPTP از احراز هویت و رمزنگاری قدیمی و ناامن استفاده می‌کند.',
+	'ShadowsocksR can use legacy ciphers and authentication.': 'ShadowsocksR می‌تواند از روش‌های قدیمی رمزنگاری و احراز هویت استفاده کند.',
+	'IKEv2 password authentication can use EAP-MSCHAPv2 and MD4.': 'احراز هویت IKEv2 با گذرواژه می‌تواند از EAP-MSCHAPv2 و MD4 استفاده کند.',
 	'SSTP currently tolerates invalid server certificates.': 'در پیاده‌سازی فعلی SSTP، گواهی نامعتبر سرور پذیرفته می‌شود.',
 	'L2TP without IPsec does not encrypt the tunnel.': 'L2TP بدون IPsec تونل را رمزنگاری نمی‌کند.',
 	'OpenVPN requests a legacy or unreviewed data cipher.': 'کانفیگ OpenVPN از الگوریتم رمزنگاری قدیمی یا بررسی‌نشده استفاده می‌کند.',
@@ -418,7 +420,6 @@ var FA = {
 	'WARP API HTTP host': 'نام میزبان HTTP برای API وارپ',
 	'WARP API TLS server name': 'نام سرور TLS برای API وارپ',
 	'Exit country check interval': 'فاصله بررسی کشور خروجی',
-	'Traffic statistics': 'آمار ترافیک',
 	'Statistics interval': 'فاصله ثبت آمار',
 	'Reuse last working gateway': 'اتصال دوباره به آخرین درگاه سالم',
 	'HTTP/2 endpoint': 'آدرس اتصال HTTP/2',
@@ -672,13 +673,10 @@ var FA = {
 	'Lowest latency': 'کمترین تاخیر',
 	'Least load': 'کمترین بار',
 	'Fallback Node': 'کانفیگ جایگزین',
-	'Direct Connection': 'اتصال مستقیم',
 	'Probe Interval': 'فاصله بررسی',
 	'Probe URL': 'آدرس بررسی',
 	'Interface': 'اینترفیس',
-	'Shunt Rule Group': 'گروه قوانین عبور',
 	'Default Node': 'کانفیگ پیش‌فرض',
-	'Blackhole (Block)': 'مسدود کردن',
 	'Rule destination': 'مقصد قانون',
 	'Open Traffic Rules': 'باز کردن قوانین عبور',
 	'in use': 'در حال استفاده',
@@ -1062,7 +1060,6 @@ var FA = {
 	'Hide details': 'بستن جزییات',
 	'These are questions put to the running system, not a list of package names. A package can be installed and the thing it provides still not work.':
 		'این‌ها سوال‌هایی است که از سیستم در حال اجرا پرسیده شده، نه یک لیست از اسم پکیج‌ها. یک پکیج می‌تواند نصب باشد و چیزی که فراهم می‌کند باز هم کار نکند.',
-	'Transparent proxy': 'پروکسی شفاف',
 	'the kernel can redirect traffic': 'کرنل می‌تواند ترافیک را به تونل بفرستد',
 	'the kernel module for this is missing — nothing will be tunnelled':
 		'ماژول لازم کرنل نصب نیست؛ هیچ ترافیکی از تونل نمی‌رود',
@@ -1711,7 +1708,6 @@ var FA = {
 		'پورت‌های SOCKS بیشتر بسازید که هر کدام از یک کانفیگ جداگانه بیرون برود (جدول پایین).',
 	'Socks Config': 'تنظیمات SOCKS',
 	'Socks Node': 'کانفیگ SOCKS',
-	'The node the tunnel is using': 'کانفیگی که تونل استفاده می‌کند',
 	'Socks Listen Port': 'پورت SOCKS',
 	'What the core itself says, shown on the Runtime Logs page beside this program’s own log.':
 		'پیام‌های هسته Xray ثبت شوند و در صفحه «گزارش‌ها»، بخش «گزارش کانفیگ» نمایش داده شوند.',
