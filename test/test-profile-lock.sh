@@ -52,7 +52,11 @@ echo "$legacy" > "$ZGZ_RUN/workers/lock/pid"
 proc_start_id "$legacy" > "$ZGZ_RUN/workers/lock/start"
 rc=0
 timeout 1 sh "$RIG/lock-helper" > "$RIG/legacy.out" 2> "$RIG/legacy.err" || rc=$?
-check "$rc" 124 'upgrade waits for a live legacy allocator instead of bypassing it'
+# GNU timeout reports 124; BusyBox ash's timeout applet reports 128+SIGTERM.
+case "$rc" in
+	124|143) ok 'upgrade waits for a live legacy allocator instead of bypassing it' ;;
+	*) bad "live legacy allocator was bypassed (deadline exit $rc)" ;;
+esac
 check "$(cat "$ZGZ_RUN/workers/lock/pid")" "$legacy" 'legacy ownership metadata is not deleted or replaced'
 kill "$legacy" 2>/dev/null; wait "$legacy" 2>/dev/null || true
 rc=0
