@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 # Part of Zirgozar - https://github.com/dreamboxone/zirgozar
@@ -43,10 +44,6 @@ for p in 31820 31821 31822 31823 31824 31825 31826; do printf 'ok\n' > "$RIG/mod
 # Worker processes: one real process each, recorded with its start identity.
 for w in a c-tor c-psiphon; do
 	mkdir -p "$WR/$w"; sleep 600 & eval "WP_$(echo $w | tr - _)=$!"
-	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
-	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
-	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
-	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 	eval "_p=\$WP_$(echo $w | tr - _)"; echo "$_p" > "$WR/$w/pid"; proc_start_id "$_p" > "$WR/$w/start"
 done
