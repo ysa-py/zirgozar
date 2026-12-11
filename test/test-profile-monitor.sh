@@ -248,10 +248,12 @@ S; _before="$(J "[ (r['route'], r['state'], r['score']) for r in d['routes']]" <
 : > "$RIG/tick.err"
 for bad in route_max_latency_ms route_fail_threshold route_min_samples route_stall_secs \
 	route_recover_threshold route_quarantine_secs route_probe_timeout route_health_interval; do
+	# Whatever the suite had there is put back: the rest of the run depends on it.
+	_keep="$(sed -n "s/^$bad=//p" "$RIG/uci.conf" | tail -1)"
 	rig_set "$bad" '400ms'
 	tick
 	if [ -s "$RIG/tick.err" ]; then bad "a malformed $bad wrote [$(head -1 "$RIG/tick.err")] to stderr"; else ok "a malformed $bad is not an error on every tick"; fi
-	rig_unset "$bad"
+	if [ -n "$_keep" ]; then rig_set "$bad" "$_keep"; else rig_unset "$bad"; fi
 done
 S
 check "$(J "[ (r['route'], r['state'], r['score']) for r in d['routes']]" < "$RIG/s.json")" "$_before" 'the routes are judged exactly as before'
@@ -287,6 +289,26 @@ mode "$PSI" ok
 tick; S
 check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'one good probe puts it straight back'
 rig_set route_fail_threshold 1
+
+echo "== a state file with junk in it"
+# The state file is written by this monitor, but it also survives an upgrade, a
+# restored backup and a hand edit, and a power cut can leave it half written. A
+# word where a number belongs must not become an error on every tick, and must
+# not decide anything: the probe is what judges the route.
+S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'the route is healthy before its state file is touched'
+printf 'fails=abc\noks=xyz\nquarantined_until=soon\nbytes=notanumber\nrestarts=nope\nprogress_at=0\n' \
+	>> "$WR/routes/C_PSIPHON_REVERSE_OUT.state"
+: > "$RIG/tick.err"
+tick; S
+check "$(cat "$RIG/tick.err")" "" 'junk in a state file is not an error on every tick'
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'the route is still judged on its probe'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'and stays in balancing'
+check "$(st C_PSIPHON_REVERSE_OUT fails)" 0 'the junk counter is replaced by what the probe measured'
+check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" 0 'and no quarantine is invented from it'
+: > "$RIG/tick.err"
+tick
+check "$(cat "$RIG/tick.err")" "" 'and the next tick is quiet too'
 
 echo "== the main switch is authoritative"
 rig_set enabled 0

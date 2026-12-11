@@ -536,6 +536,18 @@ sset() { # route key value
 	mv -f "$ROUTES/$1.state.new" "$ROUTES/$1.state"
 }
 
+# A counter from a route's state file, fit to compare with a number. A word
+# where a number belongs is not evidence of anything - the state file outlives
+# an upgrade, a restored backup and a power cut - so it becomes the value in
+# force and is repaired in the file, and an absent counter is left absent
+# rather than materialised as zero.
+cnum() { # tag key fallback
+	_cn="$(sget "$1" "$2")"
+	_cv="$(num_or "$_cn" "$3")"
+	[ -z "$_cn" ] || [ "$_cn" = "$_cv" ] || sset "$1" "$2" "$_cv"
+	printf '%s\n' "$_cv"
+}
+
 xray_bin() { echo "${ZGZ_XRAY_BIN:-$ZGZ_OWN_DIR/xray}"; }
 xray_api() { echo "127.0.0.1:$(cfg api_port 10853)"; }
 
@@ -681,9 +693,8 @@ tick_route() { # tag worker port kind carrier
 		fi
 	fi
 
-	_prev="$(sget "$_tag" state)"; _fails="$(sget "$_tag" fails)"; _oks="$(sget "$_tag" oks)"
-	_fails="${_fails:-0}"; _oks="${_oks:-0}"
-	_qu="$(sget "$_tag" quarantined_until)"; _qu="${_qu:-0}"
+	_prev="$(sget "$_tag" state)"
+	_fails="$(cnum "$_tag" fails 0)"; _oks="$(cnum "$_tag" oks 0)"; _qu="$(cnum "$_tag" quarantined_until 0)"
 
 	_probe=none; _ms=0
 	if [ "$_proc" = 1 ] && [ "$_lis" = 1 ]; then
@@ -698,20 +709,20 @@ tick_route() { # tag worker port kind carrier
 		{ tail -19 "$ROUTES/$_tag.samples" 2>/dev/null || true; if [ "$_probe" = ok ]; then echo "$_ms"; else echo -; fi; } > "$ROUTES/$_tag.samples.new"
 		mv -f "$ROUTES/$_tag.samples.new" "$ROUTES/$_tag.samples"
 	fi
-	_n="$(lines "$ROUTES/$_tag.samples")"
-	_good="$(grep -c '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null)" || true; _good="${_good:-0}"
-	_lat="$(grep '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null | median)" || _lat=0
+	_n="$(num_or "$(lines "$ROUTES/$_tag.samples")" 0)"
+	_good="$(num_or "$(grep -c '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null)" 0)"
+	_lat="$(num_or "$(grep '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null | median)" 0)"
 	_jit="$(grep '^[0-9]' "$ROUTES/$_tag.samples" 2>/dev/null | awk 'NR == 1 { lo = hi = $1 } { if ($1 < lo) lo = $1; if ($1 > hi) hi = $1 } END { print hi - lo + 0 }')" || _jit=0
 	_loss=0; [ "$_n" -le 0 ] || _loss=$(( (_n - _good) * 100 / _n ))
 
 	# Progress: user bytes through this outbound, and connections open on it.
-	_b="$(route_bytes "$_tag")"; _pb="$(sget "$_tag" bytes)"
+	_b="$(num_or "$(route_bytes "$_tag")" '')"; _pb="$(num_or "$(sget "$_tag" bytes)" '')"
 	_delta=0
 	if [ -n "$_b" ] && [ -n "$_pb" ] && [ "$_b" -ge "$_pb" ]; then _delta=$((_b - _pb)); fi
 	[ -z "$_b" ] || sset "$_tag" bytes "$_b"
 	_act=0; [ "$(established_on "$_port")" -le 0 ] || _act=1
 	if [ "$_delta" -gt 0 ] || [ "$_act" = 0 ]; then sset "$_tag" progress_at "$_t"; fi
-	_since="$(sget "$_tag" progress_at)"; _since="${_since:-$_t}"
+	_since="$(num_or "$(sget "$_tag" progress_at)" "$_t")"
 	# Only a stall that has lasted the whole window counts as one.
 	[ $((_t - _since)) -ge "$_stall" ] || _act=0
 
@@ -753,8 +764,7 @@ tick_route() { # tag worker port kind carrier
 			ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
 		else
 			# Still admitted: measure the exit address again when it is due.
-			_ea="$(sget "$_tag" egress_at)"; _ea="${_ea:-0}"
-			case "$_ea" in ''|*[!0-9]*) _ea=0 ;; esac
+			_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
 			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
 		fi
 	else
@@ -767,7 +777,7 @@ tick_route() { # tag worker port kind carrier
 	# - itself bounded - starts it again. A dead worker is procd's to restart;
 	# an idle or pending one is nobody's.
 	if [ "$_raw" = FAILED ] && [ "$_proc" = 1 ]; then
-		_rs="$(sget "$_tag" restarts)"; _rs="${_rs:-0}"; _last="$(sget "$_tag" last_restart)"; _last="${_last:-0}"
+		_rs="$(num_or "$(sget "$_tag" restarts)" 0)"; _last="$(num_or "$(sget "$_tag" last_restart)" 0)"
 		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
 		_back=$((10 * (1 << _e)))
 		if [ "$_rs" -ge "$_rmax" ]; then

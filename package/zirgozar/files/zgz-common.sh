@@ -2795,6 +2795,18 @@ port_owner_pid() {
 #
 # A route that carried nothing is not a broken route. Silence only counts
 # against it when connections are open on it AND a fresh probe also failed.
+# A value from a file, a counter or a command, fit to compare with a number:
+# anything that is not a whole number becomes the fallback. The monitor keeps
+# its counters in files that outlive an upgrade, a restored backup or a power
+# cut, and `[ abc -gt 0 ]` is an error in ash rather than a false answer - which
+# is how a stray word in a state file used to quarantine a healthy route.
+num_or() { # value fallback
+	case "$1" in
+		''|*[!0-9]*) printf '%s\n' "$2" ;;
+		*) printf '%s\n' "$1" ;;
+	esac
+}
+
 route_classify() {
 	_rc_proc="$1"; _rc_lis="$2"; _rc_probe="$3"; _rc_fails="${4:-0}"; _rc_max="${5:-3}"; _rc_tr="${6:-0}"; _rc_act="${7:-0}"
 	[ "$_rc_proc" = 1 ] || { echo FAILED; return 0; }
