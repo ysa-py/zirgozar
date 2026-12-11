@@ -41,6 +41,24 @@ Triggers: every push, pull request, version tag `v*`, and **manual** (`workflow_
    key** (so one missing secret no longer turns 30 build jobs red), and the release gate fails once with the
    single reason *"the ZGZ_RELEASE_APK_KEY repository secret is not configured"*. (Run #104 was exactly this
    case: `publish_release=true` without the secret.)
+   `ci-summary` then reports that one cause as **BLOCKED** (verdict *PASSED with BLOCKED release*) instead of
+   raising the same error a second time, and the per-architecture jobs write a plain log line rather than
+   30 identical annotations. Runs #104 and #108 were exactly this case: `publish_release=true` without the secret.
+
+### One-time release-key setup (needed once per fork)
+
+A fork cannot sign with the upstream author's private key, so the first release from a fork needs its own
+key pair. This is the only manual step, because it creates the trust anchor your users will install:
+
+```sh
+ZGZ_REPLACE_TRUST_ANCHOR=yes sh tools/make-release-key.sh ~/zgz-key   # writes build/keys/zirgozar.pem
+gh secret set ZGZ_RELEASE_APK_KEY --repo <owner>/<repo> < ~/zgz-key/zirgozar-release.key
+git add build/keys/zirgozar.pem && git commit -m 'Release signing: fork public key' && git push
+```
+
+Back the private key up somewhere safe and delete the local copy. `tools/make-release-key.sh` never prints the
+private key, never overwrites one, and refuses to replace the committed public key without
+`ZGZ_REPLACE_TRUST_ANCHOR=yes` (replacing it means existing users must add the new key).
 
 Secret scanning uses the pinned gitleaks CLI (version + SHA-256 in `security.yml`), not `gitleaks-action`,
 which still targets the deprecated Node.js 20 runtime.

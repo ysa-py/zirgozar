@@ -68,5 +68,21 @@ has 'already exists' && has 'publish=false' && ok 'decide: an existing release (
 # shellcheck disable=SC2086
 ctl decide $G GH_BIN="$W/ghexists" INPUT_OVERWRITE_EXISTING=true
 has 'publish=true' && ok 'decide: overwrite_existing=true permits replacing it' || bad 'decide overwrite'
+# the missing-key reason is actionable
+ctl decide $G HAVE_RELEASE_KEY=false
+has 'tools/make-release-key.sh' && ok 'decide: the missing-key reason names the one-time fix' || bad 'decide key hint'
+
+# static guards: noise that used to be repeated by every architecture job
+if grep -nE '::(notice|warning)::.*signing key' .github/workflows/release.yml >/dev/null; then
+	bad 'release.yml annotates the missing signing key from the build matrix (30x duplicate annotation)'
+else
+	ok 'the missing signing key is not annotated once per architecture job'
+fi
+if git ls-files | grep -E '(^|/)__pycache__/|\.pyc$' >/dev/null; then
+	bad 'compiled Python is committed (Scorecard: binary artifacts)'
+else
+	ok 'no compiled Python is committed'
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

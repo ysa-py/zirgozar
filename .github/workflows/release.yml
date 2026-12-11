@@ -144,8 +144,11 @@ jobs:
         run: |
           set -euo pipefail
           sh test/test-ci-control.sh
+          python3 test/test-ci-audit.py
+          sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
           python3 -m py_compile .github/scripts/ci_audit.py
+          find . -name __pycache__ -prune -exec rm -rf {} +
           sh -n build/live-smoke.sh
 
       - name: Install parser, firewall and DNS test tools
@@ -788,8 +791,11 @@ jobs:
             test -n "$ZGZ_RELEASE_APK_KEY" || { echo "::error::ZGZ_RELEASE_APK_KEY is required for releases"; exit 1; }
             printf '%s\n' "$ZGZ_RELEASE_APK_KEY" > "$key"
           else
+            # Plain log line, deliberately not an annotation: the execution
+            # plan and the release gate each report this once. (An annotation
+            # here was repeated by every one of the architecture jobs.)
             if [ "$RELEASE_REQUESTED" = true ]; then
-              echo "::notice::release signing key not configured: building with an ephemeral test key; the release gate will block publication"
+              echo "release signing key not configured: building with an ephemeral test key; the release gate will report BLOCKED"
             fi
             openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key"
           fi
