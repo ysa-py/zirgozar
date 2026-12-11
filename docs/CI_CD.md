@@ -36,6 +36,14 @@ Triggers: every push, pull request, version tag `v*`, and **manual** (`workflow_
 5. Real Persian **and** English notes exist and assemble (`build/release-notes.sh`).
 6. Artifacts verified; the APKs were signed with `ZGZ_RELEASE_APK_KEY` whose public half equals `build/keys/zirgozar.pem`
    (test runs use a throw-away key and still verify signatures).
+7. The `ZGZ_RELEASE_APK_KEY` secret is configured. If a release is requested without it, the `plan` step
+   reports `BLOCKED — package signing`, **all architectures still build and verify with an ephemeral test
+   key** (so one missing secret no longer turns 30 build jobs red), and the release gate fails once with the
+   single reason *"the ZGZ_RELEASE_APK_KEY repository secret is not configured"*. (Run #104 was exactly this
+   case: `publish_release=true` without the secret.)
+
+Secret scanning uses the pinned gitleaks CLI (version + SHA-256 in `security.yml`), not `gitleaks-action`,
+which still targets the deprecated Node.js 20 runtime.
 
 ### Skipped-step audit (what run #78 looked like, and what replaced it)
 
