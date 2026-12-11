@@ -2848,7 +2848,6 @@ aether_modes_validate() {
 	if [ "$_amv_t" = reverse ] || [ "$_amv_p" = reverse ]; then
 		case "$_amv_proto:$_amv_tr" in
 			masque:h2|wg-over-masque:h2|mim:h2) : ;;
-			# shellcheck disable=SC2034 # used by the sourced scripts / test rig
 			*) ZGZ_MODE_ERR='Tor/Psiphon reverse mode requires MASQUE over HTTP/2.'; return 1 ;;
 		esac
 	fi
