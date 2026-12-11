@@ -15,7 +15,7 @@ for (const language of ['en', 'fa']) {
 	const draw = new Function('document', 'E', '_', render + '\nreturn renderNodes;')(
 		{ getElementById: id => id === 'pwp-nodecount' ? count : id === 'pwp-nodelist' ? box : null },
 		(tag, attrs, text) => ({ text }),
-		text => ({ format: n => language === 'fa' ? n + ' کانفیگ' : n + ' nodes' })
+		() => ({ format: n => language === 'fa' ? n + ' کانفیگ' : n + ' nodes' })
 	);
 	draw({ nodes: [] });
 	assert.equal(count.textContent, language === 'fa' ? '0 کانفیگ' : '0 nodes', 'empty list resets the count in ' + language);
@@ -59,7 +59,7 @@ const drawPopulated = new Function('document', 'E', '_', 'listTestCell', 'addres
 	{ getElementById: id => id === 'pwp-nodelist' ? listBox : null },
 	(tag, attrs, children) => { const e = { tag, attrs, children }; if (tag === 'button') { buttons.push(children); buttonElements.push(e); } return e; },
 	text => text, () => 'Test', text => text, text => text,
-	(name, arg) => { copyCalls.push(name); return Promise.resolve({ link:'trojan://example@server:443#Example' }); },
+	(name) => { copyCalls.push(name); return Promise.resolve({ link:'trojan://example@server:443#Example' }); },
 	{ copyText: text => { copiedLink=text; return Promise.resolve(); }, note: () => assert.fail('copy failed') },
 	{ recordLink: () => assert.fail('original share link should be preferred') }
 );
@@ -97,7 +97,11 @@ assert.deepEqual(edited.config.custom, config.custom, 'full form preserves unkno
 assert.ok(fields.every(f => !String(f.input.value || '').includes('"settings"')), 'config is rendered as fields, not a JSON text area');
 console.log('Nodes: full form edits credentials, endpoint and TLS while preserving other settings');
 
-const manualActions = source.slice(source.indexOf('s.renderRowActions ='), source.indexOf('\n\t\tvar self = this;'));
+const manualStart = source.indexOf('s.renderRowActions =');
+// Stop at the next actual form section, not an unrelated scratch variable.
+const manualEnd = source.indexOf("\n\t\ts = m.section(form.NamedSection, 'config', 'zirgozar');", manualStart);
+assert.ok(manualStart >= 0 && manualEnd > manualStart, 'manual row action source boundaries');
+const manualActions = source.slice(manualStart, manualEnd);
 const editAction = { title: 'Edit', attrs: {}, setAttribute(k,v) { this.attrs[k] = v; }, replaceChildren(icon) { this.icon = icon; } };
 const deleteAction = { ...editAction, title: 'Delete', attrs: {}, disabled: true };
 const dragHandle = {};
