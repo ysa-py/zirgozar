@@ -31,4 +31,13 @@ other = finding(code=3043, message="local is undefined", source_line="local x")
 assert policy.classify([old, other], policy.merge_previous([[old], [other]])) == ([], [old, other])
 assert policy.classify([old, old], policy.merge_previous([[old], [old]])) == ([old], [old])
 assert policy.merge_previous([]) == []
+zero = "0" * 40
+real = "be52e0399f8680e5312a6322dfd7b3cd634b864c"
+assert policy.parse_bases(zero) == [policy.INITIAL_BASE]
+assert policy.parse_bases("") == [policy.INITIAL_BASE]
+assert policy.parse_bases(None) == [policy.INITIAL_BASE]
+# Regression: CI run on a branch-creating push passed "<zeros>,<parent>".
+assert policy.parse_bases(zero + "," + real) == [real]
+assert policy.parse_bases(real + "," + zero + "," + real) == [real]
+assert policy.parse_bases(" " + real + " , ,") == [real]
 print("Warning policy: multiple baselines, movement, duplicates, edited source and unconditional error rejection passed")
