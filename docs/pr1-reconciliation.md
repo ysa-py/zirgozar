@@ -901,3 +901,20 @@ a real success rate is **unknown** and stays unknown. The package is built and
 its contents are inspected; it has not been installed on a router, and the
 `arm_cortex-a7` binary has not been executed on that CPU. Everything above is
 software evidence from this sandbox and from CI.
+
+The documentation commit `68e92cc` — this file — was built too, because a green
+CI run has to belong to the head it describes: artifact
+**`16485805782`** (8 063 019 bytes, from `push` run `48709343852`, success;
+`pull_request` run `48709351156`, success).
+
+| file | bytes | SHA-256 |
+| --- | --- | --- |
+| `zirgozar-5.9.18-r2.apk` | 3 999 394 | `5ceeea11b647a0d8d2d8b9d39131c2b49e1b38991c89f7bd89a9b74b9dbc5f7f` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | 4 038 649 | `7d7dcde5d966e6fd55afd9cb1ad578bb7e7f242944616dfd58b143f2aa469014` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | 12 606 | `e9fd9561e78f0c1b614c6bdea270156ac560d07dce3db5a9940281873f68ebe3` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | 12 865 | `b83b8ac78b658bf2fd38e4b10e2ddea7f6076f0fa1636a5c0477ca13b2b67a25` |
+
+The bytes differ from the artifact above, the contents do not: builds are not
+reproducible (archive timestamps), so a checksum identifies a build rather than
+a tree. Both archives were opened, and both carry `cfg_num` (13 uses),
+`num_or`, `settings_ignored` and the page with its three translation files.
