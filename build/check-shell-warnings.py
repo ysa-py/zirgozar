@@ -89,13 +89,24 @@ def load_baseline(base):
             historical[os.fsdecode(name)] = object_id.decode()
     return historical
 
+def parse_bases(value):
+    """Split a comma separated baseline list. An all-zero revision is the
+    "before" of a branch-creating push (it names no commit) and is dropped
+    wherever it appears, not only when it is the sole entry; duplicates are
+    removed. With nothing left the initial fork base is used."""
+    bases = []
+    for item in (value or "").split(","):
+        item = item.strip()
+        if not item or set(item) == {"0"} or item in bases:
+            continue
+        bases.append(item)
+    return bases or [INITIAL_BASE]
+
 def scan(base, output):
     # One revision, or several separated by commas. The upstream-sync pull
     # request passes the fork base and the upstream tip: a warning that
     # upstream already carries is not new, one the fork adds still is.
-    bases = [item.strip() for item in (base or "").split(",") if item.strip()]
-    if not bases or set("".join(bases)) == {"0"}:
-        bases = [INITIAL_BASE]
+    bases = parse_bases(base)
     base = ",".join(bases)
     baselines = [load_baseline(item) for item in bases]
     new, retained = [], []
