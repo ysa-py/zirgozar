@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Keeps this fork continuously synchronized with dreamboxone/zirgozar.
+# Every three hours (and on demand): real three-way merge of upstream into ONE
+# integration branch, a pull request, a full CI run on that branch, and a merge
+# only after that run succeeded. Never force-pushes; stops with diagnostics on
+# any conflict. See UPSTREAM_SYNC.md.
+name: Upstream synchronization
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Merge locally and report, but push nothing.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# one synchronization at a time; a running one is never cancelled half-way
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/dreamboxone/zirgozar.git
+  SYNC_BRANCH: integration/upstream-sync
+
+jobs:
+  sync:
+    # forks of this fork must not run it against their own default branch
+    if: ${{ github.repository == 'ysa-py/zirgozar' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: write        # push the integration branch, merge the PR
+      pull-requests: write   # open/update/comment/merge the PR
+      actions: write         # dispatch the CI run on the integration branch
+    steps:
+      - name: Check out the target with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: master
+          # SYNC_TOKEN (a PAT or GitHub App token with contents+pull-requests+actions) is optional:
+          # without it the built-in token is used, and the CI run is started by explicit dispatch.
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Merge upstream into the integration branch
+        id: sync
+        env:
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: |
+          set +e
+          bash .github/scripts/upstream_sync.sh
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Pull request, CI gate and merge
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          STATUS: ${{ steps.sync.outputs.status }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: bash .github/scripts/upstream_pr.sh
+
+      - name: Keep the synchronization report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: upstream-sync-report
+          path: upstream-sync-report.md
+          if-no-files-found: ignore
+
+      # The merge/CI outcome is reported above; a conflict or rejected push must
+      # still turn the run red so the owner is notified.
+      - name: Fail when the synchronization needs attention
+        env:
+          RC: ${{ steps.sync.outputs.rc }}
+          STATUS: ${{ steps.sync.outputs.status }}
+          PR_RESULT: ${{ steps.pr.outputs.result }}
+        run: |
+          echo "sync status: ${STATUS:-unknown} (rc=${RC:-?}); pull request stage: ${PR_RESULT:-n/a}"
+          [ "${RC:-1}" = 0 ] || { echo "::error::synchronization needs attention: ${STATUS:-unknown}"; exit 1; }
+          case "${PR_RESULT:-}" in CI_FAILED|MERGE_FAILED) echo "::error::$PR_RESULT"; exit 1 ;; esac

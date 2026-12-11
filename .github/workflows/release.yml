@@ -18,13 +18,27 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a GitHub release if (and only if) every gate passes. Default: test and build only.'
+        type: boolean
+        default: false
+      validate_release_notes:
+        description: 'Validate the Persian and English release notes even though nothing is published.'
+        type: boolean
+        default: false
+      overwrite_existing:
+        description: 'Allow publish_release to replace the assets of an already existing release for this version.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  # a manual run never cancels (or is cancelled by) the push run of the same commit
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
   cancel-in-progress: true
 
 env:
@@ -32,26 +46,6 @@ env:
   SDK_TARGET: 'ipq40xx/generic'      # only the host apk tool is taken from it
 
 jobs:
-  cancel-superseded:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    outputs:
-      xray_version: ${{ steps.xray-version.outputs.version }}
-    permissions:
-      actions: write
-    steps:
-      - name: Stop superseded builds on master
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=master&event=push&status=in_progress&per_page=100" \
-            --jq '.workflow_runs[] | select(.path == ".github/workflows/release.yml") | .id' |
-            while read -r run; do
-              if [ "$run" -lt "$GITHUB_RUN_ID" ]; then
-                gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/force-cancel" || true
-              fi
-            done
   security:
     uses: ./.github/workflows/security.yml
   # Everything that can be checked without building a package. It runs first
@@ -59,23 +53,56 @@ jobs:
   # syntax error in it is worse than no package at all.
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     outputs:
       xray_version: ${{ steps.xray-version.outputs.version }}
+      release_requested: ${{ steps.plan.outputs.release_requested }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
     permissions:
       contents: read
+      actions: write     # only to cancel superseded master runs (see ci_control.sh cancel)
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # One definition of "is a release requested", used by every job.
+      - name: Plan this execution
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_VALIDATE_RELEASE_NOTES: ${{ inputs.validate_release_notes }}
+        run: bash .github/scripts/ci_control.sh plan
+
+      # Always runs and always says whether it applied (cancellation only
+      # makes sense for a push to master; it never cancels anything else).
+      - name: Stop superseded builds on master (reports NOT APPLICABLE otherwise)
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ci_control.sh cancel
+
+      # Always runs: validates the real notes when a release is requested or
+      # asked for, and otherwise reports NOT APPLICABLE instead of a bare skip.
       - name: Check Persian and English release notes
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release '))
-        run: |
-          version=$(sed -n 's/^VERSION=//p' build/packages.inc.sh)
-          revision=$(sed -n 's/^RELEASE=//p' build/packages.inc.sh)
-          sh build/release-notes.sh "v${version}-r${revision}" >/dev/null
+        env:
+          PLAN_VALIDATE_NOTES: ${{ steps.plan.outputs.validate_notes }}
+          PLAN_TAG: ${{ steps.plan.outputs.release_tag }}
+        run: bash .github/scripts/ci_control.sh notes
 
       - name: Set up Go for the Amnezia importer
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -104,6 +131,16 @@ jobs:
 
       - name: Test automatic Xray version selection
         run: python3 test/test-build-xray-version.py
+
+      # The release decision logic itself is under test: NOT APPLICABLE on a
+      # test-only run, BLOCKED unless every gate holds, no duplicate releases.
+      - name: Test the CI control plane
+        run: |
+          set -euo pipefail
+          sh test/test-ci-control.sh
+          bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
+          python3 -m py_compile .github/scripts/ci_audit.py
+          sh -n build/live-smoke.sh
 
       - name: Install parser, firewall and DNS test tools
         run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev haproxy apache2-utils
@@ -549,52 +586,59 @@ jobs:
 
       # Separate from the suites above because it depends on somebody else's
       # server list being up this morning, which is not a reason to fail a
-      # build. It is here because it is the only check that reads what the
-      # world is actually publishing today rather than a fixture written
-      # months ago - a subscription that changes shape shows up here first.
-      - name: Read the live list (informational)
+      # build. It reads what the world publishes today, and classifies external
+      # data apart from the deterministic suites that already passed above:
+      # entries refused by the official core for the FinalMask `merge` type are
+      # re-tested against the Xray-patterniha core Zirgozar selects for them.
+      - name: Read the live list (informational, external data)
         continue-on-error: true
+        run: bash .github/scripts/live_subscription_check.sh "$PWD/prebuilt/x86_64/xray" "$PWD/.test-tools/patterniha/xray"
+
+  # The Xray live smoke test. It runs exactly once per execution, on the one
+  # runner type that can execute the x86_64 binary, instead of being a
+  # conditional step inside 30 architecture jobs where 29 of them skipped it.
+  # It is a required prerequisite of the release gate.
+  live-smoke:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Xray live smoke test (real binary, ports, statistics API, clean stop)
+        env:
+          XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
         run: |
           set -euo pipefail
-          # awk with an exit, not `sed | head -1`: the same broken-pipe trap.
-          sub=$(awk -F"'" '/option url /{print $2; exit}' \
-                package/zirgozar/files/zirgozar.config)
-          echo "source: $sub"
-          curl -fsSL --retry 3 -o live.txt "$sub"
-          echo "lines: $(grep -c . live.txt)"
-          LC_ALL=C awk -f package/zirgozar/files/zgz-parse < live.txt > live.tsv
-          echo "parsed: $(wc -l < live.tsv) servers"
-          test "$(wc -l < live.tsv)" -gt 0
-          cut -f3 live.tsv | sort | uniq -c | sort -rn
+          sh build/live-smoke.sh
+          {
+            echo '### Xray live smoke test'
+            echo
+            echo '| Status | Check |'
+            echo '|---|---|'
+            echo "| PASSED | official release ${XRAY_VERSION} resolved, downloaded, ELF x86-64 verified |"
+            echo '| PASSED | configuration generated by zgz-mkconfig and accepted by `xray run -test` |'
+            echo '| PASSED | real process started; ports 1082, 1053 and 10853 listening |'
+            echo '| PASSED | statistics API answered with `outbound>>>proxy>>>traffic` |'
+            echo '| PASSED | SIGTERM stop: process exited, ports released |'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          # Every single one, in front of the binary that would have to run it.
-          rej=0; rej_merge=0; rej_other=0
-          while IFS=$'\t' read -r tag label proto host port payload; do
-            case "$proto" in hysteria2|tuic) continue ;; esac
-            printf '{"log":{"loglevel":"none"},"outbounds":[%s]}' \
-              "$(printf '%s' "$payload" | sed 's/^{/{"tag":"proxy",/')" > one.json
-            if ! ./prebuilt/x86_64/xray run -test -config one.json >one.err 2>&1; then
-              rej=$((rej+1))
-              # Why, not just how many. A mask type only Xray-patterniha has
-              # ("unknown config id: merge") is a different finding from an
-              # entry that is malformed, and neither may be hidden or counted
-              # as working. Zirgozar selects the patterniha core for the first
-              # kind (find_xray, test/test-xray-merge-mask.sh).
-              if grep -q 'unknown config id: merge' one.err; then
-                rej_merge=$((rej_merge+1))
-              else
-                rej_other=$((rej_other+1))
-                echo "Live subscription entry rejected by the core: $proto $host:$port"
-                tail -n 4 one.err | cut -c1-240
-              fi
-            fi
-          done < live.tsv
-          echo "rejected by the core: $rej of $(wc -l < live.tsv) (merge mask, patterniha-only: $rej_merge; other: $rej_other)"
-          printf '### Live subscription check\n\nRejected by the official core: %s of %s. Of those, %s use the FinalMask type `merge`, which only Xray-patterniha 26.10.27+ implements (Zirgozar selects that core for them), and %s are rejected for another reason. This external-data check is informational; deterministic config tests remain mandatory.\n' \
-            "$rej" "$(wc -l < live.tsv)" "$rej_merge" "$rej_other" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep diagnostics when the smoke test fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: live-smoke-diagnostics
+          path: live-smoke-diag/
+          if-no-files-found: warn
 
   build:
     needs: [test, security]
+    timeout-minutes: 60
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -676,52 +720,14 @@ jobs:
       - name: Build the Amnezia importer
         run: sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
 
-      - name: Fetch Xray for the live smoke test
-        if: matrix.name == 'x86_64'
-        env:
-          XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
+      # The Xray live smoke test is NOT repeated here: its binary is x86_64
+      # and only runs on the dedicated `live-smoke` job. This job does what is
+      # meaningful for ${{ matrix.openwrt_arch }}: a native package build and
+      # signature/content verification of the APK and IPK for that architecture.
+      - name: Report this architecture's test scope
         run: |
-          set -euo pipefail
-          . ./build/packages.inc.sh
-          ensure_xray "$PWD" x86_64
-          ls -l prebuilt/${{ matrix.openwrt_arch }}/xray
-          file prebuilt/${{ matrix.openwrt_arch }}/xray
-
-      - name: Start it for real
-        if: matrix.name == 'x86_64'
-        run: |
-          set -euo pipefail
-          # Accepting a configuration and being able to serve it are different
-          # things, and the difference is where this went wrong on a real
-          # router: the core read the file, said nothing, stayed alive and
-          # never listened. So start it and look for the socket.
-          cat > best.json <<'EOF'
-          {"protocol":"freedom"}
-          EOF
-          ZGZ_LIB="$PWD/package/zirgozar/files" ZGZ_ETC="$PWD" ZGZ_RUN="$PWD" \
-            sh package/zirgozar/files/zgz-mkconfig > cfg.json
-          ./prebuilt/x86_64/xray run -test -config cfg.json
-          sudo ./prebuilt/x86_64/xray run -config cfg.json > xray.log 2>&1 &
-          xpid=$!
-          for i in $(seq 1 15); do
-            if ss -lntu 2>/dev/null | grep -qE '[:.](1082|1053|10853)[[:space:]]'; then break; fi
-            sleep 1
-          done
-          ss -lntu 2>/dev/null | grep -E '[:.](1082|1053|10853)[[:space:]]' || {
-            echo "::error::the core started but never listened"
-            echo "--- it said:"; cat xray.log
-            sudo kill $xpid 2>/dev/null || true
-            exit 1
-          }
-          echo "== listening on the transparent proxy, DNS and stats ports"
-
-          # And the stats interface has to answer, because the traffic page
-          # reads it and a silent failure there shows zero for ever.
-          ./prebuilt/x86_64/xray api statsquery --server=127.0.0.1:10853 \
-            | grep -q 'outbound>>>proxy>>>traffic' \
-            || { echo "::error::the stats interface did not answer"; exit 1; }
-          echo "== the stats interface answers"
-          sudo kill $xpid 2>/dev/null || true
+          echo "Xray live smoke test: NOT APPLICABLE on ${{ matrix.openwrt_arch }} — it runs once in the dedicated live-smoke job (x86_64 binary)."
+          echo "This job: Amnezia importer build, APK build+sign+verify, IPK build, content/permission/version checks, unified-package migration."
 
       - name: Fetch the apk tool from an OpenWrt SDK
         run: |
@@ -760,7 +766,7 @@ jobs:
       - name: Build and sign APK packages for ${{ matrix.openwrt_arch }}
         env:
           XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
-          RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release ')) }}
+          RELEASE_BUILD: ${{ needs.test.outputs.release_requested }}
           ZGZ_RELEASE_APK_KEY: ${{ secrets.ZGZ_RELEASE_APK_KEY }}
         run: |
           set -euo pipefail
@@ -902,14 +908,75 @@ jobs:
             dist/*.ipk
             dist/zirgozar-build.pem
 
+  # Explains, on every run, whether a release may be published and why. It
+  # never publishes. It also assembles and verifies the release tree on every
+  # run, so release assembly is tested even when nothing is published.
+  release-gate:
+    needs: [test, security, live-smoke, build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      status: ${{ steps.decide.outputs.status }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assemble and verify the release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RES_BUILD: ${{ needs.build.result }}
+        run: |
+          set -euo pipefail
+          { echo; echo '### Release artifact verification'; echo; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RES_BUILD" != success ]; then
+            echo "| NOT RUN | architecture builds were '$RES_BUILD', so there is nothing to assemble |" >> "$GITHUB_STEP_SUMMARY"
+            echo "NOT RUN — architecture builds were '$RES_BUILD'"
+            exit 0
+          fi
+          rm -rf artifacts && mkdir artifacts
+          gh run download "${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --dir artifacts
+          bash .github/scripts/assemble_release.sh artifacts release | tee "$RUNNER_TEMP/assemble.log"
+          echo "| PASSED | $(tail -n 1 "$RUNNER_TEMP/assemble.log") |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Decide whether publication is allowed
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          INPUT_OVERWRITE_EXISTING: ${{ inputs.overwrite_existing }}
+          PLAN_RELEASE_REQUESTED: ${{ needs.test.outputs.release_requested }}
+          PLAN_TAG: ${{ needs.test.outputs.release_tag }}
+          RES_TEST: ${{ needs.test.result }}
+          RES_SECURITY: ${{ needs.security.result }}
+          RES_LIVE_SMOKE: ${{ needs.live-smoke.result }}
+          RES_BUILD: ${{ needs.build.result }}
+        run: bash .github/scripts/ci_control.sh decide
+
+  # Runs only when release-gate said PUBLISH ALLOWED. In every other case the
+  # gate has already stated why (RELEASE NOT REQUESTED or BLOCKED) and the
+  # ci-summary job audits that this skip is the explained one.
   release:
-    needs: build
+    needs: [test, security, live-smoke, build, release-gate]
+    if: ${{ !cancelled() && needs.release-gate.outputs.publish == 'true' }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'Release '))
+    timeout-minutes: 60
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -940,26 +1007,7 @@ jobs:
           sh build/build-arm-softfloat.sh aether release
 
       - name: Lay the files out for the release
-        run: |
-          set -euo pipefail
-          mkdir -p release
-          for dir in artifacts/zirgozar-*; do
-            arch="${dir#artifacts/zirgozar-}"
-            for f in "$dir"/*.apk; do
-              base=$(basename "$f" .apk)
-              case "$base" in
-                luci-app-*) cp -f "$f" "release/$base.apk" ;;   # noarch, one copy
-                *)          cp -f "$f" "release/$base.$arch.apk" ;;
-              esac
-            done
-            # .ipk filenames already carry the architecture
-            for f in "$dir"/*.ipk; do cp -f "$f" "release/$(basename "$f")"; done
-          done
-          ls -l release/
-          cp build/keys/zirgozar.pem release/zirgozar.pem
-          python3 build/package-chunks.py release --index-only
-          printf 'unified-v1\n' > release/PACKAGE_LAYOUT
-          (cd release && sha256sum * > SHA256SUMS)
+        run: bash .github/scripts/assemble_release.sh artifacts release
 
       - name: Attest final release assets
         id: provenance
@@ -982,26 +1030,52 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.test.outputs.release_tag }}
+          OVERWRITE: ${{ inputs.overwrite_existing }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^VERSION=//p' build/packages.inc.sh)
           revision=$(sed -n 's/^RELEASE=//p' build/packages.inc.sh)
           expected="v${version}-r${revision}"
-          case "$GITHUB_REF" in
-            refs/tags/v*) tag="$GITHUB_REF_NAME" ;;
-            refs/heads/master) tag="$expected" ;;
-            *) exit 1 ;;
-          esac
-          test "$tag" = "$expected"
+          test "$TAG" = "$expected"
 
-          sh build/release-notes.sh "$tag" > notes.md
+          sh build/release-notes.sh "$TAG" > notes.md
 
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release/* --clobber
-            gh release edit   "$tag" --title "$tag" --notes-file notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # the gate lets an existing release through only with overwrite_existing=true
+            test "$OVERWRITE" = true
+            gh release upload "$TAG" release/* --clobber
+            gh release edit   "$TAG" --title "$TAG" --notes-file notes.md
           else
-            gh release create "$tag" release/* \
+            gh release create "$TAG" release/* \
               --target "$GITHUB_SHA" \
-              --title "$tag" \
+              --title "$TAG" \
               --notes-file notes.md
           fi
+          echo "### Release published: $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  # Last word on the execution: every job's status in the six-state vocabulary
+  # and an audit of every skipped job and step. Fails when a mandatory job did
+  # not succeed, or when anything was skipped without an explanation.
+  ci-summary:
+    needs: [test, security, live-smoke, build, release-gate, release]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit job results and skipped steps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          GATE_STATUS: ${{ needs.release-gate.outputs.status }}
+          SELF_JOB: ci-summary
+        run: python3 .github/scripts/ci_audit.py

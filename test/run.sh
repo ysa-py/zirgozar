@@ -55,6 +55,7 @@ sh test/test-xray-merge-mask.sh || rc=1
 python3 test/test-server-wireguard.py || rc=1
 python3 test/test-haproxy-console.py || rc=1
 sh test/test-finalmask-check.sh || rc=1
+sh test/test-ci-control.sh || rc=1
 sh test/test-patterniha.sh || rc=1
 sh test/test-lx-options.sh || rc=1
 sh test/test-dns-bootstrap.sh || rc=1
