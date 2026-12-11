@@ -39,7 +39,7 @@ if [ -n "$PATTERN" ] && [ -x "$PATTERN" ]; then have_pattern=true; echo "pattern
 
 ok=0; skipped_proto=0; merge_total=0; merge_ok=0; merge_bad=0; other=0
 : > "$work/problems.txt"
-while IFS=$'\t' read -r tag label proto host port payload; do
+while IFS=$'\t' read -r _tag _label proto host port payload; do
 	case "$proto" in hysteria2|tuic) skipped_proto=$((skipped_proto + 1)); continue ;; esac
 	printf '{"log":{"loglevel":"none"},"outbounds":[%s]}' \
 		"$(printf '%s' "$payload" | sed 's/^{/{"tag":"proxy",/')" > "$work/one.json"

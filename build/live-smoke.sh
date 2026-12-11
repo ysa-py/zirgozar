@@ -122,7 +122,7 @@ while [ "$i" -lt 15 ]; do
 done
 ss -lntu 2>/dev/null | grep -E "$PORTS_RE" | tee -a "$DIAG/steps.log" || fail "the core started but never listened"
 for p in 1082 1053 10853; do
-	ss -lntu 2>/dev/null | grep -qE "[:.]$p[[:space:]]" || fail "required port $p is not listening"
+	ss -lntu 2>/dev/null | grep -qE "[:.]${p}[[:space:]]" || fail "required port $p is not listening"
 done
 say "   listening on the transparent proxy, DNS and statistics ports"
 
