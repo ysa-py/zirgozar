@@ -6,6 +6,10 @@ from pathlib import Path
 import urllib.request
 
 
+class NoPublicReleases(Exception):
+    """The release list was fetched correctly and is empty: nothing to count."""
+
+
 def pages(url):
     while url:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "zirgozar-downloads"}
@@ -35,7 +39,7 @@ def total_downloads(repo):
                 raise ValueError("Invalid download count")
             total += count
     if not releases:
-        raise ValueError("No public releases; keeping the previous badge")
+        raise NoPublicReleases(repo)
     return total
 
 
@@ -53,9 +57,25 @@ def badge(total):
 '''
 
 
-if __name__ == "__main__":
-    total = total_downloads(os.environ.get("GITHUB_REPOSITORY", "dreamboxone/zirgozar"))
+def main():
+    repo = os.environ.get("GITHUB_REPOSITORY", "dreamboxone/zirgozar")
+    try:
+        total = total_downloads(repo)
+    except NoPublicReleases:
+        # A valid, empty answer is not a failure (a fork that has not published
+        # yet). A network or API error still raises and fails the workflow.
+        message = f"NOT APPLICABLE - {repo} has no public releases; the badge is left unchanged."
+        print(message)
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+                handle.write(f"### Downloads badge\n\n{message}\n")
+        return 0
     target = Path(__file__).resolve().parents[1] / "badges" / "downloads.svg"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(badge(total), encoding="utf-8")
     print(f"Total downloads: {total}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
