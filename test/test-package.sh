@@ -170,8 +170,17 @@ echo "== settings the scripts read all have a default in the shipped config"
 CONF="$ROOT/package/zirgozar/files/zirgozar.config"
 # Capitals too: some options are named that way - fragment_maxSplit -
 # and a name cut short at its first capital is a name that is never found.
-for k in $(grep -ho 'cfg\(_bool\)\? [a-zA-Z_0-9]*' "$ROOT"/package/zirgozar/files/* |
-           awk '{print $2}' | sort -u); do
+scan_err="$(mktemp)" || exit 1
+settings_read="$(find "$ROOT/package/zirgozar/files" -maxdepth 1 -type f \
+    -exec grep -ho 'cfg\(_bool\)\? [a-zA-Z_0-9]*' {} + 2> "$scan_err" |
+    awk '{print $2}' | sort -u)"
+if [ -s "$scan_err" ]; then
+	bad "settings scan emitted a diagnostic: $(cat "$scan_err")"
+else
+	ok 'settings scan visits files only, without directory-read warnings'
+fi
+rm -f "$scan_err"
+for k in $settings_read; do
 	case "$k" in enabled) continue ;; esac
 	# a commented default counts: it documents the setting and its value
 	if grep -Eq "(option|list) $k " "$CONF"; then
