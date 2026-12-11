@@ -67,7 +67,7 @@ function restore(snap) {
 }
 
 function parse(text, fallback) {
-	try { return JSON.parse(text); } catch (e) { return fallback; }
+	try { return JSON.parse(text); } catch { return fallback; }
 }
 
 /* How long ago something was measured, in one short token: a verification from
@@ -125,7 +125,7 @@ return view.extend({
 	},
 
 	render: function(loaded) {
-		var self = this, data = loaded[1] || {};
+		var data = loaded[1] || {};
 		i18n.setLang(uci.get('zirgozar', 'config', 'lang'));
 		var m = new form.Map('zirgozar', _('Profiles'),
 			_('Three profiles share one LAN-facing VPN entry and one routing core. Only routes whose real request through the whole path succeeded receive traffic; nothing falls back to your ISP.'));
@@ -246,7 +246,6 @@ return view.extend({
 			_('While no route is admitted, the protected resolver answers REFUSED immediately instead of leaving every client to time out. Lookups never go to a direct or ISP resolver either way.'));
 		o.default = '1'; o.rmempty = false;
 
-		var view = this;
 		return m.render().then(function(node) {
 			var box = E('div', { 'class': 'cbi-section', 'id': 'zgz-profile-status', 'dir': i18n.dir() });
 			var alertBox = E('div', { 'id': 'zgz-profile-alert' });
@@ -255,7 +254,7 @@ return view.extend({
 			var verify = E('button', { 'class': 'btn cbi-button cbi-button-action',
 				'click': function(ev) {
 					ev.target.disabled = true;
-					return callAction('profile_dns_verify', '').then(function(r) {
+					return callAction('profile_dns_verify', '').then(function() {
 						ui.addNotification(null, E('p', _('DNS verification started. The result appears below when it is done.')), 'info');
 					}).catch(function(e) {
 						ui.addNotification(null, E('p', e.message), 'danger');
@@ -302,7 +301,7 @@ return view.extend({
 
 	/* Save, ask the backend whether it accepts what was saved, and put the
 	   previous values back if it does not. */
-	handleSave: function(ev) {
+	handleSave: function() {
 		var snap = snapshot();
 		return view.prototype.handleSave.apply(this, arguments).then(function() {
 			return callProfile();

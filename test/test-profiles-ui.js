@@ -20,18 +20,18 @@ const backend = ['zgz-profile', 'zgz-mkconfig', 'zirgozar.init', 'zgz-common.sh'
 const options = [];
 class Option { constructor(type, name, title, desc) { Object.assign(this, { type, name, title, description: desc, deps: [], values: [] }); }
 	value(v, l) { this.values.push([v, l]); } depends(k, v) { this.deps.push([k, v]); } }
-const form = { Map: class { constructor(c, t, d) { this.title = t; } section() { return { tab() {}, taboption: (tab, type, name, title, desc) => { const o = new Option(type, name, title, desc); options.push(o); return o; } }; }
+const form = { Map: class { constructor(...a) { this.title = a[1]; } section() { return { tab() {}, taboption: (...a) => { const o = new Option(a[1], a[2], a[3], a[4]); options.push(o); return o; } }; }
 	render() { return Promise.resolve({ node: true }); } }, NamedSection: 1, MultiValue: 'MultiValue', ListValue: 'ListValue', Flag: 'Flag', Value: 'Value' };
 let config = {}; const calls = [];
-const uci = { load: () => Promise.resolve(), get: (c, s, k) => config[k], set: (c, s, k, v) => { calls.push(['set', k, v]); config[k] = v; },
-	unset: (c, s, k) => { calls.push(['unset', k]); delete config[k]; }, save: () => { calls.push(['save']); return Promise.resolve(); } };
+const uci = { load: () => Promise.resolve(), get: (...a) => config[a[2]], set: (...a) => { calls.push(['set', a[2], a[3]]); config[a[2]] = a[3]; },
+	unset: (...a) => { calls.push(['unset', a[2]]); delete config[a[2]]; }, save: () => { calls.push(['save']); return Promise.resolve(); } };
 let profileReply = { settings_ok: 1, valid: 1, status: '{"routes":[]}', dns: '{"routes":[]}', events: '', ports: '' };
 const actions = [];
 const rpc = { declare: spec => spec.method === 'profile' ? () => Promise.resolve(profileReply) : (...a) => { actions.push(a); return Promise.resolve({}); } };
 const strings = [];
 const i18n = { tr: s => { strings.push(s); return s; }, get: () => 'en', dir: () => 'ltr', setLang() {} };
 const notes = [];
-const ui = { addNotification: (t, c, k) => notes.push(k) };
+const ui = { addNotification: (...a) => notes.push(a[2]) };
 /* Every element the page builds is kept, so what it renders can be read back
  * as text: an alert nobody can find in the DOM is an alert nobody sees. */
 const made = [];
@@ -40,12 +40,11 @@ function node(tag, attrs, kids) {
 		appendChild(k) { this.kids.push(k); }, querySelector: () => null,
 		replaceChildren(...k) { this.kids = k; }, replaceWith() {}, textContent: '' };
 }
-const el = () => node();
 const E = (tag, attrs, kids) => { const n = node(tag, attrs, kids); made.push(n); return n; };
 const textOf = n => typeof n === 'string' ? n : (n && n.kids ? n.kids.map(textOf).join(' ') : '');
 const L = { toArray: v => v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s+/).filter(Boolean) };
 let baseSaves = 0;
-function View() {} View.prototype.handleSave = function() { baseSaves++; return Promise.resolve(); }; View.extend = o => Object.assign(Object.create(View.prototype), o);
+function View() {} View.prototype.handleSave = function() { return Promise.resolve(); }; View.extend = o => Object.assign(Object.create(View.prototype), o);
 const win = { setTimeout: () => 0, location: { reload() { win.reloaded = true; } } };
 const page = new Function('view', 'form', 'rpc', 'poll', 'ui', 'uci', 'i18n', 'E', 'L', 'window', 'setTimeout', source)(
 	View, form, rpc, { add() {} }, ui, uci, i18n, E, L, win, () => 0);
@@ -105,6 +104,7 @@ const page = new Function('view', 'form', 'rpc', 'poll', 'ui', 'uci', 'i18n', 'E
 	View.prototype.handleSave = function() { baseSaves++; config.route_fail_threshold = '99'; config.route_pin = 'C_TOR_REVERSE_OUT'; return Promise.resolve(); };
 	calls.length = 0; notes.length = 0; win.reloaded = false;
 	await page.handleSave.call(page, {});
+	assert.equal(baseSaves, 1, 'the underlying save ran exactly once');
 	assert.equal(config.route_fail_threshold, '3', 'the old value is back');
 	assert.equal(config.route_pin, undefined, 'a key that did not exist is removed again');
 	assert.equal(config.aether_profile, 'a');
