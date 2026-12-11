@@ -2829,6 +2829,7 @@ pkg_refresh() {
 #   - a reverse carrier is TCP only: MASQUE over HTTP/2, never plain WireGuard
 #     or classic gool.
 ZGZ_MODE_ERR=""
+# shellcheck disable=SC2034 # ZGZ_MODE_ERR is read by zgz-aether, zgz-profile and the tests
 aether_modes_validate() {
 	_amv_t="${1:-off}"; _amv_p="${2:-off}"; _amv_proto="${3:-}"; _amv_tr="${4:-}"
 	[ -n "$_amv_t" ] || _amv_t=off

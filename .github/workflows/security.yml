@@ -48,9 +48,21 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           WARNING_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '3ea0de455c7f6868e67c66e379c8fa267158e597' }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
         run: |
+          set -euo pipefail
           python3 test/test-warning-policy.py
-          python3 build/check-shell-warnings.py "$WARNING_BASE" "$RUNNER_TEMP/zirgozar-warnings.json"
+          bases="$WARNING_BASE"
+          # An upstream-sync pull request also brings in code that upstream
+          # itself already carries warnings in. Those are inventoried against
+          # the upstream tip; anything the fork adds is still rejected.
+          if [ "$PR_HEAD_REF" = integration/upstream-sync ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            git fetch --no-tags --quiet https://github.com/dreamboxone/zirgozar.git master
+            bases="$bases,$(git rev-parse FETCH_HEAD)"
+            echo "Upstream-sync pull request: second warning baseline is upstream $(git rev-parse --short FETCH_HEAD)"
+          fi
+          python3 build/check-shell-warnings.py "$bases" "$RUNNER_TEMP/zirgozar-warnings.json"
       - name: Upload ShellCheck warning inventory
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

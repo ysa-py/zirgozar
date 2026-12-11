@@ -58,9 +58,23 @@ def classify(current, previous):
             new.append(item)
     return new, retained
 
-def scan(base, output):
-    if not base or set(base) == {"0"}:
-        base = INITIAL_BASE
+def merge_previous(lists):
+    """Union of several baselines: a finding is retained when any baseline
+    carries it. Per fingerprint the largest count wins, so a duplicate is only
+    forgiven as often as one baseline really had it."""
+    best = {}
+    for items in lists:
+        counts = Counter(fingerprint(item) for item in items)
+        for item in items:
+            key = fingerprint(item)
+            if counts[key] > best.get(key, (0, None))[0]:
+                best[key] = (counts[key], item)
+    merged = []
+    for count, item in best.values():
+        merged.extend([item] * count)
+    return merged
+
+def load_baseline(base):
     if not re.fullmatch(r"[a-f0-9]{40,64}", base):
         raise ValueError("Invalid warning baseline revision")
     git("cat-file", "-e", base + "^{commit}")
@@ -73,6 +87,17 @@ def scan(base, output):
         mode, kind, object_id = meta.split()
         if kind == b"blob" and mode in (b"100644", b"100755"):
             historical[os.fsdecode(name)] = object_id.decode()
+    return historical
+
+def scan(base, output):
+    # One revision, or several separated by commas. The upstream-sync pull
+    # request passes the fork base and the upstream tip: a warning that
+    # upstream already carries is not new, one the fork adds still is.
+    bases = [item.strip() for item in (base or "").split(",") if item.strip()]
+    if not bases or set("".join(bases)) == {"0"}:
+        bases = [INITIAL_BASE]
+    base = ",".join(bases)
+    baselines = [load_baseline(item) for item in bases]
     new, retained = [], []
     checked = 0
     for raw_name in git("ls-files", "-z").split(b"\0"):
@@ -90,12 +115,14 @@ def scan(base, output):
         current = diagnostics(name, source, shell)
         if not current:
             continue
-        previous = []
-        if name in historical:
-            old = git("cat-file", "blob", historical[name])
-            old_shell = shell_type(name, old)
-            if old_shell == shell:
-                previous = current if old == source else diagnostics(name, old, old_shell)
+        lists = []
+        for historical in baselines:
+            if name in historical:
+                old = git("cat-file", "blob", historical[name])
+                old_shell = shell_type(name, old)
+                if old_shell == shell:
+                    lists.append(current if old == source else diagnostics(name, old, old_shell))
+        previous = merge_previous(lists) if len(lists) > 1 else (lists[0] if lists else [])
         added, remaining = classify(current, previous)
         new.extend(added)
         retained.extend(remaining)

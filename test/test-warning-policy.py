@@ -27,4 +27,8 @@ for changed in (finding(source_line="cat $value"), finding(file="other.sh"),
     assert policy.classify([changed], [old]) == ([changed], [])
 error = finding(level="error")
 assert policy.classify([error], [error]) == ([error], [])
-print("Warning policy: movement, duplicates, edited source and unconditional error rejection passed")
+other = finding(code=3043, message="local is undefined", source_line="local x")
+assert policy.classify([old, other], policy.merge_previous([[old], [other]])) == ([], [old, other])
+assert policy.classify([old, old], policy.merge_previous([[old], [old]])) == ([old], [old])
+assert policy.merge_previous([]) == []
+print("Warning policy: multiple baselines, movement, duplicates, edited source and unconditional error rejection passed")
