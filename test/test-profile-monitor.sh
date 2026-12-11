@@ -237,6 +237,57 @@ tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
 mode "$TOR" ok
 
+echo "== a setting that is not a number"
+# A save through the page is validated, but a value can arrive from an older
+# configuration, a restored backup, or a hand edit of UCI. Such a value must
+# fall back to its documented default, be reported, and change nothing about
+# how routes are judged. Before this, comparing it with -gt was an error in
+# ash: every tick printed "Illegal number" on stderr and the guard the setting
+# belonged to quietly switched itself off.
+S; _before="$(J "[ (r['route'], r['state'], r['score']) for r in d['routes']]" < "$RIG/s.json")"
+: > "$RIG/tick.err"
+for bad in route_max_latency_ms route_fail_threshold route_min_samples route_stall_secs \
+	route_recover_threshold route_quarantine_secs route_probe_timeout route_health_interval; do
+	rig_set "$bad" '400ms'
+	tick
+	if [ -s "$RIG/tick.err" ]; then bad "a malformed $bad wrote [$(head -1 "$RIG/tick.err")] to stderr"; else ok "a malformed $bad is not an error on every tick"; fi
+	rig_unset "$bad"
+done
+S
+check "$(J "[ (r['route'], r['state'], r['score']) for r in d['routes']]" < "$RIG/s.json")" "$_before" 'the routes are judged exactly as before'
+check "$(J "[i['option'] for i in d['settings_ignored']]" < "$RIG/s.json")" '[]' 'and nothing stays reported once the values are gone'
+rig_set route_max_latency_ms '400ms'
+_ev0="$(wc -l < "$RIG/run/workers/events.log")"
+tick; tick; S
+check "$(J "[i['option'] for i in d['settings_ignored']]" < "$RIG/s.json")" "['route_max_latency_ms']" 'a setting that is still bad is reported, not hidden'
+check "$(J "d['settings_ignored'][0]['using']" < "$RIG/s.json")" 0 'with the value actually in force'
+check "$("$P" status | grep -c 'ignored setting: route_max_latency_ms=400ms is not a usable number - using 0')" 1 'and the plain status says so in words'
+check "$(tail -n "+$((_ev0 + 1))" "$RIG/run/workers/events.log" | grep -c 'route_max_latency_ms=400ms is not a usable number')" 1 'the log mentions it once, not once per tick'
+check "$(cat "$RIG/tick.err")" "" 'and never on stderr'
+rig_unset route_max_latency_ms
+: > "$RIG/tick.err"
+tick; S
+check "$(J "[i['option'] for i in d['settings_ignored']]" < "$RIG/s.json")" '[]' 'fixing the setting clears the report at the next pass'
+check "$(cat "$RIG/tick.err")" "" 'with a clean stderr'
+
+echo "== a failing probe below the threshold says why"
+# The report has to answer "why is this route carrying nothing?" on its own.
+# A route that misses one probe is out of balancing but not yet quarantined,
+# and it must say how close it is to being pulled - without a quarantine it
+# does not need and without a restart.
+rig_set route_fail_threshold 3
+mode "$PSI" fail
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" DEGRADED 'one failed probe below the threshold is degraded'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 0 'and it is out of balancing meanwhile'
+check "$(RS C_PSIPHON_REVERSE_OUT "['reason']")" 'probe failed 1 of 3; out of balancing until it answers' 'the reason counts the misses'
+check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" "" 'no quarantine is started for it'
+check "$(alive "$WP_c_psiphon")" alive 'and its worker is left alone'
+mode "$PSI" ok
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'one good probe puts it straight back'
+rig_set route_fail_threshold 1
+
 echo "== the main switch is authoritative"
 rig_set enabled 0
 check "$("$P" tick 2>&1)" 'Main switch is off - not monitoring' 'with the main switch off the monitor does nothing'

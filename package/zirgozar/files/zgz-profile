@@ -338,6 +338,48 @@ num_in() { # key min max
 	return 0
 }
 
+# A number the monitor may safely compare. `check_settings` rejects a bad value
+# when it is saved through the page, but UCI can hold one that never went
+# through it: an old configuration, a restored backup, a value written by hand
+# or by another tool. Comparing that with -gt is an error in ash, not a false
+# answer, so every guard built on it silently switched itself off and each tick
+# printed "Illegal number" into the log. Every numeric read of the monitor goes
+# through here: an unusable value becomes the documented default, and the
+# substitution is recorded so `status` says what was ignored instead of leaving
+# the user with a protection that quietly does nothing.
+cfg_num() { # key default
+	_v="$(cfg "$1" '')"
+	case "$_v" in
+		'') printf '%s\n' "$2" ;;
+		*[!0-9]*) cfg_num_ignored "$1" "$_v" "$2"; printf '%s\n' "$2" ;;
+		# A whole number is used exactly as written, even one outside the range
+		# the page accepts: it cannot break the shell, and a value edited into
+		# UCI on purpose should mean what it says.
+		*) printf '%s\n' "$_v" ;;
+	esac
+}
+
+# key=value|used-instead, one line per option, for the pass in progress.
+cfg_num_ignored() {
+	_f="${ZGZ_RUN:-/tmp}/settings.invalid.tmp"
+	grep -q "^$1=" "$_f" 2>/dev/null && return 0
+	printf '%s=%s|%s\n' "$1" "$2" "$3" >> "$_f" 2>/dev/null || true
+}
+
+# The options the last pass had to replace, re-checked against UCI as it is
+# now, so a value the user has since fixed is not reported any more.
+# Prints "key<TAB>value<TAB>used-instead", one per line.
+settings_ignored_list() {
+	_f="${ZGZ_RUN:-/tmp}/settings.invalid"
+	[ -s "$_f" ] || return 0
+	while IFS= read -r _ln; do
+		_k="${_ln%%=*}"; _r="${_ln#*=}"; _v="${_r%%|*}"; _u="${_r#*|}"
+		[ -n "$_k" ] || continue
+		[ "$(cfg "$_k" '')" = "$_v" ] || continue
+		printf '%s\t%s\t%s\n' "$_k" "$_v" "$_u"
+	done < "$_f"
+}
+
 route_tag_known() {
 	route_defs | cut -f1 | grep -x "$1" >/dev/null
 }
@@ -505,7 +547,7 @@ xray_api() { echo "127.0.0.1:$(cfg api_port 10853)"; }
 probe_route() { # port -> "ok MS" | "fail"
 	_u1="$(cfg route_probe_url 'https://www.gstatic.com/generate_204')"
 	_u2="$(cfg route_probe_url2 'https://cp.cloudflare.com/generate_204')"
-	_tmo="$(cfg route_probe_timeout 8)"
+	_tmo="$(cfg_num route_probe_timeout 8)"
 	for _u in "$_u1" "$_u2"; do
 		_o="$(curl -s -o /dev/null --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$_tmo" \
 			-w '%{http_code} %{time_total}' "$_u" 2>/dev/null)" || continue
@@ -616,16 +658,13 @@ tick_route() { # tag worker port kind carrier
 	_tag="$1"; _w="$2"; _port="$3"; _kind="$4"; _car="$5"
 	_dir="$WROOT/$_w"
 	_t="$(now)"
-	_failmax="$(cfg route_fail_threshold 3)"; _okmax="$(cfg route_recover_threshold 2)"
-	_qsecs="$(cfg route_quarantine_secs 300)"; _maxms="$(cfg route_max_latency_ms 0)"
-	_minsamp="$(cfg route_min_samples 5)"; _stall="$(cfg route_stall_secs 120)"
-	_rmax="$(cfg route_restart_max 5)"
-	_rcool="$(cfg route_restart_cooldown 1800)"
-	case "$_rcool" in ''|*[!0-9]*) _rcool=1800 ;; esac
-	_egs="$(cfg route_egress_secs 900)"
-	case "$_egs" in ''|*[!0-9]*) _egs=900 ;; esac
-	_sref="$(cfg route_score_latency_ref 400)"
-	case "$_sref" in ''|*[!0-9]*) _sref=400 ;; esac
+	_failmax="$(cfg_num route_fail_threshold 3)"; _okmax="$(cfg_num route_recover_threshold 2)"
+	_qsecs="$(cfg_num route_quarantine_secs 300)"; _maxms="$(cfg_num route_max_latency_ms 0)"
+	_minsamp="$(cfg_num route_min_samples 5)"; _stall="$(cfg_num route_stall_secs 120)"
+	_rmax="$(cfg_num route_restart_max 5)"
+	_rcool="$(cfg_num route_restart_cooldown 1800)"
+	_egs="$(cfg_num route_egress_secs 900)"
+	_sref="$(cfg_num route_score_latency_ref 400)"
 
 	_pid="$(cat "$_dir/pid" 2>/dev/null)" || _pid=""
 	_pst="$(cat "$_dir/start" 2>/dev/null)" || _pst=""
@@ -688,6 +727,10 @@ tick_route() { # tag worker port kind carrier
 	case "$_state" in
 		FAILED) _quar=1; _reason="process, listener or probe failure" ;;
 		ACTIVE_WITHOUT_EXPECTED_PROGRESS) _quar=1; _reason="connections open, no bytes for ${_stall}s and probe failing" ;;
+		# Below the threshold nothing is done to the route, but the report still
+		# has to answer "why is it not carrying traffic?" without reading logs.
+		DEGRADED) _reason="probe failed $_fails of $_failmax; out of balancing until it answers" ;;
+		PROBE_PENDING) _reason="not probed yet (process $_proc, listener $_lis); out of balancing" ;;
 	esac
 	if [ "$_maxms" -gt 0 ] && [ "$_good" -ge "$_minsamp" ] && [ "$_lat" -gt "$_maxms" ]; then _quar=1; _reason="median latency ${_lat}ms over the limit of ${_maxms}ms"; fi
 
@@ -832,19 +875,31 @@ cmd_dns_gate() {
 cmd_tick() {
 	[ "$(cfg_bool enabled 0)" = 1 ] || { echo "Main switch is off - not monitoring"; return 0; }
 	mkdir -p "$WROOT" "$ROUTES"
+	_numlog="$ZGZ_RUN/settings.invalid"
+	rm -f "$ZGZ_RUN/settings.invalid.tmp"
 	cmd_routes > "$WROOT/routes.tsv"
 	while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
 		tick_route "$_tag" "$_w" "$_port" "$_kind" "$_car"
 	done < "$WROOT/routes.tsv" > "$REGISTRY.new"
 	mv -f "$REGISTRY.new" "$REGISTRY"
+	# Publish what this pass had to replace, and mention each option once when
+	# it first goes bad, so the log has the diagnosis without a line per tick.
+	if [ -s "$ZGZ_RUN/settings.invalid.tmp" ]; then
+		while IFS= read -r _ln; do
+			_k="${_ln%%=*}"
+			grep -q "^$_k=" "$_numlog" 2>/dev/null && continue
+			_v="${_ln#*=}"; ev settings "$_k=${_v%%|*} is not a usable number - using ${_v#*|}"
+		done < "$ZGZ_RUN/settings.invalid.tmp"
+		mv -f "$ZGZ_RUN/settings.invalid.tmp" "$_numlog"
+	else
+		rm -f "$_numlog"
+	fi
 	dns_gate_follow || true
 	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
 }
 
 cmd_monitor() {
-	_iv="$(cfg route_health_interval 30)"
-	case "$_iv" in ''|*[!0-9]*) _iv=30 ;; esac
-	[ "$_iv" -ge 5 ] || _iv=5
+	_iv="$(cfg_num route_health_interval 30)"
 	# The main switch is authoritative: the monitor ends with it and never
 	# turns anything on.
 	# Whatever ends the monitor, the resolver is left open: a closed gate with
@@ -877,7 +932,14 @@ cmd_status_json() {
 				"$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_score" "$_usage" "$_kind" "$_car" "$_own" "$(printf '%s' "$_reason" | tr -d '"\\')" "$(sget "$_tag" egress_ip)" "$(sget "$_tag" egress_prev)" "${_ec:-0}"
 		done < "$REGISTRY"
 	fi
-	printf '],"dns_gate":"%s"}\n' "$(dns_gate_state || true)"
+	printf '],"dns_gate":"%s","settings_ignored":[' "$(dns_gate_state || true)"
+	_f=1
+	settings_ignored_list | while IFS="$TAB" read -r _k _v _u; do
+		[ "$_f" = 1 ] || printf ','
+		_f=0
+		printf '{"option":"%s","value":"%s","using":"%s"}' "$_k" "$(printf '%s' "$_v" | tr -d '"\\')" "$_u"
+	done
+	printf ']}\n' 
 }
 
 cmd_status() {
@@ -891,6 +953,9 @@ cmd_status() {
 		_rn="$(sget "$_tag" egress_prev)"
 		[ -z "$_rn" ] && [ -z "$(sget "$_tag" egress_ip)" ] || printf '  egress %s%s\n' "$(sget "$_tag" egress_ip)" "${_rn:+ (was $_rn)}"
 	done < "$REGISTRY"
+	settings_ignored_list | while IFS="$TAB" read -r _k _v _u; do
+		printf 'ignored setting: %s=%s is not a usable number - using %s\n' "$_k" "$_v" "$_u"
+	done
 }
 
 
@@ -1077,7 +1142,7 @@ cmd_health() {
 dns_verify_one() { # port family(A|AAAA) -> "ok MS" | "fail" | "empty"
 	_url="$(cfg route_dns_verify_url 'https://cloudflare-dns.com/dns-query')"
 	_name="$(cfg route_dns_verify_name 'example.com')"
-	_o="$(curl -s --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$(cfg route_probe_timeout 8)" \
+	_o="$(curl -s --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 --max-time "$(cfg_num route_probe_timeout 8)" \
 		-H 'accept: application/dns-json' -w '\n%{http_code} %{time_total}' \
 		"$_url?name=$_name&type=$2" 2>/dev/null)" || { echo fail; return 0; }
 	_meta="$(printf '%s\n' "$_o" | tail -n 1)"

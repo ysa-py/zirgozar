@@ -470,7 +470,7 @@ jobs:
           run_suite test/test-profile-ports.sh 24
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
-          run_suite test/test-profile-monitor.sh 29
+          run_suite test/test-profile-monitor.sh 52
           # A router with no core has no opinion about a server: a missing
           # dependency must not delete the user's servers.
           run_suite test/test-probe-coreless.sh 12

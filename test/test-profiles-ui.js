@@ -32,8 +32,17 @@ const strings = [];
 const i18n = { tr: s => { strings.push(s); return s; }, get: () => 'en', dir: () => 'ltr', setLang() {} };
 const notes = [];
 const ui = { addNotification: (t, c, k) => notes.push(k) };
-const el = () => ({ appendChild() {}, querySelector: () => null, replaceChildren() {}, replaceWith() {}, textContent: '' });
-const E = () => el();
+/* Every element the page builds is kept, so what it renders can be read back
+ * as text: an alert nobody can find in the DOM is an alert nobody sees. */
+const made = [];
+function node(tag, attrs, kids) {
+	return { tag: tag, attrs: attrs || {}, kids: kids == null ? [] : [].concat(kids),
+		appendChild(k) { this.kids.push(k); }, querySelector: () => null,
+		replaceChildren(...k) { this.kids = k; }, replaceWith() {}, textContent: '' };
+}
+const el = () => node();
+const E = (tag, attrs, kids) => { const n = node(tag, attrs, kids); made.push(n); return n; };
+const textOf = n => typeof n === 'string' ? n : (n && n.kids ? n.kids.map(textOf).join(' ') : '');
 const L = { toArray: v => v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s+/).filter(Boolean) };
 let baseSaves = 0;
 function View() {} View.prototype.handleSave = function() { baseSaves++; return Promise.resolve(); }; View.extend = o => Object.assign(Object.create(View.prototype), o);
@@ -124,6 +133,34 @@ const page = new Function('view', 'form', 'rpc', 'poll', 'ui', 'uci', 'i18n', 'E
 	for (const s of new Set([...strings, ...routeLabels]))
 		for (const [lang, src] of [['fa', i18nSrc], ['zh', zh], ['ru', ru]])
 			assert.ok(has(src, s), lang + ' has no translation for: ' + s);
+
+	/* 8. a setting the monitor had to replace is shown, not hidden: the page
+	 * must not report a protection that is quietly not in force */
+	const alertOf = () => made.filter(n => n.attrs.id === 'zgz-profile-alert').pop();
+	profileReply = Object.assign({}, profileReply, { settings_ok: 1,
+		status: '{"routes":[],"settings_ignored":[{"option":"route_max_latency_ms","value":"400ms","using":"0"}]}' });
+	await page.render([null, profileReply]);
+	assert.match(textOf(alertOf()), /route_max_latency_ms=400ms \(using 0\)/, 'an ignored setting is reported on the page');
+	profileReply = Object.assign({}, profileReply, { status: '{"routes":[],"settings_ignored":[]}' });
+	await page.render([null, profileReply]);
+	assert.doesNotMatch(textOf(alertOf()), /route_max_latency_ms/, 'and the note goes away once it is fixed');
+
+	/* 9. the DNS verification is dated: an old answer must not read as a fresh one */
+	const now = Math.floor(Date.now() / 1000);
+	profileReply = Object.assign({}, profileReply, { dns: '{"checked":' + (now - 300) + ',"routes":[]}' });
+	await page.render([null, profileReply]);
+	const fresh = made.filter(n => n.tag === 'table').pop();
+	assert.match(textOf(fresh), /DNS through each route was verified 5m ago/, 'a five-minute-old check says so');
+	profileReply = Object.assign({}, profileReply, { dns: '{"checked":' + (now - 3 * 86400) + ',"routes":[]}' });
+	await page.render([null, profileReply]);
+	assert.match(textOf(made.filter(n => n.tag === 'table').pop()), /verified 3d ago/, 'a three-day-old one says that instead');
+	profileReply = Object.assign({}, profileReply, { dns: '{"checked":0,"routes":[]}' });
+	await page.render([null, profileReply]);
+	assert.match(textOf(made.filter(n => n.tag === 'table').pop()), /has not been verified yet/, 'and never checked says so plainly');
+	for (const [lang, src] of [['fa', i18nSrc], ['zh', zh], ['ru', ru]])
+		for (const s2 of ['Ignored settings', 'using', 'DNS through each route was verified', 'ago',
+			'DNS through these routes has not been verified yet'])
+			assert.ok(has(src, s2), lang + ' has no translation for: ' + s2);
 
 	/* 7. the page is reachable: menu, ACL and rpcd method agree */
 	assert.match(read('luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json'), /"path": "zirgozar\/profiles"/);
