@@ -1,0 +1,131 @@
+name: Security checks
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 3 * * 1'
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  source-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install ShellCheck
+        run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
+      - name: Scan shell scripts (error severity)
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          count=0
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            [ ! -L "$f" ] || continue
+            IFS= read -r first < "$f" || true
+            case "$first" in
+              '#!'*'/sh'|'#!'*'/ash'|'#!'*'env sh'|'#!'*'env ash')
+                shellcheck --severity=error --shell=sh -- "$f" || failed=1 ;;
+              '#!'*'/bash'|'#!'*'env bash')
+                shellcheck --severity=error --shell=bash -- "$f" || failed=1 ;;
+              *)
+                case "$f" in
+                  *.sh) shellcheck --severity=error --shell=sh -- "$f" || failed=1 ;;
+                  *) continue ;;
+                esac ;;
+            esac
+            count=$((count+1))
+          done < <(git ls-files -z)
+          echo "Shell scripts checked: $count"
+          test "$count" -gt 0
+          exit "$failed"
+      - name: Reject new ShellCheck warnings and inventory existing findings
+        if: ${{ !cancelled() }}
+        env:
+          WARNING_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '3ea0de455c7f6868e67c66e379c8fa267158e597' }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+        run: |
+          set -euo pipefail
+          python3 test/test-warning-policy.py
+          bases="$WARNING_BASE"
+          add_upstream=0
+          # An upstream-sync change also brings in code that upstream itself
+          # already carries warnings in. Those are inventoried against the
+          # upstream tip; anything the fork adds is still rejected.
+          if [ "$PR_HEAD_REF" = integration/upstream-sync ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            add_upstream=1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            [ "$GITHUB_REF" != refs/heads/integration/upstream-sync ] || add_upstream=1
+            # A push of a merge commit (a merged pull request): the merged
+            # side was already checked on its own, so each parent is a
+            # baseline. Pull requests never get this: their head would then
+            # excuse everything in it.
+            for parent in $(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-); do
+              case ",$bases," in *",$parent,"*) ;; *) bases="$bases,$parent" ;; esac
+            done
+          fi
+          if [ "$add_upstream" = 1 ]; then
+            git fetch --no-tags --quiet https://github.com/dreamboxone/zirgozar.git master
+            bases="$bases,$(git rev-parse FETCH_HEAD)"
+            echo "Second warning baseline is upstream $(git rev-parse --short FETCH_HEAD)"
+          fi
+          echo "Warning baselines: $bases"
+          python3 build/check-shell-warnings.py "$bases" "$RUNNER_TEMP/zirgozar-warnings.json"
+      - name: Upload ShellCheck warning inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zirgozar-shell-warnings
+          path: ${{ runner.temp }}/zirgozar-warnings.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Set up Go for static analysis
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: stable
+          cache: false
+      - name: Go static analysis
+        working-directory: tools/amnezia
+        run: go vet ./...
+      - name: Check JavaScript and Python syntax
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          for name in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
+              if not name:
+                  continue
+              path = Path(name)
+              if not path.is_file() or path.is_symlink():
+                  continue
+              if path.suffix in (".js", ".cjs"):
+                  subprocess.run(["node", "--check", str(path.resolve())], check=True)
+              elif path.suffix == ".py":
+                  compile(path.read_bytes(), str(path), "exec")
+          PY
+      - name: Scan for leaked secrets
+        if: ${{ !cancelled() }}
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+          GITLEAKS_ENABLE_SUMMARY: 'false'
+      - name: Scan recognized dependencies for critical known vulnerabilities
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          format: table

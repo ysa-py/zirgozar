@@ -147,8 +147,6 @@ fi
 # sifted - its output chain lets port 53, local and direct addresses past
 # before marking anything - and its rule has to come before the LAN-only
 # check, so it is first on purpose and left out here.
-order=$(awk '/chain prerouting/, /^\t}/' "$WORK/rules.nft" | grep -v 'iifname "lo"' |
-	grep -n 'th dport 53 return\|tproxy ip to' | head -2 | cut -d: -f2)
 first=$(awk '/chain prerouting/, /^\t}/' "$WORK/rules.nft" | grep -v 'iifname "lo"' |
 	grep -n 'th dport 53 return\|tproxy ip to' | head -1)
 case "$first" in
@@ -231,7 +229,12 @@ quic_auto "a node over WebSocket: QUIC refused" '{"protocol":"vless","streamSett
 quic_auto "a node over XHTTP: QUIC refused" '{"protocol":"vless","streamSettings":{"network":"xhttp"}}' 1
 quic_auto "a node over plain TCP: QUIC let through" '{"protocol":"vless","streamSettings":{"network":"tcp"}}' 0
 rig_set core_engine xray-patterniha
+rig_set core_dir "$RIG/core"
+quic_auto "saved Patterniha choice with no binary: QUIC let through" '{"protocol":"vless","streamSettings":{"network":"tcp"}}' 0
+touch "$RIG/core/xray-patterniha"
+chmod +x "$RIG/core/xray-patterniha"
 quic_auto "patterniha's Xray chosen: QUIC refused" '{"protocol":"vless","streamSettings":{"network":"tcp"}}' 1
+rm -f "$RIG/core/xray-patterniha"
 rig_set core_engine xray
 rig_set block_quic 0
 quic_auto "off is off, whatever the node" '{"protocol":"vless","streamSettings":{"network":"ws"}}' 0

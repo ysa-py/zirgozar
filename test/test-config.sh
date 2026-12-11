@@ -140,7 +140,7 @@ case "$(pl 'MIERU TCP')" in 'mieru {"type":"mieru","server":"mi.example.com","po
 case "$(pl 'MIERU UDP')" in *'"port":3000,"port_range":"3000-3010","transport":"UDP"'*) ok "and a range of ports is kept" ;; *) bad "a mieru port range is kept: $(pl 'MIERU UDP')" ;; esac
 case "$(pl SQUIC)" in 'shadowquic {"type":"shadowquic","server":"sq.example.com","port":10443,"username":"u","password":"p","sni":"sq.example.com","udp_over_stream":false,"zero_rtt":true,"alpn":"h3"}') ok "a ShadowQUIC link is read" ;; *) bad "a ShadowQUIC link is read: $(pl SQUIC)" ;; esac
 case "$(pl 'TT 2')" in 'trusttunnel {"type":"trusttunnel","server":"5.6.7.8","port":8443,"username":"alice","password":"secret","sni":"vpn.example.com","insecure":false,"quic":true}') ok "a TrustTunnel link is read, a node for each address" ;; *) bad "a TrustTunnel link is read: $(pl 'TT 2')" ;; esac
-case "$(pl ROCKET)" in 'vmess {"protocol":"vmess"'*'"address":"sr.example.com","port":443'*'"network":"ws","security":"tls","tlsSettings":{"serverName":"sni.example.com"},"wsSettings":{"path":"/ws","headers":{"Host":"cdn.example.com"}}'*) ok "a Shadowrocket vmess link is read" ;; *) bad "a Shadowrocket vmess link is read: $(pl ROCKET)" ;; esac
+case "$(pl ROCKET)" in 'vmess {"protocol":"vmess"'*'"address":"sr.example.com","port":443'*'"network":"ws","security":"tls","tlsSettings":{"serverName":"sni.example.com","minVersion":"1.2"},"wsSettings":{"path":"/ws","headers":{"Host":"cdn.example.com"}}'*) ok "a Shadowrocket vmess link is read with TLS 1.2 or newer" ;; *) bad "a Shadowrocket vmess link is read: $(pl ROCKET)" ;; esac
 case "$(pl PINNED)" in *'"pin":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"'*) ok "a pinned certificate is kept, without its colons" ;; *) bad "a pinned certificate is kept: $(pl PINNED)" ;; esac
 case "$(pl 'SSR node')" in 'ssr {"type":"ssr","server":"ssr.example.com","port":8388,"protocol":"auth_aes128_md5","method":"aes-256-cfb","obfs":"tls1.2_ticket_auth","password":"pa:ss","obfs_param":"bing.com","protocol_param":"12:abc"}') ok "an ssr link is read" ;; *) bad "an ssr link is read: $(pl 'SSR node')" ;; esac
 case "$(pl HY2-REALM)" in *'"realm":"realm://tok123@rv.example.com:443/myrealm","password":"pw"'*'"obfs":"gecko"'*'"stun":"stun.a.com:3478"'*) ok "a hysteria2 realm link is read" ;; *) bad "a hysteria2 realm link is read: $(pl HY2-REALM)" ;; esac
@@ -609,6 +609,16 @@ for gone in 'up /etc/x.sh' 'script-security 2' 'redirect-gateway'; do
 	if printf '%s\n' "$OVRUN" | grep -qF "$gone"; then bad "the profile drops: $gone"; else ok "the profile drops: $gone"; fi
 done
 check "$(cat "$RIG/work/ov.auth" 2>/dev/null | tr '\n' ' ')" "bob secret " "the user name and password go to a file of their own"
+
+OVRUN="$(printf '%s\n' '--client' '<connection>' 'remote "203.0.113.9" 1194' '</connection>' 'setenv opt "verb" 6' |
+	LC_ALL=C awk -f "$RIG/lib/zgz-parse" | cut -f6- | LC_ALL=C awk -v OVPNCONF=1 -f "$RIG/lib/zgz-parse")"
+printf '%s\n' "$OVRUN" | grep -qx 'remote "203.0.113.9" 1194' && ok 'quoted address in an OpenVPN connection block is preserved' || bad 'missing OpenVPN connection block'
+if printf '%s\n' "$OVRUN" | grep -q 'verb'; then bad 'profile overrides router-managed verbosity'; else ok 'optional router-managed directives are dropped'; fi
+
+OVBODY="$(printf '%s\n' 'client' 'remote 203.0.113.9 1194' '--verb 6' | base64 | tr -d '\n')"
+OVRUN="$(printf '{"type":"openvpn","profile":"%s"}\n' "$OVBODY" | LC_ALL=C awk -v OVPNCONF=1 -f "$RIG/lib/zgz-parse")"
+if printf '%s\n' "$OVRUN" | grep -q 'verb'; then bad 'saved profile overrides router-managed verbosity'; else ok 'previously saved profiles are filtered on render'; fi
+
 # A profile made for Windows, or for an old server: directives OpenVPN 2.6
 # refuses the whole file over. sing-box passed over them, and so must this.
 printf 'client
@@ -667,6 +677,7 @@ AAAA
 </ca>
 ' > "$OV"
 	LC_ALL=C awk -f "$RIG/lib/zgz-parse" < "$OV" | cut -f6- > "$RIG/etc/bridge.json"
+	( . "$RIG/lib/zgz-common.sh"; legacy_payload="$(cat "$RIG/etc/bridge.json")"; legacy_approve "$legacy_payload" "$(legacy_digest "$(legacy_reason "$legacy_payload")" "$legacy_payload")" 1 ) || exit 1
 	ZGZ_BRIDGE_JSON="$WORK/ovb.json" sh "$RIG/lib/zgz-bridge" config >/dev/null 2>&1 || bad "zgz-bridge config failed"
 	if grep -qx 'data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC' "$WORK/ovb.json.ovpn" 2>/dev/null &&
 	   grep -qx 'data-ciphers-fallback AES-128-CBC' "$WORK/ovb.json.ovpn"; then
@@ -994,10 +1005,11 @@ case "$BV" in
 	*) bad "the bridge runs Vwarp with its options (got [$BV])" ;;
 esac
 check "$(sh -c '. "$ZGZ_LIB/zgz-common.sh"; core_version "$ZGZ_OWN_DIR/vwarp"')" "v2.2.2" "Vwarp's version is read like warp-plus's"
-case " $(sh -c '. "$ZGZ_LIB/zgz-common.sh"; xray_paths') " in
-	*"/xray-patterniha "*) ok "patterniha's Xray is one of the Xrays offered every configuration" ;;
-	*) bad "patterniha's Xray is one of the Xrays offered every configuration" ;;
-esac
+if sh -c '. "$ZGZ_LIB/zgz-common.sh"; xray_paths' | grep -q '/xray-patterniha$'; then
+	bad "the regular routing pool includes Patterniha"
+else
+	ok "the regular routing pool excludes Patterniha"
+fi
 
 # PattN's share links: the cipher suites in "cs", and a trojan that says it
 # has no TLS taken at its word.
@@ -1140,6 +1152,21 @@ for want in \
 		bad "carried through: $want"
 	fi
 done
+
+# Adult site blocking is opt-in and uses the installed site category.
+mkdir -p "$WORK/porn-geo"
+echo fixture > "$WORK/porn-geo/geoip.dat"
+echo fixture > "$WORK/porn-geo/geosite.dat"
+rig_set geo_dir "$WORK/porn-geo"
+sh "$RIG/lib/zgz-mkconfig" 2>/dev/null | grep -q 'geosite:category-porn' &&
+	bad "adult site blocking defaults off" || ok "adult site blocking defaults off"
+rig_set block_porn 1
+sh "$RIG/lib/zgz-mkconfig" 2>/dev/null | grep -q '"domain":\["geosite:category-porn"\],"outboundTag":"block"' &&
+	ok "adult site category has a block rule" || bad "adult site category has a block rule"
+sh "$RIG/lib/zgz-mkconfig" nogeo 2>/dev/null | grep -q 'geosite:category-porn' &&
+	bad "nogeo skips the adult site category" || ok "nogeo skips the adult site category"
+rig_set block_porn ''
+rig_set geo_dir ''
 
 # BitTorrent is refused only when asked.
 rig_set block_torrent ''

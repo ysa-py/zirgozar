@@ -22,57 +22,124 @@
   <a href="https://t.me/routekernel1">💬 <b>Support on Telegram</b></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/dreamboxone/zirgozar/actions/workflows/release.yml"><img alt="Build and security checks" src="https://github.com/dreamboxone/zirgozar/actions/workflows/release.yml/badge.svg?branch=master"></a>
+  <a href="https://github.com/dreamboxone/zirgozar/actions/workflows/codeql.yml"><img alt="CodeQL analysis" src="https://github.com/dreamboxone/zirgozar/actions/workflows/codeql.yml/badge.svg?branch=master"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/dreamboxone/zirgozar"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/dreamboxone/zirgozar/badge"></a>
+</p>
+
+[Security policy](SECURITY.md) · [Release verification and scan limitations](docs/security/verification.md)
+
+[Contribution and bug reporting guide](CONTRIBUTING.md)
+
 ## ✨ Features
 
-- **Four interface languages:** English, Persian, Simplified Chinese (简体中文) and Russian (Русский), selectable from the page header.
-- **LuCI appearance:** follows Argon, Material, Material3 and Aurora, including mobile layouts. Select **Follow LuCI theme** in Zirgozar; independent light and dark appearances are also available.
+<p dir="ltr" align="left">1. <strong>Supported cores</strong></p>
 
-- 🌐 **Every device on the network** — phone, laptop, TV, console — goes through the tunnel with nothing installed on it
-- ⚡ **Picks the fastest working config** by itself, and moves to the next one when a config stops working
-- 🔗 **Subscriptions** on schedules of their own; the default free list is refreshed every quarter of an hour
-- 🇮🇷 **Direct pass for Iranian traffic** — Iranian sites skip the tunnel and cost the config nothing
-  With nftables and Geoview, Iranian IPv4 destinations bypass the core. In dnsmasq mode, Iranian zones also use the configured direct UDP DNS independently of the core; foreign DNS has no direct fallback while the service is enabled. With dnsmasq-full (nftset support), learned IPv4 addresses of Iranian domains bypass the core too, including domains hosted abroad. These mappings survive core restarts and are cleared when the service is stopped. Custom shunt and client rules keep routing in the core. Set `route_ir_pre` to `0` to return to core-only splitting.
-- 🧭 **Shunt rules**: any site or service through a config of your choice, direct, or blocked
-- ☁️ **Cloudflare WARP** through warp-plus: a free account made by itself, a scan for a WARP address that works, WARP in WARP and Psiphon behind WARP
-- 📊 **Traffic used** today, this week and this month
-- 🔄 **One-button update**, from the program's own page
-- 💾 **Saving without dropping connections** — a change the tunnel does not use does not restart it
-- 🧩 Runs on [Xray](https://github.com/XTLS/Xray-core)
+<table dir="ltr">
+  <tr>
+    <td dir="ltr"><a href="https://github.com/Leadaxe/sing-box-lx">Sing-Box-LX</a></td>
+    <td dir="ltr"><a href="https://github.com/SagerNet/sing-box">Sing-Box</a></td>
+    <td dir="ltr"><a href="https://github.com/patterniha/Xray-core">Xray (Patterniha)</a></td>
+    <td dir="ltr"><a href="https://github.com/XTLS/Xray-core">Xray</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr"><a href="https://github.com/bepass-org/warp-plus">Warp+</a></td>
+    <td dir="ltr"><a href="https://github.com/voidr3aper-anon/Vwarp">VWARP</a></td>
+    <td dir="ltr"><a href="https://github.com/OpenVPN/openvpn">OpenVPN</a></td>
+    <td dir="ltr"><a href="https://github.com/CluvexStudio/Aether">Aether</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr"><a href="https://github.com/haproxy/haproxy">HAProxy</a></td>
+    <td dir="ltr"><a href="https://github.com/shadowsocks/shadowsocks-rust">ss-rust</a></td>
+    <td dir="ltr"><a href="https://github.com/MetaCubeX/mihomo">Mihomo</a></td>
+  </tr>
+</table>
+
+<p dir="ltr" align="left">2. <strong>Supported protocols and configuration types</strong></p>
+
+<table dir="ltr">
+  <tr>
+    <td dir="ltr">WIREGUARD</td>
+    <td dir="ltr">TROJAN</td>
+    <td dir="ltr">VMESS</td>
+    <td dir="ltr">VLESS</td>
+  </tr>
+  <tr>
+    <td dir="ltr">AnyTLS</td>
+    <td dir="ltr">IKEv2</td>
+    <td dir="ltr">OpenVPN</td>
+    <td dir="ltr">AMNEZIAWG (All)</td>
+  </tr>
+  <tr>
+    <td dir="ltr">ShadowQUIC</td>
+    <td dir="ltr">MASQUE</td>
+    <td dir="ltr">SSR</td>
+    <td dir="ltr">Aether</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TUIC</td>
+    <td dir="ltr">HYSTERIA1,2</td>
+    <td dir="ltr">HTTP</td>
+    <td dir="ltr">Socks</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TailScale</td>
+    <td dir="ltr">OpenConnect</td>
+    <td dir="ltr">NaiveProxy</td>
+    <td dir="ltr">Snell</td>
+  </tr>
+  <tr>
+    <td dir="ltr">WARP</td>
+    <td dir="ltr">SSH</td>
+    <td dir="ltr">L2TP</td>
+    <td dir="ltr">SSTP</td>
+  </tr>
+  <tr>
+    <td dir="ltr">PPTP</td>
+    <td dir="ltr">ShadowSocks</td>
+    <td dir="ltr">Balancing</td>
+    <td dir="ltr">Shunt</td>
+  </tr>
+  <tr>
+    <td dir="ltr">Custom config</td>
+    <td dir="ltr">MIERU</td>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr">&nbsp;</td>
+  </tr>
+</table>
+
+<p dir="ltr" align="left">3. Automatically selects the fastest configuration</p>
+
+<p dir="ltr" align="left">4. Full traffic splitting for Iran, China, and Russia</p>
+
+<p dir="ltr" align="left">5. Daily, weekly, and monthly usage statistics</p>
+
+<p dir="ltr" align="left">6. Manage each user and device individually, set upload and download speed limits, and block access</p>
+
+<p dir="ltr" align="left">7. Direct routing or custom access for each device</p>
+
+<p dir="ltr" align="left">8. Run two configurations simultaneously for two separate devices</p>
+
+<p dir="ltr" align="left">9. Load balancing</p>
+
+<p dir="ltr" align="left">10. Update Zirgozar and all cores from within the app</p>
+
+<p dir="ltr" align="left">11. Support for 30 architectures</p>
+
+<p dir="ltr" align="left">12. <code>ipk</code> packages for supported OpenWrt versions up to 24 and <code>apk</code> packages for OpenWrt 25 and later</p>
 
 ---
 
-## 💾 1. Before you install: has your router got room?
+## 💾 1. Installation space requirements
 
-| | Minimum | Comfortable |
-|---|---|---|
-| **RAM** | 128 MB | 256 MB or more |
-| **CPU** | any architecture Xray publishes a build for | two cores or more |
-
-**Packaging.** Install one `zirgozar` package for your router architecture. The application and complete LuCI interface are installed and updated together; no separate interface package is needed.
-
-**Storage.** The main package contains Zirgozar and its LuCI interface. After installation, install Xray from **App Update**. If you need sing-box, install it separately and select it under **Basic Settings → Active core**. Storage needs depend on the core, architecture, and dependencies.
-
-A full installation on the reference router used about 400 MB. The measurement includes Xray, patterniha's Xray, sing-box, sing-box-lx,
-Geoview, warp-plus, Vwarp, Aether and its supporting files, Mihomo,
-shadowsocks-rust, OpenVPN and HAProxy. The current update cache adds about
-38 MB. Full routing data adds about 24 MB; the lite pair is about 2 MB.
-There is no fixed maximum: subscriptions, traffic history, optional protocol
-packages, caches and later releases can increase usage. Downloads and extraction
-also need temporary space. USB storage or extroot is suitable for a full install.
-
-Check actual free space and current usage:
+Zirgozar itself is small, but its cores take up more space. A minimal installation needs 64 MB of RAM and 64 MB of storage. Installing all cores and routing files requires 362 MB of storage on the router and uses 128 MB of RAM. Choose features based on the capabilities, memory, and free storage of your router. Run these commands to check free space and current usage.
 
 ```sh
 df -h /overlay /tmp
 du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 ```
-
-**RAM.** The Configs page shows the router’s concurrency limit for both passes of automatic selection and rejects higher values. The limits are 3, 5, 10, and 20 configs for routers reporting up to 32, 64, 128, and 256 MiB of RAM respectively. Previously saved values are capped at runtime. Smaller batches can reduce the number of configs reached within the configured batch count. The running core has its own memory requirements.
-
-**CPU.** Throughput is decided by TLS, not by core count. Measured on the
-reference router — four Cortex-A7 cores at 717 MHz — **1.6 MB/s** through the
-tunnel, and choosing a config out of 98 took **8.8 seconds**. A weaker CPU does
-the same work, more slowly.
 
 ---
 
@@ -95,6 +162,23 @@ and LoongArch, including `arm_cortex-a7_neon-vfpv4`, `aarch64_cortex-a53`,
 On GL.iNet Flint 3 (GL-BE9300) with stock QSDK firmware based on OpenWrt 23.05,
 check `opkg print-architecture` and choose the IPK for
 `aarch64_cortex-a53_neon-vfpv4`.
+
+### Trust the APK signing key on OpenWrt 25.12 and later
+
+Before installing a signed Zirgozar APK for the first time, run this once over SSH so the package manager can verify its signature.
+
+```sh
+(
+  set -eu
+  key="$(mktemp /tmp/zirgozar-key.XXXXXX)"
+  trap 'rm -f "$key"' EXIT
+  wget -4 -O "$key" https://github.com/dreamboxone/zirgozar/releases/latest/download/zirgozar.pem
+  printf '%s  %s\n' '5da71a56564279056d6ebe70f6faae3629eb206185ab35efa7d11aafc6ecd4e5' "$key" | sha256sum -c -
+  chmod 0644 "$key"
+  mkdir -p /etc/apk/keys
+  mv "$key" /etc/apk/keys/zirgozar.pem
+)
+```
 
 ### The easy way: from LuCI itself
 
@@ -129,7 +213,7 @@ release from GitHub automatically and uses OpenWrt's `jsonfilter` utility.
     fi
     wget -4 -T 90 --header="Accept: application/octet-stream" -O "$install_dir/$main" "$asset_url"
     apk update || echo "Warning: Could not refresh all package feeds." >&2
-    apk add --allow-untrusted --upgrade "$install_dir/$main"
+    apk add --upgrade "$install_dir/$main"
   elif command -v opkg >/dev/null 2>&1; then
     main="zirgozar_${version}_${DISTRIB_ARCH}.ipk"
     if ! asset_url="$(jsonfilter -i "$install_dir/release.json" -e "@.assets[@.name=\"$main\"].url")" || [ -z "$asset_url" ]; then
@@ -171,7 +255,7 @@ Keep exactly one matching `zirgozar` package in `/tmp`. This command selects the
       echo 'Keep exactly one matching zirgozar package in /tmp.' >&2; exit 1;
     }
     apk update
-    apk add --allow-untrusted --upgrade "$1"
+    apk add --upgrade "$1"
   elif command -v opkg >/dev/null 2>&1; then
     set -- /tmp/zirgozar_*_"$DISTRIB_ARCH".ipk
     [ "$#" -eq 1 ] && [ -f "$1" ] || {
@@ -525,7 +609,7 @@ settings.
 
 Connecting can take up to a minute (the scan, and for Psiphon finding a server), and the service waits two. Like OpenVPN it is chosen by hand: the automatic ranking does not measure it. Its **URL Test** runs a warp-plus of its own for the test and takes up to a minute; Ping and TCPing mean nothing for it.
 
-Plain WARP, once it has an account, also works where Xray has to hold the config itself: as a **Preproxy Node** or a **Landing Node** (vless and then out through WARP, for a site that refuses datacenter addresses), in a **shunt rule**, on **Access Control**, for a **SOCKS port** and as a **Server-Side** way out. There the same account is built as Xray's own WireGuard outbound, sent to the config's endpoint or `162.159.192.1:2408`. WARP in WARP and Psiphon are things only warp-plus does, and run only as the tunnel's own config. A WARP config that is the tunnel's config right now goes the tunnel's way in shunt rules and Access Control, rather than as a second session on the same account.
+Plain WARP, once it has an account, also works where Xray has to hold the config itself: as a **Preproxy Node** or a **Landing Node** (vless and then out through WARP, for a site that refuses datacenter addresses), in a **shunt rule**, on **Access Control**, and for a **SOCKS port**. There the same account is built as Xray's own WireGuard outbound, sent to the config's endpoint or `162.159.192.1:2408`. WARP in WARP and Psiphon are things only warp-plus does, and run only as the tunnel's own config. A WARP config that is the tunnel's config right now goes the tunnel's way in shunt rules and Access Control, rather than as a second session on the same account.
 
 **Carry with warp-plus.** The edit page of a plain WireGuard config (not AmneziaWG) has a tick box of that name. warp-plus sends junk ahead of every handshake, which gets WireGuard past a filter that drops it on sight. Ticked, the config runs the way WARP does; as a pre-proxy or a landing node Xray still carries it.
 
@@ -667,8 +751,7 @@ switch is on.
 Install HAProxy from Cores, then enable Load Balancing in Other Settings.
 Configure the servers, local listener port, balancing method and health-check
 interval. Point a config at `127.0.0.1` and the group's listener port. Servers
-that stop answering are excluded. The optional status console has its own
-port, username and password settings.
+that stop answering are excluded. The optional read-only status console binds only to `127.0.0.1` and requires a username and a bcrypt verifier. On your computer run `htpasswd -nB -C 12 USER` with a fresh, unique password of at most 72 bytes. Paste only the hash after the colon. For example, with console port 9000, use `ssh -N -L 9000:127.0.0.1:9000 root@ROUTER` and browse to `http://127.0.0.1:9000/`. Old plaintext console passwords are retired; the console stays disabled until a valid hash is configured. Balancing groups remain unchanged.
 
 **Traffic history**
 
@@ -828,30 +911,13 @@ seconds. In Persian mode, recognised messages are translated for display; the or
 
 ### 🖥️ 4.10 Server-Side
 
-The Server-Side: the router becomes a proxy server, and a phone or
-laptop away from home connects to it - to reach the home network, to use the
-router's tunnel from anywhere, or as a relay. It has a service and a settings
-file of its own (`/etc/init.d/zirgozar-server`, `/etc/config/zirgozar_server`),
-so saving a server never restarts the tunnel, and the servers run whether or
-not the tunnel does.
+This page lets other devices connect to the router over WireGuard. The server requires sing-box and runs independently of the client tunnel.
 
-| Option | In the file | What it does |
-|---|---|---|
-| **Enable** | `global.enable` | The switch for all the servers |
-| **Protocol** | `protocol` | VLESS, VMess, Trojan, Shadowsocks, Socks and HTTP through Xray; Hysteria2 and TUIC through sing-box, which has to be installed on App Update |
-| **Listen Port** / **Bind Local** | `port` / `bind_local` | Each server's port is opened in the firewall while it runs, unless it listens on the router only |
-| **ID / Password** | `uuid` | One per user |
-| **Security** | `security` | None, TLS (certificate and key as files on the router) or REALITY. REALITY needs no certificate and no domain; **Generate** makes its key pair |
-| **Transport** | `transport` | RAW, WebSocket, gRPC, HTTPUpgrade, XHTTP, XDRIVE (VLESS), mKCP |
-| **XDRIVE settings** | `xdrive_settings`, `vless_decryption`, `vless_encryption` | Storage settings and the matching VLESS key pair. Only encryption is included in the share link |
-| **Allowed / blocked source IPs** | `filter_allowed`, `filter_blocked` | Finalmask filters incoming TCP and UDP by IP or CIDR. A nonempty allowlist rejects other sources; the blocklist takes precedence. Empty lists leave filtering off. Xray servers only; requires Xray 26.10.21 or newer |
-| **Outbound** | `outbound` | Where the traffic of whoever connects leaves from: directly, through the Zirgozar tunnel, through a SOCKS server, or through one of the configs added by hand |
-| **Accept LAN Access** | `accept_lan` | Off, the private ranges - the home network and the router itself - are refused |
-| **Address in the share link** | `link_address` | The router's public address or domain for the link; empty is the address the page was opened at |
+1. Generate the router key pair. Set the private tunnel subnet and the public endpoint address.
+2. Generate a WireGuard key pair on each client. Add the client's public key and an unused IPv4 address in the tunnel subnet under **Users Manager**. Keep the client's private key on that device.
+3. Copy the client configuration from the peer's row and fill in the private key on the client. Enable the server and select **Save & Apply**.
 
-**Share link** beside each server shows its link and QR code, ready for
-v2rayNG, NekoBox and the like. To connect from outside, the router has to be
-reachable from the internet: a public IP, or a port forward on the modem.
+The default port is UDP 51820. Internet clients need a reachable router address or UDP port forwarding on the upstream modem. Access to private networks is blocked by default.
 
 ### 👥 4.11 User Management
 

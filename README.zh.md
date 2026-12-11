@@ -21,32 +21,110 @@
 
 ## ✨ 功能
 
-- 手机、电脑、电视和游戏机等局域网设备共用路由器隧道，无需逐台安装客户端。
-- 自动测试配置，选择延迟较低的可用连接，故障时切换；订阅按各自计划更新，默认公共列表每 15 分钟更新。
-- 界面支持 فارسی、English、简体中文和 Русский，语言在页面顶部切换。
-- 适配 Argon、Material、Material3、Aurora 和移动设备；可以跟随 LuCI 主题或单独选择明暗外观。
-- 支持分流、设备访问控制、代理链、SOCKS、服务端、Cloudflare WARP、流量统计、备份和应用内更新。
-- 伊朗流量可直连。使用 nftables 和 Geoview 时，伊朗 IPv4 目的地址可在进入核心前绕过隧道。dnsmasq 模式下，伊朗域名使用独立的直连 UDP DNS；服务开启期间，境外 DNS 不回退到直连。
-- dnsmasq-full 的 nftset 可以将伊朗域名解析得到的 IPv4 地址加入直连规则，即使网站托管在境外。映射在核心重启时保留，服务停止时清除。自定义分流与设备规则优先；`route_ir_pre=0` 恢复仅由核心分流。
-- 不影响隧道的设置保存不会重启隧道。主要核心为 [Xray](https://github.com/XTLS/Xray-core)，也支持 sing-box 及其他协议核心。
+<p dir="ltr" align="left">1. <strong>支持的核心</strong></p>
 
-## 💾 1. 安装前检查资源
+<table dir="ltr">
+  <tr>
+    <td dir="ltr"><a href="https://github.com/Leadaxe/sing-box-lx">Sing-Box-LX</a></td>
+    <td dir="ltr"><a href="https://github.com/SagerNet/sing-box">Sing-Box</a></td>
+    <td dir="ltr"><a href="https://github.com/patterniha/Xray-core">Xray (Patterniha)</a></td>
+    <td dir="ltr"><a href="https://github.com/XTLS/Xray-core">Xray</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr"><a href="https://github.com/bepass-org/warp-plus">Warp+</a></td>
+    <td dir="ltr"><a href="https://github.com/voidr3aper-anon/Vwarp">VWARP</a></td>
+    <td dir="ltr"><a href="https://github.com/OpenVPN/openvpn">OpenVPN</a></td>
+    <td dir="ltr"><a href="https://github.com/CluvexStudio/Aether">Aether</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr"><a href="https://github.com/haproxy/haproxy">HAProxy</a></td>
+    <td dir="ltr"><a href="https://github.com/shadowsocks/shadowsocks-rust">ss-rust</a></td>
+    <td dir="ltr"><a href="https://github.com/MetaCubeX/mihomo">Mihomo</a></td>
+  </tr>
+</table>
 
-| 资源 | 最低要求 | 建议 |
-|---|---|---|
-| RAM | 128 MB | 256 MB 或更多 |
-| CPU | 有对应 Xray 构建的架构 | 双核或更多 |
+<p dir="ltr" align="left">2. <strong>支持的协议和配置类型</strong></p>
 
-主软件包包含 Zirgozar 和 LuCI 界面。安装软件包后，请在应用更新页安装 Xray。如需使用 sing-box，请另行安装并在基本设置中选择。所需空间取决于核心、架构和依赖项。
+<table dir="ltr">
+  <tr>
+    <td dir="ltr">WIREGUARD</td>
+    <td dir="ltr">TROJAN</td>
+    <td dir="ltr">VMESS</td>
+    <td dir="ltr">VLESS</td>
+  </tr>
+  <tr>
+    <td dir="ltr">AnyTLS</td>
+    <td dir="ltr">IKEv2</td>
+    <td dir="ltr">OpenVPN</td>
+    <td dir="ltr">AMNEZIAWG (所有版本)</td>
+  </tr>
+  <tr>
+    <td dir="ltr">ShadowQUIC</td>
+    <td dir="ltr">MASQUE</td>
+    <td dir="ltr">SSR</td>
+    <td dir="ltr">Aether</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TUIC</td>
+    <td dir="ltr">HYSTERIA1,2</td>
+    <td dir="ltr">HTTP</td>
+    <td dir="ltr">Socks</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TailScale</td>
+    <td dir="ltr">OpenConnect</td>
+    <td dir="ltr">NaiveProxy</td>
+    <td dir="ltr">Snell</td>
+  </tr>
+  <tr>
+    <td dir="ltr">WARP</td>
+    <td dir="ltr">SSH</td>
+    <td dir="ltr">L2TP</td>
+    <td dir="ltr">SSTP</td>
+  </tr>
+  <tr>
+    <td dir="ltr">PPTP</td>
+    <td dir="ltr">ShadowSocks</td>
+    <td dir="ltr">Balancing</td>
+    <td dir="ltr">Shunt</td>
+  </tr>
+  <tr>
+    <td dir="ltr">自定义配置</td>
+    <td dir="ltr">MIERU</td>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr">&nbsp;</td>
+  </tr>
+</table>
 
-安装全部列出的核心、工具和完整路由数据约需 400 MB，建议至少准备 1 GB 可用存储。此测量包含 Xray、patterniha Xray、sing-box、sing-box-lx、Geoview、warp-plus、Vwarp、Aether 及其辅助文件、Mihomo、shadowsocks-rust、OpenVPN 和 HAProxy。更新缓存另约 38 MB；完整路由数据约 24 MB，精简版两文件约 2 MB。订阅、历史、后续版本和临时解压还会增加占用；完整安装适合 USB 或 extroot。
+<p dir="ltr" align="left">3. 自动选择速度最快的配置</p>
+
+<p dir="ltr" align="left">4. 支持伊朗、中国和俄罗斯流量的完整分流</p>
+
+<p dir="ltr" align="left">5. 按日、周、月查看流量使用统计</p>
+
+<p dir="ltr" align="left">6. 逐个管理用户和设备，限制上传和下载速度，并可阻止访问</p>
+
+<p dir="ltr" align="left">7. 为每台设备设置直连或自定义访问规则</p>
+
+<p dir="ltr" align="left">8. 同时为两台不同的设备使用两套配置</p>
+
+<p dir="ltr" align="left">9. 负载均衡</p>
+
+<p dir="ltr" align="left">10. 在应用内更新 Zirgozar 和所有核心</p>
+
+<p dir="ltr" align="left">11. 支持 30 种架构</p>
+
+<p dir="ltr" align="left">12. 为 OpenWrt 24 及更早的受支持版本提供 <code>ipk</code> 安装包，为 OpenWrt 25 及更新版本提供 <code>apk</code> 安装包</p>
+
+## 💾 1. 安装所需空间
+
+Zirgozar 本身很小，但相关核心占用的空间较多。最低配置需要 64 MB 内存和 64 MB 存储空间。安装全部核心和路由数据文件时，路由器需要 362 MB 存储空间，运行时占用 128 MB 内存。请根据路由器的性能、内存和可用存储空间选择功能。运行以下命令查看可用空间和当前占用情况。
 
 ```sh
 df -h /overlay /tmp
 du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 ```
-
-运行核心通常占用 40–80 MB RAM。自动选择的两个阶段都按路由器内存限制并发数，配置页面会显示上限。参考设备为四核 Cortex-A7、717 MHz，实测隧道约 1.6 MB/s，98 个配置的选择约 8.8 秒；这些不是所有设备的性能保证。
 
 ## 📦 2. 安装
 
@@ -56,6 +134,23 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 | 24.10、23.05 | `opkg` | `zirgozar_<version>_<arch>.ipk` |
 
 从 `/etc/openwrt_release` 的 `DISTRIB_ARCH` 确认架构，安装包必须匹配。发布覆盖 ARM、ARM64、MIPS、x86、RISC-V、LoongArch 共 30 种架构，例如 `arm_cortex-a7_neon-vfpv4`、`aarch64_cortex-a53`、`mipsel_24kc` 和 `x86_64`。
+
+### 在 OpenWrt 25.12 及更新版本中信任 APK 签名密钥
+
+首次安装已签名的 Zirgozar APK 前，请通过 SSH 执行以下命令一次，以便软件包管理器验证签名。
+
+```sh
+(
+  set -eu
+  key="$(mktemp /tmp/zirgozar-key.XXXXXX)"
+  trap 'rm -f "$key"' EXIT
+  wget -4 -O "$key" https://github.com/dreamboxone/zirgozar/releases/latest/download/zirgozar.pem
+  printf '%s  %s\n' '5da71a56564279056d6ebe70f6faae3629eb206185ab35efa7d11aafc6ecd4e5' "$key" | sha256sum -c -
+  chmod 0644 "$key"
+  mkdir -p /etc/apk/keys
+  mv "$key" /etc/apk/keys/zirgozar.pem
+)
+```
 
 ### 通过 LuCI 安装
 
@@ -86,7 +181,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
     fi
     wget -4 -T 90 --header="Accept: application/octet-stream" -O "$install_dir/$main" "$asset_url"
     apk update || echo "Warning: Could not refresh all package feeds." >&2
-    apk add --allow-untrusted --upgrade "$install_dir/$main"
+    apk add --upgrade "$install_dir/$main"
   elif command -v opkg >/dev/null 2>&1; then
     main="zirgozar_${version}_${DISTRIB_ARCH}.ipk"
     if ! asset_url="$(jsonfilter -i "$install_dir/release.json" -e "@.assets[@.name=\"$main\"].url")" || [ -z "$asset_url" ]; then
@@ -121,7 +216,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
       echo 'Keep exactly one matching zirgozar package in /tmp.' >&2; exit 1;
     }
     apk update
-    apk add --allow-untrusted --upgrade "$1"
+    apk add --upgrade "$1"
   elif command -v opkg >/dev/null 2>&1; then
     set -- /tmp/zirgozar_*_"$DISTRIB_ARCH".ipk
     [ "$#" -eq 1 ] && [ -f "$1" ] || {
@@ -312,7 +407,7 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 
 账户卡显示免费/WARP+ 和剩余流量。每个配置的账户保存在 `/etc/zirgozar/warp/<section>`，重启不重新注册。**Register** 按路由器当前网络路径注册；若已有连接并开 Localhost Proxy，可经其访问注册 API。**New account** 替换现有账户。连接和 URL Test 可需约一分钟，服务等待两分钟；不参加自动排名，Ping/TCPing 无意义。
 
-普通 WARP 注册后可作为前置、落地、分流、设备规则、SOCKS 或服务端出口，由 Xray WireGuard 承载；WARP in WARP 和 Psiphon 仅作为主隧道。当前 WARP 主节点在分流/ACL 中复用现有隧道，不重复建立账户会话。普通 WireGuard 编辑页的 **Carry with warp-plus** 可让握手前加噪声；作为前置/落地时仍由 Xray 承载。
+普通 WARP 注册后可作为前置、落地、分流、设备规则、SOCKS，由 Xray WireGuard 承载；WARP in WARP 和 Psiphon 仅作为主隧道。当前 WARP 主节点在分流/ACL 中复用现有隧道，不重复建立账户会话。普通 WireGuard 编辑页的 **Carry with warp-plus** 可让握手前加噪声；作为前置/落地时仍由 Xray 承载。
 
 **WARP over MASQUE** 使用 [Vwarp](https://github.com/voidr3aper-anon/Vwarp)，链接 `mode=masque`，HTTP/3 默认端点 `162.159.198.1:443`，单独地址默认 443；账户独立，Register 可经当前隧道注册。WARP 的 `noize` 有 off/minimal/light/medium/heavy/stealth/gfw/firewall；非 off 交给 Vwarp，MASQUE 未指定时用 medium。更重不保证更快或一定可用。
 
@@ -394,7 +489,7 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 
 噪声表 `config xray_noise_packets`：`enabled` 启用；`type` 为 rand/str/hex/base64/array；`packet` 为内容或随机长度/范围；`delay` 为之后的毫秒间隔/范围。
 
-**Load Balancing：** 从 Cores 安装 HAProxy，在本页启用并填写服务器、本地监听端口、均衡方法和健康间隔。配置指向 `127.0.0.1:组端口`；故障服务器被排除，状态控制台另设端口和账户密码。
+**Load Balancing：** 从 Cores 安装 HAProxy，在本页启用并填写服务器、本地监听端口、均衡方法和健康间隔。配置指向 `127.0.0.1:组端口`；故障服务器被排除，只读状态控制台仅监听 `127.0.0.1`，需用户名和 bcrypt 哈希。在电脑上运行 `htpasswd -nB -C 12 USER`，使用新的独立密码（最多 72 字节），仅粘贴冒号后的哈希。例如端口 9000 可使用 `ssh -N -L 9000:127.0.0.1:9000 root@ROUTER`，然后打开 `http://127.0.0.1:9000/`。旧明文密码被移除，负载均衡组保持不变。
 
 **Traffic history：** `stats_flush_minutes=5` 控制写闪存频率；尚未写入的数据断电会丢失。Forget all recorded traffic 清空历史并重新计数。**Set router clock** 设置伊朗时间，错误时间会影响 TLS。
 
@@ -458,23 +553,11 @@ Add 中选 WARP，通过 [warp-plus](https://github.com/bepass-org/warp-plus) �
 
 ### 🖥️ 4.10 Server-Side：服务端
 
-路由器可供外部设备接入，访问家庭网络、使用隧道或作中继。独立服务 `/etc/init.d/zirgozar-server`、配置 `/etc/config/zirgozar_server`，保存不重启客户端隧道，客户端关闭时也可运行。
+其他设备可以通过 WireGuard 连接到路由器。服务端需要 sing-box，独立于客户端隧道运行。
 
-| 字段 / 键 | 作用 |
-|---|---|
-| Enable / `global.enable` | 服务端总开关。 |
-| Protocol / `protocol` | Xray：VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP；sing-box：Hysteria2/TUIC，需先安装。 |
-| Port / Bind Local | `port` / `bind_local`；非仅本机监听时运行期间开防火墙端口。 |
-| ID / Password / `uuid` | 每用户身份。 |
-| Security / `security` | 无、TLS（路由器证书/密钥文件）、REALITY；Generate 生成 REALITY 密钥，无需证书域名。 |
-| Transport / `transport` | RAW、WebSocket、gRPC、HTTPUpgrade、XHTTP、XDRIVE（VLESS）、mKCP。 |
-| XDRIVE | `xdrive_settings`、`vless_decryption`、`vless_encryption`；分享仅含客户端 encryption。 |
-| Source filters | `filter_allowed`、`filter_blocked`，IP/CIDR；拒绝优先，非空允许表排除其余来源；仅 Xray，需 26.10.21+。 |
-| Outbound / `outbound` | 直连、当前隧道、SOCKS 或手动配置。 |
-| Accept LAN Access / `accept_lan` | 关闭时拒绝家庭网络及路由器私有地址。 |
-| Share address / `link_address` | 公网 IP/域名，空为打开页面的地址。 |
+生成路由器密钥对，填写隧道子网和公网端点。每台客户端在本机生成密钥对，在路由器上只登记客户端公钥和一个未使用的隧道 IPv4 地址。从对应行复制客户端配置，在客户端填写私钥，再启用服务端并保存。
 
-每行可显示链接和二维码，供 v2rayNG/NekoBox 等使用。外部接入需要公网可达地址或上级调制解调器端口转发。
+默认端口为 UDP 51820。外网接入需要可达地址或上级设备的 UDP 端口转发。默认禁止访问私有网络。
 
 ### 👥 4.11 用户管理
 

@@ -158,6 +158,7 @@ python3 "$RIG/site.py" "$RIG" >"$RIG/site.out" 2>&1 & SITE=$!
 start_worker c-tor "$TOR"
 start_worker c-psiphon "$PSI"
 sleep 0.4
+# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 trap 'kill $SITE $WP_c_tor $WP_c_psiphon 2>/dev/null' EXIT
 
 # The manifest as `run` leaves it: each worker owns its own listener.

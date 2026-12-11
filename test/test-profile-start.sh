@@ -23,7 +23,9 @@ rig_setup
 eval "$(sed -n '/^listening() {/,/^}/p; /^switched_off() {/p; /^abandon_start() {/,/^}/p; /^profile_route_ports() {/,/^}/p; /^profile_alloc_reason() {/,/^}/p; /^profile_wait_ready() {/,/^}/p; /^start_failed() {/,/^}/p' \
 	"$RIG_SRC/package/zirgozar/files/zirgozar.init")"
 
+# shellcheck disable=SC2034 # used by the sourced scripts / test rig
 RULES="$RIG/bin/rules"
+# shellcheck disable=SC2034 # used by the sourced scripts / test rig
 DNS="$RIG/bin/dns"
 for helper in rules dns stats; do
 	printf '#!/bin/sh\nprintf "%%s %%s\\n" "%s" "$*" >> "%s/actions"\n' "$helper" "$ZGZ_RUN" > "$RIG/bin/$helper"

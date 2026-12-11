@@ -25,7 +25,6 @@ CORES="$ZGZ_LIB/zgz-cores"
 DEPS="$ZGZ_LIB/zgz-deps"
 STATS="$ZGZ_LIB/zgz-stats"
 TEST="$ZGZ_LIB/zgz-test"
-RULES="$ZGZ_LIB/zgz-rules"
 ROUTER="$ZGZ_LIB/zgz-router"
 
 JOB="$ZGZ_RUN/job"
@@ -53,6 +52,21 @@ detach() {
 	return 0
 }
 
+node_selection_in_effect() {
+	[ "$(cfg node '')" = "$1" ] && [ "$(cfg_bool enabled 0)" = 1 ] || return 1
+	case "$(cat "$ZGZ_STATUS" 2>/dev/null)" in
+		starting|selecting) return 0 ;;
+		ready) [ ! -s "$ZGZ_MESSAGE" ] ;;
+		*) return 1 ;;
+	esac
+}
+
+apply_selected_node() {
+	clear_message
+	tunnel_running || say_status starting
+	detach /etc/init.d/zirgozar reload
+}
+
 job_busy() {
 	local pid
 	[ -d "$JOB_LOCK" ] || { [ -s "$JOB" ]; return $?; }
@@ -63,7 +77,7 @@ job_busy() {
 	esac
 	if mkdir "$JOB_LOCK/reap" 2>/dev/null; then
 		if [ "$(cat "$JOB_LOCK/pid" 2>/dev/null)" = "$pid" ]; then
-			rm -f "$JOB" "$JOB_LOCK/pid" "$ZGZ_RUN/download" "$ZGZ_RUN/core-batch-active"
+			rm -f "$JOB" "$JOB_LOCK/pid" "$ZGZ_RUN/download" "$ZGZ_RUN/apk-progress" "$ZGZ_RUN/core-batch-active"
 			rmdir "$JOB_LOCK/reap" "$JOB_LOCK" 2>/dev/null || true
 		else
 			rmdir "$JOB_LOCK/reap" 2>/dev/null || true
@@ -75,6 +89,7 @@ job_busy() {
 reserve_job() {
 	job_busy && return 1
 	mkdir "$JOB_LOCK" 2>/dev/null || return 1
+	rm -f "$ZGZ_RUN/apk-progress"
 	if ! printf '%s\n' "$1" > "$JOB"; then
 		rm -f "$JOB"
 		rmdir "$JOB_LOCK"
@@ -88,12 +103,12 @@ run_job() {
 	shift
 	reserve_job "$title" || { fail "Another install is still running. Try again when it is done."; return 1; }
 	detach /bin/sh -c '
-		job="$1"; lock="$2"; shift 2
-		trap '\''rm -f "$job" "$lock/pid"; rmdir "$lock"'\'' EXIT
+		job="$1"; lock="$2"; progress="$3"; shift 3
+		trap '\''rm -f "$job" "$lock/pid" "$progress"; rmdir "$lock"'\'' EXIT
 		trap '\''exit 1'\'' HUP INT TERM
 		printf "%s\n" "$$" > "$lock/pid" || exit 1
 		"$@"
-	' sh "$JOB" "$JOB_LOCK" "$@"
+	' sh "$JOB" "$JOB_LOCK" "$ZGZ_RUN/apk-progress" "$@"
 }
 
 # --------------------------------------------------------------------- state
@@ -248,6 +263,7 @@ method_state() {
 			printf "{\"version\":\"%s\"", esc(ver)
 			getline uptime < "/proc/uptime"; close("/proc/uptime"); int_("uptime", int(uptime + 0))
 			bool("running", running); bool("connected", connected); bool("enabled", en); bool("autostart", autostart)
+			bool("fixed_node", cfg["node"] != "" ? "1" : "0")
 			str("connectivity", connectivity)
 			str("status", whole(sfile)); str("message", whole(mfile)); str("job", whole(jfile))
 			str("server", M["label"]); str("protocol", M["protocol"]); str("host", M["host"]); int_("latency_ms", M["latency_ms"])
@@ -522,7 +538,7 @@ method_nodeconfig() {
 	config="$(printf '{"log":{"loglevel":"warning"},"inbounds":[{"tag":"socks","listen":"127.0.0.1","port":1080,"protocol":"socks","settings":{"udp":true},"sniffing":{"enabled":true,"destOverride":["http","tls","quic"]}},{"tag":"http","listen":"127.0.0.1","port":1081,"protocol":"http"}],"outbounds":[%s%s,{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}]}' "$out" "$chains")"
 	case "$config" in
 		*'"echOutbound"'*)
-			compiled="$(printf '%s\n' "$config" | ZGZ_ECH_MARK= LC_ALL=C awk -v XCONFIG=compat -f "$ZGZ_LIB/zgz-parse")" || rc=$?
+			compiled="$(printf '%s\n' "$config" | ZGZ_ECH_MARK='' LC_ALL=C awk -v XCONFIG=compat -f "$ZGZ_LIB/zgz-parse")" || rc=$?
 			case "$rc" in
 				0) config="$compiled" ;;
 				3) : ;;
@@ -544,6 +560,7 @@ method_nodeconfig() {
 # acceptable to the backend. The two JSON documents travel as strings and are
 # parsed by the page.
 method_profile() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local st dn ev msg smsg ok=1 sok=1 ports
 	st="$("$ZGZ_LIB/zgz-profile" status json 2>/dev/null)" || st=""
 	[ -n "$st" ] || st='{"profiles":"","routes":[]}'
@@ -583,18 +600,13 @@ method_warp() {
 		"$(json_escape "$(cat "$ZGZ_RUN/warp-$sid.message" 2>/dev/null)")"
 }
 
-# The Server-Side page's status line: which of the two cores is running its
-# servers, and why one is not.
+# WireGuard server status.
 method_server() {
 	_si="$ZGZ_RUN/server.info"
 	json_init
 	json_add_boolean "enabled" "$([ "$(uci -q get zirgozar_server.global.enable)" = "1" ] && echo 1 || echo 0)"
-	json_add_boolean "xray" "$(pgrep -f 'zirgozar-server.json' >/dev/null 2>&1 && echo 1 || echo 0)"
 	json_add_boolean "singbox" "$(pgrep -f 'zirgozar-server-sb.json' >/dev/null 2>&1 && echo 1 || echo 0)"
-	json_add_string "xray_error" "$(sed -n 's/^xray_error=//p' "$_si" 2>/dev/null | tail -1)"
 	json_add_string "singbox_error" "$(sed -n 's/^singbox_error=//p' "$_si" 2>/dev/null | tail -1)"
-	json_add_boolean "ssrust" "$(pgrep -f 'zirgozar-server-ssrust.json' >/dev/null 2>&1 && echo 1 || echo 0)"
-	json_add_string "ssrust_error" "$(sed -n 's/^ssrust_error=//p' "$_si" 2>/dev/null | tail -1)"
 	json_add_string "ports" "$("$ZGZ_LIB/zgz-server" ports 2>/dev/null | tr '\n' ' ')"
 	json_dump
 }
@@ -689,7 +701,7 @@ interfaces_json() {
 		_d="${_p##*/}"
 		[ -e "$_p" ] || continue
 		case "$_d" in
-			lo|bonding_masters|ifb*|sit*|ip6tnl*|ip6gre*|gre*|gretap*|erspan*|teql*|dummy*|*mon|mon.*|phy*) continue ;;
+			lo|bonding_masters|ifb*|sit*|ip6tnl*|ip6gre*|gre*|erspan*|teql*|dummy*|*mon|mon.*|phy*) continue ;;
 		esac
 		[ -e "$_p/master" ] && continue
 		case " $_known $_skip " in *" $_d "*) continue ;; esac
@@ -700,12 +712,25 @@ interfaces_json() {
 	return 0
 }
 
+apk_progress_percent() {
+	awk -F '[/[:space:]]+' '
+		($3 == "download" || ($3 == "install" && !download)) &&
+		$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > 0 {
+			percent = int(100 * $1 / $2); seen = 1
+			if ($3 == "download") download = 1
+		}
+		END { print !seen ? -1 : (percent > 100 ? 100 : percent) }
+	' "$1"
+}
+
 method_system() {
 	job_busy || true
+	local _job
+	_job="$(cat "$JOB" 2>/dev/null)"
 	# What each project has published is read from a file here and refreshed
 	# in the background, so that a page polling every five seconds never waits
 	# on GitHub. The refresh itself does nothing when the file is fresh.
-	[ -s "$JOB" ] || detach "$CORES" latest
+	[ -n "$_job" ] || detach "$CORES" latest
 
 	# The dependency check loads a test ruleset into the kernel and fetches a
 	# file over HTTPS - a second and more, and a request to GitHub on every
@@ -737,11 +762,16 @@ method_system() {
 
 	# A download under way: how much of it is here, in percent.
 	_pct=-1
-	if [ -n "$(cat "$JOB" 2>/dev/null)" ] && read -r _dsz _dpart _dassembled < "$ZGZ_RUN/download" 2>/dev/null && [ "${_dsz:-0}" -gt 0 ] 2>/dev/null; then
+	if [ -n "$_job" ] && [ -s "$ZGZ_RUN/download" ] && read -r _dsz _dpart _dassembled < "$ZGZ_RUN/download" && [ "${_dsz:-0}" -gt 0 ] 2>/dev/null; then
 		_done="$(file_size "$_dpart")"
 		_done=$((_done + ${_dassembled:-0}))
 		_pct=$(( _done * 100 / _dsz ))
 		[ "$_pct" -le 100 ] || _pct=100
+	elif [ -s "$ZGZ_RUN/apk-progress" ]; then
+		case "$_job" in
+			'Installing openvpn'|'Installing haproxy'|'Installing all cores'|'Updating all cores')
+				_pct="$(apk_progress_percent "$ZGZ_RUN/apk-progress" 2>/dev/null)" || _pct=-1 ;;
+		esac
 	fi
 
 	printf '{"geo":%s,"cores":%s,"deps":%s,"interfaces":%s,"job":"%s","progress":%s,"self":"%s","core_result":"%s","deps_result":"%s","self_phase":"%s","core_batch_active":"%s","core_batch_result":%s}\n' \
@@ -749,7 +779,7 @@ method_system() {
 		"$("$CORES" list 2>/dev/null || echo '{}')" \
 		"${_deps:-{\}}" \
 		"$(interfaces_json)" \
-		"$(cat "$JOB" 2>/dev/null)" \
+		"$_job" \
 		"$_pct" \
 		"$(json_escape "$(cat "$ZGZ_RUN/self-update" 2>/dev/null)")" \
 		"$(json_escape "$(cat "$ZGZ_RUN/core-result" 2>/dev/null)")" \
@@ -780,7 +810,7 @@ save_routing_setting() {
 	json_get_var key key
 	json_get_type kind value
 	case "$key" in
-		route_ir|route_ru|route_cn|route_games|block_ads|block_torrent)
+		route_ir|route_ru|route_cn|route_games|block_ads|block_porn|block_torrent)
 			[ "$kind" = string ] || { fail 'Invalid routing setting.'; return 1; }
 			json_get_var value value
 			case "$value" in 0|1) : ;; *) fail 'Invalid routing setting.'; return 1 ;; esac ;;
@@ -873,6 +903,36 @@ method_action() {
 	json_get_var arg arg
 
 	case "$name" in
+
+		legacy_status|legacy_approve)
+			local kind ref digest remember row payload reason
+			kind="${arg%%|*}"; ref="${arg#*|}"
+			if [ "$name" = legacy_approve ]; then
+				digest="${ref#*|}"; ref="${ref%%|*}"; remember="${digest#*|}"; digest="${digest%%|*}"
+				case "$remember" in 0|1) ;; *) fail "Invalid approval."; return ;; esac
+			fi
+			case "$ref" in ''|*[!A-Za-z0-9_]*) fail "unknown node"; return ;; esac
+			case "$kind" in
+				tag) row="$("$NODES" record "$ref" 2>/dev/null)" ;;
+				section) row="$(node_records "$ref" 1 2>/dev/null | head -1)" ;;
+				*) fail "unknown node"; return ;;
+			esac
+			[ -n "$row" ] || { fail "unknown node"; return; }
+			payload="$(printf '%s' "$row" | cut -f6-)"
+			reason="$(legacy_reason "$payload")" || { fail "Could not check the configuration."; return; }
+			if [ "$name" = legacy_approve ]; then
+				legacy_approve "$payload" "$digest" "$remember" || { fail "The configuration changed. Review it again."; return; }
+			fi
+			json_init; json_add_boolean "ok" 1
+			json_add_string "reason" "$reason"
+			json_add_string "digest" "$(legacy_digest "$reason" "$payload")"
+			if legacy_allowed "$payload"; then json_add_boolean "allowed" 1; else json_add_boolean "allowed" 0; fi
+			json_dump; return
+			;;
+		legacy_revoke)
+			rm -rf "$ZGZ_LEGACY_ETC" "$ZGZ_LEGACY_RUN" || { fail "Could not save settings."; return; }
+			if [ "$(cfg_bool enabled 0)" = 1 ]; then detach /etc/init.d/zirgozar restart; fi
+			;;
 		led_outage)
 			case "$arg" in 0|1) ;; *) fail 'Could not save settings.'; return ;; esac
 			save_immediate_check_option "led_outage_enabled=$arg" || { fail 'Could not save settings.'; return; }
@@ -958,7 +1018,7 @@ method_action() {
 			fi
 			;;
 		reselect)
-			say_status selecting
+			if [ -n "$(cfg node '')" ]; then say_status starting; else say_status selecting; fi
 			clear_message
 			detach "$CONNECT" force
 			;;
@@ -977,31 +1037,26 @@ method_action() {
 			# added by hand does. Picked only as the measured choice, it was
 			# set aside at once whenever Basic Settings named a node of its
 			# own - which is when Use is pressed most.
+			_legacy_row="$("$NODES" record "$arg" 2>/dev/null)"
+			[ -n "$_legacy_row" ] && legacy_row_allowed "$_legacy_row" || { fail "Security consent required. Open Configs and approve this exact legacy configuration."; return; }
 			_ref="$("$NODES" origin "$arg" 2>/dev/null | head -1)"
-			# Pressed again while the first press is still taking effect: nothing
-			# more to do. Each press restarted the tunnel, and a few quick ones
-			# took it down as many times just as it had come up.
-			if [ -n "$_ref" ] && [ "$(cfg node '')" = "$_ref" ] && [ "$(cfg_bool enabled 0)" = "1" ]; then
-				case "$(cat "$ZGZ_STATUS" 2>/dev/null)" in
-					starting|selecting|ready) json_init; json_add_boolean "ok" 1; json_dump; return ;;
-				esac
+			if [ -n "$_ref" ] && node_selection_in_effect "$_ref"; then
+				json_init; json_add_boolean "ok" 1; json_dump; return
 			fi
 			if [ -n "$_ref" ]; then
-				uci -q set zirgozar.config.node="$_ref"
-				uci -q set zirgozar.config.enabled='1'
-				uci -q commit zirgozar
+				uci -q set zirgozar.config.node="$_ref" &&
+					uci -q set zirgozar.config.enabled='1' &&
+					uci -q commit zirgozar || { fail "Could not save settings."; return; }
 				rm -f "$ZGZ_RUN/schedule.stopped"
-				clear_message
-				say_status starting
-				detach /bin/sh -c ". $ZGZ_LIB/zgz-common.sh; bounded 180 /etc/init.d/zirgozar restart"
+				apply_selected_node
 			elif "$PROBE" pick "$arg" >/dev/null 2>&1; then
 				# Not traceable to a node or a subscription: the measured
 				# choice, with Basic Settings back on Auto so nothing sets it
 				# aside.
 				uci -q delete zirgozar.config.node
-				uci -q set zirgozar.config.enabled='1' && uci -q commit zirgozar
-				say_status starting
-				detach "$CONNECT" next
+				uci -q set zirgozar.config.enabled='1' &&
+					uci -q commit zirgozar || { fail "Could not save settings."; return; }
+				apply_selected_node
 			else
 				fail "that server is not in the list any more"
 				return
@@ -1123,8 +1178,11 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 			# Import share links: one node per link.
 			if [ "$name" = 'amnezia_captcha' ]; then
 				json_load "$arg" || { fail 'Invalid Amnezia verification request.'; return; }
+				_solution=''
 				json_get_var _solution solution
+				arg=''
 				json_get_var arg link
+				[ -n "$arg" ] || { fail 'Invalid Amnezia verification request.'; return; }
 				case "$_solution" in ''|*[!A-Za-z0-9]*) fail 'Invalid Amnezia verification code.'; return ;; esac
 				export ZGZ_AMNEZIA_CAPTCHA_SOLUTION="$_solution"
 			fi
@@ -1192,17 +1250,15 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 				use_node)
 					# The Use: the node in Basic Settings, applied.
 					[ "$(uci -q get "zirgozar.$_ids")" = "node" ] || { fail "unknown node"; return; }
-					# Already the node, and the tunnel on its way up or up
-					# with it: a second press would only start it again.
-					if [ "$(cfg node '')" = "$_ids" ] && [ "$(cfg_bool enabled 0)" = "1" ]; then
-						case "$(cat "$ZGZ_STATUS" 2>/dev/null)" in
-							starting|selecting|ready) json_init; json_add_boolean "ok" 1; json_dump; return ;;
-						esac
+					_legacy_row="$(node_records "$_ids" 1 2>/dev/null | head -1)"
+					[ -n "$_legacy_row" ] && legacy_row_allowed "$_legacy_row" || { fail "Security consent required. Open Configs and approve this exact legacy configuration."; return; }
+					if node_selection_in_effect "$_ids"; then
+						json_init; json_add_boolean "ok" 1; json_dump; return
 					fi
-					uci -q set zirgozar.config.node="$_ids" && uci -q commit zirgozar
+					uci -q set zirgozar.config.node="$_ids" &&
+						uci -q commit zirgozar || { fail "Could not save settings."; return; }
 					if [ "$(cfg_bool enabled 0)" = "1" ]; then
-						say_status starting
-						detach /bin/sh -c ". $ZGZ_LIB/zgz-common.sh; bounded 180 /etc/init.d/zirgozar restart"
+						apply_selected_node
 					fi
 					;;
 			esac
@@ -1244,6 +1300,7 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 			;;
 		aether_scan_start)
 			json_load "$arg" 2>/dev/null || { fail 'Invalid Aether draft.'; return; }
+			_scan_sid=''
 			json_get_var _scan_sid sid
 			case "$_scan_sid" in ''|*[!A-Za-z0-9_]*) fail 'Invalid Aether account identifier.'; return ;; esac
 			printf '%s' "$arg" | "$ZGZ_LIB/zgz-aether-scan" start "$_scan_sid"
@@ -1292,6 +1349,10 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 		core_install)
 			case "$arg" in
 				xray|xray-patterniha|sing-box|sing-box-lx|geoview|warp-plus|vwarp|aether|mihomo|sslocal|haproxy|openvpn) run_job "Installing $arg" "$CORES" install "$arg" || return ;;
+				openvpn@reinstall|haproxy@reinstall)
+					_core="${arg%@reinstall}"
+					run_job "Installing $_core" "$CORES" install "$_core" reinstall || return
+					;;
 				sing-box-lx@v[0-9]*)
 					_v="${arg#sing-box-lx@}"
 					case "$_v" in *[!A-Za-z0-9.-]*) fail "unknown core"; return ;; esac
@@ -1382,10 +1443,8 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 			fi
 			;;
 		server_keys)
-			# A REALITY key pair for a server on the Server-Side page.
-			case "$arg" in wg) : ;; *) arg="" ;; esac
-			_k="$("$ZGZ_LIB/zgz-server" keys $arg 2>/dev/null)" || _k=""
-			[ -n "$_k" ] || { fail "Xray could not make a key pair."; return; }
+			_k="$("$ZGZ_LIB/zgz-server" keys 2>/dev/null)" || _k=""
+			[ -n "$_k" ] || { fail "Install sing-box to run the WireGuard server."; return; }
 			json_init
 			json_add_boolean "ok" 1
 			json_add_string "private" "${_k%% *}"
@@ -1453,6 +1512,7 @@ case "$1" in
 			json_add_string "url" ""
 		json_close_object
 		json_add_object "system";  json_close_object
+		json_add_object "routing_cores"; json_close_object
 		json_add_object "geo";     json_close_object
 		json_add_object "server";  json_close_object
 		json_add_object "nodeconfig"
@@ -1495,6 +1555,15 @@ case "$1" in
 			lan)     method_lan ;;
 			check)   method_check ;;
 			system)  method_system ;;
+			routing_cores)
+				_sb="$(singbox_path)"; _lx="$(singbox_lx_path)"
+				json_init
+				json_add_boolean xray "$(xray_executable official >/dev/null && echo 1 || echo 0)"
+				json_add_boolean xray_patterniha "$(patterniha_installed && echo 1 || echo 0)"
+				json_add_boolean singbox "$([ -f "$_sb" ] && [ -x "$_sb" ] && echo 1 || echo 0)"
+				json_add_boolean singbox_lx "$([ -f "$_lx" ] && [ -x "$_lx" ] && echo 1 || echo 0)"
+				json_dump
+				;;
 			geo)     "$GEO" status 2>/dev/null || echo '{}' ;;
 			geoview) method_geoview ;;
 			nodeconfig) method_nodeconfig ;;

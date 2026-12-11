@@ -1,0 +1,76 @@
+# CI/CD reference
+
+All workflows live in `.github/workflows/`. Third-party actions are pinned to commit SHAs; default token
+permission is `contents: read` and jobs add only what they need.
+
+## `release.yml` — *Build and release packages*
+
+Triggers: every push, pull request, version tag `v*`, and **manual** (`workflow_dispatch`).
+
+### Manual inputs
+
+| Input | Default | Effect |
+|---|---|---|
+| `publish_release` | `false` | `true` *requests* a release. It is published only if the release gate passes (below). Unticked ⇒ `NO RELEASE REQUESTED — Build and testing only.` |
+| `validate_release_notes` | `false` | validate the real Persian + English notes without publishing. Unticked and no release ⇒ `NOT APPLICABLE — This is a test-only execution.` |
+| `overwrite_existing` | `false` | allow `publish_release` to replace an already existing release for the same version (duplicate-tag prevention otherwise blocks) |
+
+### Jobs
+
+| Job | Needs | Runs | Purpose |
+|---|---|---|---|
+| `security` | – | always | reusable `security.yml` (secret scan, dependency/static checks) |
+| `test` | – | always | plan (`ci_control.sh plan`), superseded-run cancellation report, release-notes check, Go/JS/Python/shell suites, profile suites, IPv6/nft namespaces, ucode DNS translation, sing-box/lx/patterniha, informational live-subscription check |
+| `live-smoke` | `test` | **exactly once** per run, x86_64 | `build/live-smoke.sh`: resolve + download the official Xray, verify ELF x86-64 and exec bit, generate config with `zgz-mkconfig`, `xray run -test`, start the real process, ports 1082/1053/10853 listening, statistics API answers `outbound>>>proxy>>>traffic`, SIGTERM stop with ports released; diagnostics artifact on failure |
+| `build` ×30 | `test`, `security` | always | one per OpenWrt architecture (matrix in the workflow): Amnezia importer, APK build + **signature verification**, IPK build, content/permission/version checks, APK≡IPK file-set comparison, unified-package migration. No x86_64 binary is executed on other architectures. |
+| `release-gate` | `test`, `security`, `live-smoke`, `build` | always (unless cancelled) | assembles + verifies the release tree on **every** run (all architectures present, naming, `SHA256SUMS -c`), then decides `PUBLISH ALLOWED` / `BLOCKED` / `RELEASE NOT REQUESTED` and states why |
+| `release` | all above | only when the gate says `PUBLISH ALLOWED` | ARM soft-float cores, assemble, **provenance attestation** + `gh attestation verify`, publish |
+| `ci-summary` | all | always | job table in the six-state vocabulary + skipped-step audit; fails on any unexplained skip |
+
+### Release gate (all must hold, else `BLOCKED`, run fails)
+
+1. A release was requested: version tag push, push to `master` whose commit message starts with `Release `, or manual `publish_release=true`.
+2. `test`, `security`, `live-smoke` and **every** architecture build concluded `success` (a *skipped* prerequisite is a failure).
+3. The tag equals `v<VERSION>-r<RELEASE>` from `build/packages.inc.sh`; manual publishing only from `master` or a `v*` tag.
+4. No release with that tag exists (unless `overwrite_existing=true`).
+5. Real Persian **and** English notes exist and assemble (`build/release-notes.sh`).
+6. Artifacts verified; the APKs were signed with `ZGZ_RELEASE_APK_KEY` whose public half equals `build/keys/zirgozar.pem`
+   (test runs use a throw-away key and still verify signatures).
+
+### Skipped-step audit (what run #78 looked like, and what replaced it)
+
+| Original skip (run #78) | Classification | Now |
+|---|---|---|
+| `test` › *Stop superseded builds on master* | legitimate conditional, but silent | always runs, prints `NOT APPLICABLE` unless a push to master; uses `cancel` (not `force-cancel`), failures are warnings, not `\|\| true` |
+| `test` › *Check Persian and English release notes* | release-only, silent | always runs; `NOT APPLICABLE — This is a test-only execution.` or a real validation |
+| 29× `build` › *Fetch Xray…* / *Start it for real* | architecture-specific (x86_64 binary) but placed in the matrix | moved to the single `live-smoke` job; matrix jobs print `NOT APPLICABLE` with the reason |
+| `release` job skipped | release-only, unexplained | `release-gate` explains on every run; `ci-summary` verifies the skip is the explained one |
+
+`.github/scripts/ci_audit.py` allow-lists only failure-only diagnostics steps; anything else skipped fails the run.
+
+### Status vocabulary
+`PASSED`, `FAILED`, `NOT RUN`, `NOT APPLICABLE`, `BLOCKED`, `RELEASE NOT REQUESTED`.
+
+### Live subscription check
+Informational (external data). Entries refused by the official core for FinalMask `merge` are re-tested with the
+Xray-patterniha core that Zirgozar's `find_xray` selects for them; the report separates *explained by core selection*
+from *external-data problems*. Deterministic coverage is mandatory: `test-xray-merge-mask.sh`, `test-finalmask-check.sh`,
+`test-patterniha.sh`, `test-config*.sh`.
+
+## Other workflows
+
+| Workflow | Trigger | Permissions | Notes |
+|---|---|---|---|
+| `upstream-sync.yml` | every 3 h, manual | contents/pull-requests/actions: write (job only) | see `UPSTREAM_SYNC.md` |
+| `security.yml` | call from release, weekly, manual | contents/pull-requests: read | |
+| `codeql.yml` | push master, PR, weekly | `security-events: write` (job) | |
+| `fuzz.yml` | push master, PR, weekly | contents: read | |
+| `scorecard.yml` | push master, weekly | read-all + job-level write for SARIF | |
+| `coverage.yml` | PR, push master | contents: read | |
+| `download-badge.yml` | every 6 h, release published, manual | contents: write | commits `.github/badges/downloads.svg` only |
+| `dependabot.yml` | weekly | – | GitHub Actions and the Go module in `tools/amnezia` |
+
+## Secrets
+
+`ZGZ_RELEASE_APK_KEY` (release signing, release runs only), `UPSTREAM_SYNC_TOKEN` (optional, see `UPSTREAM_SYNC.md`).
+`GITHUB_TOKEN` is used otherwise. No key or token is ever written to a file or log.

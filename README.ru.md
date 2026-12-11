@@ -21,32 +21,110 @@
 
 ## ✨ Возможности
 
-- Телефоны, компьютеры, телевизоры и консоли используют туннель роутера без установки отдельного клиента.
-- Автоматическая проверка конфигураций, выбор рабочего соединения с низкой задержкой и переключение при сбоях. У каждой подписки своё расписание; стандартный публичный список обновляется каждые 15 минут.
-- Четыре языка интерфейса: فارسی, English, 简体中文 и Русский. Переключатель находится вверху страницы.
-- Поддержка тем Argon, Material, Material3, Aurora и мобильных экранов. Можно следовать теме LuCI либо отдельно выбрать светлое или тёмное оформление.
-- Правила маршрутизации, настройки для отдельных устройств, цепочки прокси, SOCKS, серверная часть, Cloudflare WARP, статистика, резервные копии и обновление из интерфейса.
-- Иранский трафик можно направить напрямую. С nftables и Geoview иранские IPv4-адреса обходят ядро. В режиме dnsmasq иранские домены используют отдельный прямой UDP DNS; пока служба включена, зарубежный DNS не переключается на прямое соединение.
-- dnsmasq-full с nftset добавляет IPv4-адреса из ответов для иранских доменов в исключения, включая сайты на зарубежном хостинге. Записи переживают перезапуск ядра и очищаются при остановке службы. Пользовательские правила устройств и маршрутизации сохраняют приоритет; `route_ir_pre=0` оставляет разделение только внутри ядра.
-- Сохранение настроек, не влияющих на туннель, не разрывает соединение. Основное ядро — [Xray](https://github.com/XTLS/Xray-core); также поддерживаются sing-box и протокольные помощники.
+<p dir="ltr" align="left">1. <strong>Поддерживаемые ядра</strong></p>
 
-## 💾 1. Ресурсы перед установкой
+<table dir="ltr">
+  <tr>
+    <td dir="ltr"><a href="https://github.com/Leadaxe/sing-box-lx">Sing-Box-LX</a></td>
+    <td dir="ltr"><a href="https://github.com/SagerNet/sing-box">Sing-Box</a></td>
+    <td dir="ltr"><a href="https://github.com/patterniha/Xray-core">Xray (Patterniha)</a></td>
+    <td dir="ltr"><a href="https://github.com/XTLS/Xray-core">Xray</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr"><a href="https://github.com/bepass-org/warp-plus">Warp+</a></td>
+    <td dir="ltr"><a href="https://github.com/voidr3aper-anon/Vwarp">VWARP</a></td>
+    <td dir="ltr"><a href="https://github.com/OpenVPN/openvpn">OpenVPN</a></td>
+    <td dir="ltr"><a href="https://github.com/CluvexStudio/Aether">Aether</a></td>
+  </tr>
+  <tr>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr"><a href="https://github.com/haproxy/haproxy">HAProxy</a></td>
+    <td dir="ltr"><a href="https://github.com/shadowsocks/shadowsocks-rust">ss-rust</a></td>
+    <td dir="ltr"><a href="https://github.com/MetaCubeX/mihomo">Mihomo</a></td>
+  </tr>
+</table>
 
-| Ресурс | Минимум | Рекомендуется |
-|---|---|---|
-| RAM | 128 MB | 256 MB и больше |
-| CPU | архитектура со сборкой Xray | два ядра и больше |
+<p dir="ltr" align="left">2. <strong>Поддерживаемые протоколы и типы конфигураций</strong></p>
 
-Основной пакет содержит Zirgozar и интерфейс LuCI. Установите Xray на странице обновлений. При необходимости установите sing-box отдельно и выберите его в основных настройках. Требуемое место зависит от ядра, архитектуры и зависимостей.
+<table dir="ltr">
+  <tr>
+    <td dir="ltr">WIREGUARD</td>
+    <td dir="ltr">TROJAN</td>
+    <td dir="ltr">VMESS</td>
+    <td dir="ltr">VLESS</td>
+  </tr>
+  <tr>
+    <td dir="ltr">AnyTLS</td>
+    <td dir="ltr">IKEv2</td>
+    <td dir="ltr">OpenVPN</td>
+    <td dir="ltr">AMNEZIAWG (все версии)</td>
+  </tr>
+  <tr>
+    <td dir="ltr">ShadowQUIC</td>
+    <td dir="ltr">MASQUE</td>
+    <td dir="ltr">SSR</td>
+    <td dir="ltr">Aether</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TUIC</td>
+    <td dir="ltr">HYSTERIA1,2</td>
+    <td dir="ltr">HTTP</td>
+    <td dir="ltr">Socks</td>
+  </tr>
+  <tr>
+    <td dir="ltr">TailScale</td>
+    <td dir="ltr">OpenConnect</td>
+    <td dir="ltr">NaiveProxy</td>
+    <td dir="ltr">Snell</td>
+  </tr>
+  <tr>
+    <td dir="ltr">WARP</td>
+    <td dir="ltr">SSH</td>
+    <td dir="ltr">L2TP</td>
+    <td dir="ltr">SSTP</td>
+  </tr>
+  <tr>
+    <td dir="ltr">PPTP</td>
+    <td dir="ltr">ShadowSocks</td>
+    <td dir="ltr">Balancing</td>
+    <td dir="ltr">Shunt</td>
+  </tr>
+  <tr>
+    <td dir="ltr">Пользовательская конфигурация</td>
+    <td dir="ltr">MIERU</td>
+    <td dir="ltr">&nbsp;</td>
+    <td dir="ltr">&nbsp;</td>
+  </tr>
+</table>
 
-Все перечисленные ядра, инструменты и полные данные маршрутизации занимают около 400 MB; для полной установки рекомендуется не менее 1 GB доступного хранилища. Замер включает Xray, Xray от patterniha, sing-box, sing-box-lx, Geoview, warp-plus, Vwarp, Aether с помощниками, Mihomo, shadowsocks-rust, OpenVPN и HAProxy. Кеш обновлений добавляет около 38 MB, полные геоданные — около 24 MB, облегчённая пара — около 2 MB. Подписки, история, новые версии и временная распаковка увеличивают расход; подойдут USB или extroot.
+<p dir="ltr" align="left">3. Автоматический выбор самой быстрой конфигурации</p>
+
+<p dir="ltr" align="left">4. Полное разделение трафика для Ирана, Китая и России</p>
+
+<p dir="ltr" align="left">5. Статистика использования трафика за день, неделю и месяц</p>
+
+<p dir="ltr" align="left">6. Управление каждым пользователем и устройством, ограничение скорости скачивания и отправки данных, блокировка доступа</p>
+
+<p dir="ltr" align="left">7. Прямое подключение или индивидуальные правила доступа для каждого устройства</p>
+
+<p dir="ltr" align="left">8. Одновременная работа двух конфигураций для двух разных устройств</p>
+
+<p dir="ltr" align="left">9. Балансировка нагрузки</p>
+
+<p dir="ltr" align="left">10. Обновление Zirgozar и всех ядер из приложения</p>
+
+<p dir="ltr" align="left">11. Поддержка 30 архитектур</p>
+
+<p dir="ltr" align="left">12. Пакеты <code>ipk</code> для поддерживаемых версий OpenWrt до 24 включительно и пакеты <code>apk</code> для OpenWrt 25 и новее</p>
+
+## 💾 1. Место для установки
+
+Сам Zirgozar занимает мало места, но его ядра требуют больше ресурсов. Для минимальной установки нужно 64 МБ оперативной памяти и 64 МБ свободного места. При установке всех ядер и файлов маршрутизации потребуется 362 МБ свободного места на роутере, а приложение будет использовать 128 МБ оперативной памяти. Выбирайте функции с учётом возможностей роутера, объёма памяти и свободного места. Чтобы проверить свободное место и текущий расход, выполните эти команды.
 
 ```sh
 df -h /overlay /tmp
 du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 ```
-
-Работающее ядро обычно занимает 40–80 MB RAM. Лимит одновременных проверок в обоих этапах автовыбора зависит от RAM и отображается на странице конфигураций. На эталонном устройстве с четырьмя Cortex-A7 по 717 MHz измерено 1,6 MB/s через туннель и 8,8 секунды на выбор из 98 конфигураций. Это ориентир, а не гарантия скорости.
 
 ## 📦 2. Установка
 
@@ -56,6 +134,23 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
 | 24.10, 23.05 | `opkg` | `zirgozar_<version>_<arch>.ipk` |
 
 Архитектура указана в `DISTRIB_ARCH` файла `/etc/openwrt_release`, пакет должен ей соответствовать. Сборки охватывают 30 архитектур ARM, ARM64, MIPS, x86, RISC-V и LoongArch, включая `arm_cortex-a7_neon-vfpv4`, `aarch64_cortex-a53`, `mipsel_24kc`, `x86_64`.
+
+### Ключ подписи APK для OpenWrt 25.12 и новее
+
+Перед первой установкой подписанного APK Zirgozar выполните эту команду один раз по SSH, чтобы менеджер пакетов мог проверить подпись.
+
+```sh
+(
+  set -eu
+  key="$(mktemp /tmp/zirgozar-key.XXXXXX)"
+  trap 'rm -f "$key"' EXIT
+  wget -4 -O "$key" https://github.com/dreamboxone/zirgozar/releases/latest/download/zirgozar.pem
+  printf '%s  %s\n' '5da71a56564279056d6ebe70f6faae3629eb206185ab35efa7d11aafc6ecd4e5' "$key" | sha256sum -c -
+  chmod 0644 "$key"
+  mkdir -p /etc/apk/keys
+  mv "$key" /etc/apk/keys/zirgozar.pem
+)
+```
 
 ### Через LuCI
 
@@ -86,7 +181,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
     fi
     wget -4 -T 90 --header="Accept: application/octet-stream" -O "$install_dir/$main" "$asset_url"
     apk update || echo "Warning: Could not refresh all package feeds." >&2
-    apk add --allow-untrusted --upgrade "$install_dir/$main"
+    apk add --upgrade "$install_dir/$main"
   elif command -v opkg >/dev/null 2>&1; then
     main="zirgozar_${version}_${DISTRIB_ARCH}.ipk"
     if ! asset_url="$(jsonfilter -i "$install_dir/release.json" -e "@.assets[@.name=\"$main\"].url")" || [ -z "$asset_url" ]; then
@@ -121,7 +216,7 @@ du -sh /usr/libexec/zirgozar /etc/zirgozar /www/luci-static/resources/zirgozar
       echo 'Keep exactly one matching zirgozar package in /tmp.' >&2; exit 1;
     }
     apk update
-    apk add --allow-untrusted --upgrade "$1"
+    apk add --upgrade "$1"
   elif command -v opkg >/dev/null 2>&1; then
     set -- /tmp/zirgozar_*_"$DISTRIB_ARCH".ipk
     [ "$#" -eq 1 ] && [ -f "$1" ] || {
@@ -394,7 +489,7 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 
 Таблица `config xray_noise_packets`: `enabled`, `type` (rand/str/hex/base64/array), `packet` (данные либо длина/диапазон случайных), `delay` (пауза в ms/диапазон).
 
-**Load Balancing:** установите HAProxy через Cores, включите балансировку, задайте серверы, локальный порт, алгоритм и интервал проверок. Конфигурация направляется на `127.0.0.1:порт_группы`; неработающие серверы исключаются. Консоль состояния имеет отдельные порт/логин/пароль.
+**Load Balancing:** установите HAProxy через Cores, включите балансировку, задайте серверы, локальный порт, алгоритм и интервал проверок. Конфигурация направляется на `127.0.0.1:порт_группы`; неработающие серверы исключаются. Консоль состояния доступна только на `127.0.0.1` с логином и хешем bcrypt. Создайте новый уникальный пароль длиной до 72 байт командой `htpasswd -nB -C 12 USER` на своём компьютере и вставьте лишь хеш после двоеточия. Для порта 9000 используйте `ssh -N -L 9000:127.0.0.1:9000 root@ROUTER`, затем откройте `http://127.0.0.1:9000/`. Старый открытый пароль удаляется; группы балансировки сохраняются.
 
 **Traffic history:** `stats_flush_minutes=5` — период записи во flash; незаписанное теряется при отключении питания. Forget all recorded traffic обнуляет историю. **Set router clock** устанавливает иранское время; неверные часы мешают TLS.
 
@@ -458,23 +553,11 @@ sing-box получает ECH, cipher suites, PEM, TFO, MPTCP, Domain Strategy; 
 
 ### 🖥️ 4.10 Server-Side — сервер
 
-Позволяет внешним устройствам подключаться к домашней сети или использовать роутер как прокси/ретранслятор. Независимые служба `/etc/init.d/zirgozar-server` и настройки `/etc/config/zirgozar_server`; сохранение не перезапускает клиентский туннель, сервер работает и без него.
+Внешние устройства подключаются к роутеру по WireGuard. Для сервера требуется sing-box. Сервер работает независимо от клиентского туннеля.
 
-| Поле / ключ | Назначение |
-|---|---|
-| Enable / `global.enable` | Общий переключатель. |
-| Protocol / `protocol` | Xray: VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP; sing-box: Hysteria2/TUIC, его нужно установить. |
-| Port / Bind Local | `port` / `bind_local`; при внешнем прослушивании firewall открывается на время работы. |
-| ID / Password / `uuid` | Учётные данные пользователя. |
-| Security / `security` | None, TLS с файлами сертификата/ключа на роутере, REALITY; Generate создаёт пару REALITY без домена и сертификата. |
-| Transport / `transport` | RAW, WebSocket, gRPC, HTTPUpgrade, XHTTP, XDRIVE (VLESS), mKCP. |
-| XDRIVE | `xdrive_settings`, `vless_decryption`, `vless_encryption`; в ссылку попадает только клиентский encryption. |
-| Source filters | `filter_allowed`, `filter_blocked`: IP/CIDR, запрет приоритетнее, непустой allowlist отвергает остальных. Только Xray 26.10.21+. |
-| Outbound / `outbound` | Напрямую, текущий туннель, SOCKS или ручной узел. |
-| Accept LAN Access / `accept_lan` | Выключено: частные адреса роутера и домашней сети запрещены. |
-| Share address / `link_address` | Публичный IP/домен, пусто — адрес открытой страницы. |
+Создайте пару ключей роутера и задайте адрес туннеля и публичный адрес. Создайте ключи на каждом клиенте и добавьте на роутере лишь публичный ключ и свободный адрес IPv4 из подсети туннеля. Скопируйте конфигурацию клиента из таблицы, заполните приватный ключ на устройстве клиента, включите сервер и сохраните настройки.
 
-Кнопка Share link показывает ссылку/QR для v2rayNG, NekoBox и подобных клиентов. Для доступа извне нужен публично достижимый адрес или проброс порта на вышестоящем модеме.
+По умолчанию используется порт UDP 51820. Для подключения извне нужен доступный адрес или проброс UDP-порта. Доступ к частным сетям по умолчанию закрыт.
 
 ### 👥 4.11 Управление пользователями
 

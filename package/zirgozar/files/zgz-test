@@ -214,8 +214,16 @@ url_ms() {
 	_out="$(printf 'x\tx\tx\t%s\t%s\t%s\n' "${2:-}" "${3:-}" "$_payload" |
 		DOMSTRAT="$(node_domain_strategy)" decorate "${_gp:+chain-$_gp}" "$_ghp" | cut -f6-)"
 	_url_dependencies="$(chain_outbounds "$_out")" || { rmdir "$DIR/.url-lock" 2>/dev/null || true; echo -2; return 1; }
-	set -- $(direct_dns)
-	if [ "$1" = "tcp" ]; then _dns="{\"address\":\"tcp://$2:$3\"}"; else _dns="{\"address\":\"$2\",\"port\":$3}"; fi
+	_dns_record="$(direct_dns_record)" || { rmdir "$DIR/.url-lock" 2>/dev/null || true; echo -2; return 1; }
+	IFS=' ' read -r _dns_proto _dns_addr _dns_port <<EOF
+$_dns_record
+EOF
+	if [ "$_dns_proto" = tcp ]; then
+		case "$_dns_addr" in *:*) _dns_addr="[$_dns_addr]" ;; esac
+		_dns="{\"address\":\"tcp://$_dns_addr:$_dns_port\"}"
+	else
+		_dns="{\"address\":\"$_dns_addr\",\"port\":$_dns_port}"
+	fi
 	printf '{"log":{"loglevel":"none"},"inbounds":[{"tag":"in","listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"udp":false}}],"outbounds":[%s%s,{"tag":"direct","protocol":"freedom","streamSettings":{"sockopt":{"mark":255}}}],"dns":{"tag":"dns-module","servers":[%s],"queryStrategy":"%s"},"routing":{"rules":[{"type":"field","inboundTag":["dns-module"],"outboundTag":"direct"},{"type":"field","inboundTag":["in"],"outboundTag":"out"}]}}' \
 		"$PORT" "$(printf '%s' "$_out" | sed 's/^{/{"tag":"out",/')" \
 		"$(printf '%s\n' "$_url_dependencies" | while read -r _co; do [ -n "$_co" ] && printf ',%s' "$_co"; done)" \
@@ -239,9 +247,9 @@ url_ms() {
 
 	_geo="$(geo_dir)" || _geo=""
 	if [ -n "$_geo" ]; then
-		XRAY_LOCATION_ASSET="$_geo" "$_x" $(core_run_args "$_eng" "$_cfg") >/dev/null 2>&1 &
+		XRAY_LOCATION_ASSET="$_geo" "$_x" run "$(core_config_flag "$_eng")" "$_cfg" >/dev/null 2>&1 &
 	else
-		"$_x" $(core_run_args "$_eng" "$_cfg") >/dev/null 2>&1 &
+		"$_x" run "$(core_config_flag "$_eng")" "$_cfg" >/dev/null 2>&1 &
 	fi
 	_pid=$!
 	# Otherwise the core's own start-up is charged to the node.
@@ -404,7 +412,10 @@ cmd_live() {
 	[ "$_sp" -ge 1 ] && [ "$_sp" -le 65535 ] || { echo 0; return 1; }
 	_probe_urls="$(cfg test_url 'http://www.gstatic.com/generate_204')"
 	if [ "$_probe_urls" = 'http://www.gstatic.com/generate_204' ]; then
-		case "$(bridge_type)" in openconnect|hysteria2) _probe_urls="$_probe_urls https://www.google.com/generate_204" ;; esac
+		case "$(bridge_type)" in
+			ikev2) _probe_urls='https://www.gstatic.com/generate_204 https://www.google.com/generate_204' ;;
+			openconnect|hysteria2) _probe_urls="$_probe_urls https://www.google.com/generate_204" ;;
+		esac
 	fi
 	for _probe_url in $_probe_urls; do
 	if _time="$(curl -fsS -o /dev/null --socks5-hostname "127.0.0.1:$_sp" \
@@ -462,12 +473,13 @@ wan_isp_lookup() {
 	' "$response" "$source" 2>/dev/null
 }
 
-cmd_wan_isp() {
-	local cache="$ZGZ_RUN/wan-isp" identity family device address gateway name
+cmd_wan_isp() (
+	# Isolate scratch variables with a POSIX subshell instead of local.
+	cache="$ZGZ_RUN/wan-isp"
 	identity="$(wan_isp_identity)" || return 0
 	[ -z "$(find "$cache.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$cache.lock" 2>/dev/null || true
 	mkdir "$cache.lock" 2>/dev/null || return 0
-	read -r family device address gateway <<EOF
+	read -r family device _ <<EOF
 $identity
 EOF
 	name="$(wan_isp_lookup "$family" "$device" domestic 'https://api.ipmyp.ir/json?fields=status,countryCode,isp')" || name=""
@@ -478,7 +490,7 @@ EOF
 		printf '%s\n%s\n' "$identity" "$name" > "$cache.$$" && mv -f "$cache.$$" "$cache"
 	fi
 	rmdir "$cache.lock" 2>/dev/null || true
-}
+)
 
 # ------------------------------------------------------------------ exit
 
@@ -575,6 +587,7 @@ cmd_run() {
 	_host="$(printf '%s' "$_row" | cut -f4)"
 	_port="$(printf '%s' "$_row" | cut -f5)"
 	_payload="$(printf '%s' "$_row" | cut -f6-)"
+	if ! legacy_allowed "$_payload"; then put "$_id.$_kind" -2; return 0; fi
 
 	# A TCP handshake to a port that only speaks UDP can never be answered, and
 	# a cross would say the node is dead when it is not.

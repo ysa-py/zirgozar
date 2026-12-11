@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Inventory ShellCheck warning-level findings and reject new occurrences."""
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+INITIAL_BASE = "3ea0de455c7f6868e67c66e379c8fa267158e597"
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+def shell_type(name, source):
+    first = source.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+    if first.startswith("#!"):
+        if first.endswith(("/sh", "/ash", "env sh", "env ash")):
+            return "sh"
+        if first.endswith(("/bash", "env bash")):
+            return "bash"
+    return "sh" if name.endswith(".sh") else None
+
+def diagnostics(name, source, shell):
+    # Identical stdin invocation for base and head. Do not execute source,
+    # load user configuration or follow source directives outside the file.
+    result = subprocess.run(
+        ["shellcheck", "--norc", "--format=json", "--severity=warning", "--shell=" + shell, "-"],
+        input=source, capture_output=True, cwd=ROOT, timeout=60,
+    )
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"ShellCheck failed for {name}: {result.stderr.decode(errors='replace')}")
+    findings = json.loads(result.stdout)
+    assert isinstance(findings, list)
+    lines = source.decode("utf-8", errors="replace").split("\n")
+    for item in findings:
+        item["file"] = name
+        line = item["line"]
+        assert 1 <= line <= len(lines), (name, line)
+        item["source_line"] = lines[line - 1].strip()
+    return findings
+
+def fingerprint(item):
+    return (item["file"], item["level"], item["code"], item["message"], item["source_line"])
+
+def classify(current, previous):
+    counts = Counter(fingerprint(item) for item in previous)
+    new, retained = [], []
+    for item in current:
+        key = fingerprint(item)
+        if item["level"] != "error" and counts[key]:
+            counts[key] -= 1
+            retained.append(item)
+        else:
+            new.append(item)
+    return new, retained
+
+def merge_previous(lists):
+    """Union of several baselines: a finding is retained when any baseline
+    carries it. Per fingerprint the largest count wins, so a duplicate is only
+    forgiven as often as one baseline really had it."""
+    best = {}
+    for items in lists:
+        counts = Counter(fingerprint(item) for item in items)
+        for item in items:
+            key = fingerprint(item)
+            if counts[key] > best.get(key, (0, None))[0]:
+                best[key] = (counts[key], item)
+    merged = []
+    for count, item in best.values():
+        merged.extend([item] * count)
+    return merged
+
+def load_baseline(base):
+    if not re.fullmatch(r"[a-f0-9]{40,64}", base):
+        raise ValueError("Invalid warning baseline revision")
+    git("cat-file", "-e", base + "^{commit}")
+    # Read regular blobs only; a historical symlink is not shell source.
+    historical = {}
+    for entry in git("ls-tree", "-r", "-z", base).split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, object_id = meta.split()
+        if kind == b"blob" and mode in (b"100644", b"100755"):
+            historical[os.fsdecode(name)] = object_id.decode()
+    return historical
+
+def scan(base, output):
+    # One revision, or several separated by commas. The upstream-sync pull
+    # request passes the fork base and the upstream tip: a warning that
+    # upstream already carries is not new, one the fork adds still is.
+    bases = [item.strip() for item in (base or "").split(",") if item.strip()]
+    if not bases or set("".join(bases)) == {"0"}:
+        bases = [INITIAL_BASE]
+    base = ",".join(bases)
+    baselines = [load_baseline(item) for item in bases]
+    new, retained = [], []
+    checked = 0
+    for raw_name in git("ls-files", "-z").split(b"\0"):
+        if not raw_name:
+            continue
+        name = os.fsdecode(raw_name)
+        path = ROOT / name
+        if not path.is_file() or path.is_symlink():
+            continue
+        source = path.read_bytes()
+        shell = shell_type(name, source)
+        if not shell:
+            continue
+        checked += 1
+        current = diagnostics(name, source, shell)
+        if not current:
+            continue
+        lists = []
+        for historical in baselines:
+            if name in historical:
+                old = git("cat-file", "blob", historical[name])
+                old_shell = shell_type(name, old)
+                if old_shell == shell:
+                    lists.append(current if old == source else diagnostics(name, old, old_shell))
+        previous = merge_previous(lists) if len(lists) > 1 else (lists[0] if lists else [])
+        added, remaining = classify(current, previous)
+        new.extend(added)
+        retained.extend(remaining)
+    if not checked:
+        raise RuntimeError("No shell scripts were checked")
+    report = {"baseline": base, "head": git("rev-parse", "HEAD").decode().strip(),
+              "scripts_checked": checked, "new_findings": new, "retained_findings": retained}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n")
+    summary = (f"## ShellCheck warning policy\n\n"
+               f"Checked {checked} scripts at warning severity. "
+               f"New findings: **{len(new)}**; retained findings: **{len(retained)}**.\n\n"
+               "Existing findings are inventoried, not certified safe. Errors always fail.\n")
+    print(summary)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
+            handle.write(summary)
+    for item in new:
+        print(f"{item['file']}:{item['line']}:{item['column']}: "
+              f"{item['level']} SC{item['code']}: {item['message']}")
+    return int(bool(new))
+
+if __name__ == "__main__":
+    sys.exit(scan(sys.argv[1], Path(sys.argv[2])))

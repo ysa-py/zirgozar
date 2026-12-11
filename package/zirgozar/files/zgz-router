@@ -314,6 +314,7 @@ cmd_reset() {
 		return 1
 	fi
 	log "Back to the settings the program was installed with"
+	rm -rf "$ZGZ_LEGACY_ETC" "$ZGZ_LEGACY_RUN"
 	cp -f "$DEFAULT_CONFIG" /etc/config/zirgozar
 	rm -rf "$ZGZ_ETC/best.json" "$ZGZ_ETC/best.meta" "$ZGZ_ETC/bridge.json" \
 	       "$ZGZ_ETC/nodes.cache" "$ZGZ_ETC/subs" "$ZGZ_ETC/warp"
@@ -503,8 +504,16 @@ cmd_backup() {
 	mkdir -p "$_d/etc/config" "$_d/etc/zirgozar"
 	printf '%s\nversion %s\ndate %s\n' "$BACKUP_MARK" "$(zgz_version)" "$(date '+%Y-%m-%d %H:%M')" > "$_d/$BACKUP_MARK"
 	for _f in zirgozar zirgozar_server; do
-		if [ -f "$UCI_DIR/$_f" ]; then cp -p "$UCI_DIR/$_f" "$_d/etc/config/$_f"; fi
+		if [ -f "$UCI_DIR/$_f" ]; then
+			[ "$_f" != zirgozar_server ] || "$ZGZ_LIB/zgz-server" check-backup "$UCI_DIR" || continue
+			cp -p "$UCI_DIR/$_f" "$_d/etc/config/$_f"
+		fi
 	done
+	if ! "$ZGZ_LIB/zgz-lb" retire-console-password "$_d/etc/config"; then
+		rm -rf "$_d"
+		echo "The backup file could not be made."
+		return 1
+	fi
 	if [ -d "$ZGZ_ETC/warp" ]; then cp -pR "$ZGZ_ETC/warp" "$_d/etc/zirgozar/warp"; fi
 	# Aether's keys, and not what Psiphon keeps beside them.
 	for _k in "$ZGZ_ETC"/aether/*/identity*.toml; do
@@ -523,7 +532,7 @@ cmd_backup() {
 	fi
 	rm -f "$BACKUP_OUT"
 	_rc=0
-	( cd "$_d" && tar -cf "$BACKUP_OUT" $_parts ) 2>/dev/null || _rc=1
+	( umask 077; cd "$_d" && tar -cf "$BACKUP_OUT" $_parts ) 2>/dev/null || _rc=1
 	rm -rf "$_d"
 	if [ "$_rc" != 0 ] || [ ! -s "$BACKUP_OUT" ]; then
 		rm -f "$BACKUP_OUT"
@@ -592,13 +601,33 @@ cmd_restore() {
 		return 1
 	fi
 
+	if ! "$ZGZ_LIB/zgz-lb" retire-console-password "$_d/etc/config"; then
+		rm -rf "$_d"
+		echo "The settings in this backup file are damaged."
+		return 1
+	fi
 	log "Restoring the backup of $(sed -n 's/^date //p' "$_d/$BACKUP_MARK") (version $(sed -n 's/^version //p' "$_d/$BACKUP_MARK"))"
 	# Anything changed on the pages and not yet applied belongs to the
 	# settings being replaced.
 	uci -q revert zirgozar || true
 	uci -q revert zirgozar_server || true
+	if [ -f "$_d/etc/config/zirgozar_server" ] && "$ZGZ_LIB/zgz-server" check-backup "$_d/etc/config"; then
+		if ! (
+			umask 077
+			_server_tmp="$(mktemp "$UCI_DIR/.zirgozar-server.XXXXXX")" || exit 1
+			if cat "$_d/etc/config/zirgozar_server" > "$_server_tmp" &&
+			   mv -f "$_server_tmp" "$UCI_DIR/zirgozar_server"; then
+				exit 0
+			fi
+			rm -f "$_server_tmp"
+			exit 1
+		); then
+			rm -rf "$_d"
+			echo "Could not restore the server settings."
+			return 1
+		fi
+	fi
 	cp -f "$_d/etc/config/zirgozar" "$UCI_DIR/zirgozar"
-	if [ -f "$_d/etc/config/zirgozar_server" ]; then cp -f "$_d/etc/config/zirgozar_server" "$UCI_DIR/zirgozar_server"; fi
 	if [ -d "$_d/etc/zirgozar/warp" ]; then
 		rm -rf "$ZGZ_ETC/warp"
 		cp -pR "$_d/etc/zirgozar/warp" "$ZGZ_ETC/warp"

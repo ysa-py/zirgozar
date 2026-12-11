@@ -16,7 +16,7 @@ import { readfile, glob } from 'fs';
 import * as socket from 'socket';
 
 let mode = ARGV[0], file = ARGV[1], dev = ARGV[2];
-let node = json(readfile(file) ?? '{}');
+let node = mode == 'stop' ? {} : json(readfile(file) ?? '{}');
 function fail(message) { warn(message + '\n'); exit(1); }
 function plain(value) {
 	return value == null || (length('' + value) <= 255 && !match('' + value, /[[:cntrl:]]/));
@@ -28,11 +28,11 @@ let member = match(dev, /^zgzb([1-9][0-9]{0,3})$/);
 if (member && int(member[1]) > 1000) fail('Invalid IKEv2 device.');
 let ifid = member ? '' + (20000 + int(member[1])) : (dev == 'zgzikev2t' ? '19017' : '19016');
 let psk = node.psk ?? '';
-if (node.type != 'ikev2' || !match(node.server ?? '', /^[A-Za-z0-9_.-]+$/) ||
+if (mode != 'stop' && (node.type != 'ikev2' || !match(node.server ?? '', /^[A-Za-z0-9_.-]+$/) ||
 	int(node.port) < 1 || int(node.port) > 65535 || int(node.mtu) < 576 || int(node.mtu) > 1460 ||
 	(psk == '' && (!node.username || !node.password)) ||
 	!plain(node.username) || !plain(node.password) || !plain(psk) ||
-	!plain(node.remote_id) || !plain(node.local_id))
+	!plain(node.remote_id) || !plain(node.local_id)))
 	fail('Invalid IKEv2 account. Check server, username, password and shared key.');
 
 // The server's certificate authority, when the account brings its own: PEM,
@@ -62,7 +62,7 @@ if (node.ca) {
 		if (!add_pem_bundle(ca)) fail('Invalid IKEv2 certificate authority.');
 	} else push(cacerts, ca);
 }
-if (psk == '') {
+if (mode != 'stop' && psk == '') {
 	let bundle = readfile('/etc/ssl/certs/ca-certificates.crt');
 	if (!bundle && !length(cacerts)) fail('IKEv2 needs the router\'s certificate list. Install dependencies under Router requirements.');
 	// Cut at each END line rather than matched with one pattern: whether a
@@ -135,7 +135,9 @@ function request(command, data, optional) {
 }
 
 if (mode == 'stop') {
-	request('terminate', { ike: name, force: 'yes', timeout: '3000' }, true);
+	// Give the peer a chance to remove its old CHILD_SA before replacing it.
+	if (!request('terminate', { ike: name, timeout: '3000' }, true))
+		request('terminate', { ike: name, force: 'yes', timeout: '3000' }, true);
 	request('unload-conn', { name }, true);
 	request('unload-shared', { id: name + '-eap' }, true);
 	request('unload-shared', { id: name + '-psk' }, true);
@@ -156,17 +158,17 @@ let local = psk == ''
 	? { auth: 'eap', id: node.username, eap_id: node.username }
 	: { auth: 'psk' };
 if (psk != '' && node.local_id) local.id = node.local_id;
-let remote = { auth: psk == '' ? 'pubkey' : 'psk', id: remote_id };
+// Apply strongSwan's key-strength constraints to RSA and ECDSA certificates.
+let remote = { auth: psk == '' ? 'pubkey-rsa-2048-ecdsa-256' : 'psk', id: remote_id };
 if (length(cacerts)) remote.cacerts = cacerts;
 
 let connection = {};
 connection[name] = {
 	version: '2', local_addrs: [ src ], remote_addrs: [ ip ], remote_port: '' + int(node.port),
-	// Modern first, then what older servers - Windows, MikroTik, phones'
-	// own - still offer.
+	// Prefer AEAD while keeping interoperable proposals with MODP 2048 or ECP.
 	proposals: [
 		'aes256gcm16-aes128gcm16-prfsha384-prfsha256-curve25519-ecp384-ecp256-modp2048',
-		'aes256-aes128-sha384-sha256-sha1-ecp384-ecp256-modp2048-modp1536-modp1024'
+		'aes256-aes128-sha384-sha256-sha1-ecp384-ecp256-modp2048'
 	],
 	vips: [ '0.0.0.0' ], fragmentation: 'yes', mobike: 'no', encap: 'no',
 	dpd_delay: '20s', reauth_time: '0', keyingtries: '1', unique: 'never',
@@ -177,8 +179,11 @@ connection[name] = {
 connection[name].children[name] = {
 	local_ts: [ '0.0.0.0/0' ], remote_ts: [ '0.0.0.0/0' ],
 	if_id_in: ifid, if_id_out: ifid,
-	esp_proposals: [ 'aes256gcm16-aes128gcm16', 'aes256-aes128-sha256-sha1',
-		'aes256gcm16-aes128gcm16-ecp384-ecp256-modp2048', 'aes256-aes128-sha256-sha1-ecp384-ecp256-modp2048' ],
+	// Prefer a fresh key exchange on CHILD_SA rekey. Retain the non-PFS
+	// proposals for servers that do not negotiate a DH group for CHILD_SA.
+	esp_proposals: [ 'aes256gcm16-aes128gcm16-ecp384-ecp256-modp2048',
+		'aes256-aes128-sha256-sha1-ecp384-ecp256-modp2048',
+		'aes256gcm16-aes128gcm16', 'aes256-aes128-sha256-sha1' ],
 	start_action: 'none', dpd_action: 'clear', close_action: 'none'
 };
 

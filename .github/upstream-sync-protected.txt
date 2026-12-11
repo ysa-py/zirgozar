@@ -1,0 +1,14 @@
+# Target-specific (ysa-py) features. upstream_sync.sh refuses to open or merge a
+# synchronization whose result deletes any of these paths. One path per line;
+# a trailing / means "every file below this directory that exists on the target".
+package/zirgozar/files/zgz-profile
+package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js
+docs/profiles.md
+docs/pr1-reconciliation.md
+test/profile-weight-measure.py
+test/test-profile-
+test/test-profiles.sh
+test/test-profiles-ui.js
+.github/upstream-sync-protected.txt
+.github/scripts/
+build/live-smoke.sh

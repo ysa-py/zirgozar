@@ -136,6 +136,7 @@ route_defs() {
 # ----------------------------------------------------------------- ports
 
 lock_take() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local _n=0 _o _os
 	mkdir -p "$WROOT" || die "Could not create profile worker state."
 	command -v flock >/dev/null 2>&1 || die "Profile port allocation requires the flock package."
@@ -353,6 +354,7 @@ num_in() { # key min max
 # substitution is recorded so `status` says what was ignored instead of leaving
 # the user with a protection that quietly does nothing.
 cfg_num() { # key default
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local _v _num
 	_v="$(cfg "$1" '')"
 	[ -n "$_v" ] || { printf '%s\n' "$2"; return 0; }
@@ -1218,6 +1220,7 @@ cmd_dns_verify() {
 # kind and one sentence, and rotated to its last two hundred lines at four
 # hundred, so no argument here can return more than the file holds.
 cmd_events() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local n=50 pat="" json=0 a
 	for a in "$@"; do
 		case "$a" in

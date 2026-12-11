@@ -13,6 +13,7 @@ SRC="$RIG_SRC/package/zirgozar/files/zgz-cores"
 warn() { echo "$1" >> "$RIG/warn.log"; }
 sleep() { echo "$1" >> "$RIG/sleeps.log"; }
 cfg() { _v="$(sed -n "s/^$1=//p" "$RIG/uci.conf" | tail -1)"; printf '%s' "${_v:-$2}"; }
+# shellcheck disable=SC2034 # used by the sourced scripts / test rig
 ZGZ_RUN="$RIG/run"
 eval "$(sed -n '/^gh_reason() {/,/^latest_tag() {/p' "$SRC" | sed '$d')"
 eval "$(sed -n '/^latest_tag() {/,/^}/p' "$SRC")"
