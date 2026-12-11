@@ -770,3 +770,134 @@ has never carried a packet through a composite route. LuCI is tested against the
 backend's rig, not a live rpcd on a router. The direct-mode front is now covered
 with a real resolver and a real core on the loopback path, but not with a real
 LAN client on a router.
+
+## Round 11 — what a value that is not a number did to the monitor
+
+Two defects of the same family, both reproduced before anything was changed,
+both of which took a working route out of service because of the *text* of a
+setting or a state file rather than anything measured.
+
+### A setting that is not a number disarmed the protection it belonged to
+
+`tick_route` read ten numeric options and compared them with `-gt`, `-ge`,
+`-le`. The page validates them on save (`check_settings` → `num_in`), but UCI
+can hold a value that never went through the page: an older configuration, a
+restored backup, a hand edit, another tool. In ash `[ 400ms -gt 0 ]` is an
+*error*, not a false answer, so the `if` was false and the guard built on it
+silently switched itself off — and every tick wrote `Illegal number` into the
+log. Reproduced with `route_max_latency_ms=400ms`:
+
+```
+zgz-profile: 692: [: Illegal number: 400ms]
+zgz-profile: 677: [: Illegal number: 400ms]
+```
+
+with the latency limit, the stall detector and their quarantine paths inactive
+while `status` went on reporting the route as healthy.
+
+The fix is one reader, `cfg_num`, used by every numeric option the monitor
+touches (fail and recover thresholds, quarantine, latency limit, minimum
+samples, stall, restart budget and cooldown, egress period, score reference,
+probe timeout, probe interval): a value that is not a whole number becomes the
+documented default *and is reported*. A whole number is still used exactly as
+written, in range or out of it — it cannot break the shell, and a value edited
+into UCI on purpose should mean what it says.
+
+Reporting, in three places, because a protection that is quietly not in force
+is worse than one that is off:
+
+* `zgz-profile status` — `ignored setting: route_max_latency_ms=400ms is not a
+  usable number - using 0`
+* `zgz-profile status json` — `"settings_ignored":[{"option":…,"value":…,"using":…}]`
+* the Profiles page — the same as a warning above the table, from the same
+  JSON, so the page cannot claim a setting that the monitor is not applying
+
+The event log gets one line per option when it first goes bad, not one per
+tick.
+
+### A word in a state file quarantined a healthy route
+
+The per-route state file outlives an upgrade, a restored backup and a power
+cut. A `quarantined_until` holding a word was read and compared:
+
+```
+zgz-profile: 737: [: Illegal number: soon]
+```
+
+and the route was quarantined, reported `QUARANTINED`, taken out of balancing
+(`eligible=0`) — while its probe was answering in 3 ms. `fails` and `restarts`
+holding a word broke the counters the same way.
+
+`num_or` (in `zgz-common.sh`) is the one reader: a value fit to compare with a
+number, or the fallback. `cnum` applies it to `fails`, `oks` and
+`quarantined_until`, and repairs junk in the file so it neither decides nor
+lingers; an *absent* counter is still left absent rather than materialised as
+zero, which is what the report already promised. The sample window, the byte
+counters, `progress_at` and the egress clock are read the same way: a
+measurement that cannot be a number is not a measurement.
+
+### Reasons where the report had none
+
+`DEGRADED` (a probe failure below the threshold) and `PROBE_PENDING` (not
+probed yet) took a route out of balancing with an empty `reason`. They now
+carry one — `probe failed 1 of 3; out of balancing until it answers`,
+`not probed yet (process 1, listener 1); out of balancing` — so
+`status`, `status json` and the page answer "why is this route carrying
+nothing?" without reading the log.
+
+### A verification now says how old it is
+
+The per-route DNS column on the Profiles page is the result of a check
+somebody asked for, and the file stays on disk. The page now dates it —
+`DNS through each route was verified 5m ago` — and says plainly when nothing
+has been verified yet. An answer from three days ago no longer reads like one
+from a minute ago.
+
+### Verification
+
+* `test-profile-monitor.sh` 29 → **59** checks: all eight malformed options
+  (each proven silent on stderr and to change nothing about how routes are
+  judged), the report in `status` and in `status json`, the one-line event,
+  the fixed-value path, the `DEGRADED` reason with its count, and a live
+  route's state file filled with words (silent tick, keeps its place and its
+  score, junk counters replaced by the measurement, no quarantine invented,
+  quiet on the next tick).
+* `test-profiles-ui.js` +9 assertions: the ignored setting appears as a
+  warning and disappears when it is fixed, the DNS age reads `5m` and `3d`,
+  and the four new strings exist in Persian, Chinese and Russian.
+* `.test-tools/` is ignored: the 35 MB Xray downloaded to run the suites here
+  is not part of the package.
+* Full local run of `test/run.sh`: **1952 checks pass**, 37 suite summaries,
+  14 failures that are **identical at `53ce2bb`** — this sandbox has no
+  `ucode`, no `sing-box` and no geo files. `test-rules.sh`, `test-config-modes`
+  in its nft part and the namespace test skip for the same reason.
+* `busybox sh -n` parses every shipped shell script; `shellcheck -S warning`
+  finds nothing new in `zgz-profile` (SC3043 `local` is pre-existing and
+  wanted under busybox ash).
+
+| file | bytes | SHA-256 |
+| --- | --- | --- |
+| artifact `zirgozar-arm_cortex-a7_neon-vfpv4` | 8 062 975 (zip) | — |
+| `zirgozar-5.9.18-r2.apk` | 3 999 400 | `9a0129c5a7d01df40ceb832ddad128a4f814e551e65aaee51158ff6ccd297c93` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | 4 038 612 | `c931cdf54ed7947868dcb4198bf7af412b1035ddb99e8c604ef73407ac3c9855` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | 12 603 | `2b4ff4e23c86b9e54daab92b315fec06fc31ef85958772602ad2462586bfe834` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | 12 863 | `bada9a64fb3d4e3330d98a1048345a492549545186ef2277329d31d53b5b25a9` |
+
+Artifact **`16484672321`**, built from `08871e4` (`push` run **`48707459467`**,
+success; `pull_request` run **`48707467577`**, success; the round's first commit
+`ec97f0d` passed in `48706185913` / `48706192568`). The IPK carries
+`Version: 5.9.18-r2`, `Architecture: arm_cortex-a7_neon-vfpv4`,
+`Installed-Size: 10550272`, the same 15 dependencies and 162 files — and the
+package itself was opened to check the fix is in it, not only in the tree:
+`usr/libexec/zgz-profile` holds `cfg_num`, `settings_ignored_list` and the
+`settings_ignored` array in the status JSON, `usr/libexec/zgz-common.sh` holds
+`num_or`, and the page in `www/luci-static/resources/view/zirgozar/profiles.js`
+holds the warning and the DNS age with all three translation files beside it.
+
+### Still not verified in this round
+
+No hardware, no authorised egress, zero real Tor/Psiphon/Aether connections, so
+a real success rate is **unknown** and stays unknown. The package is built and
+its contents are inspected; it has not been installed on a router, and the
+`arm_cortex-a7` binary has not been executed on that CPU. Everything above is
+software evidence from this sandbox and from CI.
