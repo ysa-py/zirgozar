@@ -865,6 +865,20 @@ test_core() {
 	return 0
 }
 
+# Is there any core on this router at all? `test_core` answers a different
+# question - can this core run *this* configuration - and the two were being
+# confused: a batch that failed because no core binary was installed went
+# through prune_batch, which offers every server on its own, gets the same
+# answer for the same reason, and writes each one down as a server "no core on
+# this router can use it". That list is kept for the life of a boot, so a
+# missing dependency quietly deleted the user's servers from every later
+# ordering. A router with no core has no opinion about a server.
+core_present() {
+	_cp_sb="$(engine_singbox_path 2>/dev/null)" && [ -n "$_cp_sb" ] && [ -x "$_cp_sb" ] && return 0
+	find_xray "" >/dev/null 2>&1 && return 0
+	return 1
+}
+
 # The configuration for the engine asked for, on stdout.
 #
 #   core_config [xray|singbox] [nogeo]

@@ -268,4 +268,34 @@ check "$(val state_unavailable)" unavailable 'and it reports "unavailable" inste
 if grep -E 'forwarded .* to ' "$RIG/dnsmasq.log" | grep -v 'to 127\.0\.0\.1' >/dev/null 2>&1; then bad 'dnsmasq forwarded a lookup to a server other than the core'; else ok 'dnsmasq forwarded only to the core (127.0.0.1)'; fi
 if grep -E 'from DNS accepted .*\[(dns-remote|zgz-routes) -> direct\]' "$RIG/gate-xray.log" >/dev/null 2>&1; then bad 'a resolver lookup left through the direct outbound'; else ok 'no lookup left through the direct outbound'; fi
 [ ! -s "$RIG/monitor.err" ] && ok 'the monitor wrote nothing to stderr' || bad "monitor stderr: $(head -3 "$RIG/monitor.err")"
+# ------------------------------------------------- the direct-mode front
+# `dns_mode direct` with `dns_direct_front=1` sends the LAN to the very resolver
+# that was exercised above, so the gate applies to it unchanged. What is
+# checked here is exactly that claim and nothing more: the real `zgz-dns`
+# decision (where the LAN goes, whether a front is used) and the real resolver
+# renderer (one upstream, the core, and the gate's servers-file). The refusal
+# itself is the one measured above, on this same resolver.
+DEV="$ZGZ_LIB/zgz-dns"
+rig_set dns_mode direct
+rig_set dns_direct_front 1
+plan="$(sh "$DEV" plan 2>&1)"
+check "$(printf '%s\n' "$plan" | sed -n 's/^mode=//p')" direct 'front: the mode is still direct'
+check "$(printf '%s\n' "$plan" | sed -n 's/^target=//p')" 21054 'front: LAN queries land on the isolated resolver'
+check "$(printf '%s\n' "$plan" | sed -n 's/^front=//p')" yes 'front: reported as in use'
+sh "$ZGZ_LIB/zgz-dns-local" config > "$RIG/front.conf" 2>/dev/null
+# The upstream lives in the servers-file - that is exactly what makes the gate
+# possible - so "one upstream, and it is the core" is a statement about it.
+grep -q '^servers-file=' "$RIG/front.conf" && ok 'front: the resolver reads its upstreams from the gate file' || bad 'front: no servers-file, the gate could not close'
+check "$(grep -c '^server=' "$ZGZ_RUN/resolver.servers" 2>/dev/null)" 1 'front: exactly one upstream is configured'
+grep -qx 'server=127.0.0.1#21053' "$ZGZ_RUN/resolver.servers" 2>/dev/null && ok 'front: and that upstream is the core, not a public resolver' || bad "front: unexpected upstream: $(cat "$ZGZ_RUN/resolver.servers" 2>/dev/null)"
+# Turning it back off restores the documented behaviour without changing the
+# resolver: the mode is the only thing that moved.
+rig_set dns_direct_front 0
+plan="$(sh "$DEV" plan 2>&1)"
+check "$(printf '%s\n' "$plan" | sed -n 's/^target=//p')" 21053 'legacy: LAN queries go straight to the core again'
+check "$(printf '%s\n' "$plan" | sed -n 's/^front=//p')" no 'legacy: no front is reported'
+sh "$ZGZ_LIB/zgz-dns-local" config > "$RIG/legacy.conf" 2>/dev/null
+if cmp -s "$RIG/front.conf" "$RIG/legacy.conf"; then ok 'the resolver itself is identical either way (no hidden second path)'; else bad 'the resolver configuration depends on the front setting'; fi
+rig_set dns_mode dnsmasq
+
 rig_report
