@@ -58,6 +58,7 @@ jobs:
       xray_version: ${{ steps.xray-version.outputs.version }}
       release_requested: ${{ steps.plan.outputs.release_requested }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
+      release_signing: ${{ steps.plan.outputs.release_signing }}
     permissions:
       contents: read
       actions: write     # only to cancel superseded master runs (see ci_control.sh cancel)
@@ -81,6 +82,8 @@ jobs:
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
           INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
           INPUT_VALIDATE_RELEASE_NOTES: ${{ inputs.validate_release_notes }}
+          # only whether the secret exists; its value is never read here
+          HAVE_RELEASE_KEY: ${{ secrets.ZGZ_RELEASE_APK_KEY != '' }}
         run: bash .github/scripts/ci_control.sh plan
 
       # Always runs and always says whether it applied (cancellation only
@@ -772,7 +775,9 @@ jobs:
       - name: Build and sign APK packages for ${{ matrix.openwrt_arch }}
         env:
           XRAY_VERSION: ${{ needs.test.outputs.xray_version }}
-          RELEASE_BUILD: ${{ needs.test.outputs.release_requested }}
+          # true only when a release was requested AND the signing secret exists
+          RELEASE_BUILD: ${{ needs.test.outputs.release_signing }}
+          RELEASE_REQUESTED: ${{ needs.test.outputs.release_requested }}
           ZGZ_RELEASE_APK_KEY: ${{ secrets.ZGZ_RELEASE_APK_KEY }}
         run: |
           set -euo pipefail
@@ -783,6 +788,9 @@ jobs:
             test -n "$ZGZ_RELEASE_APK_KEY" || { echo "::error::ZGZ_RELEASE_APK_KEY is required for releases"; exit 1; }
             printf '%s\n' "$ZGZ_RELEASE_APK_KEY" > "$key"
           else
+            if [ "$RELEASE_REQUESTED" = true ]; then
+              echo "::notice::release signing key not configured: building with an ephemeral test key; the release gate will block publication"
+            fi
             openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key"
           fi
           unset ZGZ_RELEASE_APK_KEY
@@ -963,6 +971,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
           INPUT_OVERWRITE_EXISTING: ${{ inputs.overwrite_existing }}
+          HAVE_RELEASE_KEY: ${{ secrets.ZGZ_RELEASE_APK_KEY != '' }}
           PLAN_RELEASE_REQUESTED: ${{ needs.test.outputs.release_requested }}
           PLAN_TAG: ${{ needs.test.outputs.release_tag }}
           RES_TEST: ${{ needs.test.result }}

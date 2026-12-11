@@ -12,6 +12,8 @@
 # Inputs come from the environment (set by the workflow):
 #   EVENT REF REF_NAME SHA RUN_ID REPO HEAD_COMMIT_MESSAGE
 #   INPUT_PUBLISH_RELEASE INPUT_VALIDATE_RELEASE_NOTES INPUT_OVERWRITE_EXISTING
+#   HAVE_RELEASE_KEY  ("true" when the ZGZ_RELEASE_APK_KEY secret is configured;
+#                      the secret itself is never read here)
 #   PLAN_RELEASE_REQUESTED PLAN_TAG PLAN_VALIDATE_NOTES      (from `plan`)
 #   RES_TEST RES_SECURITY RES_LIVE_SMOKE RES_BUILD                         (for `decide`)
 set -uo pipefail
@@ -50,14 +52,27 @@ cmd_plan() {
 	[ "$requested" = true ] || tag="$expected"
 	if [ "$requested" = true ] || truthy "${INPUT_VALIDATE_RELEASE_NOTES:-}"; then validate=true; fi
 
+	# Whether the real signing key may be used for this execution. A release
+	# that is requested without the secret configured is BLOCKED once, in the
+	# release gate, while every architecture still builds and verifies with
+	# an ephemeral test key (instead of 30 jobs failing with the same error).
+	local sign=false
+	if [ "$requested" = true ] && truthy "${HAVE_RELEASE_KEY:-}"; then sign=true; fi
+
 	output release_requested "$requested"
 	output release_tag "$tag"
 	output validate_notes "$validate"
+	output release_signing "$sign"
 	head_table "Execution plan"
 	row INFO "trigger" "$EVENT on $REF"
 	row INFO "version in tree" "$expected"
 	if [ "$requested" = true ]; then
 		row INFO "release requested" "yes — $why"
+		if [ "$sign" = true ]; then
+			row INFO "package signing" "release key (ZGZ_RELEASE_APK_KEY) will be used"
+		else
+			row BLOCKED "package signing" "ZGZ_RELEASE_APK_KEY secret is not configured: packages are built with an ephemeral test key and publication will be BLOCKED by the release gate"
+		fi
 	else
 		row "RELEASE NOT REQUESTED" "release" "NO RELEASE REQUESTED — Build and testing only."
 	fi
@@ -117,6 +132,7 @@ cmd_decide() {
 	local tag="${PLAN_TAG:?}" expected blockers=() res name err
 	expected="$(version_tag)" || blockers+=("version information unreadable")
 
+	truthy "${HAVE_RELEASE_KEY:-}" || blockers+=("the ZGZ_RELEASE_APK_KEY repository secret is not configured (Settings > Secrets and variables > Actions); packages were signed with an ephemeral test key and cannot be published")
 	[ "$tag" = "${expected:-}" ] || blockers+=("tag $tag does not match the version in the tree (${expected:-unknown})")
 	case "$tag" in v[0-9]*-r[0-9]*) : ;; *) blockers+=("tag '$tag' is not of the form vX.Y.Z-rN") ;; esac
 

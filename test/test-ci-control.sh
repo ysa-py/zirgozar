@@ -24,6 +24,12 @@ ctl plan EVENT=push REF=refs/heads/master REF_NAME=master HEAD_COMMIT_MESSAGE='f
 has 'release_requested=false' && ok 'an ordinary master push requests no release' || bad 'master push plan'
 ctl plan EVENT=push REF=refs/heads/master REF_NAME=master HEAD_COMMIT_MESSAGE='Release 1.2.3'
 has 'release_requested=true' && ok "a 'Release ' commit on master requests a release" || bad 'release commit plan'
+ctl plan EVENT=workflow_dispatch REF=refs/heads/master REF_NAME=master INPUT_PUBLISH_RELEASE=true HAVE_RELEASE_KEY=false
+{ has 'release_requested=true' && has 'release_signing=false' && has 'ZGZ_RELEASE_APK_KEY secret is not configured'; } && ok 'plan: release without the signing secret builds with an ephemeral key and says so' || bad 'plan missing key'
+ctl plan EVENT=workflow_dispatch REF=refs/heads/master REF_NAME=master INPUT_PUBLISH_RELEASE=true HAVE_RELEASE_KEY=true
+has 'release_signing=true' && ok 'plan: release with the secret configured signs with the release key' || bad 'plan with key'
+ctl plan EVENT=workflow_dispatch REF=refs/heads/master REF_NAME=master INPUT_PUBLISH_RELEASE=false HAVE_RELEASE_KEY=true
+has 'release_signing=false' && ok 'plan: a test-only run never uses the release key' || bad 'plan test-only signing'
 ctl notes PLAN_VALIDATE_NOTES=false PLAN_TAG="$tag"
 has 'NOT APPLICABLE — This is a test-only execution.' && [ "$(rc)" = 0 ] && ok 'notes: test-only run reports NOT APPLICABLE' || bad 'notes NOT APPLICABLE'
 ctl notes PLAN_VALIDATE_NOTES=true PLAN_TAG="$tag"
@@ -34,10 +40,13 @@ ctl cancel EVENT=workflow_dispatch REF=refs/heads/master
 has 'NOT APPLICABLE' && [ "$(rc)" = 0 ] && ok 'cancel: manual run reports NOT APPLICABLE' || bad 'cancel NA'
 ctl decide PLAN_RELEASE_REQUESTED=false
 has 'RELEASE NOT REQUESTED' && has 'publish=false' && [ "$(rc)" = 0 ] && ok 'decide: nothing requested => RELEASE NOT REQUESTED' || bad 'decide not requested'
-G="EVENT=workflow_dispatch REF=refs/heads/master PLAN_RELEASE_REQUESTED=true PLAN_TAG=$tag RES_TEST=success RES_SECURITY=success RES_LIVE_SMOKE=success RES_BUILD=success"
+G="EVENT=workflow_dispatch REF=refs/heads/master HAVE_RELEASE_KEY=true PLAN_RELEASE_REQUESTED=true PLAN_TAG=$tag RES_TEST=success RES_SECURITY=success RES_LIVE_SMOKE=success RES_BUILD=success"
 # shellcheck disable=SC2086
 ctl decide $G
 has 'publish=true' && [ "$(rc)" = 0 ] && ok 'decide: all gates green => PUBLISH ALLOWED' || bad 'decide allowed'
+# shellcheck disable=SC2086
+ctl decide $G HAVE_RELEASE_KEY=false
+has 'publish=false' && has 'ZGZ_RELEASE_APK_KEY repository secret is not configured' && [ "$(rc)" != 0 ] && ok 'decide: a missing signing secret blocks publication with one clear reason' || bad 'decide missing key'
 # shellcheck disable=SC2086
 ctl decide $G RES_LIVE_SMOKE=skipped
 has 'publish=false' && has BLOCKED && [ "$(rc)" != 0 ] && ok 'decide: a skipped live-smoke blocks publication' || bad 'decide live-smoke'
