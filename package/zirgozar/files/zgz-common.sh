@@ -2819,6 +2819,7 @@ aether_modes_validate() {
 	if [ "$_amv_t" = reverse ] || [ "$_amv_p" = reverse ]; then
 		case "$_amv_proto:$_amv_tr" in
 			masque:h2|wg-over-masque:h2|mim:h2) : ;;
+			# shellcheck disable=SC2034 # used by the sourced scripts / test rig
 			*) ZGZ_MODE_ERR='Tor/Psiphon reverse mode requires MASQUE over HTTP/2.'; return 1 ;;
 		esac
 	fi
@@ -2896,6 +2897,7 @@ num_or() { # value fallback
 	# Strip padding before bounding the value to signed 64-bit ash arithmetic,
 	# including on 32-bit OpenWrt. Check a 19-digit value in smaller pieces so
 	# the check itself never asks the shell to parse an overflowing integer.
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local _num _prefix
 	_num="${1#"${1%%[!0]*}"}"
 	_num="${_num:-0}"

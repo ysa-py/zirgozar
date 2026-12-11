@@ -43,6 +43,11 @@ for p in 31820 31821 31822 31823 31824 31825 31826; do printf 'ok\n' > "$RIG/mod
 # Worker processes: one real process each, recorded with its start identity.
 for w in a c-tor c-psiphon; do
 	mkdir -p "$WR/$w"; sleep 600 & eval "WP_$(echo $w | tr - _)=$!"
+	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
+	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
+	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
+	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
+	# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 	eval "_p=\$WP_$(echo $w | tr - _)"; echo "$_p" > "$WR/$w/pid"; proc_start_id "$_p" > "$WR/$w/start"
 done
 { echo "$LST" | while read -r n w p; do printf '%s\t127.0.0.1\t%s\t%s\tx\t-\t-\t0\treserved\n' "$p" "$n" "$w"; done; } > "$WR/port-manifest.tsv"
@@ -103,6 +108,7 @@ while True:
 PY
 rm -f "$RIG/standin.ready"
 python3 "$RIG/standin.py" "$RIG" >"$RIG/standin.out" 2>&1 & SIP=$!
+# shellcheck disable=SC2154 # assigned dynamically (eval) by the test helpers
 trap 'kill $SIP $WP_a $WP_c_tor $WP_c_psiphon 2>/dev/null' EXIT
 i=0; while [ ! -f "$RIG/standin.ready" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.6
 

@@ -576,6 +576,7 @@ dns_settings() {
 }
 
 cmd_up() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local mode target front
 	dns_settings || return 1
 	if [ "$mode" = off ]; then cmd_down; return $?; fi
@@ -601,6 +602,7 @@ cmd_up() {
 # nothing is started, stopped or written. `zgz-profile dns-gate` reports the
 # gate's own state; this reports the mode's decision.
 cmd_plan() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local resolver=none
 	dns_settings || return 1
 	case "$mode" in

@@ -217,6 +217,17 @@ gh_hdr_value() { [ -s "$1" ] && awk -F: -v n="$2" 'tolower($1) == n { v = $2; su
 # A proxy address with any user:password removed, for the log and the page.
 gh_proxy_show() { printf '%s' "$1" | sed 's#^\([A-Za-z0-9]*://\)[^/@]*@#\1#'; }
 
+# Release downloads are HTTPS-only, TLS 1.2+, and redirects may not downgrade.
+# ZGZ_TEST_ALLOW_HTTP=1 exists solely so the test suites can talk to a loopback
+# fixture server; test-update-http.sh proves it is off unless set.
+gh_curl_bin() {
+	if [ "${ZGZ_TEST_ALLOW_HTTP:-}" = 1 ]; then
+		curl --proto '=http,https' --proto-redir '=http,https' "$@"
+	else
+		curl --proto '=https' --proto-redir '=https' --tlsv1.2 "$@"
+	fi
+}
+
 # curl with a bounded retry, an exponential pause between tries, and - only
 # when update_proxy names one (socks5h://HOST:PORT or http://HOST:PORT) - the
 # same request once more through it. At most three rounds, never silent: the
@@ -236,7 +247,7 @@ gh_curl() {
 		_gn=$((_gn + 1)); _gwait=""; _gnote=""; _gretry=0
 		rm -f "$_ghd"
 		_grc=0
-		curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_CHECK_TIMEOUT:-45}" "$@" 2>/dev/null || _grc=$?
+		gh_curl_bin -fsSL -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_CHECK_TIMEOUT:-45}" "$@" 2>/dev/null || _grc=$?
 		if [ "$_grc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
 		_gst="$(gh_hdr_status "$_ghd")"
 		_gcl="$(gh_class "$_grc" "$_gst" "$(gh_hdr_value "$_ghd" x-ratelimit-remaining)")"
@@ -255,9 +266,9 @@ gh_curl() {
 			# A proxy carrying a password goes by the environment, not the
 			# command line, so it is not in the process list.
 			if [ "${_gpx#*@}" != "$_gpx" ]; then
-				ALL_PROXY="$_gpx" curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
+				( ALL_PROXY="$_gpx"; export ALL_PROXY; gh_curl_bin -fsSL -D "$_ghd" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null ) || _gprc=$?
 			else
-				curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -D "$_ghd" --proxy "$_gpx" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
+				gh_curl_bin -fsSL -D "$_ghd" --proxy "$_gpx" --connect-timeout "${ZGZ_CORE_CONNECT_TIMEOUT:-15}" --max-time "${ZGZ_CORE_PROXY_TIMEOUT:-${ZGZ_CORE_CHECK_TIMEOUT:-60}}" "$@" 2>/dev/null || _gprc=$?
 			fi
 			if [ "$_gprc" = 0 ]; then rm -f "$ZGZ_RUN/update-diag" "$_ghd"; return 0; fi
 			_gpst="$(gh_hdr_status "$_ghd")"

@@ -84,6 +84,10 @@ PORT="$(cat "$RIG/srv.port")"
 # a port nothing listens on
 DEAD="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
 U="http://127.0.0.1:$PORT"
+export ZGZ_TEST_ALLOW_HTTP=1
+# production default: plain http must be refused by gh_curl (no downgrade)
+reset; OUT="$(ZGZ_TEST_ALLOW_HTTP=0 gh_curl "$U/x")"; RC=$?
+if [ "$RC" != 0 ] && [ -z "$OUT" ]; then ok 'plain http is refused unless the test-only switch is set'; else bad "plain http was not refused (rc=$RC)"; fi
 
 reset() { : > "$RIG/hits.log"; : > "$RIG/sleeps.log"; : > "$RIG/warn.log"; rm -f "$ZGZ_RUN/update-diag" "$ZGZ_RUN/update-status"; }
 hits() { grep -c "^$1\$" "$RIG/hits.log"; }

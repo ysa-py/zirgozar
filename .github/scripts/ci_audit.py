@@ -26,6 +26,7 @@ expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
 
 # Steps that are legitimately skipped, with the reason that is shown to the user.
 ALLOWED_STEP_SKIPS = [
+    (r'^Post ', 'post-action cleanup that the action itself did not need'),
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
 ]
 MANDATORY = ['test', 'live-smoke', 'release-gate']
@@ -51,13 +52,18 @@ for j in sorted(jobs, key=lambda x: x['name']):
     if j['conclusion'] == 'skipped':
         if j['name'] == 'release' and gate_status in ('RELEASE NOT REQUESTED', 'BLOCKED'):
             skips.append((j['name'], '(whole job)', f'legitimate: release gate reported {gate_status}'))
+        elif any(x['conclusion'] in ('failure', 'cancelled', 'timed_out') for x in jobs):
+            skips.append((j['name'], '(whole job)', 'consequence: a prerequisite job failed (see FAILED jobs)'))
         else:
             skips.append((j['name'], '(whole job)', 'UNEXPECTED'))
             problems.append(f"job '{j['name']}' was skipped without an explanation")
+    failed_step = next((s['name'] for s in j.get('steps', []) if s['conclusion'] == 'failure'), None)
     for s in j.get('steps', []):
         if s['conclusion'] == 'skipped':
             reason = next((r for p, r in ALLOWED_STEP_SKIPS if re.search(p, s['name'])), None)
-            skips.append((j['name'], s['name'], ('legitimate: ' + reason) if reason else 'UNEXPECTED'))
+            if reason is None and j['conclusion'] in ('failure', 'cancelled', 'timed_out') and failed_step:
+                reason = f"consequence of the failure of step '{failed_step}' in this job (the failure itself is reported as FAILED)"
+            skips.append((j['name'], s['name'], reason if reason and reason.startswith('consequence') else (('legitimate: ' + reason) if reason else 'UNEXPECTED')))
             if not reason:
                 problems.append(f"step '{s['name']}' in job '{j['name']}' was skipped without an explanation")
 

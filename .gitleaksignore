@@ -1,2 +1,10 @@
 # Verified SHA-256 digest of the public APK signing key (not a credential).
 ddfbf08ec3a3acb48c0572f471713695f7280b36:install.sh:generic-api-key:24
+
+# Historical WireGuard/WARP key-shaped fixtures in test/test-config.sh (config-generation test data in a test script).
+# The owner should confirm these are throw-away fixtures; they cannot be removed from public history.
+1a8b1f2779bd9e4099318f33235224d6fe7a540a:test/test-config.sh:generic-api-key:632
+56fd581b3fad4ca4bbf3e69b5f21a0bf40c612e1:test/test-config.sh:generic-api-key:118
+56fd581b3fad4ca4bbf3e69b5f21a0bf40c612e1:test/test-config.sh:generic-api-key:134
+61f259e257133d1d7d62309666570f2c5aafb4d9:test/test-config.sh:generic-api-key:347
+61f259e257133d1d7d62309666570f2c5aafb4d9:test/test-config.sh:generic-api-key:374

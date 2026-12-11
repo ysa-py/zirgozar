@@ -561,6 +561,7 @@ method_nodeconfig() {
 # acceptable to the backend. The two JSON documents travel as strings and are
 # parsed by the page.
 method_profile() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
 	local st dn ev msg smsg ok=1 sok=1 ports
 	st="$("$ZGZ_LIB/zgz-profile" status json 2>/dev/null)" || st=""
 	[ -n "$st" ] || st='{"profiles":"","routes":[]}'
@@ -701,7 +702,7 @@ interfaces_json() {
 		_d="${_p##*/}"
 		[ -e "$_p" ] || continue
 		case "$_d" in
-			lo|bonding_masters|ifb*|sit*|ip6tnl*|ip6gre*|gre*|gretap*|erspan*|teql*|dummy*|*mon|mon.*|phy*) continue ;;
+			lo|bonding_masters|ifb*|sit*|ip6tnl*|ip6gre*|gre*|erspan*|teql*|dummy*|*mon|mon.*|phy*) continue ;;
 		esac
 		[ -e "$_p/master" ] && continue
 		case " $_known $_skip " in *" $_d "*) continue ;; esac
