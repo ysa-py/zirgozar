@@ -132,7 +132,7 @@ cmd_decide() {
 	local tag="${PLAN_TAG:?}" expected blockers=() res name err
 	expected="$(version_tag)" || blockers+=("version information unreadable")
 
-	truthy "${HAVE_RELEASE_KEY:-}" || blockers+=("the ZGZ_RELEASE_APK_KEY repository secret is not configured (Settings > Secrets and variables > Actions); packages were signed with an ephemeral test key and cannot be published")
+	truthy "${HAVE_RELEASE_KEY:-}" || blockers+=("the ZGZ_RELEASE_APK_KEY repository secret is not configured (Settings > Secrets and variables > Actions); packages were signed with an ephemeral test key and cannot be published. One-time fix: run 'sh tools/make-release-key.sh', store the private key with 'gh secret set ZGZ_RELEASE_APK_KEY', commit build/keys/zirgozar.pem (see docs/CI_CD.md)")
 	[ "$tag" = "${expected:-}" ] || blockers+=("tag $tag does not match the version in the tree (${expected:-unknown})")
 	case "$tag" in v[0-9]*-r[0-9]*) : ;; *) blockers+=("tag '$tag' is not of the form vX.Y.Z-rN") ;; esac
 

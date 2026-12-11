@@ -31,13 +31,19 @@ ALLOWED_STEP_SKIPS = [
 ]
 MANDATORY = ['test', 'live-smoke', 'release-gate']
 
-rows, skips, problems = [], [], []
+rows, skips, problems, blocked_notes = [], [], [], []
 jobs = [j for j in gh_jobs() if j['name'] != me]
 builds = [j for j in jobs if j['name'].startswith('build (')]
 by_name = {j['name']: j for j in jobs}
 
+# An explicitly requested release that the gate refused is BLOCKED, not an
+# unexplained failure: the gate job already printed the reasons as errors, so
+# the audit reports it once as BLOCKED instead of raising the same error again.
+gate_blocked = gate_status == 'BLOCKED'
+
 def label(j):
     c = j['conclusion']
+    if j['name'] == 'release-gate' and c == 'failure' and gate_blocked: return 'BLOCKED'
     if c == 'success': return 'PASSED'
     if c in ('failure', 'cancelled', 'timed_out', 'action_required'): return 'FAILED'
     if c == 'skipped':
@@ -70,6 +76,8 @@ for j in sorted(jobs, key=lambda x: x['name']):
 for name in MANDATORY:
     j = by_name.get(name)
     if j is None: problems.append(f"mandatory job '{name}' did not run at all")
+    elif name == 'release-gate' and j['conclusion'] == 'failure' and gate_blocked:
+        blocked_notes.append('publication was explicitly requested and the release gate BLOCKED it (reasons are in the release-gate job); nothing was published')
     elif j['conclusion'] != 'success': problems.append(f"mandatory job '{name}' concluded '{j['conclusion']}'")
 sec = [j for j in jobs if j['name'].startswith('security /')]
 if not sec: problems.append("the reusable security workflow produced no jobs")
@@ -94,7 +102,12 @@ if skips:
 else:
     lines.append('No job or step was skipped.')
 lines += ['', '### Verdict', '']
-lines += ([f'**FAILED** — {len(problems)} problem(s):'] + [f'- {p}' for p in problems]) if problems else ['**PASSED** — every mandatory job succeeded and every skip is explained.']
+if problems:
+    lines += [f'**FAILED** — {len(problems)} problem(s):'] + [f'- {p}' for p in problems]
+elif blocked_notes:
+    lines += ['**PASSED with BLOCKED release** — every test and build succeeded and every skip is explained.'] + [f'- BLOCKED: {n}' for n in blocked_notes]
+else:
+    lines.append('**PASSED** — every mandatory job succeeded and every skip is explained.')
 text = '\n'.join(lines) + '\n'
 print(text)
 if summary:

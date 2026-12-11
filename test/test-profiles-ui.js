@@ -127,7 +127,7 @@ const page = new Function('view', 'form', 'rpc', 'poll', 'ui', 'uci', 'i18n', 'E
 
 	/* 6. every string on the page exists in Persian, Chinese and Russian */
 	const i18nSrc = read(res + 'zirgozar/i18n.js'), zh = read(res + 'zirgozar/lang_zh.js'), ru = read(res + 'zirgozar/lang_ru.js');
-	const has = (src, k) => src.includes(JSON.stringify(k)) || src.includes("'" + k.replace(/'/g, "\\'") + "'");
+	const has = (src, k) => src.includes(JSON.stringify(k)) || src.includes("'" + k.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'");
 	const routeLabels = [...source.matchAll(/\[ '(?:PROFILE_[AB]|C_[A-Z_]+)_OUT',\s+'((?:[^'\\]|\\.)*)' \]/g)].map(m => m[1].replace(/\\'/g, "'"));
 	assert.equal(routeLabels.length, 6);
 	for (const s of new Set([...strings, ...routeLabels]))

@@ -17,3 +17,7 @@ live-smoke-diag/
 upstream-sync-report.md*
 artifacts/
 release/
+
+# compiled Python is never committed (OpenSSF Scorecard: binary artifacts)
+__pycache__/
+*.pyc
