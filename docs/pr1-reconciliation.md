@@ -691,3 +691,82 @@ failover time or CPU/RAM figure. IPv6 is enforced under real nft but has never
 carried a packet through a composite route. LuCI was tested against the same rig
 the backend uses, not against a live rpcd on a router. `dns_direct_front` was
 not exercised end to end on a LAN.
+
+## Round 10 — a missing core must not delete someone's servers (2026-12-11)
+
+Head at the start: `ad83376`. One code commit, `b77a487`, on PR #3.
+
+### The defect
+
+`prune_batch` in `zgz-probe` runs when a batch configuration is refused: it
+offers each server on its own and writes every one that fails into
+`$ZGZ_RUN/rejected`, which is kept for the life of a boot and subtracted from
+every later ordering. Nothing separated *this core refuses this configuration*
+from *there is no core on this router at all* — and the second is the ordinary
+state of a package that does not bundle Xray. So on a fresh install without the
+core, one test run wrote the user's whole server list down as "no core on this
+router can use it" and blamed the servers.
+
+`core_present()` now asks the question about the router (`find_xray ""`, or a
+usable sing-box). `prune_batch` asks it once per batch and, when the answer is
+no, keeps every server and logs `keeping HOST:PORT - no core is installed to
+test it with`. `run_batch` says the same in one sentence — *"no core is
+installed: these servers were not tested and are kept. Install Xray on the App
+Update page."* — instead of walking the list first.
+
+`test/test-probe-coreless.sh` (12 checks, in `run.sh` and CI with that floor)
+drives all three states: a core that refuses, a core that accepts, and a router
+with no core.
+
+### `dns_direct_front`, now exercised with a real resolver
+
+A dnsmasq 2.90 was built from source in this sandbox so the gate suite could be
+run here rather than only in CI. `test-profile-dnsgate.sh` now also covers
+`dns_mode direct` with `dns_direct_front=1`: the real `zgz-dns` decision sends
+the LAN to the isolated resolver, that resolver's servers-file holds exactly one
+upstream and it is the core (`server=127.0.0.1#21053`), the gate's servers-file
+is present so a refusal is possible, and switching the option off changes the
+decision and nothing else — the rendered resolver configuration is byte-identical
+either way. 32 → 41 checks; the CI floor moved with it.
+
+### Verification
+
+* local, on `b77a487`: profiles 103, profile-routes 14, settings 59, ports 24,
+  monitor 29, health 33, events 22, start 23, pipes 76, weighted 13,
+  profile-dns 10, **dnsgate 41**, ipv6 13, **probe-coreless 12** — 472 passed,
+  0 failed
+* `test-dns.sh` 100 passed / 4 failed (no `ucode` in this sandbox; the same four
+  fail at `3d698c8`)
+* CI: push run `48697102453` **success**, pull-request run `48697107913`
+  **success**
+* packages from `b77a487`, artifact **`16480511143`** (8 053 420 bytes):
+
+| file | SHA-256 |
+| --- | --- |
+| `zirgozar-5.9.18-r2.apk` | `8cf48fa0b04f23ce265507ffff017fb48cdba5f76726173eed873e5edb64ac02` |
+| `zirgozar_5.9.18-r2_arm_cortex-a7_neon-vfpv4.ipk` | `983f7ed7c823e54572b67605addc6f74cc202fe6137668f647bc94ee361bd6e7` |
+| `luci-app-zirgozar-5.9.18-r2.apk` | `1b2406699a43ec526060df1bee271550c6364d3734f7c58fb13e1707f3d50fb9` |
+| `luci-app-zirgozar_5.9.18-r2_all.ipk` | `dfc0a18cc69969901de127f574248b539ec990478dfe3f0219b30f5fe5408c9d` |
+
+The IPK still carries `Architecture: arm_cortex-a7_neon-vfpv4`,
+`Version: 5.9.18-r2`, the same 15 dependencies and 162 files.
+
+### Warnings examined and left alone
+
+`shellcheck -S warning` reports `SC2195` on the kmods-feed guard
+`case "$release/$target/$dir" in *[!A-Za-z0-9._~/-]*|'')`. It is a false
+positive: the pattern was executed under dash and bash with a space, a semicolon
+and a tab in the value, and all three are rejected while `a-1.2_3~/x` is
+accepted, which is exactly the intent (a `/-` "range" is read as literal
+characters because `-` ends the bracket). `SC2046` on `$(core_run_args ...)` is
+word splitting that is wanted, and the two `SC1010`s are `done` inside a printf
+string. None of the three is a defect, and none was "fixed" by adding noise.
+
+### Still not verified
+
+No hardware and no authorised egress: zero real Tor/Psiphon/Aether/WARP
+connections, so the success rate is unknown. IPv6 is enforced under real nft but
+has never carried a packet through a composite route. LuCI is tested against the
+backend's rig, not a live rpcd on a router. The direct-mode front is now covered
+with a real resolver and a real core on the loopback path, but not with a real
+LAN client on a router.
