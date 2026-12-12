@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  safeChildEnv, selectXrayVersion, verifyWebSocketUpgrade,
+  sanitizeVpngateConfig, createReplayGuard, openBoundedLog, assertTrustedDownloadUrl, publicationFingerprint,
+} from '../agent/security.mjs';
+
+const hash = 'a'.repeat(64);
+
+test('child environment excludes GitHub tokens and all unapproved variables', () => {
+  const env = safeChildEnv({ PATH: '/usr/bin', HOME: '/tmp', GITHUB_TOKEN: 'ghs-secret', AWS_SECRET_ACCESS_KEY: 'secret', LANG: 'C' }, { TUNNEL_TOKEN: 'only-cloudflared' });
+  assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/tmp', LANG: 'C', TUNNEL_TOKEN: 'only-cloudflared' });
+});
+
+test('Xray version selection is exact and rejects unknown versions', () => {
+  const versions = { '26.11.9': { url: 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/x.zip', sha256: hash } };
+  assert.equal(selectXrayVersion('', versions, '26.11.9'), '26.11.9');
+  assert.equal(selectXrayVersion('26.11.9', versions, '26.9.9'), '26.11.9');
+  assert.throws(() => selectXrayVersion('26.9.9', versions, '26.11.9'), /unsupported Xray version/);
+  assert.throws(() => selectXrayVersion('26.11.9', { '26.11.9': { url: 'http://example.invalid/x', sha256: hash } }, '26.11.9'), /invalid pinned/);
+});
+
+test('WebSocket health requires a valid RFC 6455 handshake proof', () => {
+  const key = crypto.randomBytes(16).toString('base64');
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  const headers = { upgrade: 'websocket', connection: 'keep-alive, Upgrade', 'sec-websocket-accept': accept };
+  assert.equal(verifyWebSocketUpgrade(101, headers, key), true);
+  assert.equal(verifyWebSocketUpgrade(200, headers, key), false);
+  assert.equal(verifyWebSocketUpgrade(101, { ...headers, 'sec-websocket-accept': 'wrong' }, key), false);
+  assert.equal(verifyWebSocketUpgrade(101, { ...headers, connection: 'keep-alive' }, key), false);
+});
+
+test('VPN Gate configuration permits only a minimal remote-matched OpenVPN subset', () => {
+  const source = [
+    'client', 'dev tun', 'proto udp', 'remote vpn.example 1194 udp',
+    'auth-user-pass', 'nobind', 'persist-key', 'persist-tun',
+    '<ca>', '-----BEGIN CERTIFICATE-----', 'QUJD', '-----END CERTIFICATE-----', '</ca>',
+  ].join('\n');
+  const encoded = Buffer.from(source).toString('base64');
+  const clean = sanitizeVpngateConfig(encoded, { host: 'vpn.example', ip: '203.0.113.1' });
+  assert.match(clean, /remote vpn\.example 1194 udp/);
+  assert.match(clean, /<ca>/);
+  for (const bad of [
+    source.replace('client', 'up /tmp/pwn'),
+    source.replace('remote vpn.example 1194 udp', 'remote evil.example 1194 udp'),
+    source.replace('dev tun', 'dev tap'),
+    source.replace('client', 'config /etc/passwd'),
+  ]) assert.throws(() => sanitizeVpngateConfig(Buffer.from(bad).toString('base64'), { host: 'vpn.example', ip: '203.0.113.1' }));
+});
+
+test('command replay guard rejects expiry and digest changes and returns cached idempotent result', () => {
+  const guard = createReplayGuard({ maxEntries: 2 });
+  const now = Date.now();
+  const id = 'request_identifier_123';
+  const digest = 'b'.repeat(64);
+  const first = guard(id, now + 30000, digest, now);
+  assert.equal(first.ok, true);
+  assert.equal(first.replay, false);
+  first.save({ code: 200, body: 'done' });
+  assert.deepEqual(guard(id, now + 30000, digest, now), { ok: true, replay: true, response: { code: 200, body: 'done' } });
+  assert.equal(guard(id, now + 30000, 'c'.repeat(64), now).ok, false);
+  assert.equal(guard('bad', now + 30000, digest, now).ok, false);
+  assert.equal(guard('another_request_123', now + 120000, digest, now).ok, false);
+});
+
+test('bounded logs rotate once size reaches the configured limit', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-log-test-'));
+  const file = path.join(dir, 'agent.log');
+  try {
+    fs.writeFileSync(file, '1234567890', { mode: 0o600 });
+    const fd = openBoundedLog(file, fs, 8);
+    fs.writeSync(fd, 'new'); fs.closeSync(fd);
+    assert.equal(fs.readFileSync(`${file}.1`, 'utf8'), '1234567890');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('release-asset redirects are HTTPS and restricted to exact GitHub download hosts', () => {
+  assert.equal(assertTrustedDownloadUrl('https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip').hostname, 'github.com');
+  assert.equal(assertTrustedDownloadUrl('https://release-assets.githubusercontent.com/assets/1').hostname, 'release-assets.githubusercontent.com');
+  assert.throws(() => assertTrustedDownloadUrl('http://github.com/release.zip'), /untrusted/);
+  assert.throws(() => assertTrustedDownloadUrl('https://github.com.evil.example/release.zip'), /untrusted/);
+  assert.throws(() => assertTrustedDownloadUrl('https://evil.example/release.zip'), /untrusted/);
+});
+
+test('publication fingerprint coalesces unchanged semantic state despite revision increments', () => {
+  const a = { phase: 'ready', hosts: ['a.example'], rev: 8, nested: { z: 1, a: 2 } };
+  const b = { nested: { a: 2, z: 1 }, rev: 99, hosts: ['a.example'], phase: 'ready' };
+  assert.equal(publicationFingerprint(a), publicationFingerprint(b));
+  assert.notEqual(publicationFingerprint(a), publicationFingerprint({ ...b, hosts: ['b.example'] }));
+});
