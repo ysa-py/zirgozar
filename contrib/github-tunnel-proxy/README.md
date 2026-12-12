@@ -1,6 +1,6 @@
-# Zirgozar GitHub Tunnel runner (experimental foundation)
+# Zirgozar GitHub Tunnel runner (experimental research bundle)
 
-This directory is a source-controlled runner bundle intended to be copied into a **separate private runner repository** owned by an explicitly authorized GitHub account. It is not a VPS replacement and GitHub Actions is a temporary job runner, not an always-on server. The public `ysa-py/zirgozar` repository remains public; this bundle does not create private repositories, OAuth apps, tokens, secrets, or workflows on behalf of an account.
+This directory contains an experimental runner source bundle for code review and regression tests. It is not a supported production service or a complete router feature. The persistent GitHub-hosted session workflow has been removed because the current GitHub Actions Additional Product Terms restrict GitHub-hosted runners to work related to the associated software project; hosting general user traffic through a long-lived tunnel is outside that CI purpose. The public `ysa-py/zirgozar` repository remains public. No account, private repository, OAuth grant, or secret is created by this source bundle.
 
 ## Contents
 
@@ -10,7 +10,9 @@ This directory is a source-controlled runner bundle intended to be copied into a
 - `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
-- `.github/workflows/vip-tunnel-v2.yml`: manual Actions entry point.
+- No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
+
+> **Policy gate — do not deploy a persistent user-traffic tunnel on GitHub-hosted Actions.** The included Actions workflow is for project tests only. Do not copy the removed `vip-tunnel-v2.yml` into a private repository or use account rotation to keep a runner alive. See [the provider-risk review](../../docs/POLICY_RISK.md).
 
 ## Runtime contract
 
@@ -41,7 +43,7 @@ Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/mas
 
 This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The repository still needs a router-side implementation for GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, the matching X25519 decoder and command client, UCI/procd state management, LuCI/RPC/ACL controls, and a node adapter connected to existing profiles and failover. No client or UI code is fabricated here. Until that work is implemented and device-tested, do not provision a production session or describe it as end-to-end READY.
 
-GitHub Actions minutes, storage, network egress and repository allowances are plan-dependent. This workflow does not claim a zero-cost quota or bypass provider limits. Do not select paid plans or enable paid services automatically. The `contents: write` token is limited to the private runner repository and is used only to publish encrypted session files.
+GitHub Actions usage allowances are plan-dependent and are not a fixed number of minutes or sessions. The previous `ZERO_BILLING_ENFORCED` variable was an owner attestation, not a live quota meter. This PR does not launch a session or verify a zero-billing allowance. Do not enable a paid plan or service automatically.
 
 ## Limitations
 
@@ -49,3 +51,10 @@ GitHub Actions minutes, storage, network egress and repository allowances are pl
 - A successful unit test or WebSocket handshake through a stand-in is not proof of a real Tor/Psiphon/Aether composite route.
 - Actions jobs terminate at the configured timeout and can be cancelled or throttled by GitHub.
 - Provider terms, current plan quotas and account authorization must be checked by the account owner before dispatch.
+
+
+## Provider and provenance gates
+
+- Read [the current policy assessment](../../../docs/POLICY_RISK.md) before further work.
+- Quick Tunnels are documented by Cloudflare for testing and development and have no uptime guarantee; they are not a production availability promise.
+- The supplied runner archive did not include a licence or source manifest. Upstream MLMVPN file provenance and applicable notices remain under review. Do not strip copyright or licence notices from any source that is later established to be derived from an upstream project.

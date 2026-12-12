@@ -1,0 +1,49 @@
+# GitHub Tunnel Proxy implementation progress
+
+Review date: 2026-12-13  
+PR: [#10 — Add experimental GitHub tunnel runner foundation](https://github.com/ysa-py/zirgozar/pull/10)  
+Working branch at review start: `feat/github-tunnel-proxy-runner-foundation-20261212`
+
+## Current gate
+
+**Phase 1: targeted input/PR inventory — completed for the supplied archive and PR-related paths.**  
+**Policy gate: persistent GitHub-hosted tunnel runtime — blocked and removed.**  
+**Overall feature acceptance: NOT COMPLETE.**
+
+## Completed in this review
+
+- Read the current PR metadata, changed-file inventory, latest branch head and relevant runner/test/documentation files.
+- Inspected all seven actual source files in the supplied `vip-cloud-tunnel-main.zip`; computed SHA-256 for each. The archive has no embedded checksum/manifest file.
+- Inspected representative frames from both supplied recordings. The authorization screen shows broad requested scopes; the recording is not proof of a live end-to-end OpenWrt data path.
+- Rechecked the current GitHub Actions Additional Product Terms, billing/usage tables, account limits, and Cloudflare Quick Tunnel documentation.
+- Verified that the previous `ZERO_BILLING_ENFORCED` string was only an owner attestation, not an automated quota meter.
+- Removed the long-lived GitHub-hosted session workflow and added a test that prevents its reintroduction in the public repository's workflow directories.
+- Updated the Cloudflare binary pin to the official 2026.12.0 linux-amd64 release asset and its published SHA-256 digest.
+- Added policy, dependency, bug-ledger, manual-step, and progress documents.
+
+## CI evidence observed before this review's new commit
+
+At PR head `a8c9051bdf29e48fc55e05fd3655d3f31539fde8`, the latest observed PR workflows had completed successfully:
+- runner syntax and unit/regression tests;
+- repository test job;
+- source-security scan;
+- Xray live smoke test;
+- CodeQL jobs;
+- parser fuzzing;
+- coverage;
+- all 29 package architecture build jobs.
+
+These results apply to the prior head only. The new policy test and pin update require their own post-commit CI result. The Xray smoke test does not prove a real GitHub runner session, router data path, or composite Tor/Psiphon/Aether route.
+
+## Deliberately not claimed
+
+- No full line-by-line audit of every tracked Zirgozar file has been completed in this pass.
+- No OAuth application, account, private Tunnel repository, secret, or workflow run was created.
+- No GitHub-hosted tunnel session was dispatched.
+- No router-side Device Flow, private-repository provisioning, sealed-payload opener, renewal client, node adapter, LuCI/RPC/ACL, UCI/procd integration, or offline recovery plane has been implemented by this PR.
+- No hardware measurements or Iranian ISP measurements were performed.
+- No 24/7 service, zero downtime, free usage guarantee, nationwide reachability, anonymity, or error-free runtime is claimed.
+
+## Next gate
+
+Do not resume feature implementation on GitHub-hosted Actions as a long-lived user-traffic proxy. Any future execution design must first be reviewed against the applicable host/provider terms, cost, data handling, and real network dependencies. The PR should remain Draft while the open items in `docs/BUG_LEDGER.md` remain unresolved.

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+function workflowFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return workflowFiles(fullPath);
+    return /\.ya?ml$/i.test(entry.name) ? [fullPath] : [];
+  });
+}
+
+test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', () => {
+  const directories = [
+    path.join(repositoryRoot, '.github', 'workflows'),
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows'),
+  ];
+  const forbidden = [
+    /\bnode\s+(?:\.\/)?agent\/gt-agent\.mjs\b/i,
+    /\bKEEP_ALIVE_MINUTES\b/i,
+    /\bcloudflared\s+tunnel\s+--url\b/i,
+  ];
+  const files = directories.flatMap(workflowFiles);
+  assert.ok(files.length > 0, 'expected repository CI workflows to be present');
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const pattern of forbidden) {
+      assert.doesNotMatch(source, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited long-lived tunnel launch pattern`);
+    }
+  }
+  assert.equal(
+    fs.existsSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows', 'vip-tunnel-v2.yml')),
+    false,
+    'the long-lived GitHub-hosted tunnel workflow must remain removed',
+  );
+});
+
+test('the retained Tunnel CI workflow pins every third-party Action to a full commit SHA', () => {
+  const workflow = fs.readFileSync(
+    path.join(repositoryRoot, '.github', 'workflows', 'test-github-tunnel-runner.yml'),
+    'utf8',
+  );
+  const uses = [...workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  assert.ok(uses.length >= 2, 'expected checkout and setup-node actions');
+  for (const reference of uses) {
+    assert.match(reference, /^[^@]+@[a-f0-9]{40}$/i, `Action is not pinned to a full SHA: ${reference}`);
+  }
+});
+
+test('the policy decision remains documented and fail-closed', () => {
+  const policyPath = path.join(repositoryRoot, 'docs', 'POLICY_RISK.md');
+  assert.ok(fs.existsSync(policyPath), 'policy risk review is required');
+  const policy = fs.readFileSync(policyPath, 'utf8');
+  assert.match(policy, /BLOCKED for a GitHub-hosted persistent tunnel runtime/i);
+  assert.match(policy, /github-terms-for-additional-products-and-features/);
+});

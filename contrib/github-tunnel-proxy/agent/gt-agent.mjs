@@ -22,7 +22,7 @@ import { seal } from './seal.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
 import { createRelays, wsProbe } from './relays.mjs';
-import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint } from './security.mjs';
+import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN } from './security.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
@@ -54,7 +54,7 @@ const XRAY = {
     '26.7.28': { url: 'https://github.com/XTLS/Xray-core/releases/download/v26.7.28/Xray-linux-64.zip', sha256: '8195d909f1109b8f3d99eefe401a3c451d7bf4af71f24d3815420f77e5dd2a40' },
 };
 const XRAY_VERSION = selectXrayVersion(process.env.XRAY_VERSION, XRAY, '26.11.9');
-const CLOUDFLARED = { url: 'https://github.com/cloudflare/cloudflared/releases/download/2026.9.1/cloudflared-linux-amd64', sha256: '03f1f25d1cc93b9ad6c60569d44060bc4f17ed97075760ed8cfca4b12dcd68cc' };
+const CLOUDFLARED = CLOUDFLARED_PIN;
 const TUNNELS = 3;
 // How often each quick tunnel is checked from the OUTSIDE, and how many misses in a row replace
 // it. A cloudflared that is still running can serve a tunnel Cloudflare has already dropped —

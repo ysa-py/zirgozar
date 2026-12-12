@@ -18,3 +18,14 @@ Date: 2026-12-12
 13. **Bound logs during writes, not only at process launch.** Long-lived runner and relay subprocesses use parent-side pipes and a bounded append helper that retains at most one current and one rotated log, each capped at the configured size.
 14. **Treat subprocess spawn errors as lifecycle events.** A failed Xray, cloudflared or relay spawn must not become an unhandled EventEmitter error or leave the session supervisor believing the process is alive.
 15. **Initialize stable-tunnel health state explicitly.** The stable connector miss counter is initialized before the first health interval so an enabled slot cannot trigger a ReferenceError on its first monitor pass.
+
+
+## Policy and provenance decisions — 2026-12-13
+
+16. **Do not run a persistent user-traffic tunnel on GitHub-hosted Actions.** The current GitHub Additional Product Terms restrict GitHub-hosted runner activities to the associated software project's production, testing, deployment, or publication; a general-purpose router traffic relay is outside that CI purpose. The long-lived `vip-tunnel-v2.yml` workflow is removed. Actions may run bounded repository tests and package builds only. See `docs/POLICY_RISK.md`.
+17. **The zero-billing variable is not a billing meter.** `ZERO_BILLING_ENFORCED=verified-free-allowance` was an operator-entered assertion; it did not measure remaining compute or storage usage and cannot guarantee no charge. No billing or plan upgrade is performed automatically.
+18. **Do not pool free accounts to multiply allowance.** Follow GitHub's one-free-account-per-person/legal-entity rule, its separate machine-account conditions, and the prohibition on shared logins. Never rotate accounts to avoid quotas, billing, rate limits, or enforcement.
+19. **Cloudflare Quick Tunnels are test-only candidates.** They have no uptime guarantee, temporary hostnames, request limits, and documented testing/development intent. Do not make them a required production transport.
+20. **Refresh cloudflared only from verified official release metadata.** The runner uses the official 2026.12.0 Linux x86_64 asset and its published SHA-256 digest, checked on 2026-12-13. The pin and digest are covered by a regression test.
+21. **Preserve provenance uncertainty.** The provided ZIP has no embedded licence, upstream commit identifier, or checksum manifest. The Android and Windows MLMVPN repositories have different licence files. Do not assume one licence applies to all source files; complete file-level provenance before further redistribution.
+22. **CI must not reintroduce a hosted tunnel runtime.** `test/policy.test.mjs` scans this repository's workflow directories for known persistent-tunnel launch patterns and checks that every Action in the retained tunnel-test workflow is pinned to a full commit SHA.

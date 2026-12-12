@@ -1,0 +1,42 @@
+# GitHub Tunnel Proxy bug and gap ledger
+
+Review date: 2026-12-13. “Present + CI” means the current PR source contains the described hardening and the latest observed PR CI succeeded; it does not mean the complete router feature or a real tunnel was accepted on hardware.
+
+## Runner hardening present in the current PR head
+
+| ID | Area | Finding / change present in PR source | Validation evidence | Status |
+|---|---|---|---|---|
+| GT-001 | Xray selection | Unknown requested Xray versions are rejected by exact selection; no silent fallback to an older map entry | `test/tunnel.test.mjs`, `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-002 | Tunnel readiness | WebSocket health requires HTTP 101 and a valid `Sec-WebSocket-Accept` proof | `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-003 | Publication | Serialized, bounded publication retries; hash coalescing; revision advances only after successful write | Source inspection of `agent/gt-agent.mjs`; test suite exercises publication fingerprint | Present; deeper fault-injection still needed |
+| GT-004 | Secrets | Child environment is allowlisted; GitHub token is removed before child processes are launched | `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-005 | Status commands | Mutating commands use authenticated POST, request IDs, expiry and replay checks rather than unauthenticated GET mutations | `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-006 | VPN Gate | Downloaded OpenVPN configuration is restricted to a data-only directive allowlist and matching remote endpoint | `test/security.test.mjs`, `test/tunnel.test.mjs`; runner test CI | Present + CI |
+| GT-007 | Psiphon | Psiphon exit UDP is blackholed rather than falling through to the runner's default route | `test/tunnel.test.mjs`; runner test CI | Present + CI |
+| GT-008 | Logs/processes | Log writes remain bounded with rotation; spawn failures and bounded shutdown are handled | `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-009 | Relays | SSH host-key checking requires supplied pins; dynamic `npx` installation of localtunnel is removed | Source inspection of `agent/relays.mjs`; runner test CI | Present + CI |
+| GT-010 | cloudflared pin | Updated from 2026.9.1 to official 2026.12.0 linux-amd64 asset, using the SHA-256 digest returned by the official Cloudflare GitHub release API on 2026-12-13 | `test/security.test.mjs`; official release asset metadata | Present; post-commit CI pending |
+| GT-011 | Provider policy | Removed the long-lived GitHub-hosted tunnel workflow; added a CI regression test to prevent reintroducing it in this repository | `test/policy.test.mjs`; runner test CI | Present; post-commit CI pending |
+
+## Open defects and unimplemented acceptance items
+
+| ID | File / area | Remaining issue | Required evidence before closure | Status |
+|---|---|---|---|---|
+| GT-101 | Router integration | No GitHub Device Flow, account-consent workflow, least-privilege token client, or private repository provisioner | Router implementation, scope review, mocked + live auth tests, revocation tests | Open |
+| GT-102 | Session crypto | No router-side X25519 opener; existing tests are random round-trip tests, not deterministic cross-implementation vectors | Fixed test vectors and independent router implementation consuming every vector | Open |
+| GT-103 | Envelope semantics | Session expiry, nonce, wrong-key, wrong-session, replay and malformed-envelope handling are not covered by a production router opener | Cross-language negative tests with fail-closed behaviour | Open |
+| GT-104 | Renewal | No authenticated `/renew` status command or bounded successor-workflow dispatcher | Command MAC/auth, expiry, dead-man, one-successor limit, policy/billing checks and integration tests | Open |
+| GT-105 | Health timing | Runner health checks use a 60-second interval and two misses; the end-of-session notice uses a fixed 12-minute lead | Measured build-time distribution, adaptive threshold tests, path-failure timing data | Open |
+| GT-106 | Private/metadata IPs | `xray-config.mjs` uses `domainStrategy: 'AsIs'`; hostname-to-private/metadata resolution has not been demonstrated as blocked | Tests resolving hostnames to private and metadata addresses using the actual pinned Xray | Open |
+| GT-107 | Stream confidentiality | VLESS inbound uses `decryption: 'none'`; edge/relay termination may observe the inner stream and connection metadata | Documented threat model plus an end-to-end protected transport tested with the actual client/core | Open |
+| GT-108 | Zirgozar node/profile | No `github-tunnel-proxy` node adapter integrated with existing profile, routing, kill-switch and load balancing | Actual node import, route tests, failure and rollback regression tests | Open |
+| GT-109 | LuCI/OpenWrt | No LuCI page, RPC/ACL, UCI schema/migration, procd service or package inclusion for this feature | Built APK/IPK containing all files; rpcd ACL tests; local-only UI tests | Open |
+| GT-110 | Offline recovery | No persistent local queue, signed recovery bundle, LAN/USB import, or blackout integration | Network-namespace blackout tests and router reboot/restore test | Open |
+| GT-111 | Fault injection | The requested full netns/netem/nftables provider-fault harness is not delivered | Reproducible tests for DNS poisoning, blocked hosts, partial windows, WAN loss and blackout | Open |
+| GT-112 | Hardware acceptance | No Google WiFi AC-1304/IPQ4019 device or Iranian ISP path was available | Memory/CPU/flash measurements and repeated real end-to-end ISP tests | Open |
+| GT-113 | Zero billing | The old repository variable was an owner attestation, not a live quota/budget meter | Official authenticated usage + budget integration and a non-billable admission proof; hosted tunnel remains policy-blocked regardless | Open |
+| GT-114 | Source provenance | ZIP contains no licence or source-manifest; exact per-file MLMVPN origin and applicable licence are not established | File-by-file provenance, applicable original notices and reviewed distribution terms | Open |
+
+## Scope warning
+
+The current PR is an experimental runner foundation plus hardening/tests. It is not accepted as a complete GitHub Tunnel Proxy feature. All open rows above remain blockers; a green syntax/unit/build workflow must not be converted into a READY production-session claim.

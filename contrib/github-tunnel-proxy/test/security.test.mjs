@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   safeChildEnv, selectXrayVersion, verifyWebSocketUpgrade,
-  sanitizeVpngateConfig, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint,
+  sanitizeVpngateConfig, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN,
 } from '../agent/security.mjs';
 
 const hash = 'a'.repeat(64);
@@ -101,4 +101,17 @@ test('publication fingerprint coalesces unchanged semantic state despite revisio
   const b = { nested: { a: 2, z: 1 }, rev: 99, hosts: ['a.example'], phase: 'ready' };
   assert.equal(publicationFingerprint(a), publicationFingerprint(b));
   assert.notEqual(publicationFingerprint(a), publicationFingerprint({ ...b, hosts: ['b.example'] }));
+});
+
+test('cloudflared pin matches the verified official linux-amd64 release asset', () => {
+  assert.equal(CLOUDFLARED_PIN.version, '2026.12.0');
+  assert.equal(
+    CLOUDFLARED_PIN.url,
+    'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64',
+  );
+  assert.equal(
+    CLOUDFLARED_PIN.sha256,
+    '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef',
+  );
+  assert.match(CLOUDFLARED_PIN.sha256, /^[a-f0-9]{64}$/);
 });

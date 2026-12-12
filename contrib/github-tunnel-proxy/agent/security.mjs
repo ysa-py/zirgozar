@@ -3,6 +3,13 @@ import crypto from 'node:crypto';
 const ENV_KEYS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TMP', 'TEMP'];
 const ALLOWED_OPENVPN_BLOCKS = new Set(['ca', 'cert', 'key', 'tls-auth', 'tls-crypt']);
 
+// Official Cloudflare cloudflared Linux x86_64 release asset metadata, checked 2026-12-13.
+export const CLOUDFLARED_PIN = Object.freeze({
+    version: '2026.12.0',
+    url: 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64',
+    sha256: '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef',
+});
+
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
     'github.com',
     'raw.githubusercontent.com',

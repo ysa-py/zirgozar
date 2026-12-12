@@ -2,7 +2,21 @@
 
 ## Scope
 
-This change packages and hardens the seven-file `vip-cloud-tunnel-main.zip` source bundle supplied with the engineering directive. The original bundle's seven file hashes were checked against its manifest before modification. The hardened copy is staged under `contrib/github-tunnel-proxy/` so it cannot collide with the current router package or existing node engine.
+This change packages and hardens the seven source files in the supplied `vip-cloud-tunnel-main.zip`. The archive contains no checksum/manifest file, so the seven SHA-256 values below were computed directly from the ZIP bytes; the previous statement that they were compared with an embedded manifest was incorrect. The hardened copy is staged under `contrib/github-tunnel-proxy/` so it cannot collide with the current router package or existing node engine.
+
+## Input archive checksums
+
+| Path inside ZIP | Bytes | SHA-256 |
+|---|---:|---|
+| `.github/workflows/vip-tunnel-v2.yml` | 1,801 | `2f98eddd6d57d18443adf6ef9bebe71cff6dd6fbb9daa70064e9d5cc2d930735` |
+| `README.md` | 131 | `8001867a15413bc531dd28660a26f056ce176d693b89ebf3ff5e3b9ae6b9cd05` |
+| `agent/exits.mjs` | 32,442 | `2194eead6d77be308ccda9be27195d8ac7b0411f10487dc947d2f2e64fb1ee2d` |
+| `agent/gt-agent.mjs` | 24,832 | `a00c85eb0b2e418c1b401529c19dce1bbe53299267017e87976c51284bfaa01e` |
+| `agent/relays.mjs` | 9,445 | `1276cc74e4fc81e1cf6f95ee25af08dc4c72cf740f071e3e29b03e6a8e3f317e` |
+| `agent/seal.mjs` | 1,520 | `f12e5c068af5472be29c2fbba76255c4c54ac680bfc8467fc25d91e950070772` |
+| `agent/xray-config.mjs` | 4,083 | `fea39feef80cc8f8118f69d9651b07aa60d996b5f6bd4b911e9827e7deb6fcfc` |
+
+The archive contains seven files (plus directory entries); it does not contain `security.mjs`, `package.json`, regression tests, or an embedded manifest. Those are PR additions, not archive contents.
 
 ## Fixed in this runner foundation
 
@@ -40,3 +54,12 @@ No real OpenWrt AC-1304 device or Iranian WAN path was available. No live Tor/Ps
 ## Billing constraint
 
 The workflow refuses to start unless the repository owner sets `ZERO_BILLING_ENFORCED=verified-free-allowance` after independently confirming the applicable free allowance and billing settings. This guard is an owner attestation, not an API-verified quota meter. If allowance cannot be verified, leave the variable unset and the workflow remains blocked. Never rotate accounts to evade plan limits.
+
+
+## Policy gate and refreshed release pin
+
+The long-lived GitHub-hosted session workflow was removed after reviewing the GitHub Additional Product Terms effective 2026-08-27. Actions in this repository are restricted to ordinary software-project CI tasks; the persistent user-traffic tunnel must not be dispatched from GitHub-hosted runners. The retained Actions workflow runs syntax and unit/regression tests only. The new `test/policy.test.mjs` guards against reintroducing known long-lived tunnel launch patterns.
+
+The runner's previous cloudflared pin (`2026.9.1`) was stale at this review date. The official Cloudflare `cloudflared` GitHub release API identified `2026.12.0` (published 2026-12-03); its `cloudflared-linux-amd64` asset reports SHA-256 `55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef`. The pin is centralized in `agent/security.mjs` and covered by a regression test. This update does not make the runner a supported GitHub-hosted production service.
+
+See `docs/POLICY_RISK.md`, `docs/DEPENDENCY_MATRIX.md`, `docs/BUG_LEDGER.md`, and `docs/PROGRESS.md` for current restrictions and unimplemented scope.
