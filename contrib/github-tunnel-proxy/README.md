@@ -16,7 +16,7 @@ This directory contains an experimental runner source bundle for code review and
 
 ## Runtime contract
 
-- Requires Node.js 22 or later on the Actions runner.
+- Requires Node.js 22 or later only for isolated source evaluation; this PR includes no GitHub-hosted workflow that starts the agent.
 - `XRAY_VERSION` must be an exact entry in the runner's pinned release map. Unknown versions fail closed; there is no silent downgrade.
 - `GITHUB_TOKEN` is retained only in the agent process, removed from `process.env` before child launch, and is not inherited by Xray, cloudflared, Psiphon, OpenVPN or relay helpers.
 - The runner publishes only the authenticated, encrypted session envelope. X25519 private material remains client-side.
@@ -37,7 +37,7 @@ Tests use Node's built-in test runner and need no third-party packages.
 
 ## Safety
 
-Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before configuring a runner or publishing a session. The LuCI page link will be wired only when the router-side page and RPC implementation are available.
+Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before any isolated evaluation. This PR provides no supported production session workflow. A LuCI link can be added only after the router-side page and RPC implementation exist.
 
 ## Required integration work not included in this bundle
 
@@ -49,12 +49,12 @@ GitHub Actions usage allowances are plan-dependent and are not a fixed number of
 
 - No real OpenWrt router or Iranian ISP path was available for acceptance testing.
 - A successful unit test or WebSocket handshake through a stand-in is not proof of a real Tor/Psiphon/Aether composite route.
-- Actions jobs terminate at the configured timeout and can be cancelled or throttled by GitHub.
-- Provider terms, current plan quotas and account authorization must be checked by the account owner before dispatch.
+- The retained Actions workflow runs source tests only; it does not host a session or provide a service.
+- Any future host or provider must be reviewed for policy, billing, data handling and account authorization before use.
 
 
 ## Provider and provenance gates
 
-- Read [the current policy assessment](../../../docs/POLICY_RISK.md) before further work.
+- Read [the current policy assessment](../../docs/POLICY_RISK.md) before further work.
 - Quick Tunnels are documented by Cloudflare for testing and development and have no uptime guarantee; they are not a production availability promise.
 - The supplied runner archive did not include a licence or source manifest. Upstream MLMVPN file provenance and applicable notices remain under review. Do not strip copyright or licence notices from any source that is later established to be derived from an upstream project.

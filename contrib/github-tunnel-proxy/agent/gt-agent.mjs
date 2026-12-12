@@ -1,23 +1,24 @@
-// --- GitHub Tunnel v2: the cloud session, on an ubuntu-latest runner ---
+// --- GitHub Tunnel v2: experimental runner source (hosted runtime disabled) ---
 //
-// Pushed to the user's private repo as agent/gt-agent.mjs (with agent/seal.mjs) and run by
-// .github/workflows/vip-tunnel-v2.yml (gt-workflow-template.js › buildWorkflowYamlV2).
+// POLICY: this agent must not be launched by GitHub-hosted Actions to carry general user traffic.
+// The persistent Actions workflow was removed after review of the current GitHub Actions terms.
+// The code remains for source review and regression tests; this PR ships no supported router-side
+// client or production deployment.
 //
-// It stands up, for exactly one client:
-//   * Xray, VLESS over WebSocket on 127.0.0.1 — nothing on this machine listens publicly;
-//   * three Cloudflare quick tunnels to it (a runner has no inbound ports; each quick tunnel
-//     also caps at 200 in-flight requests, so three give capacity and failover);
-//   * and, when the user set it up, the connector of one STABLE tunnel (a named tunnel the
-//     user's Worker reaches through Workers VPC — see THE STABLE TUNNEL below);
-// then SEALS the credentials to the dispatching client's one-time key (seal.mjs) and commits
-// only ciphertext to the repo. A supervisor restarts whatever dies and republishes.
+// Experimental components, if ever evaluated in a separately authorized and policy-compliant
+// environment:
+//   * Xray VLESS/WS listener bound to loopback;
+//   * Quick Tunnel and outbound relay candidates;
+//   * optional legacy stable slot;
+//   * sealed session metadata and a bounded status supervisor.
 //
-// The client never reaches *.trycloudflare.com directly — that domain is blocked from Iran —
-// but through the user's own Worker (cloudflare-worker/gt-broker › THE PASSTHROUGH). A client
-// with no Worker (no Cloudflare account, or a line where Cloudflare itself is filtered) comes in
-// by the RELAYS instead (relays.mjs): free public relays this runner dials out to, no account.
+// Reachability is never hard-coded: each candidate must be measured on the actual WAN. Previous
+// single-line measurements are historical evidence, not nationwide/current status. Cloudflare
+// edges and public relays may observe connection metadata or traffic after their termination
+// points; see docs/POLICY_RISK.md.
 //
 // Every value generated here is masked from the job log before anything can print it.
+
 import { seal } from './seal.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
