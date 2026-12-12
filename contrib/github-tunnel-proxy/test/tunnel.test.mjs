@@ -31,7 +31,7 @@ test('X25519/HKDF/AES-256-GCM envelope round-trips and authenticates session met
   assert.equal(envelope.v, 2);
   assert.equal(envelope.sid, 'session_123');
   assert.deepEqual(openSealed(pair.privateKey, envelope, 'session_123'), payload);
-  assert.throws(() => openSealed(pair.privateKey, envelope, 'another_session'), /session/);
+  assert.throws(() => openSealed(pair.privateKey, envelope, 'another_session'), /authenticate|unable to authenticate/i);
   const changedCiphertext = Buffer.from(envelope.ct, 'base64url');
   changedCiphertext[0] ^= 0x01;
   const modified = { ...envelope, ct: changedCiphertext.toString('base64url') };

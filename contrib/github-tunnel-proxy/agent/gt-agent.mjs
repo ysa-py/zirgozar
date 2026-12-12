@@ -429,7 +429,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
 
 // ── main ────────────────────────────────────────────────────────────────────────
 (async () => {
-    log(`session ${SESSION_ID}: xray ${XRAY_VERSION}, ${KEEP_ALIVE_MINUTES} min`);
+    log(`session starting: xray ${XRAY_VERSION}, ${KEEP_ALIVE_MINUTES} min`);
 
     const [xz, cfb] = await Promise.all([fetchPinned(XRAY[XRAY_VERSION]), fetchPinned(CLOUDFLARED)]);
     await pexec('unzip', ['-o', '-q', xz, '-d', path.join(WORK, 'xray')]);
