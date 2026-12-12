@@ -47,3 +47,5 @@ These results apply to the prior head only. The new policy test and pin update r
 ## Next gate
 
 Do not resume feature implementation on GitHub-hosted Actions as a long-lived user-traffic proxy. Any future execution design must first be reviewed against the applicable host/provider terms, cost, data handling, and real network dependencies. The PR should remain Draft while the open items in `docs/BUG_LEDGER.md` remain unresolved.
+
+- Investigated a Node 20 deprecation warning in the retained Actions workflow and upgraded both Actions to reviewed Node 24-compatible commits; the policy test now checks the exact reviewed SHAs.

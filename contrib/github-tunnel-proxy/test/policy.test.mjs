@@ -40,7 +40,7 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
   );
 });
 
-test('the retained Tunnel CI workflow pins every third-party Action to a full commit SHA', () => {
+test('the retained Tunnel CI workflow pins Node 24-compatible Actions to reviewed full commit SHAs', () => {
   const workflow = fs.readFileSync(
     path.join(repositoryRoot, '.github', 'workflows', 'test-github-tunnel-runner.yml'),
     'utf8',
@@ -50,6 +50,10 @@ test('the retained Tunnel CI workflow pins every third-party Action to a full co
   for (const reference of uses) {
     assert.match(reference, /^[^@]+@[a-f0-9]{40}$/i, `Action is not pinned to a full SHA: ${reference}`);
   }
+  assert.deepEqual(uses.sort(), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
+  ].sort(), 'reviewed Node 24 Action revisions changed; re-audit their action.yml runtime before updating');
 });
 
 test('the policy decision remains documented and fail-closed', () => {
