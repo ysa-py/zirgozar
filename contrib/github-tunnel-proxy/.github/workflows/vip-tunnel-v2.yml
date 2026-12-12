@@ -1,0 +1,72 @@
+name: vip-tunnel-v2
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id:
+        description: 'Opaque session identifier (6-64 URL-safe characters)'
+        required: true
+        type: string
+      client_pub:
+        description: 'Router-generated raw X25519 public key (base64url)'
+        required: true
+        type: string
+      xray_version:
+        description: 'Exact Xray release version; unknown versions fail closed'
+        required: false
+        type: string
+        default: '26.11.9'
+      slot:
+        description: 'Optional configured stable-tunnel slot (a, b or c)'
+        required: false
+        type: string
+        default: ''
+      exits:
+        description: 'Optional exit-country codes, e.g. JP or DE:psiphon'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vip-tunnel-${{ inputs.session_id }}
+  cancel-in-progress: false
+
+jobs:
+  cloud-session:
+    runs-on: ubuntu-latest
+    # GitHub-hosted jobs are limited to six hours. Leave a margin for setup and shutdown.
+    timeout-minutes: 345
+    steps:
+      - name: Require an explicitly verified free allowance
+        env:
+          ZERO_BILLING_ENFORCED: ${{ vars.ZERO_BILLING_ENFORCED }}
+        run: |
+          if [ "$ZERO_BILLING_ENFORCED" != "verified-free-allowance" ]; then
+            echo 'Refusing dispatch: set repository variable ZERO_BILLING_ENFORCED=verified-free-allowance only after verifying that this run is covered by a non-billable allowance.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify runner source and regression tests
+        run: |
+          npm run check
+          npm test
+      - name: Start bounded tunnel session
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SESSION_ID: ${{ inputs.session_id }}
+          CLIENT_PUB: ${{ inputs.client_pub }}
+          XRAY_VERSION: ${{ inputs.xray_version }}
+          KEEP_ALIVE_MINUTES: '335'
+          SLOT: ${{ inputs.slot }}
+          EXITS: ${{ inputs.exits }}
+          GT_SLOT_A: ${{ secrets.GT_SLOT_A }}
+          GT_SLOT_B: ${{ secrets.GT_SLOT_B }}
+          GT_SLOT_C: ${{ secrets.GT_SLOT_C }}
+          GT_RELAY_KNOWN_HOSTS: ${{ secrets.GT_RELAY_KNOWN_HOSTS }}
+        run: node agent/gt-agent.mjs

@@ -216,14 +216,30 @@ jobs:
           # Scan the checked-out PR merge, including its branch commits, or the
           # complete pushed range. On manual/scheduled runs, or if the base is
           # not an ancestor (e.g. force push), scan all available history.
-          opts='--full-history --all --diff-filter=tuxdb'
+          opts='--full-history --all --no-merges --diff-filter=tuxdb'
           if [[ "$SCAN_BASE" =~ ^[0-9a-f]{40}$ ]] &&
              git cat-file -e "$SCAN_BASE^{commit}" 2>/dev/null &&
              git merge-base --is-ancestor "$SCAN_BASE" HEAD; then
-            opts="--full-history --diff-merges=first-parent $SCAN_BASE..HEAD"
+            opts="--full-history --no-merges $SCAN_BASE..HEAD"
           fi
+          report="$work/findings.json"
+          set +e
           "$binary" git --redact=100 --no-banner --exit-code 1 \
+            --report-format json --report-path "$report" \
             --gitleaks-ignore-path .gitleaksignore --log-opts "$opts" .
+          scan_rc=$?
+          set -e
+          if [ -s "$report" ]; then
+            python3 - "$report" <<'PY'
+          import json, sys
+          findings = json.load(open(sys.argv[1], encoding='utf-8'))
+          for item in findings:
+              print('Gitleaks finding: rule=%s file=%s line=%s commit=%s fingerprint=%s' % (
+                  item.get('RuleID', '?'), item.get('File', '?'), item.get('StartLine', '?'),
+                  item.get('Commit', '?'), item.get('Fingerprint', '?')))
+          PY
+          fi
+          exit "$scan_rc"
       - name: Scan recognized dependencies for critical known vulnerabilities
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

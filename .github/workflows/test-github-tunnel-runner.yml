@@ -1,0 +1,31 @@
+name: GitHub Tunnel runner tests
+
+on:
+  push:
+    paths:
+      - 'contrib/github-tunnel-proxy/**'
+      - '.github/workflows/test-github-tunnel-runner.yml'
+  pull_request:
+    paths:
+      - 'contrib/github-tunnel-proxy/**'
+      - '.github/workflows/test-github-tunnel-runner.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  runner-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: contrib/github-tunnel-proxy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check
+        run: npm run check
+      - name: Unit and regression tests
+        run: npm test
