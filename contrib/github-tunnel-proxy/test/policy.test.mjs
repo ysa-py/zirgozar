@@ -58,4 +58,11 @@ test('the policy decision remains documented and fail-closed', () => {
   const policy = fs.readFileSync(policyPath, 'utf8');
   assert.match(policy, /BLOCKED for a GitHub-hosted persistent tunnel runtime/i);
   assert.match(policy, /github-terms-for-additional-products-and-features/);
+  const safety = fs.readFileSync(path.join(repositoryRoot, 'docs', 'SAFETY.md'), 'utf8');
+  assert.match(safety, /## English/);
+  assert.match(safety, /## فارسی/);
+  assert.match(safety, /https:\/\/www\.accessnow\.org\/help\//);
+  assert.match(safety, /https:\/\/www\.frontlinedefenders\.org\/en\/programme\/digital-protection/);
+  assert.match(safety, /physical access|دسترسی فیزیکی/i);
+  assert.match(safety, /traffic patterns|الگوهای ترافیک/i);
 });
