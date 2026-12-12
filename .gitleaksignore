@@ -9,3 +9,16 @@ ddfbf08ec3a3acb48c0572f471713695f7280b36:install.sh:generic-api-key:24
 61f259e257133d1d7d62309666570f2c5aafb4d9:test/test-config.sh:generic-api-key:347
 61f259e257133d1d7d62309666570f2c5aafb4d9:test/test-config.sh:generic-api-key:374
 ed8586e5d25c99b5bfdf0b1fdd45ac7439c0aaf9:install.sh:generic-api-key:24
+
+# Psiphon protocol constants embedded in public client configurations, not account credentials:
+# rslKey is the remote-server-list signature public key; entryKey is the server-entry
+# signature public key; exchangeKey is the client-embedded exchange obfuscation key.
+# Their use and embedding are documented in the upstream Psiphon client configuration.
+# Ignore only the exact findings in the imported runner source; all other generic-api-key
+# detections remain blocking.
+60a733117293ce0cde64b392bd63ba43d8198078:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45
+60a733117293ce0cde64b392bd63ba43d8198078:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46
+60a733117293ce0cde64b392bd63ba43d8198078:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47
+e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45
+e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46
+e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47
