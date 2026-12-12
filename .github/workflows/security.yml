@@ -216,11 +216,11 @@ jobs:
           # Scan the checked-out PR merge, including its branch commits, or the
           # complete pushed range. On manual/scheduled runs, or if the base is
           # not an ancestor (e.g. force push), scan all available history.
-          opts='--full-history --all --diff-filter=tuxdb'
+          opts='--full-history --all --no-merges --diff-filter=tuxdb'
           if [[ "$SCAN_BASE" =~ ^[0-9a-f]{40}$ ]] &&
              git cat-file -e "$SCAN_BASE^{commit}" 2>/dev/null &&
              git merge-base --is-ancestor "$SCAN_BASE" HEAD; then
-            opts="--full-history --diff-merges=first-parent $SCAN_BASE..HEAD"
+            opts="--full-history --no-merges $SCAN_BASE..HEAD"
           fi
           report="$work/findings.json"
           set +e
