@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
-import { safeChildEnv, verifyWebSocketUpgrade, openBoundedLog } from './security.mjs';
+import { safeChildEnv, verifyWebSocketUpgrade, appendBoundedLog } from './security.mjs';
 import path from 'node:path';
 
 // How a relay's name looks — anything else in its output is ignored, and the client checks the
@@ -101,18 +101,19 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
         r.host = null;
         r.ok = false;
         r.misses = 0;
-        const out = openBoundedLog(path.join(work, `relay-${r.kind}.log`), fs);
+        const logFile = path.join(work, `relay-${r.kind}.log`);
         // stdin stays an open pipe: an SSH session whose stdin hits EOF is closed by some relays.
         const p = spawn(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeChildEnv() });
         const take = (b) => {
             const s = b.toString('utf8');
-            try { fs.writeSync(out, s); } catch (e) {}
+            try { appendBoundedLog(logFile, fs, b); }
+            catch (e) { log(`relay ${r.kind} log write failed: ${String(e.message || e).slice(0, 100)}`); }
             if (r.text.length < 65536) r.text += s.replace(ANSI, '');
         };
         p.stdout.on('data', take);
         p.stderr.on('data', take);
-        p.on('error', (e) => log(`relay ${r.kind}: ${e.message}`));
-        p.on('exit', (code) => { log(`relay ${r.kind} exited (${code})`); try { fs.closeSync(out); } catch (e) {} });
+        p.on('error', (e) => { r.spawnError = e; log(`relay ${r.kind} spawn failed: ${String(e.message || e).slice(0, 120)}`); });
+        p.on('exit', (code) => log(`relay ${r.kind} exited (${code})`));
         r.proc = p;
     }
 
@@ -121,13 +122,13 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
         try {
             launch(r);
             const until = Date.now() + timeoutMs;
-            while (Date.now() < until && !r.host) {
+            while (Date.now() < until && !r.host && !r.spawnError && r.proc.exitCode === null) {
                 const m = r.text.match(HOST_OF[r.kind]);
                 if (m) r.host = m[1].toLowerCase();
                 else if (r.proc.exitCode !== null) break;
                 else await sleep(500);
             }
-            if (!r.host) { r.fails++; return false; }
+            if (!r.host) { r.fails++; kill(r); return false; }
             console.log(`::add-mask::${r.host}`);
             // The relay may need a moment between printing its name and routing it.
             const probeUntil = Date.now() + 25000;
@@ -139,7 +140,8 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
             }
             r.ok = status === 101;
             r.status = status;
-            if (r.ok) r.fails = 0; else r.fails++;
+            if (r.ok) r.fails = 0;
+            else { r.fails++; kill(r); }
             return r.ok;
         } catch (e) {
             r.fails++;
@@ -198,7 +200,21 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
                 bring(r).catch(() => {});
             }
         },
-        stopAll() { relays.forEach(kill); },
+        async stopAll() {
+            const processes = relays.map((r) => r.proc).filter(Boolean);
+            for (const p of processes) {
+                try { if (p.exitCode === null && !p.spawnError) p.kill('SIGTERM'); } catch (e) {}
+            }
+            const waitForClose = (p) => new Promise((resolve) => {
+                if (p.exitCode !== null || p.spawnError) return resolve();
+                p.once('close', resolve);
+                p.once('error', resolve);
+            });
+            await Promise.race([Promise.all(processes.map(waitForClose)), sleep(1500)]);
+            for (const p of processes) {
+                try { if (p.exitCode === null && !p.spawnError) p.kill('SIGKILL'); } catch (e) {}
+            }
+        },
     };
 }
 

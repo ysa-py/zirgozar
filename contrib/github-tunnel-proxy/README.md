@@ -22,7 +22,7 @@ This directory is a source-controlled runner bundle intended to be copied into a
 - The Psiphon SOCKS path is TCP-only. UDP (including UDP DNS) is blocked in its Xray exit; it is not allowed to leak directly through the runner's default route. VPN Gate can carry UDP when the server and tunnel pass tests.
 - VPN Gate profiles are parsed through a restrictive directive allowlist and endpoint matching before OpenVPN sees them. Unknown directives are rejected; some otherwise-valid VPN Gate configurations may therefore be unsupported.
 - Relay SSH connections require explicit pinned known-host material in the `GT_RELAY_KNOWN_HOSTS` Actions secret. No trust-on-first-use fallback is permitted. The optional localtunnel helper is not downloaded dynamically.
-- Runner logs are rotated; child environments are allowlisted; the process supervisor handles SIGINT/SIGTERM and bounded shutdown.
+- Runner and relay subprocess output is continuously size-bounded with one rotated predecessor; child environments are allowlisted; spawn failures are handled; the process supervisor handles SIGINT/SIGTERM and bounded shutdown.
 
 ## Test
 
@@ -35,7 +35,7 @@ Tests use Node's built-in test runner and need no third-party packages.
 
 ## Safety
 
-Read the bilingual [the bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before configuring a runner or publishing a session. The LuCI page link will be wired only when the router-side page and RPC implementation are available.
+Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before configuring a runner or publishing a session. The LuCI page link will be wired only when the router-side page and RPC implementation are available.
 
 ## Required integration work not included in this bundle
 

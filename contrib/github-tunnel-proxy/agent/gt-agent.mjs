@@ -22,7 +22,7 @@ import { seal } from './seal.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
 import { createRelays, wsProbe } from './relays.mjs';
-import { safeChildEnv, selectXrayVersion, createReplayGuard, openBoundedLog, assertTrustedDownloadUrl, publicationFingerprint } from './security.mjs';
+import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint } from './security.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
@@ -208,11 +208,18 @@ async function fetchPinned({ url, sha256 }) {
     return file;
 }
 function daemon(name, exe, args) {
-    const out = openBoundedLog(path.join(WORK, `${name}.log`), fs);
-    const p = spawn(exe, args, { stdio: ['ignore', out, out], env: safeChildEnv() });
-    try { fs.closeSync(out); } catch (e) {}
+    const logFile = path.join(WORK, `${name}.log`);
+    const p = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
+    const writeLog = (chunk) => {
+        try { appendBoundedLog(logFile, fs, chunk); }
+        catch (e) { log(`${name} log write failed: ${String(e.message || e).slice(0, 100)}`); }
+    };
+    p.stdout.on('data', writeLog);
+    p.stderr.on('data', writeLog);
     children.add(p);
+    p.on('error', (e) => { p.spawnError = e; children.delete(p); log(`${name} spawn failed: ${String(e.message || e).slice(0, 120)}`); });
     p.on('exit', (code) => { children.delete(p); log(`${name} exited (${code})`); });
+    p.on('close', () => children.delete(p));
     return p;
 }
 
@@ -229,18 +236,27 @@ delete process.env.GT_SLOT_B;
 delete process.env.GT_SLOT_C;
 const SLOT_METRICS = 20299;
 let slotProc = null;
+let slotMisses = 0;
 function startSlot() {
-    const out = openBoundedLog(path.join(WORK, 'slot.log'), fs);
+    const logFile = path.join(WORK, 'slot.log');
     // QUIC (the default): Workers VPC reaches a connector only over QUIC.
     slotProc = spawn(CF, ['tunnel', '--no-autoupdate', '--metrics', `127.0.0.1:${SLOT_METRICS}`, 'run'],
-        { stdio: ['ignore', out, out], env: safeChildEnv(process.env, { TUNNEL_TOKEN: SLOT_TOKEN }) });
-    try { fs.closeSync(out); } catch (e) {}
+        { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv(process.env, { TUNNEL_TOKEN: SLOT_TOKEN }) });
+    const writeLog = (chunk) => {
+        try { appendBoundedLog(logFile, fs, chunk); }
+        catch (e) { log(`slot log write failed: ${String(e.message || e).slice(0, 100)}`); }
+    };
+    slotProc.stdout.on('data', writeLog);
+    slotProc.stderr.on('data', writeLog);
     children.add(slotProc);
+    slotProc.on('error', (e) => { slotProc.spawnError = e; children.delete(slotProc); log(`slot connector spawn failed: ${String(e.message || e).slice(0, 120)}`); });
     slotProc.on('exit', (code) => { children.delete(slotProc); log(`slot connector exited (${code})`); });
+    slotProc.on('close', () => children.delete(slotProc));
 }
 /** Registered with Cloudflare and able to take requests (cloudflared's own readiness answer). */
 async function slotReady() {
     try {
+        if (!slotProc || slotProc.spawnError || slotProc.exitCode !== null) return false;
         const r = await fetch(`http://127.0.0.1:${SLOT_METRICS}/ready`, { signal: AbortSignal.timeout(3000) });
         return r.status === 200;
     } catch (e) { return false; }
@@ -261,14 +277,15 @@ const tunnels = [];
 function startTunnel(n) {
     const t = { n, metrics: 20240 + n, logFile: path.join(WORK, `cf${n}.log`), host: null, ok: false, restarts: 0 };
     t.proc = daemon(`cf${n}`, CF, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${WS_PORT}`,
-        '--metrics', `127.0.0.1:${t.metrics}`, '--logfile', t.logFile, '--loglevel', 'info']);
+        '--metrics', `127.0.0.1:${t.metrics}`, '--loglevel', 'info']);
     return t;
 }
 async function resolveHost(t, timeoutMs = 90000) {
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
+        if (t.proc.spawnError || t.proc.exitCode !== null) return null;
         try {
-            const r = await fetch(`http://127.0.0.1:${t.metrics}/quicktunnel`);
+            const r = await fetch(`http://127.0.0.1:${t.metrics}/quicktunnel`, { signal: AbortSignal.timeout(3000) });
             if (r.ok) { const j = await r.json(); if (j && j.hostname) return j.hostname; }
         } catch (e) {}
         try {
@@ -320,6 +337,7 @@ function firstTrue(promises) {
 // One look from the outside, the way the client's traffic arrives: through Cloudflare's edge.
 async function healthy(t) {
     if (!t.host) return false;
+    if (t.proc && (t.proc.spawnError || t.proc.exitCode !== null)) return false;
     return (await wsProbe(t.host, S.wsPath, {}, 10000)) === 101;
 }
 
@@ -412,7 +430,7 @@ async function shutdown(code = 0) {
     shutdownPromise = (async () => {
         if (exitPublishTimer) { clearTimeout(exitPublishTimer); exitPublishTimer = null; }
         if (statusServer) await new Promise((resolve) => statusServer.close(() => resolve()));
-        try { relayManager && relayManager.stopAll(); } catch (e) {}
+        try { relayManager && await relayManager.stopAll(); } catch (e) {}
         try { exitBroker && await exitBroker.stopAll(); } catch (e) {}
         for (const child of children) { try { child.kill('SIGTERM'); } catch (e) {} }
         await Promise.race([Promise.all([...children].map((child) => new Promise((resolve) => {
@@ -521,7 +539,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
     while (Date.now() < DEADLINE) {
         await sleep(20000);
         let changed = false;
-        if (xray.exitCode !== null) { log('xray died; restarting'); xray = daemon('xray', XRAY_BIN, ['run', '-c', path.join(WORK, 'xray.json')]); }
+        if (xray.spawnError || xray.exitCode !== null) { log('xray died or failed to spawn; restarting'); xray = daemon('xray', XRAY_BIN, ['run', '-c', path.join(WORK, 'xray.json')]); }
         const healthTurn = Date.now() - lastHealth >= HEALTH_EVERY_MS;
         // The relays publish their own changes (onChange above).
         await relays.supervise(healthTurn);
@@ -545,7 +563,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
                 }
             }));
             // The stable tunnel: cloudflared's own readiness, the same two-miss rule.
-            if (slotProc && slotProc.exitCode === null) {
+            if (slotProc && !slotProc.spawnError && slotProc.exitCode === null) {
                 if (await slotReady()) {
                     slotMisses = 0;
                     if (!result.slot.ready) { result.slot.ready = true; changed = true; log('stable tunnel ready'); }
@@ -556,7 +574,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
                 }
             }
         }
-        if (slotProc && slotProc.exitCode !== null && Date.now() < DEADLINE) {
+        if (slotProc && (slotProc.spawnError || slotProc.exitCode !== null) && Date.now() < DEADLINE) {
             log('stable tunnel connector died; restarting');
             startSlot();
             slotMisses = 0;
@@ -564,7 +582,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             if (result.slot.ready !== ok) { result.slot.ready = ok; changed = true; }
         }
         for (const t of tunnels) {
-            if (t.bringing || t.proc.exitCode === null) continue;
+            if (t.bringing || (!t.proc.spawnError && t.proc.exitCode === null)) continue;
             const restarts = t.restarts + 1;
             log(`tunnel ${t.n} died; restarting`);
             Object.assign(t, startTunnel(t.n), { restarts, misses: 0 });

@@ -14,7 +14,7 @@ This change packages and hardens the seven-file `vip-cloud-tunnel-main.zip` sour
 - **VPN Gate OpenVPN:** downloaded configuration is filtered through a strict data-only directive allowlist; arbitrary script/plugin/include/route commands are rejected, and remote endpoint matching is required. Invalid IPv4 values and malformed hostnames are rejected by the catalogue parser.
 - **Psiphon UDP:** all UDP is blocked on a Psiphon SOCKS exit, including DNS; no direct-UDP fallback remains.
 - **HTTP checks:** catalogue and probe requests use HTTPS, enforce successful HTTP response codes and validate response payloads. Missing geolocation is UNKNOWN and cannot produce READY.
-- **Relays and lifecycle:** runtime `npx` package resolution is removed; SSH relay connections require pinned host keys; logs rotate; subprocesses use sanitized environments; signal shutdown is bounded.
+- **Relays and lifecycle:** runtime `npx` package resolution is removed; SSH relay connections require pinned host keys; stdout/stderr logs are bounded on every write (including long-lived processes); failed relay launches are terminated; runner subprocess spawn errors are handled; relay shutdown is awaited with a deadline.
 
 ## Tests
 
@@ -25,7 +25,7 @@ This change packages and hardens the seven-file `vip-cloud-tunnel-main.zip` sour
 - positive and negative WebSocket upgrade validation;
 - VPN Gate allowlist and malicious directive rejection;
 - expired/mutated/replayed commands and idempotent response reuse;
-- bounded log rotation;
+- bounded log rotation across repeated writes and oversized chunks;
 - X25519/HKDF/AES-256-GCM round-trip, associated-data binding and tamper rejection;
 - Psiphon UDP blackholing and VPN Gate interface binding;
 - endpoint and country parsing;

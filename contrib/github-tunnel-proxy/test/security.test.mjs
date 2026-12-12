@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   safeChildEnv, selectXrayVersion, verifyWebSocketUpgrade,
-  sanitizeVpngateConfig, createReplayGuard, openBoundedLog, assertTrustedDownloadUrl, publicationFingerprint,
+  sanitizeVpngateConfig, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint,
 } from '../agent/security.mjs';
 
 const hash = 'a'.repeat(64);
@@ -67,15 +67,22 @@ test('command replay guard rejects expiry and digest changes and returns cached 
   assert.equal(guard('another_request_123', now + 120000, digest, now).ok, false);
 });
 
-test('bounded logs rotate once size reaches the configured limit', () => {
+test('log rotation remains bounded during repeated writes from a long-lived process', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-log-test-'));
   const file = path.join(dir, 'agent.log');
   try {
-    fs.writeFileSync(file, '1234567890', { mode: 0o600 });
-    const fd = openBoundedLog(file, fs, 8);
-    fs.writeSync(fd, 'new'); fs.closeSync(fd);
-    assert.equal(fs.readFileSync(`${file}.1`, 'utf8'), '1234567890');
-    assert.equal(fs.readFileSync(file, 'utf8'), 'new');
+    appendBoundedLog(file, fs, '123456', 8);
+    appendBoundedLog(file, fs, '789012', 8);
+    assert.equal(fs.readFileSync(`${file}.1`, 'utf8'), '123456');
+    assert.equal(fs.readFileSync(file, 'utf8'), '789012');
+    appendBoundedLog(file, fs, 'XYZ', 8);
+    assert.equal(fs.readFileSync(`${file}.1`, 'utf8'), '789012');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'XYZ');
+    appendBoundedLog(file, fs, 'abcdefghijk', 8);
+    assert.equal(fs.readFileSync(`${file}.1`, 'utf8'), 'XYZ');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'defghijk');
+    assert.ok(fs.statSync(file).size <= 8);
+    assert.ok(fs.statSync(`${file}.1`).size <= 8);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -85,6 +92,7 @@ test('release-asset redirects are HTTPS and restricted to exact GitHub download 
   assert.equal(assertTrustedDownloadUrl('https://release-assets.githubusercontent.com/assets/1').hostname, 'release-assets.githubusercontent.com');
   assert.throws(() => assertTrustedDownloadUrl('http://github.com/release.zip'), /untrusted/);
   assert.throws(() => assertTrustedDownloadUrl('https://github.com.evil.example/release.zip'), /untrusted/);
+  assert.throws(() => assertTrustedDownloadUrl('https://github.com:8443/release.zip'), /untrusted/);
   assert.throws(() => assertTrustedDownloadUrl('https://evil.example/release.zip'), /untrusted/);
 });
 

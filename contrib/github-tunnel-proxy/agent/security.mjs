@@ -13,7 +13,8 @@ const TRUSTED_DOWNLOAD_HOSTS = new Set([
 /** Reject insecure or lookalike hosts before following a pinned release-asset redirect. */
 export function assertTrustedDownloadUrl(value) {
     const url = new URL(String(value));
-    if (url.protocol !== 'https:' || !TRUSTED_DOWNLOAD_HOSTS.has(url.hostname.toLowerCase()) || url.username || url.password) {
+    if (url.protocol !== 'https:' || (url.port && url.port !== '443') ||
+        !TRUSTED_DOWNLOAD_HOSTS.has(url.hostname.toLowerCase()) || url.username || url.password) {
         throw new Error('untrusted binary download URL');
     }
     return url;
@@ -204,13 +205,31 @@ export function createReplayGuard({ maxEntries = 1024 } = {}) {
     };
 }
 
-/** Rotate runner logs before they can consume unbounded ephemeral disk. */
-export function openBoundedLog(file, fs, maxBytes = 1024 * 1024) {
-    try {
-        const st = fs.statSync(file);
-        if (st.size >= maxBytes) {
-            try { fs.renameSync(file, `${file}.1`); } catch (e) { fs.truncateSync(file, 0); }
+/**
+ * Append data while keeping the active log and its one rotated predecessor bounded.
+ * Rotation happens during writes, not just once when a process starts.
+ */
+export function appendBoundedLog(file, fs, chunk, maxBytes = 1024 * 1024) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('invalid log size limit');
+    const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    if (!incoming.length) return 0;
+    let currentSize = 0;
+    try { currentSize = fs.statSync(file).size; }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (currentSize + incoming.length > maxBytes) {
+        if (currentSize > 0) {
+            const keep = Math.min(currentSize, maxBytes);
+            const tail = Buffer.alloc(keep);
+            const readFd = fs.openSync(file, 'r');
+            try { fs.readSync(readFd, tail, 0, keep, currentSize - keep); }
+            finally { fs.closeSync(readFd); }
+            fs.writeFileSync(`${file}.1`, tail, { mode: 0o600 });
         }
-    } catch (e) { /* file does not exist yet */ }
-    return fs.openSync(file, 'a', 0o600);
+        fs.writeFileSync(file, Buffer.alloc(0), { mode: 0o600 });
+    }
+    const data = incoming.length > maxBytes ? incoming.subarray(incoming.length - maxBytes) : incoming;
+    const fd = fs.openSync(file, 'a', 0o600);
+    try { fs.writeSync(fd, data); }
+    finally { fs.closeSync(fd); }
+    return data.length;
 }

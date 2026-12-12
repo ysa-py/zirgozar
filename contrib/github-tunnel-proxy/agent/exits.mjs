@@ -26,7 +26,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { safeChildEnv, sanitizeVpngateConfig, openBoundedLog } from './security.mjs';
+import { safeChildEnv, sanitizeVpngateConfig, appendBoundedLog } from './security.mjs';
 
 export const EXIT_SLOTS = 6;
 export const EXIT_BASE_PORT = 21100;        // x<N> → 21100+N (the exit Xray's SOCKS)
@@ -195,10 +195,15 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
     function startExitXray(slot, cfg) {
         const file = path.join(work, `exit-${slot.id}.json`);
         fs.writeFileSync(file, JSON.stringify(cfg));
-        const out = openBoundedLog(path.join(work, `exit-${slot.id}.log`), fs);
-        const p = spawn(xrayBin, ['run', '-c', file], { stdio: ['ignore', out, out], env: safeChildEnv() });
-        try { fs.closeSync(out); } catch (e) {}
-        p.on('error', (e) => log(`exit ${slot.id} xray spawn failed: ${String(e.message || e).slice(0, 100)}`));
+        const logFile = path.join(work, `exit-${slot.id}.log`);
+        const p = spawn(xrayBin, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
+        const writeLog = (chunk) => {
+            try { appendBoundedLog(logFile, fs, chunk); }
+            catch (e) { log(`exit ${slot.id} log write failed: ${String(e.message || e).slice(0, 100)}`); }
+        };
+        p.stdout.on('data', writeLog);
+        p.stderr.on('data', writeLog);
+        p.on('error', (e) => { p.spawnError = e; log(`exit ${slot.id} xray spawn failed: ${String(e.message || e).slice(0, 100)}`); });
         p.on('exit', (code) => log(`exit ${slot.id} xray exited (${code})`));
         return p;
     }
