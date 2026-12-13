@@ -78,4 +78,8 @@ test('main Xray config routes status channel specifically before private IP bloc
   assert.equal(cfg.routing.rules[0].domain[0], `full:${STATUS_HOST}`);
   assert.equal(cfg.routing.rules[0].outboundTag, 'status');
   assert.ok(cfg.routing.rules.some(x => x.ip?.includes('geoip:private') && x.outboundTag === 'block'));
+  // Resolve unmatched hostnames before applying IP rules, so private/metadata IP blocks
+  // also cover names that resolve to those addresses (actual pinned-Xray integration test pending).
+  assert.equal(cfg.routing.domainStrategy, 'IPIfNonMatch');
+  assert.ok(cfg.routing.rules.some(x => x.ip?.includes('169.254.169.254/32') && x.outboundTag === 'block'));
 });
