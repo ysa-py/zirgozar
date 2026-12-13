@@ -72,6 +72,9 @@ func hkdfSHA256(ikm,salt,infoBytes []byte,n int) []byte {
 }
 func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
 	if len(raw)==0 || len(raw)>maxEnvelope || !utf8.Valid(raw) { return nil,errors.New("invalid envelope size or UTF-8") }
+	// Validate the envelope itself before struct decoding: encoding/json otherwise
+	// accepts duplicate fields and silently keeps the last value.
+	if err := checkJSON(raw); err != nil { return nil, fmt.Errorf("invalid envelope JSON: %w", err) }
 	var e envelope
 	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
 	if err:=d.Decode(&e); err!=nil { return nil,err }
