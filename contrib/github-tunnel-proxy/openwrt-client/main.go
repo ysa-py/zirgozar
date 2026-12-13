@@ -91,7 +91,7 @@ func hkdfSHA256(ikm,salt,infoBytes []byte,n int) []byte {
 	return out[:n]
 }
 func envelopeSigningMessage(e envelope) []byte {
-	return []byte("vip-gt-envelope-v1\\n" + strconv.Itoa(e.V) + "\\n" + e.Alg + "\\n" + e.SID + "\\n" + e.EPK + "\\n" + e.IV + "\\n" + e.CT)
+	return []byte("vip-gt-envelope-v1\n" + strconv.Itoa(e.V) + "\n" + e.Alg + "\n" + e.SID + "\n" + e.EPK + "\n" + e.IV + "\n" + e.CT)
 }
 
 func openEnvelope(privRaw []byte, sid string, raw, publisherPub []byte) ([]byte,error) {
