@@ -861,10 +861,22 @@ jobs:
           "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" adbdump dist/zirgozar-*.apk > verify/apk-metadata
           grep -Fx '  arch: ${{ matrix.openwrt_arch }}' verify/apk-metadata
           "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" extract --destination verify/apk --no-chown dist/zirgozar-*.apk
+          if [ "${{ matrix.openwrt_arch }}" = "arm_cortex-a7_neon-vfpv4" ]; then
+            test -x verify/apk/usr/bin/zgz-gt
+            test -x verify/apk/usr/libexec/zgz-gt-session
+          else
+            test ! -e verify/apk/usr/bin/zgz-gt
+          fi
 
           tar -xzf dist/zirgozar_*_${{ matrix.openwrt_arch }}.ipk -C verify/ipk
           mkdir -p verify/ipk/data verify/ipk/control
           tar -xzf verify/ipk/data.tar.gz -C verify/ipk/data
+          if [ "${{ matrix.openwrt_arch }}" = "arm_cortex-a7_neon-vfpv4" ]; then
+            test -x verify/ipk/data/usr/bin/zgz-gt
+            test -x verify/ipk/data/usr/libexec/zgz-gt-session
+          else
+            test ! -e verify/ipk/data/usr/bin/zgz-gt
+          fi
           tar -xzf verify/ipk/control.tar.gz -C verify/ipk/control
           grep -qx "Architecture: ${{ matrix.openwrt_arch }}" verify/ipk/control/control
 
