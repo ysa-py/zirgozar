@@ -1,8 +1,9 @@
 package main
 
 import (
-	"encoding/hex"
-	"testing"\n "strconv"\n "time"
+	"testing"
+ "strconv"
+ "time"
 )
 
 func TestStatusCommandVector(t *testing.T) {
@@ -18,5 +19,4 @@ func TestDuplicateJSONKeys(t *testing.T){
 	if err:=checkJSON([]byte(`{"x":1,"x":2}`));err==nil{t.Fatal("duplicate key accepted")}
 	if err:=checkJSON([]byte(`{"outer":{"x":1,"x":2}}`));err==nil{t.Fatal("nested duplicate key accepted")}
 	if err:=checkJSON([]byte(`{"x":1}`));err!=nil{t.Fatal(err)}
-	_ = hex.EncodeToString
 }

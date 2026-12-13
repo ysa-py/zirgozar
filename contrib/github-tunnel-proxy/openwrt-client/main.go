@@ -119,7 +119,7 @@ func checkJSON(raw []byte) error {
 }
 func statusMAC(key []byte, method,path,requestID,expires string,body []byte) string {
 	sum:=sha256.Sum256(body)
-	canonical:=strings.ToUpper(method)+"\\n"+path+"\\n"+requestID+"\\n"+expires+"\\n"+hex.EncodeToString(sum[:])
+	canonical:=strings.ToUpper(method)+"\n"+path+"\n"+requestID+"\n"+expires+"\n"+hex.EncodeToString(sum[:])
 	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
 	return hex.EncodeToString(mac.Sum(nil))
 }
@@ -144,8 +144,8 @@ func main(){
 		f:=flag.NewFlagSet("keygen",flag.ExitOnError); privOut:=f.String("private-out","","private key output file (created mode 0600)"); pubOut:=f.String("public-out","","public key output file"); _=f.Parse(os.Args[2:])
 		if *privOut=="" || *pubOut=="" {fail("keygen requires --private-out and --public-out")}
 		k,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{fail("keygen: %v",err)}
-		if err=writeNewFile(*privOut,[]byte(base64.RawURLEncoding.EncodeToString(k.Bytes())+"\\n"),0600);err!=nil{fail("write private key: %v",err)}
-		if err=writeNewFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
+		if err=writeNewFile(*privOut,[]byte(base64.RawURLEncoding.EncodeToString(k.Bytes())+"\n"),0600);err!=nil{fail("write private key: %v",err)}
+		if err=writeNewFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
 		fmt.Println("X25519 keypair created; private key file mode 0600")
 	case "open":
 		f:=flag.NewFlagSet("open",flag.ExitOnError); privFile:=f.String("private-key-file","","private key file"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); keyOut:=f.String("key-out","","status key output file (created mode 0600)"); _=f.Parse(os.Args[2:])
@@ -157,7 +157,7 @@ func main(){
 		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
 		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
-		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\\n"),0600);err!=nil{fail("write status key: %v",err)}
+		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\n"),0600);err!=nil{fail("write status key: %v",err)}
 		fmt.Println("Session envelope authenticated; status key stored mode 0600")
 	case "sign":
 		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
