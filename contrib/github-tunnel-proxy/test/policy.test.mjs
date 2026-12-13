@@ -73,8 +73,9 @@ test('the policy decision remains documented and fail-closed', () => {
 
 test('security workflow scans both commit history and the checked-out merge result', () => {
   const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
-  assert.match(workflow, /gitleaks git[\\s\\S]*--no-merges/);
-  assert.match(workflow, /gitleaks dir[\\s\\S]*tree-findings\\.json/);
+  assert.match(workflow, /opts=.*--no-merges/);
+  assert.ok(workflow.includes('"$binary" dir'));
+  assert.ok(workflow.includes('tree-findings.json'));
   assert.match(workflow, /checked-out result tree separately/i);
 });
 
