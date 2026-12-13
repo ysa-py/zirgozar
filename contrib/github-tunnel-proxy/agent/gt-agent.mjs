@@ -128,10 +128,9 @@ async function publishNow() {
             const current = await gh('GET', url);
             if (current.ok) sha = (await current.json()).sha;
             else if (current.status !== 404 && current.status !== 409 && current.status !== 422) {
-                const limited = current.status === 429 || (current.status === 403 &&
-                    (current.headers.get('x-ratelimit-remaining') === '0' || current.headers.has('retry-after')));
+                const limited = current.status === 429 || current.status === 403; // Unannotated secondary-limit 403s are transient too.
                 if (!limited && current.status < 500) { log(`publish GET blocked HTTP ${current.status}`); return false; }
-                const wait = retryDelay(current.headers, i);
+                const wait = retryDelay(current.headers, i, current.status === 403 && !current.headers.has('retry-after') && current.headers.get('x-ratelimit-remaining') !== '0');
                 log(`publish GET HTTP ${current.status}; retrying in ${Math.round(wait)} ms`);
                 await sleep(wait);
                 continue;
