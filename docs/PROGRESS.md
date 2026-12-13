@@ -103,3 +103,7 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - The latest commit adds the Profile B structural contract test and records the actual package-version/Xray-baseline differences. A follow-up review corrected the test assertions to compare tab-separated fields through `cut`, avoiding ambiguity in awk escape handling.
 - CI workflows for the 8c134da head were created (runner tests, package build, coverage, CodeQL, parser fuzzing). At the last query they were **queued**, with no conclusions. No CI pass is claimed.
 - The Profile B connectivity symptom remains an OPEN end-to-end defect; this checkpoint adds a regression for the source-defined contract, not a proof of real application traffic.
+
+## Test assertion refinement — 2026-12-13
+
+- Refined the Profile B structural test to parse tab-delimited records using the same explicit IFS convention as the production shell scripts and emit pipe-delimited assertions. This avoids dependence on non-POSIX escape handling in `tr` or awk.
