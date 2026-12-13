@@ -460,7 +460,10 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                 seenCountry: r.country || '', server: r.server || '' });
             log(`exit ${slot.id}: ${slot.provider} ${cc} ready — ${mbps} Mbit/s, ${rttMs} ms${r.country && r.country !== cc ? ` (seen as ${r.country})` : ''}`);
         } catch (e) {
-            if (gen !== slot.gen) return;
+            if (gen !== slot.gen) {
+                await teardown(slot, gen);
+                return;
+            }
             await teardown(slot);
             Object.assign(slot, { state: 'failed', error: String(e.message || e).slice(0, 160), busy: false });
             log(`exit ${slot.id}: ${provider} ${cc} failed: ${slot.error}`);
