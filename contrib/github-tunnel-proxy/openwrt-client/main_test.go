@@ -1,42 +1,98 @@
 package main
 
 import (
-	"testing"\n "crypto/aes"\n "crypto/cipher"\n "crypto/ecdh"\n "crypto/rand"\n "encoding/base64"\n "encoding/json"
- "strconv"
- "time"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"strconv"
+	"testing"
+	"time"
 )
 
 func TestStatusCommandVector(t *testing.T) {
-	key:=make([]byte,32); for i:=range key {key[i]=byte(i)}
-	body:=[]byte(`{"cc":"DE","provider":"psiphon","requestId":"req-0001-12345678","expiresAt":1797148800}`)
-	got:=statusMAC(key,"POST","/x","req-0001-12345678","1797148800",body)
-	const want="96c8eeb0086d146ad741d58cf7c8034a5761b1fa9012c8642a56cb8c445577c0"
-	if got!=want {t.Fatalf("HMAC mismatch: got %s want %s",got,want)}
-	if _,err:=sign(key,"POST","/x","req-0001-12345678",strconv.FormatInt(time.Now().Unix()+60,10),body);err!=nil {t.Fatal(err)}
-	if _,err:=sign(key,"GET","/x","req-0001-12345678",strconv.FormatInt(time.Now().Unix()+60,10),body);err==nil {t.Fatal("GET must be rejected")}
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	body := []byte(`{"cc":"DE","provider":"psiphon","requestId":"req-0001-12345678","expiresAt":1797148800}`)
+	got := statusMAC(key, "POST", "/x", "req-0001-12345678", "1797148800", body)
+	const want = "96c8eeb0086d146ad741d58cf7c8034a5761b1fa9012c8642a56cb8c445577c0"
+	if got != want {
+		t.Fatalf("HMAC mismatch: got %s want %s", got, want)
+	}
+	if _, err := sign(key, "POST", "/x", "req-0001-12345678", strconv.FormatInt(time.Now().Unix()+60, 10), body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sign(key, "GET", "/x", "req-0001-12345678", strconv.FormatInt(time.Now().Unix()+60, 10), body); err == nil {
+		t.Fatal("GET must be rejected")
+	}
 }
-func TestDuplicateJSONKeys(t *testing.T){
-	if err:=checkJSON([]byte(`{"x":1,"x":2}`));err==nil{t.Fatal("duplicate key accepted")}
-	if err:=checkJSON([]byte(`{"outer":{"x":1,"x":2}}`));err==nil{t.Fatal("nested duplicate key accepted")}
-	if err:=checkJSON([]byte(`{"x":1}`));err!=nil{t.Fatal(err)}
+
+func TestDuplicateJSONKeys(t *testing.T) {
+	if err := checkJSON([]byte(`{"x":1,"x":2}`)); err == nil {
+		t.Fatal("duplicate key accepted")
+	}
+	if err := checkJSON([]byte(`{"outer":{"x":1,"x":2}}`)); err == nil {
+		t.Fatal("nested duplicate key accepted")
+	}
+	if err := checkJSON([]byte(`{"x":1}`)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEnvelopeInteroperability(t *testing.T) {
-	client,err:=ecdh.X25519().GenerateKey(rand.Reader); if err!=nil{t.Fatal(err)}
-	eph,err:=ecdh.X25519().GenerateKey(rand.Reader); if err!=nil{t.Fatal(err)}
-	shared,err:=eph.ECDH(client.PublicKey()); if err!=nil{t.Fatal(err)}
-	salt:=append(append([]byte{},eph.PublicKey().Bytes()...),client.PublicKey().Bytes()...)
-	key:=hkdfSHA256(shared,salt,[]byte(info),32)
-	block,err:=aes.NewCipher(key); if err!=nil{t.Fatal(err)}
-	gcm,err:=cipher.NewGCM(block); if err!=nil{t.Fatal(err)}
-	sid:="session_123"
-	plain:=[]byte(`{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","phase":"ready"}`)
-	iv:=make([]byte,12); if _,err=rand.Read(iv);err!=nil{t.Fatal(err)}
-	ct:=gcm.Seal(nil,iv,plain,[]byte(info+"|"+sid))
-	env:=envelope{V:2,Alg:"x25519-hkdf-sha256-aes256gcm",SID:sid,EPK:base64.RawURLEncoding.EncodeToString(eph.PublicKey().Bytes()),IV:base64.RawURLEncoding.EncodeToString(iv),CT:base64.RawURLEncoding.EncodeToString(ct)}
-	raw,err:=json.Marshal(env);if err!=nil{t.Fatal(err)}
-	got,err:=openEnvelope(client.Bytes(),sid,raw);if err!=nil{t.Fatal(err)}
-	if string(got)!=string(plain){t.Fatalf("plaintext mismatch")}
-	env.SID="other_session"; raw,_=json.Marshal(env)
-	if _,err=openEnvelope(client.Bytes(),sid,raw);err==nil{t.Fatal("wrong session accepted")}
+	client, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := eph.ECDH(client.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := append(append([]byte{}, eph.PublicKey().Bytes()...), client.PublicKey().Bytes()...)
+	key := hkdfSHA256(shared, salt, []byte(info), 32)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := "session_123"
+	plain := []byte(`{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","phase":"ready"}`)
+	iv := make([]byte, 12)
+	if _, err = rand.Read(iv); err != nil {
+		t.Fatal(err)
+	}
+	ct := gcm.Seal(nil, iv, plain, []byte(info+"|"+sid))
+	env := envelope{
+		V: 2, Alg: "x25519-hkdf-sha256-aes256gcm", SID: sid,
+		EPK: base64.RawURLEncoding.EncodeToString(eph.PublicKey().Bytes()),
+		IV: base64.RawURLEncoding.EncodeToString(iv),
+		CT: base64.RawURLEncoding.EncodeToString(ct),
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openEnvelope(client.Bytes(), sid, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(plain) {
+		t.Fatal("plaintext mismatch")
+	}
+	env.SID = "other_session"
+	raw, _ = json.Marshal(env)
+	if _, err = openEnvelope(client.Bytes(), sid, raw); err == nil {
+		t.Fatal("wrong session accepted")
+	}
 }
