@@ -26,7 +26,7 @@ case "${1:-}" in
     sid="${2:-}"; envelope="${3:-}"
     valid_sid "$sid" || fail "invalid session ID"
     [ -s "$STATE/client.key" ] && [ -s "$envelope" ] || fail "client key or envelope missing"
-    tmp="$RUN/status-key.$"
+    tmp="$RUN/status-key.$$"
     expiry_tmp="$tmp.expires"
     [ ! -e "$tmp" ] && [ ! -e "$expiry_tmp" ] || fail "temporary key path already exists"
     trap 'rm -f "$tmp" "$expiry_tmp"' EXIT HUP INT TERM
