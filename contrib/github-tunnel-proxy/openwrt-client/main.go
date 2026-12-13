@@ -192,7 +192,7 @@ func fetchSessionEnvelope(client *http.Client, owner, repository, sid string) ([
 	if len(raw) > 512*1024 { return nil, errors.New("GitHub API response exceeds 512 KiB limit") }
 	if resp.StatusCode != http.StatusOK { return nil, fmt.Errorf("GitHub contents API returned HTTP %d", resp.StatusCode) }
 	var result struct { Content string `json:"content"`; Encoding string `json:"encoding"`; Type string `json:"type"` }
-	d := json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
+	if err := checkJSON(raw); err != nil { return nil, err }; d := json.NewDecoder(bytes.NewReader(raw))
 	if err := d.Decode(&result); err != nil { return nil, err }
 	if err := d.Decode(new(any)); err != io.EOF { return nil, errors.New("trailing GitHub API JSON") }
 	if result.Type != "file" || result.Encoding != "base64" || result.Content == "" { return nil, errors.New("GitHub API response is not a base64 file") }
