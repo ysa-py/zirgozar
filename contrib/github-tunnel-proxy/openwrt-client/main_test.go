@@ -9,11 +9,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"io"
-	"strings"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
