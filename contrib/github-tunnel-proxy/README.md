@@ -7,10 +7,10 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/gt-agent.mjs`: session runner, sealed publication, status endpoint and bounded supervisor.
 - `agent/exits.mjs`: isolated VPN Gate/Psiphon exit slots.
 - `agent/relays.mjs`: outbound relay setup; SSH relays require explicit known-host pins, and localtunnel is used only when an already-installed binary path is supplied.
-- `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
+- `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope, signed with Ed25519 using a separately provisioned publisher key.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
-- `openwrt-client/`: Go standard-library-only X25519/HKDF/AES-256-GCM envelope decrypter and HMAC-SHA-256 status-command signer; cross-compiles to static ARMv7 without CGO.
+- `openwrt-client/`: Go standard-library-only Ed25519 publisher-signature verifier, X25519/HKDF/AES-256-GCM envelope decrypter and HMAC-SHA-256 status-command signer; cross-compiles to static ARMv7 without CGO.
 - No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
 
 > **Policy gate — do not deploy a persistent user-traffic tunnel on GitHub-hosted Actions.** The included Actions workflow is for project tests only. Do not copy the removed `vip-tunnel-v2.yml` into a private repository or use account rotation to keep a runner alive. See [the provider-risk review](../../docs/POLICY_RISK.md).
@@ -20,7 +20,7 @@ This directory contains an experimental runner source bundle for code review and
 - Requires Node.js 22 or later only for isolated source evaluation; this PR includes no GitHub-hosted workflow that starts the agent.
 - `XRAY_VERSION` must be an exact entry in the runner's pinned release map. Unknown versions fail closed; there is no silent downgrade.
 - `GITHUB_TOKEN` is retained only in the agent process, removed from `process.env` before child launch, and is not inherited by Xray, cloudflared, Psiphon, OpenVPN or relay helpers.
-- The runner publishes only the authenticated, encrypted session envelope. X25519 private material remains client-side.
+- The runner publishes only the Ed25519-signed, encrypted session envelope. X25519 private material remains client-side. `GT_SIGNING_PRIVATE_KEY` is mandatory for the agent; it must contain an Ed25519 PKCS#8 PEM private key supplied by the operator. The router pins the matching raw 32-byte Ed25519 public key (base64url, no padding) at `/etc/zirgozar/github-tunnel/publisher.pub`; unsigned or differently signed envelopes are rejected.
 - The status endpoint's read method is `GET /s`. Mutating exit commands use `POST /x` and `POST /x/stop`; the experimental Runner requires `X-GT-Request-ID`, `X-GT-Expires`, and `X-GT-Auth` HMAC-SHA-256 headers over the method, exact path, request ID, expiry, and SHA-256 of the exact raw body bytes. The independent 32-byte `statusCommandKey` is present only inside the X25519/HKDF/AES-256-GCM sealed session payload. Bearer authorization is rejected. Request freshness, duplicate-ID idempotency, duplicate JSON-key rejection, strict UTF-8, body size and JSON nesting limits are enforced. **A first OpenWrt-side cryptographic companion now exists under `openwrt-client/`: it generates an X25519 keypair, authenticates/decrypts the session envelope, stores secrets in mode-0600 files, and signs the exact command bytes. It is not yet wired to the router's UCI/procd/LuCI lifecycle or HTTP transport, so the complete tunnel remains non-operational end-to-end.**
 - The Psiphon SOCKS path is TCP-only. UDP (including UDP DNS) is blocked in its Xray exit; it is not allowed to leak directly through the runner's default route. VPN Gate can carry UDP when the server and tunnel pass tests.
 - VPN Gate profiles are parsed through a restrictive directive allowlist and endpoint matching before OpenVPN sees them. Unknown directives are rejected; some otherwise-valid VPN Gate configurations may therefore be unsupported.
@@ -47,7 +47,7 @@ Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/mas
 
 ## Required integration work not included in this bundle
 
-This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The repository still needs a router-side implementation for GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, UCI/procd state management, LuCI/RPC/ACL controls, and a node adapter connected to existing profiles and failover. The cryptographic client primitives and a local key/session wrapper are present, but no HTTP polling/command transport, UCI/procd lifecycle, LuCI/RPC controls or production Device Flow have been integrated. Important: the current X25519/AES-GCM envelope provides confidentiality and ciphertext integrity to the recipient, but does not authenticate the publisher; a trusted Ed25519 signature or equivalent pinned server identity is still required before accepting a session envelope from an untrusted publication channel. Until those components are implemented and device-tested, do not provision a production session or describe it as end-to-end READY.
+This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The repository still needs a router-side implementation for GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, UCI/procd state management, LuCI/RPC/ACL controls, and a node adapter connected to existing profiles and failover. The cryptographic client primitives and a local key/session wrapper are present, and the envelope now requires an Ed25519 signature verified against a pinned publisher public key. No HTTP polling/command transport, UCI/procd lifecycle, LuCI/RPC controls or production Device Flow have been integrated. Until those components are implemented and device-tested, do not provision a production session or describe it as end-to-end READY.
 
 GitHub Actions usage allowances are plan-dependent and are not a fixed number of minutes or sessions. The previous `ZERO_BILLING_ENFORCED` variable was an owner attestation, not a live quota meter. This PR does not launch a session or verify a zero-billing allowance. Do not enable a paid plan or service automatically.
 
@@ -77,3 +77,15 @@ counted as a client-reachable data path. Do not treat either signal as productio
 ## Control-command security status
 
 The earlier Bearer-token design exposed command credentials to a relay that terminated the outer TLS connection. The experimental Runner has since been changed to reject Bearer authentication and require a per-session HMAC-SHA-256 request MAC. The OpenWrt companion decrypts the sealed envelope and signs exact request bytes, including deterministic vector, tamper, freshness, duplicate-JSON and envelope-interoperability tests. The envelope publisher is not yet cryptographically authenticated, so this is not yet a safe production trust chain. However, the companion is not yet connected to an HTTP transport or the router's UCI/procd/LuCI lifecycle. Do not use this as a production control channel until those integration and device tests pass.
+
+## Publisher signing-key provisioning (required)
+
+Generate one Ed25519 keypair in a trusted operator environment (never on the router and never commit the private key):
+
+```sh
+openssl genpkey -algorithm ED25519 -out gt-publisher-private.pem
+openssl pkey -in gt-publisher-private.pem -pubout -out gt-publisher-public.pem
+node -e "const c=require('node:crypto'),k=c.createPublicKey(require('node:fs').readFileSync('gt-publisher-public.pem')); console.log(k.export({format:'jwk'}).x)"
+```
+
+Store the complete private PEM as the protected `GT_SIGNING_PRIVATE_KEY` environment secret for the independently operated agent. Copy only the printed base64url public-key value to the router as `/etc/zirgozar/github-tunnel/publisher.pub` (mode 0644; parent directory mode 0700). Verify its fingerprint out-of-band before provisioning. Never generate a new key automatically on the router and never accept an unsigned fallback. Key rotation requires a separately reviewed, authenticated trust-anchor update; no automatic key rollover is implemented.
