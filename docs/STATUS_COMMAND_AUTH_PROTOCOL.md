@@ -1,14 +1,14 @@
 # GitHub Tunnel status-command authentication contract
 
-Status: **protocol implemented in experimental Runner; OpenWrt client/integration not implemented**  
+Status: **Runner HMAC verification and OpenWrt cryptographic companion implemented; HTTP transport and router integration remain open**  
 Date: 2026-12-13  
 Related open ledger item: GT-123
 
 ## Why this contract is required
 
-The experimental runner currently accepts a plaintext Bearer credential on the status-command endpoint. The outer TLS/WebSocket connection can terminate at a public relay. Such a relay can observe the bearer credential and replay it. Expiry and request-ID replay checks do not prevent theft before first use.
+The original experimental design accepted a plaintext Bearer credential on the status-command endpoint. Because the outer TLS/WebSocket connection can terminate at a public relay, that design exposed the credential to the relay. The Runner now rejects Bearer authentication; this document records the replacement HMAC contract and remaining integration gates.
 
-This document specifies the request-authentication contract. The experimental Runner now implements the server-side HMAC verification and rejects the legacy Bearer header. The OpenWrt client and end-to-end integration gates remain outstanding. Do not deploy the existing bearer contract through an untrusted relay as though it had end-to-end command authentication.
+The experimental Runner implements server-side HMAC verification and rejects the legacy Bearer header. The OpenWrt Go companion now generates X25519 keys, authenticates/decrypts the session envelope, validates duplicate JSON keys, stores the session key with restrictive permissions, and signs exact request bytes. It is not yet an HTTP client or a managed OpenWrt service. Do not deploy it as an end-to-end production control channel.
 
 ## Key material
 
@@ -127,13 +127,13 @@ Implementations in Node.js and the OpenWrt client must independently reproduce t
 
 This contract is not complete until all of the following exist:
 
-1. Runner implementation with no bearer fallback. (Implemented in the current PR branch; CI and runtime integration still required.)
-2. Router-side OpenWrt client using the same canonicalization and constant-time verification tests where applicable.
-3. A shared cross-language vector suite including the vector above and all negative cases.
+1. Runner implementation with no Bearer fallback. (Implemented in the experimental branch; runtime integration still required.)
+2. OpenWrt cryptographic companion for envelope opening and request signing. (Implemented and covered by Go tests; no HTTP transport yet.)
+3. Cross-language deterministic vector and negative-case suite. (The deterministic vector is present; broader relay-level tests remain open.)
 4. A relay-observation test proving the captured request does not reveal the key.
-5. Replay and concurrent duplicate integration tests.
+5. Replay and concurrent duplicate integration tests against the live status server.
 6. Envelope binding to the exact session ID and expiry, with fail-closed invalidation.
-7. A reviewed migration that rejects old clients rather than silently weakening authentication.
-8. CI and package tests on supported OpenWrt architectures.
+7. A managed OpenWrt HTTP client with strict TLS validation, timeouts, bounded retries and safe cancellation.
+8. UCI/procd/LuCI/RPC lifecycle, reviewed migration, CI/package validation and hardware tests on supported OpenWrt targets.
 
 Until those gates pass, GT-123 remains OPEN and this feature must not be described as production-secure or end-to-end ready.
