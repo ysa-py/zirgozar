@@ -377,7 +377,7 @@ function startStatusServer() {
         }
         const now = Date.now();
         const declaredLength = req.headers['content-length'];
-        if ((declaredLength != null && (!/^(0|[1-9]\\d*)$/.test(String(declaredLength)) || Number(declaredLength) > 4096))) {
+        if ((declaredLength != null && (!/^(0|[1-9]\d*)$/.test(String(declaredLength)) || Number(declaredLength) > 4096))) {
             res.writeHead(413); res.end(); return;
         }
         try {

@@ -226,17 +226,18 @@ export function verifyStatusCommand({ key, method, path, requestId, expires, mac
 
 /** Parse JSON while rejecting duplicate object keys (JSON.parse alone silently keeps the last). */
 
+
 export function parseJsonObjectNoDuplicateKeys(source) {
     const text = String(source);
     let i = 0;
-    const ws = () => { while (/[\\t\\n\\r ]/.test(text[i] || '') && i < text.length) i++; };
+    const ws = () => { while (/[\t\n\r ]/.test(text[i] || '') && i < text.length) i++; };
     const stringToken = () => {
         const start = i;
         if (text[i++] !== '"') throw new Error('expected JSON string');
         while (i < text.length) {
             const c = text[i++];
             if (c === '"') return JSON.parse(text.slice(start, i));
-            if (c === '\\\\') {
+            if (c === '\\') {
                 if (i >= text.length) throw new Error('invalid JSON escape');
                 i++;
             } else if (c.charCodeAt(0) < 0x20) throw new Error('invalid JSON string');
@@ -273,10 +274,10 @@ export function parseJsonObjectNoDuplicateKeys(source) {
         }
         if (text[i] === '"') { stringToken(); return; }
         const start = i;
-        while (i < text.length && !/[\\s,\\]}]/.test(text[i])) i++;
+        while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
         if (start === i) throw new Error('invalid JSON value');
         const token = text.slice(start, i);
-        if (!/^(?:true|false|null|-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)$/.test(token)) {
+        if (!/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/.test(token)) {
             throw new Error('invalid JSON value');
         }
     };
