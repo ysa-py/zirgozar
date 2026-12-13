@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -69,7 +70,7 @@ func TestEnvelopeRejectsDuplicateFields(t *testing.T) {
 	raw, err := json.Marshal(env)
 	if err != nil { t.Fatal(err) }
 	duplicate := bytes.Replace(raw, []byte(`{"v":2`), []byte(`{"v":2,"v":2`), 1)
-	if _, err := openEnvelope(client.Bytes(), sid, duplicate); err == nil {
+	if _, err := openEnvelope(client.Bytes(), sid, duplicate, nil); err == nil {
 		t.Fatal("duplicate envelope field accepted")
 	}
 }
@@ -142,11 +143,14 @@ func TestEnvelopeInteroperability(t *testing.T) {
 		IV: base64.RawURLEncoding.EncodeToString(iv),
 		CT: base64.RawURLEncoding.EncodeToString(ct),
 	}
+	publisherPub, publisherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil { t.Fatal(err) }
+	env.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(publisherPriv, envelopeSigningMessage(env)))
 	raw, err := json.Marshal(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := openEnvelope(client.Bytes(), sid, raw)
+	got, err := openEnvelope(client.Bytes(), sid, raw, publisherPub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +159,7 @@ func TestEnvelopeInteroperability(t *testing.T) {
 	}
 	env.SID = "other_session"
 	raw, _ = json.Marshal(env)
-	if _, err = openEnvelope(client.Bytes(), sid, raw); err == nil {
+	if _, err = openEnvelope(client.Bytes(), sid, raw, publisherPub); err == nil {
 		t.Fatal("wrong session accepted")
 	}
 }
