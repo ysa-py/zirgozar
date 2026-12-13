@@ -9,6 +9,12 @@
 . "$(dirname "$0")/rig.sh"
 rig_setup
 
+# GNU awk may print a large byte count in scientific notation; shell test
+# builtins on BusyBox reject that as an integer. The helper's public contract
+# is a decimal integer, independent of filesystem size.
+_free_bytes="$(. "$ZGZ_LIB/zgz-common.sh"; free_bytes "$RIG")"
+case "$_free_bytes" in ''|*[!0-9]*) bad "free_bytes must be an integer, got [$_free_bytes]" ;; *) ok 'free_bytes is emitted as a decimal integer' ;; esac
+
 ZGZ_UCI_DIR="$RIG/config"
 ZGZ_BACKUP_OUT="$RIG/backup.tar"
 ZGZ_RESTORE_IN="$RIG/restore"
