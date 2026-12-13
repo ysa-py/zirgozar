@@ -92,10 +92,11 @@ export function createPersistentReplayGuard({ file, maxEntries = 1024, fs = fsDe
             fs.fsyncSync(fd);
             fs.closeSync(fd); fd = undefined;
             fs.renameSync(temp, file);
-            try {
-                const dirfd = fs.openSync(directory, 'r');
-                try { fs.fsyncSync(dirfd); } finally { fs.closeSync(dirfd); }
-            } catch {}
+            // A successful file fsync does not make the rename durable. The directory entry must
+            // also be flushed; if the platform/filesystem cannot do that, fail closed rather
+            // than acknowledge a replay reservation that may disappear after a crash.
+            const dirfd = fs.openSync(directory, 'r');
+            try { fs.fsyncSync(dirfd); } finally { fs.closeSync(dirfd); }
         } catch (error) {
             if (fd !== undefined) try { fs.closeSync(fd); } catch {}
             try { fs.unlinkSync(temp); } catch {}

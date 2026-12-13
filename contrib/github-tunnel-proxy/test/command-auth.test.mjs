@@ -66,6 +66,32 @@ test('persistent replay journal reserves before side effects and replays cached 
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('persistent replay journal does not acknowledge a reservation when directory fsync fails', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-replay-fsync-'));
+    const file = path.join(dir, 'state', 'requests.json');
+    const failingFs = Object.create(fs);
+    failingFs.fsyncSync = (fd) => {
+        if (fs.fstatSync(fd).isDirectory()) {
+            const error = new Error('simulated directory fsync failure');
+            error.code = 'EIO';
+            throw error;
+        }
+        return fs.fsyncSync(fd);
+    };
+    const digest = crypto.createHash('sha256').update(request.body).digest('hex');
+    try {
+        const guard = createPersistentReplayGuard({ file, fs: failingFs, now });
+        assert.throws(() => guard(request.requestId, request.expiresAt, digest, now), /directory fsync failure/);
+        // The rename may already be visible even though it was not durably acknowledged. A fresh
+        // guard must treat that reservation as spent; this preserves fail-closed crash semantics.
+        const ordinaryGuard = createPersistentReplayGuard({ file, now });
+        const retry = ordinaryGuard(request.requestId, request.expiresAt, digest, now);
+        assert.equal(retry.ok, true);
+        assert.equal(retry.replay, true);
+        assert.equal(retry.response, null);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('persistent replay journal fails closed on corrupt or group/world-readable state', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-replay-invalid-'));
     const file = path.join(dir, 'state.json');
