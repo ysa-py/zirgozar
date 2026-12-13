@@ -205,3 +205,34 @@ func TestSignedHTTPSCommandTransport(t *testing.T) {
 		t.Fatal("endpoint with a path prefix accepted")
 	}
 }
+
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
+
+func TestFetchSessionEnvelopeFromGitHubAPI(t *testing.T) {
+	want := []byte(`{"v":2,"alg":"test"}`)
+	apiBody, err := json.Marshal(map[string]any{
+		"type":"file", "encoding":"base64", "content":base64.StdEncoding.EncodeToString(want),
+		"name":"session.json", "path":"sessions/session_123.json", "sha":"abc123",
+	})
+	if err != nil { t.Fatal(err) }
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.Host != "api.github.com" || req.URL.Path != "/repos/example/project/contents/sessions/session_123.json" {
+			t.Fatalf("unexpected GitHub API request: %s %s", req.Method, req.URL.String())
+		}
+		if req.Header.Get("Accept") != "application/vnd.github+json" { t.Fatal("missing GitHub API Accept header") }
+		return &http.Response{StatusCode:http.StatusOK, Header:make(http.Header), Body:io.NopCloser(bytes.NewReader(apiBody)), Request:req}, nil
+	})}
+	got, err := fetchSessionEnvelope(client, "example", "project", "session_123")
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(got, want) { t.Fatalf("fetched envelope mismatch: %q", got) }
+}
+
+func TestFetchSessionEnvelopeRejectsInvalidResponses(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode:http.StatusNotFound, Header:make(http.Header), Body:io.NopCloser(strings.NewReader("not found")), Request:req}, nil
+	})}
+	if _, err := fetchSessionEnvelope(client, "example", "project", "session_123"); err == nil { t.Fatal("404 response accepted") }
+	if _, err := fetchSessionEnvelope(client, "../bad", "project", "session_123"); err == nil { t.Fatal("invalid repository owner accepted") }
+}
