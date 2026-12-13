@@ -105,10 +105,11 @@ func TestOpenSealedRejectsTamperingIdentityAndExpiry(t *testing.T) {
 		sid  string
 		now  int64
 	}{
-		"wrong session ID":  {[]byte(vectorEnvelope), "other-session", 1_900_000_000_000},
-		"expired payload":   {[]byte(vectorEnvelope), vectorSID, 2_000_000_000_000},
-		"ciphertext change": {[]byte(strings.Replace(vectorEnvelope, "nA0NJFO", "AA0NJFO", 1)), vectorSID, 1_900_000_000_000},
-		"unknown field":     {[]byte(strings.TrimSuffix(vectorEnvelope, "}") + `,"unexpected":true}`), vectorSID, 1_900_000_000_000},
+		"wrong session ID":        {[]byte(vectorEnvelope), "other-session", 1_900_000_000_000},
+		"expired payload":         {[]byte(vectorEnvelope), vectorSID, 2_000_000_000_000},
+		"ciphertext change":       {[]byte(strings.Replace(vectorEnvelope, "nA0NJFO", "AA0NJFO", 1)), vectorSID, 1_900_000_000_000},
+		"unknown field":           {[]byte(strings.TrimSuffix(vectorEnvelope, "}") + `,"unexpected":true}`), vectorSID, 1_900_000_000_000},
+		"duplicate session field": {[]byte(strings.Replace(vectorEnvelope, "\"sid\":\"vector-session-01\"", "\"sid\":\"vector-session-01\",\"sid\":\"vector-session-01\"", 1)), vectorSID, 1_900_000_000_000},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain, key, err := openSealed(privateKey, input.body, input.sid, input.now)
@@ -149,6 +150,24 @@ func TestKeyFilesAndAtomicOutputsStayPrivate(t *testing.T) {
 	}
 	if err := checkSecureDirectory(root); err == nil {
 		t.Fatal("world-writable directory must be rejected")
+	}
+}
+
+func TestJSONRejectsDuplicateKeysAtEveryDepthAndExcessiveNesting(t *testing.T) {
+	for _, input := range []string{
+		`{"sid":"first","sid":"second"}`,
+		`{"payload":{"commandKey":"first","commandKey":"second"}}`,
+		strings.Repeat("[", maxJSONDepth+1) + `0` + strings.Repeat("]", maxJSONDepth+1),
+	} {
+		if err := validateJSONNoDuplicateKeys([]byte(input)); err == nil {
+			t.Errorf("accepted ambiguous or excessively nested JSON: %s", input)
+		}
+	}
+	if err := validateJSONNoDuplicateKeys([]byte("{\"outer\":{\"same\":1},\"other\":{\"same\":2}}")); err != nil {
+		t.Fatalf("same name in distinct objects should be valid: %v", err)
+	}
+	if err := validateJSONNoDuplicateKeys([]byte{0xff}); err == nil {
+		t.Fatal("invalid UTF-8 must be rejected")
 	}
 }
 

@@ -6,6 +6,65 @@ export const INFO = 'vip-gt-session-v2';
 export const ALG = 'x25519-hkdf-sha256-aes256gcm';
 const EXPECTED_FIELDS = ['alg', 'ct', 'epk', 'iv', 'sid', 'v'];
 const MAX_CIPHERTEXT_BYTES = 256 * 1024;
+const MAX_JSON_DEPTH = 64;
+
+function rejectDuplicateJSONKeys(text) {
+    let offset = 0;
+    const whitespace = () => { while (/\s/.test(text[offset] || '') && offset < text.length) offset++; };
+    const parseString = () => {
+        const start = offset;
+        if (text[offset++] !== '"') throw new Error('invalid JSON string');
+        while (offset < text.length) {
+            const char = text[offset++];
+            if (char === '"') return JSON.parse(text.slice(start, offset));
+            if (char === '\\') offset++;
+            else if (char.charCodeAt(0) < 0x20) throw new Error('invalid JSON string');
+        }
+        throw new Error('unterminated JSON string');
+    };
+    const value = (depth) => {
+        whitespace();
+        if (depth > MAX_JSON_DEPTH) throw new Error('JSON nesting exceeds limit');
+        if (text[offset] === '{') {
+            offset++;
+            whitespace();
+            const keys = new Set();
+            if (text[offset] === '}') { offset++; return; }
+            while (offset < text.length) {
+                whitespace();
+                const key = parseString();
+                if (keys.has(key)) throw new Error('duplicate JSON object key');
+                keys.add(key);
+                whitespace();
+                if (text[offset++] !== ':') throw new Error('invalid JSON object');
+                value(depth + 1);
+                whitespace();
+                if (text[offset] === '}') { offset++; return; }
+                if (text[offset++] !== ',') throw new Error('invalid JSON object');
+            }
+            throw new Error('unterminated JSON object');
+        }
+        if (text[offset] === '[') {
+            offset++;
+            whitespace();
+            if (text[offset] === ']') { offset++; return; }
+            while (offset < text.length) {
+                value(depth + 1);
+                whitespace();
+                if (text[offset] === ']') { offset++; return; }
+                if (text[offset++] !== ',') throw new Error('invalid JSON array');
+            }
+            throw new Error('unterminated JSON array');
+        }
+        if (text[offset] === '"') { parseString(); return; }
+        const start = offset;
+        while (offset < text.length && !/[\s,}\]]/.test(text[offset])) offset++;
+        if (offset === start) throw new Error('invalid JSON value');
+    };
+    value(0);
+    whitespace();
+    if (offset !== text.length) throw new Error('trailing JSON data');
+}
 
 function decodeCanonical(value, expectedBytes, label, maxBytes = expectedBytes) {
     if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value) || value.length > Math.ceil(maxBytes * 4 / 3)) {
@@ -83,8 +142,11 @@ export function openSealed(privateKey, envelope, expectedSessionId, now = Date.n
 
     let payload;
     try {
-        payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
-    } catch {
+        const payloadText = new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
+        rejectDuplicateJSONKeys(payloadText);
+        payload = JSON.parse(payloadText);
+    } catch (error) {
+        if (error?.message === 'duplicate JSON object key' || error?.message === 'JSON nesting exceeds limit') throw error;
         throw new Error('session payload is not valid JSON');
     } finally {
         plaintext.fill(0);

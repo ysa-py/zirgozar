@@ -6,6 +6,20 @@ import { openSealed as openSealedStrict } from '../agent/open-seal.mjs';
 import { buildExitXrayConfig, exitSlots, parseVpngate } from '../agent/exits.mjs';
 import { buildXrayConfig, STATUS_HOST } from '../agent/xray-config.mjs';
 
+function sealRaw(clientPubRaw, sessionId, plaintext) {
+  const clientPub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: clientPubRaw }, format: 'jwk' });
+  const ephemeral = crypto.generateKeyPairSync('x25519');
+  const epk = ephemeral.publicKey.export({ format: 'jwk' }).x;
+  const shared = crypto.diffieHellman({ privateKey: ephemeral.privateKey, publicKey: clientPub });
+  const salt = Buffer.concat([Buffer.from(epk, 'base64url'), Buffer.from(clientPubRaw, 'base64url')]);
+  const key = Buffer.from(crypto.hkdfSync('sha256', shared, salt, Buffer.from(INFO), 32));
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`${INFO}|${sessionId}`));
+  const ct = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+  return { v: 2, alg: ALG, sid: sessionId, epk, iv: iv.toString('base64url'), ct: ct.toString('base64url') };
+}
+
 function openSealed(privateKey, envelope, expectedSession) {
   assert.equal(envelope.alg, ALG);
   const clientPub = crypto.createPublicKey(privateKey);
@@ -71,6 +85,12 @@ test('fixed v2 session vector opens and rejects wrong key, identity, expiry and 
   assert.throws(() => openSealedStrict(clientPrivate, envelope, envelope.sid, 4200000000000), /expired/);
   const noExpiry = seal(clientPrivate.export({ format: 'jwk' }).x, envelope.sid, { phase: 'ready' });
   assert.throws(() => openSealedStrict(clientPrivate, noExpiry, envelope.sid, 2000000000000), /expired or has no valid endsAt/);
+  const duplicatePayload = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
+    Buffer.from('{"endsAt":4102444800000,"nested":{"key":1,"key":2}}'));
+  assert.throws(() => openSealedStrict(clientPrivate, duplicatePayload, envelope.sid, 2000000000000), /duplicate JSON object key/);
+  const excessiveNesting = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
+    Buffer.from(`${'['.repeat(66)}0${']'.repeat(66)}`));
+  assert.throws(() => openSealedStrict(clientPrivate, excessiveNesting, envelope.sid, 2000000000000), /nesting exceeds limit/);
   assert.throws(() => openSealedStrict(clientPrivate, envelope, envelope.sid, Number.NaN), /clock value/);
   assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, ct: envelope.ct.slice(0, -4) }, envelope.sid, 2000000000000));
   assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, epk: 'not-a-key' }, envelope.sid, 2000000000000));

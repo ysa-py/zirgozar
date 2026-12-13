@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -170,6 +172,9 @@ func openSealed(privateKey *ecdh.PrivateKey, envelopeJSON []byte, expectedSID st
 	if len(envelopeJSON) == 0 || len(envelopeJSON) > maxEnvelopeSize {
 		return nil, nil, errors.New("session envelope size is invalid")
 	}
+	if err := validateJSONNoDuplicateKeys(envelopeJSON); err != nil {
+		return nil, nil, errors.New("malformed session envelope")
+	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(envelopeJSON, &envelope); err != nil || len(envelope) != 6 {
 		return nil, nil, errors.New("malformed session envelope")
@@ -238,7 +243,7 @@ func openSealed(privateKey *ecdh.PrivateKey, envelopeJSON []byte, expectedSID st
 			wipe(plain)
 		}
 	}()
-	if len(plain) == 0 || len(plain) > maxPayloadSize || !json.Valid(plain) {
+	if len(plain) == 0 || len(plain) > maxPayloadSize || !json.Valid(plain) || validateJSONNoDuplicateKeys(plain) != nil {
 		wipe(plain)
 		return nil, nil, errors.New("session payload is invalid")
 	}
@@ -260,6 +265,77 @@ func openSealed(privateKey *ecdh.PrivateKey, envelopeJSON []byte, expectedSID st
 		return nil, nil, errors.New("session command key is invalid")
 	}
 	return plain, commandKey, nil
+}
+
+const maxJSONDepth = 64
+
+// encoding/json intentionally accepts duplicate object names and keeps the last
+// value. Reject them recursively before decoding protocol fields so different
+// implementations cannot disagree about which authenticated field is active.
+func validateJSONNoDuplicateKeys(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("JSON is not valid UTF-8")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if err := scanJSONValue(decoder, 0); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("trailing JSON data")
+	}
+	return nil
+}
+
+func scanJSONValue(decoder *json.Decoder, depth int) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, isDelimiter := token.(json.Delim)
+	if !isDelimiter {
+		return nil
+	}
+	if depth >= maxJSONDepth {
+		return errors.New("JSON nesting exceeds limit")
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return errors.New("JSON object key is not a string")
+			}
+			if _, duplicate := seen[key]; duplicate {
+				return errors.New("duplicate JSON object key")
+			}
+			seen[key] = struct{}{}
+			if err := scanJSONValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim('}') {
+			return errors.New("malformed JSON object")
+		}
+	case '[':
+		for decoder.More() {
+			if err := scanJSONValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim(']') {
+			return errors.New("malformed JSON array")
+		}
+	default:
+		return errors.New("unexpected JSON delimiter")
+	}
+	return nil
 }
 
 func decodeCanonical(s string, expectedLength, maxLength int) ([]byte, error) {
