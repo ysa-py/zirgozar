@@ -117,6 +117,8 @@ jobs:
         working-directory: tools/amnezia
         run: go test -run='^$' -fuzz=FuzzDecodeLink -fuzztime=30s -parallel=2
 
+      - name: Check Go formatting for the router crypto helper
+        run: test -z "$(gofmt -l tools/gtcrypto)"
       - name: Test the Amnezia importer
         run: |
           cd tools/amnezia && go test -race ./...
