@@ -13,6 +13,23 @@ const request = {
     expiresAt: now + 30_000, body: Buffer.from('{"cc":"US","provider":"vpngate"}'), now,
 };
 
+test('HMAC wire format matches an independently calculated deterministic vector', () => {
+    const vector = {
+        key: Buffer.from(Array.from({ length: 32 }, (_, index) => index)).toString('base64url'),
+        method: 'POST', pathname: '/x', requestId: 'vector-request-id-0001',
+        expiresAt: 1_800_000_030_000,
+        body: Buffer.from('{"cc":"US","provider":"vpngate"}'),
+        now: 1_800_000_000_000,
+    };
+    const signature = signCommand(vector.key, vector);
+    assert.equal(Buffer.from(signature, 'base64url').toString('hex'),
+        'f4761d62d4f4ac2d96044cfc1a69981615888b6deb6d623c231b8bf9aa4cabbb');
+    assert.deepEqual(verifyCommand(vector.key, { ...vector, signature }), {
+        ok: true, requestId: vector.requestId, expiresAt: vector.expiresAt,
+        digest: 'df1313a9242862f8c44936431f1a25d77726b8035da524f65cf9399ee9799f32',
+    });
+});
+
 test('MAC binds command method, path, request ID, expiry and exact body bytes', () => {
     const signature = signCommand(key, request);
     assert.match(signature, /^[A-Za-z0-9_-]{43}$/);
