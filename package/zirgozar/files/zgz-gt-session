@@ -25,12 +25,12 @@ case "${1:-}" in
     need_bin; prepare_dirs
     sid="${2:-}"; envelope="${3:-}"
     valid_sid "$sid" || fail "invalid session ID"
-    [ -s "$STATE/client.key" ] && [ -s "$envelope" ] || fail "client key or envelope missing"
+    [ -s "$STATE/client.key" ] && [ -s "$STATE/publisher.pub" ] && [ -s "$envelope" ] || fail "client key, pinned publisher.pub, or envelope missing"
     tmp="$RUN/status-key.$$"
     expiry_tmp="$tmp.expires"
     [ ! -e "$tmp" ] && [ ! -e "$expiry_tmp" ] || fail "temporary key path already exists"
     trap 'rm -f "$tmp" "$expiry_tmp"' EXIT HUP INT TERM
-    "$BIN" open --private-key-file "$STATE/client.key" --session-id "$sid" --envelope "$envelope" --key-out "$tmp"
+    "$BIN" open --private-key-file "$STATE/client.key" --session-id "$sid" --envelope "$envelope" --signing-public-key-file "$STATE/publisher.pub" --key-out "$tmp"
     chmod 600 "$tmp" "$expiry_tmp"
     mv -f "$tmp" "$STATE/status.key"
     mv -f "$expiry_tmp" "$STATE/status.key.expires"
@@ -55,7 +55,7 @@ case "${1:-}" in
     rm -f "$STATE/status.key" "$STATE/status.key.expires" "$STATE/session-id" "$RUN"/status-key.*
     ;;
   *)
-    echo 'usage: zgz-gt-session init|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
+    echo 'usage: zgz-gt-session init|open SESSION_ID ENVELOPE_FILE (requires publisher.pub)|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
     exit 2
     ;;
 esac
