@@ -167,7 +167,7 @@ func main(){
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
 		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
 		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
-		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
+		var s session; sessionDecoder:=json.NewDecoder(bytes.NewReader(plain)); sessionDecoder.DisallowUnknownFields(); if err=sessionDecoder.Decode(&s);err!=nil{fail("decode session: %v",err)}; if err=sessionDecoder.Decode(new(any));err!=io.EOF{fail("decode session: trailing JSON data")}
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
 		if err=validateSessionExpiry(s.EndsAt,time.Now());err!=nil{fail("session expiry: %v",err)}
 		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\n"),0600);err!=nil{fail("write status key: %v",err)}
