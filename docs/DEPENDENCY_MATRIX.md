@@ -1,6 +1,6 @@
 # GitHub Tunnel Proxy dependency and reachability matrix
 
-Review date: 2026-12-13. This matrix describes the source currently in PR #10 and explicitly distinguishes implemented code from unimplemented router integration. A listed endpoint is a measurement candidate, not a claim that it is reachable from Iran or available at all times.
+Review date: 2026-12-13. This matrix describes the current PR #11 source and explicitly distinguishes experimental Go cryptographic primitives from unimplemented router integration. A listed endpoint is a measurement candidate, not a claim that it is reachable from Iran or available at all times.
 
 | Operation | Required services / hosts | Measurement required | Fallback / blocked behaviour | Current status |
 |---|---|---|---|---|
@@ -10,7 +10,7 @@ Review date: 2026-12-13. This matrix describes the source currently in PR #10 an
 | Private per-account repository provisioning | `api.github.com` repository and Contents APIs | Authenticated create/get, private visibility, default branch, file tree, commit SHA, Actions state | Queue only after secure local queue exists; no fallback is currently implemented | Not implemented |
 | Workflow deployment | GitHub repository Contents API and Actions workflow endpoints | File SHA, workflow state, permissions and repository settings | **No persistent tunnel workflow is deployed by this PR** | Intentionally disabled |
 | Session dispatch for user traffic | GitHub Actions workflow dispatch endpoint | Would require policy, billing, and provider approval in addition to API success | Do not dispatch a long-lived user-traffic tunnel through GitHub-hosted runners | Blocked by policy gate |
-| Sealed session publication | `api.github.com` Contents API for `sessions/<id>.json` in the old runner design | HTTPS/TLS, authenticated status, commit and blob verification | The code serializes bounded publication attempts, but router rendezvous/fallback is not integrated | Runner code only; no supported end-to-end client |
+| Sealed session publication | `api.github.com` Contents API for `sessions/<id>.json` in the old runner design | HTTPS/TLS, authenticated status, commit and blob verification | The code serializes bounded publication attempts, but router rendezvous/fallback is not integrated | Runner code plus an experimental Go envelope opener/signing helper; no HTTP transport or supported end-to-end client |
 | Quick Tunnel candidate | `cloudflared` download from GitHub Releases; Cloudflare edge; `trycloudflare.com` name | DNS, TCP, TLS certificate, real WebSocket 101 and `Sec-WebSocket-Accept` | Mark unavailable; do not assume Cloudflare reachability; Quick Tunnel has no uptime guarantee | Experimental path only; not production-approved |
 | Public SSH relay candidate | Configured relay hostnames, DNS, TCP/SSH, pinned host keys, reverse-forward target | DNS, TCP, SSH host-key verification, then real WebSocket upgrade through relay | Skip a relay with missing/changed host pin or failed health test; other relays are untrusted candidates | Runner code only; no current target-line measurements |
 | Optional localtunnel | Operator-provided local binary plus its configured service | Binary identity/version, DNS/TLS, WebSocket upgrade | Disabled when no preinstalled binary is provided; no runtime npm download | Optional candidate only |
