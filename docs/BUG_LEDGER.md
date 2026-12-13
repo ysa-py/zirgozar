@@ -24,7 +24,7 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 | ID | Area | Finding / fix in branch | Regression evidence | Status |
 |---|---|---|---|---|
 | GT-115 | Tunnel recovery | A previously failed quick tunnel is now marked healthy and republishes its host when the outside-in WebSocket probe later succeeds | Added policy regression guard; runner CI queued for current head | Source fix; CI pending |
-| GT-116 | GitHub API rate limits | Treats unannotated 403 responses as retryable and applies a minimum 60-second delay when secondary-limit headers are absent; retries remain bounded | Added policy regression guard; runner CI queued | Source fix; CI pending |
+| GT-116 | GitHub API rate limits | Treats unannotated 403 responses on both publication GET and PUT as retryable and applies a minimum 60-second delay when secondary-limit headers are absent; retries remain bounded | Added policy regression guard; runner CI queued | Source fix; CI pending |
 | GT-117 | Exit cancellation | Stale generation cleanup now checks the resource handle generation before teardown to avoid killing a newer request's provider handles | Added policy regression guard; runner CI queued | Source fix; CI pending |
 | GT-118 | Process privilege | CAP_NET_RAW is set on a dedicated xray-exit copy, not the main inbound Xray executable | Added policy regression guard; runner CI queued | Source fix; CI pending |
 | GT-119 | OpenVPN logging | Overrides imported profile verbosity with --verb 3 to reduce packet-level logging growth on long-lived daemon files | Added policy regression guard; runner CI queued | Source fix; CI pending |
