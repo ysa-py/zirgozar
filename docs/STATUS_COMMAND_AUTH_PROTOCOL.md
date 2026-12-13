@@ -94,7 +94,7 @@ This vector is for implementation tests only. It is not a production key.
 - Test key bytes: `00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f`
 - Method: `POST`
 - Path: `/x`
-- Request ID: `req-0001`
+- Request ID: `req-0001-12345678`
 - Expiry: `1797148800`
 - Exact body bytes (UTF-8): `{"cc":"DE","provider":"psiphon","requestId":"req-0001-12345678","expiresAt":1797148800}`
 - SHA-256 body digest: `19962cab11fdc78c92f0453e6b86a68d5d6d425f63f2dc2d244b69ae66636901`

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"testing"
+	"testing"\n "crypto/aes"\n "crypto/cipher"\n "crypto/ecdh"\n "crypto/rand"\n "encoding/base64"\n "encoding/json"
  "strconv"
  "time"
 )
@@ -19,4 +19,24 @@ func TestDuplicateJSONKeys(t *testing.T){
 	if err:=checkJSON([]byte(`{"x":1,"x":2}`));err==nil{t.Fatal("duplicate key accepted")}
 	if err:=checkJSON([]byte(`{"outer":{"x":1,"x":2}}`));err==nil{t.Fatal("nested duplicate key accepted")}
 	if err:=checkJSON([]byte(`{"x":1}`));err!=nil{t.Fatal(err)}
+}
+
+func TestEnvelopeInteroperability(t *testing.T) {
+	client,err:=ecdh.X25519().GenerateKey(rand.Reader); if err!=nil{t.Fatal(err)}
+	eph,err:=ecdh.X25519().GenerateKey(rand.Reader); if err!=nil{t.Fatal(err)}
+	shared,err:=eph.ECDH(client.PublicKey()); if err!=nil{t.Fatal(err)}
+	salt:=append(append([]byte{},eph.PublicKey().Bytes()...),client.PublicKey().Bytes()...)
+	key:=hkdfSHA256(shared,salt,[]byte(info),32)
+	block,err:=aes.NewCipher(key); if err!=nil{t.Fatal(err)}
+	gcm,err:=cipher.NewGCM(block); if err!=nil{t.Fatal(err)}
+	sid:="session_123"
+	plain:=[]byte(`{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","phase":"ready"}`)
+	iv:=make([]byte,12); if _,err=rand.Read(iv);err!=nil{t.Fatal(err)}
+	ct:=gcm.Seal(nil,iv,plain,[]byte(info+"|"+sid))
+	env:=envelope{V:2,Alg:"x25519-hkdf-sha256-aes256gcm",SID:sid,EPK:base64.RawURLEncoding.EncodeToString(eph.PublicKey().Bytes()),IV:base64.RawURLEncoding.EncodeToString(iv),CT:base64.RawURLEncoding.EncodeToString(ct)}
+	raw,err:=json.Marshal(env);if err!=nil{t.Fatal(err)}
+	got,err:=openEnvelope(client.Bytes(),sid,raw);if err!=nil{t.Fatal(err)}
+	if string(got)!=string(plain){t.Fatalf("plaintext mismatch")}
+	env.SID="other_session"; raw,_=json.Marshal(env)
+	if _,err=openEnvelope(client.Bytes(),sid,raw);err==nil{t.Fatal("wrong session accepted")}
 }

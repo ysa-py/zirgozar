@@ -41,7 +41,7 @@ Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/mas
 
 ## Required integration work not included in this bundle
 
-This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The repository still needs a router-side implementation for GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, UCI/procd state management, LuCI/RPC/ACL controls, and a node adapter connected to existing profiles and failover. No client or UI code is fabricated here. Until that work is implemented and device-tested, do not provision a production session or describe it as end-to-end READY.
+This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The repository still needs a router-side implementation for GitHub Device Flow and account consent, private runner repository provisioning, least-privilege token/secret setup, UCI/procd state management, LuCI/RPC/ACL controls, and a node adapter connected to existing profiles and failover. No client or UI code is fabricated here. Until that work is implemented and device-tested, do not provision a production session or describe it as end-to-end READY.
 
 GitHub Actions usage allowances are plan-dependent and are not a fixed number of minutes or sessions. The previous `ZERO_BILLING_ENFORCED` variable was an owner attestation, not a live quota meter. This PR does not launch a session or verify a zero-billing allowance. Do not enable a paid plan or service automatically.
 

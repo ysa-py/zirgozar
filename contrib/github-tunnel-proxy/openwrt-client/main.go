@@ -21,7 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
+	"time"\n\t"unicode/utf8"
 )
 
 const info = "vip-gt-session-v2"
@@ -70,7 +70,7 @@ func hkdfSHA256(ikm,salt,infoBytes []byte,n int) []byte {
 	return out[:n]
 }
 func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
-	if len(raw)==0 || len(raw)>maxEnvelope { return nil,errors.New("invalid envelope size") }
+	if len(raw)==0 || len(raw)>maxEnvelope || !utf8.Valid(raw) { return nil,errors.New("invalid envelope size or UTF-8") }
 	var e envelope
 	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
 	if err:=d.Decode(&e); err!=nil { return nil,err }
@@ -93,7 +93,7 @@ func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
 
 // checkJSON rejects duplicate keys recursively before unmarshalling security-sensitive data.
 func checkJSON(raw []byte) error {
-	d:=json.NewDecoder(bytes.NewReader(raw)); d.UseNumber()
+	if !utf8.Valid(raw) { return errors.New("invalid UTF-8") }; d:=json.NewDecoder(bytes.NewReader(raw)); d.UseNumber()
 	var value func(int) error
 	value=func(depth int) error {
 		if depth>64{return errors.New("JSON nesting limit exceeded")}
