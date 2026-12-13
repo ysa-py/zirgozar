@@ -102,9 +102,9 @@ This vector is for implementation tests only. It is not a production key.
 ```text
 POST
 /x
-req-0001
+req-0001-12345678
 1797148800
-bfae7285ac8b885d7623d4df05a0b3554f982856e5612fbde77ebee189152530
+19962cab11fdc78c92f0453e6b86a68d5d6d425f63f2dc2d244b69ae66636901
 ```
 - Expected HMAC-SHA-256: `96c8eeb0086d146ad741d58cf7c8034a5761b1fa9012c8642a56cb8c445577c0`
 

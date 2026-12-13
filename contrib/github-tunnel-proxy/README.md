@@ -9,7 +9,8 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/relays.mjs`: outbound relay setup; SSH relays require explicit known-host pins, and localtunnel is used only when an already-installed binary path is supplied.
 - `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
-- `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.\n- `openwrt-client/`: Go standard-library-only X25519/HKDF/AES-256-GCM envelope opener and HMAC-SHA-256 status-command signer; cross-compiles to static ARMv7 without CGO.
+- `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
+- `openwrt-client/`: Go standard-library-only X25519/HKDF/AES-256-GCM envelope opener and HMAC-SHA-256 status-command signer; cross-compiles to static ARMv7 without CGO.
 - No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
 
 > **Policy gate — do not deploy a persistent user-traffic tunnel on GitHub-hosted Actions.** The included Actions workflow is for project tests only. Do not copy the removed `vip-tunnel-v2.yml` into a private repository or use account rotation to keep a runner alive. See [the provider-risk review](../../docs/POLICY_RISK.md).
