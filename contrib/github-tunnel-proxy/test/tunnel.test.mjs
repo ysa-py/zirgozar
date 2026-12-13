@@ -23,13 +23,15 @@ function openSealed(privateKey, envelope, expectedSession) {
   return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8'));
 }
 
-test('X25519/HKDF/AES-256-GCM envelope round-trips and authenticates session metadata', () => {
+test('X25519/HKDF/AES-256-GCM envelope seals the per-session status HMAC key', () => {
   const pair = crypto.generateKeyPairSync('x25519');
   const pub = pair.publicKey.export({ format: 'jwk' }).x;
-  const payload = { phase: 'ready', hosts: ['example.invalid'], commandToken: 'one-time-secret' };
+  const statusCommandKey = crypto.randomBytes(32).toString('base64url');
+  const payload = { phase: 'transport-reachable', hosts: ['example.invalid'], statusCommandKey };
   const envelope = seal(pub, 'session_123', payload);
   assert.equal(envelope.v, 2);
   assert.equal(envelope.sid, 'session_123');
+  assert.equal(JSON.stringify(envelope).includes(statusCommandKey), false);
   assert.deepEqual(openSealed(pair.privateKey, envelope, 'session_123'), payload);
   assert.throws(() => openSealed(pair.privateKey, envelope, 'another_session'), /authenticate|unable to authenticate/i);
   const changedCiphertext = Buffer.from(envelope.ct, 'base64url');
