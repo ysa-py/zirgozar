@@ -50,7 +50,7 @@ LUCI_DESC="Compatibility package for older updaters; the web interface is includ
 CRON_LIST='*/15 * * * * /usr/libexec/zgz-refresh >/dev/null 2>&1'
 CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 
-ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile"
+ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-session"
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() {
@@ -115,7 +115,12 @@ stage_zgz() {
 	install -d "$i/usr/share/zirgozar/client-manager"
 	install -m 0644 "$f/client-manager/LICENSE" "$f/client-manager/NOTICE" "$i/usr/share/zirgozar/client-manager/"
 
-	if [ -x "$root/prebuilt/$ARCH/zgz-gt" ]; then\n\t\tinstall -d "$i/usr/bin"\n\t\tinstall -m 0755 "$root/prebuilt/$ARCH/zgz-gt" "$i/usr/bin/zgz-gt"\n\tfi\n\n\tfor s in $ZGZ_SCRIPTS; do
+	if [ -x "$root/prebuilt/$ARCH/zgz-gt" ]; then
+		install -d "$i/usr/bin"
+		install -m 0755 "$root/prebuilt/$ARCH/zgz-gt" "$i/usr/bin/zgz-gt"
+	fi
+
+	for s in $ZGZ_SCRIPTS; do
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
 	done
 
