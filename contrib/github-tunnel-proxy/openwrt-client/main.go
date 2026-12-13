@@ -173,6 +173,34 @@ func sign(key []byte, method,path,requestID,expires string,body []byte)(string,e
 	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
 	return hex.EncodeToString(mac.Sum(nil)),nil
 }
+func fetchSessionEnvelope(client *http.Client, owner, repository, sid string) ([]byte, error) {
+	validRepoPart := func(s string) bool { return len(s) > 0 && len(s) <= 100 && regexp.MustCompile(`^[A-Za-z0-9_.-]+$`).MatchString(s) && s != "." && s != ".." }
+	if client == nil || !validRepoPart(owner) || !validRepoPart(repository) || !regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`).MatchString(sid) {
+		return nil, errors.New("invalid GitHub API client, repository, or session ID")
+	}
+	endpoint := "https://api.github.com/repos/" + owner + "/" + repository + "/contents/sessions/" + url.PathEscape(sid) + ".json"
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil { return nil, err }
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "zirgozar-openwrt-session-client")
+	resp, err := client.Do(req)
+	if err != nil { return nil, err }
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024+1))
+	if err != nil { return nil, err }
+	if len(raw) > 512*1024 { return nil, errors.New("GitHub API response exceeds 512 KiB limit") }
+	if resp.StatusCode != http.StatusOK { return nil, fmt.Errorf("GitHub contents API returned HTTP %d", resp.StatusCode) }
+	var result struct { Content string `json:"content"`; Encoding string `json:"encoding"`; Type string `json:"type"` }
+	d := json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
+	if err := d.Decode(&result); err != nil { return nil, err }
+	if err := d.Decode(new(any)); err != io.EOF { return nil, errors.New("trailing GitHub API JSON") }
+	if result.Type != "file" || result.Encoding != "base64" || result.Content == "" { return nil, errors.New("GitHub API response is not a base64 file") }
+	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(result.Content), ""))
+	if err != nil || len(decoded) == 0 || len(decoded) > 256*1024 { return nil, errors.New("invalid or oversized session envelope content") }
+	return decoded, nil
+}
+
 func sendSignedRequest(client *http.Client, endpoint, path, requestID, expires string, key, body []byte) ([]byte, int, error) {
 	if client == nil { return nil, 0, errors.New("HTTP client is required") }
 	u, err := url.Parse(endpoint)
@@ -201,7 +229,7 @@ func sendSignedRequest(client *http.Client, endpoint, path, requestID, expires s
 
 func fail(format string,args ...any){fmt.Fprintf(os.Stderr,format+"\n",args...);os.Exit(2)}
 func main(){
-	if len(os.Args)<2 {fail("usage: zgz-gt keygen | open | sign | request")}
+	if len(os.Args)<2 {fail("usage: zgz-gt keygen | fetch | open | sign | request")}
 	switch os.Args[1] {
 	case "keygen":
 		f:=flag.NewFlagSet("keygen",flag.ExitOnError); privOut:=f.String("private-out","","private key output file (created mode 0600)"); pubOut:=f.String("public-out","","public key output file"); _=f.Parse(os.Args[2:])
@@ -233,6 +261,17 @@ func main(){
 		endsAt,err:=strconv.ParseInt(strings.TrimSpace(string(expiryText)),10,64);if err!=nil{fail("invalid stored session expiry")}
 		if err=validateSessionExpiry(endsAt,time.Now());err!=nil{fail("session expired: %v",err)}
 		fmt.Println("session-valid")
+	case "fetch":
+		f:=flag.NewFlagSet("fetch",flag.ExitOnError)
+		owner:=f.String("owner","","GitHub repository owner")
+		repository:=f.String("repo","","GitHub repository name")
+		sid:=f.String("session-id","","session identifier")
+		_=f.Parse(os.Args[2:])
+		if *owner=="" || *repository=="" || *sid=="" { fail("fetch requires --owner, --repo and --session-id") }
+		client:=&http.Client{Timeout:15*time.Second, CheckRedirect:func(_ *http.Request,_ []*http.Request) error { return http.ErrUseLastResponse }}
+		envelope,err:=fetchSessionEnvelope(client,*owner,*repository,*sid)
+		if err!=nil { fail("fetch session envelope: %v",err) }
+		if _,err=os.Stdout.Write(envelope); err!=nil { fail("write fetched envelope: %v",err) }
 	case "request":
 		f:=flag.NewFlagSet("request",flag.ExitOnError)
 		keyFile:=f.String("key-file","","status key file")
