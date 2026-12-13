@@ -46,14 +46,15 @@ test('the retained Tunnel CI workflow pins Node 24-compatible Actions to reviewe
     'utf8',
   );
   const uses = [...workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
-  assert.ok(uses.length >= 2, 'expected checkout and setup-node actions');
+  assert.ok(uses.length >= 3, 'expected checkout, setup-go and setup-node actions');
   for (const reference of uses) {
     assert.match(reference, /^[^@]+@[a-f0-9]{40}$/i, `Action is not pinned to a full SHA: ${reference}`);
   }
   assert.deepEqual(uses.sort(), [
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16',
     'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
-  ].sort(), 'reviewed Node 24 Action revisions changed; re-audit their action.yml runtime before updating');
+  ].sort(), 'reviewed Action revisions changed; re-audit their action.yml runtime before updating');
 });
 
 test('the policy decision remains documented and fail-closed', () => {
