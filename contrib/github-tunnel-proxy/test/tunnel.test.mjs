@@ -8,7 +8,9 @@ import { buildXrayConfig, STATUS_HOST } from '../agent/xray-config.mjs';
 function openSealed(privateKey, envelope, expectedSession, publisherPublicKey) {
   assert.equal(envelope.alg, ALG);
   assert.ok(publisherPublicKey, 'pinned publisher key required');
-  assert.equal(crypto.verify(null, envelopeSigningMessage(envelope), publisherPublicKey, Buffer.from(envelope.sig, 'base64url')), true, 'publisher signature must verify');
+  if (typeof envelope.sig !== 'string' || !/^[A-Za-z0-9_-]+$/.test(envelope.sig)) throw new Error('publisher signature missing or malformed');
+  const signature = Buffer.from(envelope.sig, 'base64url');
+  if (signature.length !== 64 || !crypto.verify(null, envelopeSigningMessage(envelope), publisherPublicKey, signature)) throw new Error('publisher signature verification failed');
   const clientPub = crypto.createPublicKey(privateKey);
   const epk = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: envelope.epk }, format: 'jwk' });
   const clientRaw = Buffer.from(clientPub.export({ format: 'jwk' }).x, 'base64url');
