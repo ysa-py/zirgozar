@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -104,7 +104,9 @@ func sign(key []byte, method,path,requestID,expires string,body []byte)(string,e
 	if len(requestID)<16 || len(requestID)>64 || strings.Trim(requestID,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!="" {return "",errors.New("invalid request ID")}
 	if expires=="" || len(expires)>12 {return "",errors.New("invalid expiry")}
 	for _,c:=range expires {if c<'0'||c>'9'{return "",errors.New("invalid expiry")}}
-	exp,err:=time.ParseDuration("0s"); _=exp; _=err
+	unix,err:=strconv.ParseInt(expires,10,64); if err!=nil{return "",errors.New("invalid expiry")}
+	now:=time.Now().Unix()
+	if unix < now-30 || unix > now+120 { return "",errors.New("expiry outside allowed time window") }
 	sum:=sha256.Sum256(body)
 	canonical:=method+"\n"+path+"\n"+requestID+"\n"+expires+"\n"+hex.EncodeToString(sum[:])
 	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
@@ -115,22 +117,27 @@ func main(){
 	if len(os.Args)<2 {fail("usage: zgz-gt keygen | open | sign")}
 	switch os.Args[1] {
 	case "keygen":
+		f:=flag.NewFlagSet("keygen",flag.ExitOnError); privOut:=f.String("private-out","","private key output file (created mode 0600)"); pubOut:=f.String("public-out","","public key output file"); _=f.Parse(os.Args[2:])
+		if *privOut=="" || *pubOut=="" {fail("keygen requires --private-out and --public-out")}
 		k,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{fail("keygen: %v",err)}
-		out:=map[string]string{"privateKey":base64.RawURLEncoding.EncodeToString(k.Bytes()),"publicKey":base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())}
-		b,_:=json.Marshal(out);fmt.Println(string(b))
+		if err=os.WriteFile(*privOut,[]byte(base64.RawURLEncoding.EncodeToString(k.Bytes())+"\\n"),0600);err!=nil{fail("write private key: %v",err)}
+		if err=os.WriteFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
+		fmt.Println("X25519 keypair created; private key file mode 0600")
 	case "open":
-		f:=flag.NewFlagSet("open",flag.ExitOnError); privS:=f.String("private-key","","base64url X25519 private key"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); _=f.Parse(os.Args[2:])
-		priv,err:=b64(*privS);if err!=nil||len(priv)!=32{fail("invalid private key")}
+		f:=flag.NewFlagSet("open",flag.ExitOnError); privFile:=f.String("private-key-file","","private key file"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); keyOut:=f.String("key-out","","status key output file (created mode 0600)"); _=f.Parse(os.Args[2:])
+		if *privFile=="" || *keyOut=="" {fail("open requires --private-key-file and --key-out")}
+		privText,err:=os.ReadFile(*privFile);if err!=nil{fail("read private key: %v",err)}
+		priv,err:=b64(strings.TrimSpace(string(privText)));if err!=nil||len(priv)!=32{fail("invalid private key")}
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
 		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
 		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
 		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
-		// Secret goes to stdout only; caller MUST capture it in a mode-0600 file, never logs.
-		fmt.Println(s.StatusCommandKey)
+		if err=os.WriteFile(*keyOut,[]byte(s.StatusCommandKey+"\\n"),0600);err!=nil{fail("write status key: %v",err)}
+		fmt.Println("Session envelope authenticated; status key stored mode 0600")
 	case "sign":
-		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyS:=f.String("key","","base64url 32-byte status key"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
-		key,err:=b64(*keyS);if err!=nil{fail("invalid status key")}
+		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
+		if *keyFile=="" {fail("sign requires --key-file")}; keyText,err:=os.ReadFile(*keyFile);if err!=nil{fail("read status key: %v",err)}; key,err:=b64(strings.TrimSpace(string(keyText)));if err!=nil{fail("invalid status key")}
 		body,err:=os.ReadFile(*bodyFile);if err!=nil{fail("read body: %v",err)};if len(body)>4096{fail("body too large")}
 		mac,err:=sign(key,*method,*path,*rid,*expiry,body);if err!=nil{fail("sign: %v",err)}
 		fmt.Println(mac)
