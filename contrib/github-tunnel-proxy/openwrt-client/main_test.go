@@ -157,6 +157,15 @@ func TestEnvelopeInteroperability(t *testing.T) {
 	if string(got) != string(plain) {
 		t.Fatal("plaintext mismatch")
 	}
+	wrongPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil { t.Fatal(err) }
+	if _, err = openEnvelope(client.Bytes(), sid, raw, wrongPub); err == nil { t.Fatal("wrong publisher key accepted") }
+	unsigned := env; unsigned.Signature = ""
+	unsignedRaw, _ := json.Marshal(unsigned)
+	if _, err = openEnvelope(client.Bytes(), sid, unsignedRaw, publisherPub); err == nil { t.Fatal("unsigned envelope accepted") }
+	tampered := env; tampered.CT = tampered.CT[:len(tampered.CT)-1] + "A"
+	tamperedRaw, _ := json.Marshal(tampered)
+	if _, err = openEnvelope(client.Bytes(), sid, tamperedRaw, publisherPub); err == nil { t.Fatal("tampered envelope accepted") }
 	env.SID = "other_session"
 	raw, _ = json.Marshal(env)
 	if _, err = openEnvelope(client.Bytes(), sid, raw, publisherPub); err == nil {
