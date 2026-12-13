@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {
-    "check": "node --check agent/gt-agent.mjs && node --check agent/exits.mjs && node --check agent/relays.mjs && node --check agent/seal.mjs && node --check agent/xray-config.mjs && node --check agent/security.mjs",
+    "check": "node --check agent/gt-agent.mjs && node --check agent/exits.mjs && node --check agent/relays.mjs && node --check agent/seal.mjs && node --check agent/open-seal.mjs && node --check agent/xray-config.mjs && node --check agent/security.mjs",
     "test": "node --test test/*.test.mjs"
   }
 }
