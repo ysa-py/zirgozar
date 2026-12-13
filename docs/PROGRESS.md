@@ -44,6 +44,18 @@ These results apply to the prior head only. The new policy test and pin update r
 - No hardware measurements or Iranian ISP measurements were performed.
 - No 24/7 service, zero downtime, free usage guarantee, nationwide reachability, anonymity, or error-free runtime is claimed.
 
+## Continued review — runner review findings
+
+Addressed six concrete PR review findings on the current feature branch:
+- Re-advertise a tunnel that recovers after its initial outside-in health probe.
+- Retry unannotated GitHub API 403 secondary-rate-limit responses with a bounded delay of at least one minute.
+- Make stale exit-provider teardown generation-aware.
+- Place CAP_NET_RAW only on a dedicated exit-Xray copy, not the main network-facing Xray binary.
+- Force OpenVPN daemon verbosity to level 3 to reduce unbounded packet-level log growth.
+- Add a checked-out-tree Gitleaks scan alongside history scanning to catch merge-resolution-only secret content.
+- Added regression guards in test/policy.test.mjs for these source and workflow changes.
+- Latest observed runner, build, coverage, CodeQL, and parser-fuzz workflows for head 5558b33ebada61645de5ea7ea999939741dc5872 were queued, not completed. No passing CI claim is made for this head.
+
 ## Next gate
 
 Do not resume feature implementation on GitHub-hosted Actions as a long-lived user-traffic proxy. Any future execution design must first be reviewed against the applicable host/provider terms, cost, data handling, and real network dependencies. The PR should remain Draft while the open items in `docs/BUG_LEDGER.md` remain unresolved.
