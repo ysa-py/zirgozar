@@ -146,7 +146,8 @@ jobs:
           sh test/test-ci-control.sh
           python3 test/test-ci-audit.py
           sh test/test-release-key-tool.sh
-          bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh\n          sh -n package/zirgozar/files/zgz-gt-session
+          bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
+          sh -n package/zirgozar/files/zgz-gt-session
           python3 -m py_compile .github/scripts/ci_audit.py
           find . -name __pycache__ -prune -exec rm -rf {} +
           sh -n build/live-smoke.sh
