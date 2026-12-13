@@ -134,3 +134,19 @@ test('local named-tunnel connector readiness is not counted as a verified client
   assert.ok(!agent.includes('result.slot.ready = ok'));
   assert.ok(agent.includes('await firstTrue([...bringing, ...relayP]);'));
 });
+
+
+test('relay change callback handles and reports asynchronous publication failures', () => {
+  const relays = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'relays.mjs'),
+    'utf8',
+  );
+  const start = relays.indexOf('function changed() {');
+  const end = relays.indexOf('\n    function launch(r)', start);
+  assert.notEqual(start, -1, 'relay change callback must exist');
+  assert.notEqual(end, -1, 'relay launch boundary must exist');
+  const callback = relays.slice(start, end);
+  assert.match(callback, /Promise\.resolve\(\)\.then\(\(\) => onChange\(\)\)\.catch\(/);
+  assert.match(callback, /relay change callback failed/);
+  assert.doesNotMatch(callback, /catch\s*\(e\)\s*\{\s*\}/);
+});
