@@ -76,6 +76,11 @@ func readSecret(path string) ([]byte,error) {
 	if st.Mode().Perm() & 0077 != 0 {return nil,errors.New("secret file permissions must be 0600 or stricter")}
 	return os.ReadFile(path)
 }
+func readPinnedPublicKey(path string) ([]byte,error) {
+	st,err:=os.Stat(path); if err!=nil{return nil,err}
+	if st.Mode().Perm() & 0022 != 0 {return nil,errors.New("publisher public key must not be group/world writable")}
+	return os.ReadFile(path)
+}
 func b64(s string) ([]byte,error) {
 	b,err:=base64.RawURLEncoding.DecodeString(s)
 	if err!=nil || base64.RawURLEncoding.EncodeToString(b)!=s { return nil, errors.New("non-canonical base64url") }
@@ -182,7 +187,7 @@ func main(){
 		if *privFile=="" || *keyOut=="" || *publisherFile=="" {fail("open requires --private-key-file, --signing-public-key-file and --key-out")}
 		privText,err:=readSecret(*privFile);if err!=nil{fail("read private key: %v",err)}
 		priv,err:=b64(strings.TrimSpace(string(privText)));if err!=nil||len(priv)!=32{fail("invalid private key")}
-		pubText,err:=readSecret(*publisherFile);if err!=nil{fail("read publisher public key: %v",err)}
+		pubText,err:=readPinnedPublicKey(*publisherFile);if err!=nil{fail("read publisher public key: %v",err)}
 		publisherPub,err:=b64(strings.TrimSpace(string(pubText)));if err!=nil || len(publisherPub)!=ed25519.PublicKeySize {fail("invalid pinned Ed25519 publisher public key")}
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
 		plain,err:=openEnvelope(priv,*sid,raw,publisherPub);if err!=nil{fail("open envelope: %v",err)}
