@@ -63,6 +63,7 @@ sh test/test-lx-options.sh || rc=1
 sh test/test-dns-bootstrap.sh || rc=1
 sh test/test-balancing.sh || rc=1
 sh test/test-balancing-worker.sh || rc=1
+sh test/test-killswitch-iptables.sh || rc=1
 # The profile suites run under the release build with a check-count floor, so
 # a suite that skipped itself or ran half its checks fails there. They are
 # listed here too, otherwise `sh test/run.sh` says "all suites passed" for a
