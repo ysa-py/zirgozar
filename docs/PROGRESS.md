@@ -49,3 +49,12 @@ These results apply to the prior head only. The new policy test and pin update r
 Do not resume feature implementation on GitHub-hosted Actions as a long-lived user-traffic proxy. Any future execution design must first be reviewed against the applicable host/provider terms, cost, data handling, and real network dependencies. The PR should remain Draft while the open items in `docs/BUG_LEDGER.md` remain unresolved.
 
 - Investigated a Node 20 deprecation warning in the retained Actions workflow and upgraded both Actions to reviewed Node 24-compatible commits; the policy test now checks the exact reviewed SHAs.
+
+
+## Continued review — 2026-12-13
+
+- Re-opened the live PR #10 metadata and source diff; confirmed it remains open, unmerged, and should stay Draft. The latest reviewed head before this continuation was `0dba4c409c04699a65191173fd3d2e257a33ac57`.
+- Investigated GT-106: the main Xray config had `domainStrategy: 'AsIs'`, leaving hostname-to-private/metadata IP handling insufficiently specified. Changed it to `IPIfNonMatch` so unmatched hostnames are resolved before IP rules, and added a config-level regression assertion that the private/metadata block is present.
+- Updated `docs/BUG_LEDGER.md` to record the mitigation without claiming it is fully validated. A test using the exact pinned Xray binary and controlled hostnames resolving to private/metadata IPs is still required.
+- New commits: `1eaa48f22233ea780978684c217393644a449032` (Xray routing mitigation), `8143d899e7cb15b4824ed151a274d014958d253b` (regression assertion), `78dd4285444f1e1665eff464e433737444d75ff` (bug ledger status).
+- Queried GitHub Actions for the latest commit; no workflow runs were returned yet. No post-change CI pass is claimed.
