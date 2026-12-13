@@ -239,7 +239,18 @@ jobs:
                   item.get('Commit', '?'), item.get('Fingerprint', '?')))
           PY
           fi
-          exit "$scan_rc"
+          # The history diff skips merge commits to avoid duplicate range scanning; scan the
+          # checked-out result tree separately so merge-resolution-only secrets cannot escape.
+          set +e
+          "$binary" dir --redact=100 --no-banner --exit-code 1 \
+            --report-format json --report-path "$work/tree-findings.json" \
+            --gitleaks-ignore-path .gitleaksignore .
+          tree_rc=$?
+          set -e
+          if [ "$scan_rc" -ne 0 ] || [ "$tree_rc" -ne 0 ]; then
+            echo "Secret scan failed: history=$scan_rc checked-out-tree=$tree_rc" >&2
+            exit 1
+          fi
       - name: Scan recognized dependencies for critical known vulnerabilities
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
