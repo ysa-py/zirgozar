@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -40,6 +41,36 @@ func TestDuplicateJSONKeys(t *testing.T) {
 	}
 	if err := checkJSON([]byte(`{"x":1}`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+
+func TestEnvelopeRejectsDuplicateFields(t *testing.T) {
+	client, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil { t.Fatal(err) }
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil { t.Fatal(err) }
+	shared, err := eph.ECDH(client.PublicKey())
+	if err != nil { t.Fatal(err) }
+	salt := append(append([]byte{}, eph.PublicKey().Bytes()...), client.PublicKey().Bytes()...)
+	key := hkdfSHA256(shared, salt, []byte(info), 32)
+	block, err := aes.NewCipher(key)
+	if err != nil { t.Fatal(err) }
+	gcm, err := cipher.NewGCM(block)
+	if err != nil { t.Fatal(err) }
+	sid := "session_123"
+	plain := []byte(`{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`)
+	iv := make([]byte, 12)
+	if _, err = rand.Read(iv); err != nil { t.Fatal(err) }
+	ct := gcm.Seal(nil, iv, plain, []byte(info+"|"+sid))
+	env := envelope{V:2, Alg:"x25519-hkdf-sha256-aes256gcm", SID:sid,
+		EPK:base64.RawURLEncoding.EncodeToString(eph.PublicKey().Bytes()),
+		IV:base64.RawURLEncoding.EncodeToString(iv), CT:base64.RawURLEncoding.EncodeToString(ct)}
+	raw, err := json.Marshal(env)
+	if err != nil { t.Fatal(err) }
+	duplicate := bytes.Replace(raw, []byte(`{"v":2`), []byte(`{"v":2,"v":2`), 1)
+	if _, err := openEnvelope(client.Bytes(), sid, duplicate); err == nil {
+		t.Fatal("duplicate envelope field accepted")
 	}
 }
 
