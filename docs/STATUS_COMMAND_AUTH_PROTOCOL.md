@@ -96,8 +96,8 @@ This vector is for implementation tests only. It is not a production key.
 - Path: `/x`
 - Request ID: `req-0001`
 - Expiry: `1797148800`
-- Exact body bytes (UTF-8): `{"cc":"DE","provider":"psiphon","requestId":"req-0001","expiresAt":1797148800}`
-- SHA-256 body digest: `bfae7285ac8b885d7623d4df05a0b3554f982856e5612fbde77ebee189152530`
+- Exact body bytes (UTF-8): `{"cc":"DE","provider":"psiphon","requestId":"req-0001-12345678","expiresAt":1797148800}`
+- SHA-256 body digest: `19962cab11fdc78c92f0453e6b86a68d5d6d425f63f2dc2d244b69ae66636901`
 - Canonical message (LF separators):
 ```text
 POST
@@ -106,7 +106,7 @@ req-0001
 1797148800
 bfae7285ac8b885d7623d4df05a0b3554f982856e5612fbde77ebee189152530
 ```
-- Expected HMAC-SHA-256: `5a670ba0f417c24f3616230c45a73d54ed497eb9b0ab13b482f3ca3fd91c9359`
+- Expected HMAC-SHA-256: `96c8eeb0086d146ad741d58cf7c8034a5761b1fa9012c8642a56cb8c445577c0`
 
 Implementations in Node.js and the OpenWrt client must independently reproduce this vector byte-for-byte before integration.
 

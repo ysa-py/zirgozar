@@ -99,8 +99,14 @@ func checkJSON(raw []byte) error {
 	if _,err:=d.Token();err!=io.EOF{return errors.New("trailing JSON data")}
 	return nil
 }
+func statusMAC(key []byte, method,path,requestID,expires string,body []byte) string {
+	sum:=sha256.Sum256(body)
+	canonical:=strings.ToUpper(method)+"\\n"+path+"\\n"+requestID+"\\n"+expires+"\\n"+hex.EncodeToString(sum[:])
+	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 func sign(key []byte, method,path,requestID,expires string,body []byte)(string,error){
-	if len(key)!=32 || method!="POST" || (path!="/x" && path!="/x/stop") {return "",errors.New("invalid key or command target")}
+	if len(key)!=32 || method!="POST" || (path!="/x" && path!="/x/stop") || len(body)>4096 {return "",errors.New("invalid key, command target, or body size")}
 	if len(requestID)<16 || len(requestID)>64 || strings.Trim(requestID,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!="" {return "",errors.New("invalid request ID")}
 	if expires=="" || len(expires)>12 {return "",errors.New("invalid expiry")}
 	for _,c:=range expires {if c<'0'||c>'9'{return "",errors.New("invalid expiry")}}
