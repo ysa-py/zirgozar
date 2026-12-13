@@ -5,10 +5,13 @@ on:
     paths:
       - 'contrib/github-tunnel-proxy/**'
       - 'package/zirgozar/files/zgz-gt-session'
+      - 'test/test-gt-session-wrapper.sh'
       - '.github/workflows/test-github-tunnel-runner.yml'
   pull_request:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'package/zirgozar/files/zgz-gt-session'
+      - 'test/test-gt-session-wrapper.sh'
       - '.github/workflows/test-github-tunnel-runner.yml'
 
 permissions:
@@ -33,9 +36,11 @@ jobs:
         run: npm run check
       - name: Unit and regression tests
         run: npm test
-      - name: Validate OpenWrt session wrapper syntax
+      - name: Validate OpenWrt session wrapper
         working-directory: .
-        run: sh -n package/zirgozar/files/zgz-gt-session
+        run: |
+          sh -n package/zirgozar/files/zgz-gt-session
+          sh test/test-gt-session-wrapper.sh
       - name: Format and test OpenWrt cryptographic client
         working-directory: contrib/github-tunnel-proxy/openwrt-client
         run: |
