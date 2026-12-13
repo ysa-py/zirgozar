@@ -49,6 +49,20 @@ case "${1:-}" in
     fail "publisher key pin raced with another key or could not be installed; refusing replacement"
     echo "publisher Ed25519 key pinned"
     ;;
+  fetch-open)
+    need_bin; prepare_dirs
+    owner="${2:-}"; repository="${3:-}"; sid="${4:-}"
+    valid_sid "$sid" || fail "invalid session ID"
+    [ -n "$owner" ] && [ -n "$repository" ] || fail "GitHub owner and repository are required"
+    tmp="$(mktemp "$RUN/envelope.XXXXXX")" || fail "cannot create temporary envelope file"
+    chmod 600 "$tmp"
+    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    "$BIN" fetch --owner "$owner" --repo "$repository" --session-id "$sid" > "$tmp"
+    [ -s "$tmp" ] || fail "GitHub returned an empty session envelope"
+    "$0" open "$sid" "$tmp"
+    rm -f "$tmp"
+    trap - EXIT HUP INT TERM
+    ;;
   open)
     need_bin; prepare_dirs
     sid="${2:-}"; envelope="${3:-}"
@@ -89,7 +103,7 @@ case "${1:-}" in
     rm -f "$STATE/status.key" "$STATE/status.key.expires" "$STATE/session-id" "$RUN"/status-key.*
     ;;
   *)
-    echo 'usage: zgz-gt-session init|trust-publisher BASE64URL_PUBLIC_KEY|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|request HTTPS_ORIGIN PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
+    echo 'usage: zgz-gt-session init|trust-publisher BASE64URL_PUBLIC_KEY|fetch-open OWNER REPO SESSION_ID|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|request HTTPS_ORIGIN PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
     exit 2
     ;;
 esac
