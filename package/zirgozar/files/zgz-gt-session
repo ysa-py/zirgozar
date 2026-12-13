@@ -31,11 +31,22 @@ case "${1:-}" in
       echo "publisher key already pinned (unchanged)"
       exit 0
     fi
-    tmp="$STATE/publisher.pub.$"
+    tmp="$STATE/publisher.pub.$$"
     trap 'rm -f "$tmp"' EXIT HUP INT TERM
     printf '%s\n' "$key" > "$tmp"
     chmod 600 "$tmp"
-    mv "$tmp" "$STATE/publisher.pub"
+    # ln creates a hard link atomically and fails rather than replacing an existing trust anchor.
+    if ln "$tmp" "$STATE/publisher.pub" 2>/dev/null; then
+      rm -f "$tmp"
+      echo "publisher Ed25519 key pinned"
+      exit 0
+    fi
+    rm -f "$tmp"
+    if [ -f "$STATE/publisher.pub" ] && [ "$(cat "$STATE/publisher.pub")" = "$key" ]; then
+      echo "publisher key already pinned (unchanged)"
+      exit 0
+    fi
+    fail "publisher key pin raced with another key or could not be installed; refusing replacement"
     echo "publisher Ed25519 key pinned"
     ;;
   open)
