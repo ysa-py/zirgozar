@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'package/zirgozar/files/zgz-gt-session'
       - '.github/workflows/test-github-tunnel-runner.yml'
   pull_request:
     paths:
@@ -32,6 +33,9 @@ jobs:
         run: npm run check
       - name: Unit and regression tests
         run: npm test
+      - name: Validate OpenWrt session wrapper syntax
+        working-directory: .
+        run: sh -n package/zirgozar/files/zgz-gt-session
       - name: Format and test OpenWrt cryptographic client
         working-directory: contrib/github-tunnel-proxy/openwrt-client
         run: |
