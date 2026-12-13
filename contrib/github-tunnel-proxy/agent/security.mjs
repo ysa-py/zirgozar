@@ -244,7 +244,8 @@ export function parseJsonObjectNoDuplicateKeys(source) {
         }
         throw new Error('unterminated JSON string');
     };
-    const value = () => {
+    const value = (depth = 0) => {
+        if (depth > 64) throw new Error('JSON nesting limit exceeded');
         ws();
         if (text[i] === '{') {
             i++; ws();
@@ -256,7 +257,7 @@ export function parseJsonObjectNoDuplicateKeys(source) {
                 if (keys.has(key)) throw new Error('duplicate JSON object key');
                 keys.add(key); ws();
                 if (text[i++] !== ':') throw new Error('invalid JSON object');
-                value(); ws();
+                value(depth + 1); ws();
                 if (text[i] === '}') { i++; return; }
                 if (text[i++] !== ',') throw new Error('invalid JSON object');
             }
@@ -266,7 +267,7 @@ export function parseJsonObjectNoDuplicateKeys(source) {
             i++; ws();
             if (text[i] === ']') { i++; return; }
             while (i < text.length) {
-                value(); ws();
+                value(depth + 1); ws();
                 if (text[i] === ']') { i++; return; }
                 if (text[i++] !== ',') throw new Error('invalid JSON array');
             }
