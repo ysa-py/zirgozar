@@ -27,7 +27,7 @@ function openSealed(privateKey, envelope, expectedSession) {
 test('X25519/HKDF/AES-256-GCM envelope round-trips and authenticates session metadata', () => {
   const pair = crypto.generateKeyPairSync('x25519');
   const pub = pair.publicKey.export({ format: 'jwk' }).x;
-  const payload = { phase: 'ready', hosts: ['example.invalid'], commandToken: 'one-time-secret' };
+  const payload = { phase: 'ready', hosts: ['example.invalid'], commandKey: crypto.randomBytes(32).toString('base64url') };
   const envelope = seal(pub, 'session_123', payload);
   assert.equal(envelope.v, 2);
   assert.equal(envelope.sid, 'session_123');

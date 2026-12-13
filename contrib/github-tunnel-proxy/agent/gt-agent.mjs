@@ -20,6 +20,8 @@
 // Every value generated here is masked from the job log before anything can print it.
 
 import { seal } from './seal.mjs';
+import { createPersistentReplayGuard } from './command-auth.mjs';
+import { createCommandHandler } from './command-server.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
 import { createRelays, wsProbe } from './relays.mjs';
@@ -68,6 +70,8 @@ const HEALTH_MISSES = 2;
 const ENDING_LEAD_MS = 12 * 60 * 1000;
 
 const WORK = '/tmp/gt';
+// A deployment may mount this on durable private storage. The default is intentionally ephemeral.
+const STATE_DIR = path.resolve(process.env.GT_STATE_DIR || WORK);
 const children = new Set();
 let relayManager = null;
 let statusServer = null;
@@ -83,8 +87,9 @@ for (const v of EXIT_UUIDS) console.log(`::add-mask::${v}`);
 
 let rev = 0;
 const DEADLINE = T0 + KEEP_ALIVE_MINUTES * 60 * 1000;
-const COMMAND_TOKEN = rnd(32);
-const result = { v: 2, rev, phase: 'starting', hosts: [], wsPath: S.wsPath, commandToken: COMMAND_TOKEN,
+const COMMAND_KEY = rnd(32);
+for (const v of [COMMAND_KEY]) console.log(`::add-mask::${v}`);
+const result = { v: 2, rev, phase: 'starting', hosts: [], wsPath: S.wsPath, commandKey: COMMAND_KEY,
     uuids: { direct: S.uuid, ...Object.fromEntries(EXIT_UUIDS.map((u, i) => [`x${i + 1}`, u])) },
     xrayVersion: XRAY_VERSION, runner: {}, startedAt: T0, endsAt: DEADLINE, ending: false, errors: [], exits: [], catalog: null,
     // The ways in that are not Cloudflare: [{ host, kind }] (relays.mjs). A field of its own, so a
@@ -357,10 +362,21 @@ async function healthy(t) {
 // response: only the client that dispatched this session can read it, and a tampered copy fails
 // its tag. Loopback only — nothing outside this machine can open it.
 // Also the EXIT BROKER's two authenticated POST commands: `/x` starts/reuses an exit and
-// `/x/stop` stops one. Only the tunnel client holding the sealed command token can mutate state.
+// `/x/stop` stops one. Requests require a body-bound HMAC key from the sealed session.
 let exitBroker = null;
-const acceptCommandId = createReplayGuard({ maxEntries: 1024 });
-let commandWindow = [];
+const acceptCommandId = createPersistentReplayGuard({ file: path.join(STATE_DIR, 'command-replay.json'), maxEntries: 1024, fs });
+const commandHandler = createCommandHandler({
+    commandKey: COMMAND_KEY,
+    acceptRequest: acceptCommandId,
+    execute: async (route, body) => {
+        if (!exitBroker) throw new Error('exit broker is not ready');
+        if (route === '/x') return { asked: exitBroker.request(body.cc, body.provider || '') };
+        return { stopped: await exitBroker.stop(body.id) };
+    },
+    sealResponse: (extra, instant) => seal(CLIENT_PUB, SESSION_ID, {
+        ...result, ...(exitBroker ? exitBroker.publicState() : {}), now: instant, ...extra,
+    }),
+});
 function startStatusServer() {
     const srv = http.createServer(async (req, res) => {
         const send = (code, extra = {}) => {
@@ -372,52 +388,8 @@ function startStatusServer() {
         };
         const url = new URL(req.url || '/', 'http://status');
         if (req.method === 'GET' && url.pathname === '/s') return send(200);
-        if (req.method !== 'POST' || !['/x', '/x/stop'].includes(url.pathname) || !exitBroker) {
-            res.writeHead(404); res.end(); return;
-        }
-        const auth = String(req.headers.authorization || '');
-        const expected = Buffer.from(`Bearer ${COMMAND_TOKEN}`);
-        const supplied = Buffer.from(auth);
-        if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
-            res.writeHead(401); res.end(); return;
-        }
-        const now = Date.now();
-        commandWindow = commandWindow.filter((t) => t > now - 60000);
-        if (commandWindow.length >= 20) { res.writeHead(429, { 'Retry-After': '60' }); res.end(); return; }
-        if (Number(req.headers['content-length'] || 0) > 4096) { res.writeHead(413); res.end(); return; }
-        let raw = '';
-        try {
-            for await (const chunk of req) {
-                raw += chunk.toString('utf8');
-                if (Buffer.byteLength(raw) > 4096) { res.writeHead(413); res.end(); return; }
-            }
-            const body = JSON.parse(raw);
-            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid command body');
-            if (url.pathname === '/x') {
-                if (!/^[A-Za-z]{2}$/.test(String(body.cc || '')) ||
-                    (body.provider != null && !['', 'psiphon', 'vpngate'].includes(String(body.provider)))) {
-                    res.writeHead(400); res.end(); return;
-                }
-            } else if (!/^x[1-6]$/.test(String(body.id || ''))) { res.writeHead(400); res.end(); return; }
-            const requestId = String(body.requestId || '');
-            const expiresAt = Number(body.expiresAt);
-            const digest = crypto.createHash('sha256').update(raw).digest('hex');
-            const accepted = acceptCommandId(requestId, expiresAt, digest, now);
-            if (!accepted.ok) { res.writeHead(accepted.replay ? 409 : 400); res.end(); return; }
-            if (accepted.replay) {
-                if (!accepted.response) { res.writeHead(409); res.end(); return; }
-                return send(accepted.response.code, accepted.response.extra);
-            }
-            commandWindow.push(now);
-            if (url.pathname === '/x') {
-                try { const extra = { asked: exitBroker.request(body.cc, body.provider || '') }; accepted.save({ code: 200, extra }); return send(200, extra); }
-                catch (e) { const extra = { askError: String(e.message || e).slice(0, 160) }; const code = e.status || 500; accepted.save({ code, extra }); return send(code, extra); }
-            }
-            try { const extra = { stopped: await exitBroker.stop(body.id) }; accepted.save({ code: 200, extra }); return send(200, extra); }
-            catch (e) { const extra = { askError: String(e.message || e).slice(0, 160) }; const code = e.status || 500; accepted.save({ code, extra }); return send(code, extra); }
-        } catch (e) {
-            if (!res.headersSent) { res.writeHead(400); res.end(); }
-        }
+        if (!exitBroker) { res.writeHead(404); res.end(); return; }
+        return commandHandler(req, res);
     });
     srv.on('error', (e) => fail('status server', e));
     srv.listen(STATUS_PORT, '127.0.0.1');

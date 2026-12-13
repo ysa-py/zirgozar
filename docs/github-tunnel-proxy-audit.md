@@ -73,3 +73,9 @@ Validation on this checkout: `cd contrib/github-tunnel-proxy && npm run check &&
 ## Input limitation on this continuation
 
 The supplied DocSend URL returned an email access gate, and `vip-cloud-tunnel-main.tar.gz` plus both named Screenrecorder MP4s were not found in the workspace. No email was supplied to the gate. The archive/video review described elsewhere in repository history is not reasserted as a fresh review of these newly linked inputs.
+
+## Continuation — HMAC command protocol and live socket tests — 2026-12-13
+
+The command endpoint now uses the `commandKey` from the encrypted session envelope and refuses Bearer credentials. `command-auth.mjs` authenticates the exact POST route, request identifier, short expiry and exact body bytes; `command-server.mjs` exposes the production handler for isolated loopback HTTP integration tests. The replay journal reserves request IDs before side effects, uses atomic private-file replacement, fsyncs the journal and parent directory, and fails closed on corrupt or unsafe files. The 34-test pass covers the reference protocol and real local sockets, but does not establish router compatibility, confidentiality through a terminating relay, durable storage across host replacement, or production readiness.
+
+The `dropbox/vip-cloud-tunnel-main.zip` archive was retrieved and reviewed during this continuation (28,566 bytes; SHA-256 `ad689f61b0ce2a0fdb1c7ac62fd83363aa8dcdd3b0084bd409da0a6a2599aadd`). It includes the long-lived GitHub Actions tunnel workflow, which was not executed and must not be used for user traffic under the documented provider-policy gate. Dropbox searches did not locate the two requested MP4 screen recordings; they remain unreviewed.

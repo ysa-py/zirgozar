@@ -22,7 +22,7 @@
 //                 has no UDP, so the exit Xray blackholes UDP instead of leaking via the runner.
 //
 // Asked for through the authenticated status channel (xray-config.mjs): POST /x starts a slot;
-// POST /x/stop stops one. The client must send the sealed commandToken and a short-lived request ID.
+// POST /x/stop stops one. The client must sign the method/path/request-ID/expiry/body digest with the sealed commandKey.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

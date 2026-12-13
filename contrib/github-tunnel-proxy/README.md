@@ -8,7 +8,8 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/exits.mjs`: isolated VPN Gate/Psiphon exit slots.
 - `agent/relays.mjs`: outbound relay setup; SSH relays require explicit known-host pins, and localtunnel is used only when an already-installed binary path is supplied.
 - `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
-- `agent/open-seal.mjs`: strict Node.js reference opener for the v2 envelope, including canonical base64url checks, authenticated session-ID binding and expiry validation. It is not an OpenWrt client and provides no persistent replay store.
+- `agent/open-seal.mjs`: strict Node.js reference opener for the v2 envelope, including canonical base64url checks, authenticated session-ID binding and expiry validation. It is not an OpenWrt client.
+- `agent/command-auth.mjs` and `agent/command-server.mjs`: method/path/request/body-bound HMAC command authentication, HTTP handler, and crash-persistent fail-closed runner replay journal.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
 - No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
@@ -21,7 +22,8 @@ This directory contains an experimental runner source bundle for code review and
 - `XRAY_VERSION` must be an exact entry in the runner's pinned release map. Unknown versions fail closed; there is no silent downgrade.
 - `GITHUB_TOKEN` is retained only in the agent process, removed from `process.env` before child launch, and is not inherited by Xray, cloudflared, Psiphon, OpenVPN or relay helpers.
 - The runner publishes only the authenticated, encrypted session envelope. X25519 private material remains client-side.
-- The status endpoint's read method is `GET /s`. Mutating exit commands use `POST /x` and `POST /x/stop`, require `Authorization: Bearer <commandToken>` from the sealed session, a unique request ID, a short expiry, validated JSON and replay protection. Older clients that used unauthenticated GET mutations are incompatible until the router-side client is updated.
+- The status endpoint's read method is `GET /s`. Mutating exit commands use `POST /x` and `POST /x/stop`, authenticated with a sealed 32-byte command key and an HMAC over method, path, request ID, expiry, and exact body digest. Signatures expire within 60 seconds. The runner persists request reservations before side effects and rejects replay after a process restart; its journal must be on private, durable storage for that guarantee. There is no bearer fallback. A compatible router signer is not included yet.
+- `GT_STATE_DIR` may point to a dedicated private persistent mount for the replay journal; default `/tmp/gt` is ephemeral and does not survive host replacement.
 - The Psiphon SOCKS path is TCP-only. UDP (including UDP DNS) is blocked in its Xray exit; it is not allowed to leak directly through the runner's default route. VPN Gate can carry UDP when the server and tunnel pass tests.
 - VPN Gate profiles are parsed through a restrictive directive allowlist and endpoint matching before OpenVPN sees them. Unknown directives are rejected; some otherwise-valid VPN Gate configurations may therefore be unsupported.
 - Relay SSH connections require explicit pinned known-host material in the `GT_RELAY_KNOWN_HOSTS` Actions secret. No trust-on-first-use fallback is permitted. The optional localtunnel helper is not downloaded dynamically.
@@ -69,9 +71,11 @@ router-side authenticated VLESS and application-level test supplies end-to-end e
 optional named-tunnel slot's local `/ready` metric is reported as `connectorReady` only; it is not
 counted as a client-reachable data path. Do not treat either signal as production readiness.
 
-## Control-command security limitation
+## Control-command security boundary
 
-The current experimental status client contract sends the decrypted `commandToken` as a Bearer authorization header. Because the VLESS inbound uses `decryption: 'none'` and a public relay may terminate the outer TLS connection, that relay can observe the command token and command contents. The replay guard is not a substitute for end-to-end command authentication. Do not use untrusted relay paths for sensitive operation until a matched router client and runner use a request MAC over method, path, request ID, expiry and body digest, with no plaintext bearer fallback. This repository does not yet contain that router client, so the limitation remains open.
+The runner now requires an HMAC-SHA256 request signature derived from a 32-byte key carried only inside the sealed session envelope. The MAC binds the HTTP method, exact route, unique request ID, expiry and SHA-256 of the exact request bytes. It has a 60-second maximum validity window; there is no plaintext bearer fallback. The runner journals accepted IDs to a mode-0600 file in a mode-0700 directory before side effects and caches bounded responses for idempotent retries. Corrupt or accessible-to-other-users journal files fail closed.
+
+This closes first-use bearer-token theft and replay across a runner process restart when its journal remains on private durable storage. It does not encrypt request bodies or status responses end-to-end: an intermediary terminating the outer TLS can observe those contents. The repository still has no router-side HMAC signer, durable client nonce store, or persistent runtime deployment, so end-to-end compatibility and production safety are not established. Do not expose sensitive command content through an untrusted relay.
 
 ## Strict reference opener and vector
 

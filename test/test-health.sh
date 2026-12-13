@@ -3,6 +3,10 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 . "$(dirname "$0")/rig.sh"
 rig_setup
+# The degraded selector requires an installed client core before it will
+# perform measurements; this stand-in exercises that real precondition.
+printf '#!/bin/sh\nexit 0\n' > "$RIG/core/xray"
+chmod +x "$RIG/core/xray"
 cat >> "$RIG/lib/zgz-common.sh" <<'EOF'
 tunnel_running() { return 0; }
 bounded() { printf '%s\n' "$*" >> "$ZGZ_RUN/service.calls"; echo ready > "$ZGZ_STATUS"; return 0; }
