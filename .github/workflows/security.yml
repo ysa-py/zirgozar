@@ -247,6 +247,16 @@ jobs:
             --gitleaks-ignore-path .gitleaksignore .
           tree_rc=$?
           set -e
+          if [ -s "$work/tree-findings.json" ]; then
+            python3 - "$work/tree-findings.json" <<'PY'
+          import json, sys
+          findings = json.load(open(sys.argv[1], encoding='utf-8'))
+          for item in findings:
+              print('Gitleaks tree finding: rule=%s file=%s line=%s fingerprint=%s' % (
+                  item.get('RuleID', '?'), item.get('File', '?'), item.get('StartLine', '?'),
+                  item.get('Fingerprint', '?')))
+          PY
+          fi
           if [ "$scan_rc" -ne 0 ] || [ "$tree_rc" -ne 0 ]; then
             echo "Secret scan failed: history=$scan_rc checked-out-tree=$tree_rc" >&2
             exit 1
