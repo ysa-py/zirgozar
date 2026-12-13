@@ -74,6 +74,18 @@ func TestEnvelopeRejectsDuplicateFields(t *testing.T) {
 	}
 }
 
+func TestSessionExpiry(t *testing.T) {
+	if err := validateSessionExpiry(time.Now().Add(time.Minute).UnixMilli(), time.Now()); err != nil {
+		t.Fatalf("future session rejected: %v", err)
+	}
+	if err := validateSessionExpiry(time.Now().Add(-time.Second).UnixMilli(), time.Now()); err == nil {
+		t.Fatal("expired session accepted")
+	}
+	if err := validateSessionExpiry(0, time.Now()); err == nil {
+		t.Fatal("missing session expiry accepted")
+	}
+}
+
 func TestEnvelopeInteroperability(t *testing.T) {
 	client, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -98,7 +110,8 @@ func TestEnvelopeInteroperability(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := "session_123"
-	plain := []byte(`{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","phase":"ready"}`)
+	plain, err := json.Marshal(session{StatusCommandKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", EndsAt: time.Now().Add(time.Hour).UnixMilli()})
+	if err != nil { t.Fatal(err) }
 	iv := make([]byte, 12)
 	if _, err = rand.Read(iv); err != nil {
 		t.Fatal(err)
