@@ -74,6 +74,6 @@ router-side authenticated VLESS and application-level test supplies end-to-end e
 optional named-tunnel slot's local `/ready` metric is reported as `connectorReady` only; it is not
 counted as a client-reachable data path. Do not treat either signal as production readiness.
 
-## Control-command security limitation
+## Control-command security status
 
-The current experimental status client contract sends the decrypted `commandToken` as a Bearer authorization header. Because the VLESS inbound uses `decryption: 'none'` and a public relay may terminate the outer TLS connection, that relay can observe the command token and command contents. The replay guard is not a substitute for end-to-end command authentication. Do not use untrusted relay paths for sensitive operation until a matched router client and runner use a request MAC over method, path, request ID, expiry and body digest, with no plaintext bearer fallback. This repository does not yet contain that router client, so the limitation remains open.
+The earlier Bearer-token design exposed command credentials to a relay that terminated the outer TLS connection. The experimental Runner has since been changed to reject Bearer authentication and require a per-session HMAC-SHA-256 request MAC. The OpenWrt companion now opens the sealed envelope and signs exact request bytes, including deterministic vector, tamper, freshness, duplicate-JSON and envelope-interoperability tests. However, the companion is not yet connected to an HTTP transport or the router's UCI/procd/LuCI lifecycle. Do not use this as a production control channel until those integration and device tests pass.
