@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// OpenWrt-side cryptographic companion for the experimental GitHub Tunnel protocol.
+// Uses only the Go standard library; build with CGO_ENABLED=0 for a static ARMv7 binary.
+package main
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+)
+
+const info = "vip-gt-session-v2"
+const maxEnvelope = 1 << 20
+
+type envelope struct {
+	V int `json:"v"`
+	Alg string `json:"alg"`
+	SID string `json:"sid"`
+	EPK string `json:"epk"`
+	IV string `json:"iv"`
+	CT string `json:"ct"`
+}
+type session struct {
+	StatusCommandKey string `json:"statusCommandKey"`
+}
+
+func b64(s string) ([]byte,error) {
+	b,err:=base64.RawURLEncoding.DecodeString(s)
+	if err!=nil || base64.RawURLEncoding.EncodeToString(b)!=s { return nil, errors.New("non-canonical base64url") }
+	return b,nil
+}
+func hkdfSHA256(ikm,salt,infoBytes []byte,n int) []byte {
+	extract:=hmac.New(sha256.New,salt); _,_=extract.Write(ikm); prk:=extract.Sum(nil)
+	out:=make([]byte,0,n); var prev []byte
+	for counter:=byte(1);len(out)<n;counter++ {
+		h:=hmac.New(sha256.New,prk); _,_=h.Write(prev); _,_=h.Write(infoBytes); _,_=h.Write([]byte{counter})
+		prev=h.Sum(nil); out=append(out,prev...)
+	}
+	return out[:n]
+}
+func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
+	if len(raw)==0 || len(raw)>maxEnvelope { return nil,errors.New("invalid envelope size") }
+	var e envelope
+	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
+	if err:=d.Decode(&e); err!=nil { return nil,err }
+	if e.V!=2 || e.Alg!="x25519-hkdf-sha256-aes256gcm" || e.SID!=sid { return nil,errors.New("unsupported or mismatched session envelope") }
+	priv,err:=ecdh.X25519().NewPrivateKey(privRaw); if err!=nil{return nil,err}
+	epkRaw,err:=b64(e.EPK); if err!=nil || len(epkRaw)!=32{return nil,errors.New("invalid ephemeral public key")}
+	epk,err:=ecdh.X25519().NewPublicKey(epkRaw); if err!=nil{return nil,err}
+	clientPub:=priv.PublicKey().Bytes()
+	shared,err:=priv.ECDH(epk); if err!=nil{return nil,err}
+	salt:=append(append([]byte{},epkRaw...),clientPub...)
+	key:=hkdfSHA256(shared,salt,[]byte(info),32)
+	iv,err:=b64(e.IV); if err!=nil || len(iv)!=12{return nil,errors.New("invalid envelope nonce")}
+	ct,err:=b64(e.CT); if err!=nil || len(ct)<16{return nil,errors.New("invalid envelope ciphertext")}
+	block,err:=aes.NewCipher(key); if err!=nil{return nil,err}
+	gcm,err:=cipher.NewGCM(block); if err!=nil{return nil,err}
+	plain,err:=gcm.Open(nil,iv,ct,[]byte(info+"|"+sid)); if err!=nil{return nil,errors.New("session envelope authentication failed")}
+	return plain,nil
+}
+
+// checkJSON rejects duplicate keys recursively before unmarshalling security-sensitive data.
+func checkJSON(raw []byte) error {
+	d:=json.NewDecoder(bytes.NewReader(raw)); d.UseNumber()
+	var value func() error
+	value=func() error {
+		t,err:=d.Token(); if err!=nil{return err}
+		switch x:=t.(type) {
+		case json.Delim:
+			switch x {
+			case '{':
+				seen:=map[string]bool{}
+				for d.More() { k,err:=d.Token(); if err!=nil{return err}; key,ok:=k.(string); if !ok{return errors.New("invalid object key")}; if seen[key]{return errors.New("duplicate JSON key")}; seen[key]=true; if err=value();err!=nil{return err} }
+				end,err:=d.Token(); if err!=nil || end!=json.Delim('}') {return errors.New("invalid JSON object")}
+			case '[':
+				for d.More(){if err=value();err!=nil{return err}}
+				end,err:=d.Token(); if err!=nil || end!=json.Delim(']'){return errors.New("invalid JSON array")}
+			default:return errors.New("unexpected JSON delimiter")
+			}
+		}
+		return nil
+	}
+	if err:=value();err!=nil{return err}
+	if _,err:=d.Token();err!=io.EOF{return errors.New("trailing JSON data")}
+	return nil
+}
+func sign(key []byte, method,path,requestID,expires string,body []byte)(string,error){
+	if len(key)!=32 || method!="POST" || (path!="/x" && path!="/x/stop") {return "",errors.New("invalid key or command target")}
+	if len(requestID)<16 || len(requestID)>64 || strings.Trim(requestID,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!="" {return "",errors.New("invalid request ID")}
+	if expires=="" || len(expires)>12 {return "",errors.New("invalid expiry")}
+	for _,c:=range expires {if c<'0'||c>'9'{return "",errors.New("invalid expiry")}}
+	exp,err:=time.ParseDuration("0s"); _=exp; _=err
+	sum:=sha256.Sum256(body)
+	canonical:=method+"\n"+path+"\n"+requestID+"\n"+expires+"\n"+hex.EncodeToString(sum[:])
+	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
+	return hex.EncodeToString(mac.Sum(nil)),nil
+}
+func fail(format string,args ...any){fmt.Fprintf(os.Stderr,format+"\n",args...);os.Exit(2)}
+func main(){
+	if len(os.Args)<2 {fail("usage: zgz-gt keygen | open | sign")}
+	switch os.Args[1] {
+	case "keygen":
+		k,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{fail("keygen: %v",err)}
+		out:=map[string]string{"privateKey":base64.RawURLEncoding.EncodeToString(k.Bytes()),"publicKey":base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())}
+		b,_:=json.Marshal(out);fmt.Println(string(b))
+	case "open":
+		f:=flag.NewFlagSet("open",flag.ExitOnError); privS:=f.String("private-key","","base64url X25519 private key"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); _=f.Parse(os.Args[2:])
+		priv,err:=b64(*privS);if err!=nil||len(priv)!=32{fail("invalid private key")}
+		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
+		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
+		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
+		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
+		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
+		// Secret goes to stdout only; caller MUST capture it in a mode-0600 file, never logs.
+		fmt.Println(s.StatusCommandKey)
+	case "sign":
+		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyS:=f.String("key","","base64url 32-byte status key"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
+		key,err:=b64(*keyS);if err!=nil{fail("invalid status key")}
+		body,err:=os.ReadFile(*bodyFile);if err!=nil{fail("read body: %v",err)};if len(body)>4096{fail("body too large")}
+		mac,err:=sign(key,*method,*path,*rid,*expiry,body);if err!=nil{fail("sign: %v",err)}
+		fmt.Println(mac)
+	default:fail("unknown command")
+	}
+}
