@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { seal, INFO, ALG } from '../agent/seal.mjs';
+import { seal, INFO, ALG, envelopeSigningMessage } from '../agent/seal.mjs';
 import { buildExitXrayConfig, exitSlots, parseVpngate } from '../agent/exits.mjs';
 import { buildXrayConfig, STATUS_HOST } from '../agent/xray-config.mjs';
 
-function openSealed(privateKey, envelope, expectedSession) {
+function openSealed(privateKey, envelope, expectedSession, publisherPublicKey) {
   assert.equal(envelope.alg, ALG);
+  assert.ok(publisherPublicKey, 'pinned publisher key required');
+  assert.equal(crypto.verify(null, envelopeSigningMessage(envelope), publisherPublicKey, Buffer.from(envelope.sig, 'base64url')), true, 'publisher signature must verify');
   const clientPub = crypto.createPublicKey(privateKey);
   const epk = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: envelope.epk }, format: 'jwk' });
   const clientRaw = Buffer.from(clientPub.export({ format: 'jwk' }).x, 'base64url');
@@ -25,20 +27,24 @@ function openSealed(privateKey, envelope, expectedSession) {
 
 test('X25519/HKDF/AES-256-GCM envelope seals the per-session status HMAC key', () => {
   const pair = crypto.generateKeyPairSync('x25519');
+  const publisher = crypto.generateKeyPairSync('ed25519');
   const pub = pair.publicKey.export({ format: 'jwk' }).x;
   const statusCommandKey = crypto.randomBytes(32).toString('base64url');
   const payload = { phase: 'transport-reachable', hosts: ['example.invalid'], statusCommandKey };
-  const envelope = seal(pub, 'session_123', payload);
+  const envelope = seal(pub, 'session_123', payload, publisher.privateKey.export({ type: 'pkcs8', format: 'pem' }));
   assert.equal(envelope.v, 2);
   assert.equal(envelope.sid, 'session_123');
   assert.equal(JSON.stringify(envelope).includes(statusCommandKey), false);
-  assert.deepEqual(openSealed(pair.privateKey, envelope, 'session_123'), payload);
-  assert.throws(() => openSealed(pair.privateKey, envelope, 'another_session'), /authenticate|unable to authenticate/i);
+  assert.deepEqual(openSealed(pair.privateKey, envelope, 'session_123', publisher.publicKey), payload);
+  assert.throws(() => openSealed(pair.privateKey, envelope, 'another_session', publisher.publicKey), /authenticate|unable to authenticate/i);
   const changedCiphertext = Buffer.from(envelope.ct, 'base64url');
   changedCiphertext[0] ^= 0x01;
   const modified = { ...envelope, ct: changedCiphertext.toString('base64url') };
-  assert.throws(() => openSealed(pair.privateKey, modified, 'session_123'));
-  assert.throws(() => seal('invalid-key', 'session_123', payload), /raw X25519/);
+  assert.throws(() => openSealed(pair.privateKey, modified, 'session_123', publisher.publicKey));
+  assert.throws(() => openSealed(pair.privateKey, envelope, 'session_123', crypto.generateKeyPairSync('ed25519').publicKey), /publisher signature/);
+  const unsigned = { ...envelope }; delete unsigned.sig;
+  assert.throws(() => openSealed(pair.privateKey, unsigned, 'session_123', publisher.publicKey), /publisher signature/);
+  assert.throws(() => seal('invalid-key', 'session_123', payload, publisher.privateKey.export({ type: 'pkcs8', format: 'pem' })), /raw X25519/);
 });
 
 test('Psiphon exit explicitly blocks UDP and never includes a direct UDP fallback', () => {
