@@ -8,6 +8,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -35,6 +36,7 @@ type envelope struct {
 	EPK string `json:"epk"`
 	IV string `json:"iv"`
 	CT string `json:"ct"`
+	Signature string `json:"sig"`
 }
 type session struct {
 	StatusCommandKey string `json:"statusCommandKey"`
@@ -88,7 +90,11 @@ func hkdfSHA256(ikm,salt,infoBytes []byte,n int) []byte {
 	}
 	return out[:n]
 }
-func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
+func envelopeSigningMessage(e envelope) []byte {
+	return []byte("vip-gt-envelope-v1\\n" + strconv.Itoa(e.V) + "\\n" + e.Alg + "\\n" + e.SID + "\\n" + e.EPK + "\\n" + e.IV + "\\n" + e.CT)
+}
+
+func openEnvelope(privRaw []byte, sid string, raw, publisherPub []byte) ([]byte,error) {
 	if len(raw)==0 || len(raw)>maxEnvelope || !utf8.Valid(raw) { return nil,errors.New("invalid envelope size or UTF-8") }
 	// Validate the envelope itself before struct decoding: encoding/json otherwise
 	// accepts duplicate fields and silently keeps the last value.
@@ -98,6 +104,8 @@ func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
 	if err:=d.Decode(&e); err!=nil { return nil,err }
 	if err:=d.Decode(new(any)); err!=io.EOF { return nil,errors.New("trailing envelope JSON") }
 	if e.V!=2 || e.Alg!="x25519-hkdf-sha256-aes256gcm" || e.SID!=sid { return nil,errors.New("unsupported or mismatched session envelope") }
+	if len(publisherPub)!=ed25519.PublicKeySize { return nil,errors.New("trusted publisher Ed25519 public key is required") }
+	sig,err:=b64(e.Signature); if err!=nil || len(sig)!=ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(publisherPub), envelopeSigningMessage(e), sig) { return nil,errors.New("publisher signature verification failed") }
 	priv,err:=ecdh.X25519().NewPrivateKey(privRaw); if err!=nil{return nil,err}
 	epkRaw,err:=b64(e.EPK); if err!=nil || len(epkRaw)!=32{return nil,errors.New("invalid ephemeral public key")}
 	epk,err:=ecdh.X25519().NewPublicKey(epkRaw); if err!=nil{return nil,err}
@@ -170,18 +178,20 @@ func main(){
 		if err=writeNewFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
 		fmt.Println("X25519 keypair created; private key file mode 0600")
 	case "open":
-		f:=flag.NewFlagSet("open",flag.ExitOnError); privFile:=f.String("private-key-file","","private key file"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); keyOut:=f.String("key-out","","status key output file (created mode 0600)"); _=f.Parse(os.Args[2:])
-		if *privFile=="" || *keyOut=="" {fail("open requires --private-key-file and --key-out")}
+		f:=flag.NewFlagSet("open",flag.ExitOnError); privFile:=f.String("private-key-file","","private key file"); publisherFile:=f.String("signing-public-key-file","","pinned Ed25519 publisher public key file"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); keyOut:=f.String("key-out","","status key output file (created mode 0600)"); _=f.Parse(os.Args[2:])
+		if *privFile=="" || *keyOut=="" || *publisherFile=="" {fail("open requires --private-key-file, --signing-public-key-file and --key-out")}
 		privText,err:=readSecret(*privFile);if err!=nil{fail("read private key: %v",err)}
 		priv,err:=b64(strings.TrimSpace(string(privText)));if err!=nil||len(priv)!=32{fail("invalid private key")}
+		pubText,err:=readSecret(*publisherFile);if err!=nil{fail("read publisher public key: %v",err)}
+		publisherPub,err:=b64(strings.TrimSpace(string(pubText)));if err!=nil || len(publisherPub)!=ed25519.PublicKeySize {fail("invalid pinned Ed25519 publisher public key")}
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
-		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
+		plain,err:=openEnvelope(priv,*sid,raw,publisherPub);if err!=nil{fail("open envelope: %v",err)}
 		s, err := decodeSession(plain); if err != nil { fail("decode session: %v", err) }
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
 		if err=validateSessionExpiry(s.EndsAt,time.Now());err!=nil{fail("session expiry: %v",err)}
 		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\n"),0600);err!=nil{fail("write status key: %v",err)}
 		if err=writeNewFile(*keyOut+".expires",[]byte(strconv.FormatInt(s.EndsAt,10)+"\n"),0600);err!=nil{_ = os.Remove(*keyOut);fail("write session expiry: %v",err)}
-		fmt.Println("Session envelope authenticated; status key and expiry stored mode 0600")
+		fmt.Println("Publisher signature verified; session envelope decrypted; status key and expiry stored mode 0600")
 	case "validate":
 		f:=flag.NewFlagSet("validate",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); _=f.Parse(os.Args[2:])
 		if *keyFile=="" {fail("validate requires --key-file")}
