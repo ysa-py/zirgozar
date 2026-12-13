@@ -157,11 +157,16 @@ func TestJSONRejectsDuplicateKeysAtEveryDepthAndExcessiveNesting(t *testing.T) {
 	for _, input := range []string{
 		`{"sid":"first","sid":"second"}`,
 		`{"payload":{"commandKey":"first","commandKey":"second"}}`,
+		`{"a":1,"\u0061":2}`,
 		strings.Repeat("[", maxJSONDepth+1) + `0` + strings.Repeat("]", maxJSONDepth+1),
 	} {
 		if err := validateJSONNoDuplicateKeys([]byte(input)); err == nil {
 			t.Errorf("accepted ambiguous or excessively nested JSON: %s", input)
 		}
+	}
+	validDepth := strings.Repeat("[", maxJSONDepth) + `0` + strings.Repeat("]", maxJSONDepth)
+	if err := validateJSONNoDuplicateKeys([]byte(validDepth)); err != nil {
+		t.Fatalf("JSON at maximum allowed nesting was rejected: %v", err)
 	}
 	if err := validateJSONNoDuplicateKeys([]byte("{\"outer\":{\"same\":1},\"other\":{\"same\":2}}")); err != nil {
 		t.Fatalf("same name in distinct objects should be valid: %v", err)

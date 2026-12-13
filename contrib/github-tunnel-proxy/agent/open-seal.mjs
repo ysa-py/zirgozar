@@ -24,8 +24,8 @@ function rejectDuplicateJSONKeys(text) {
     };
     const value = (depth) => {
         whitespace();
-        if (depth > MAX_JSON_DEPTH) throw new Error('JSON nesting exceeds limit');
         if (text[offset] === '{') {
+            if (depth >= MAX_JSON_DEPTH) throw new Error('JSON nesting exceeds limit');
             offset++;
             whitespace();
             const keys = new Set();
@@ -45,6 +45,7 @@ function rejectDuplicateJSONKeys(text) {
             throw new Error('unterminated JSON object');
         }
         if (text[offset] === '[') {
+            if (depth >= MAX_JSON_DEPTH) throw new Error('JSON nesting exceeds limit');
             offset++;
             whitespace();
             if (text[offset] === ']') { offset++; return; }

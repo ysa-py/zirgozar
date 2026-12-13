@@ -88,8 +88,14 @@ test('fixed v2 session vector opens and rejects wrong key, identity, expiry and 
   const duplicatePayload = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
     Buffer.from('{"endsAt":4102444800000,"nested":{"key":1,"key":2}}'));
   assert.throws(() => openSealedStrict(clientPrivate, duplicatePayload, envelope.sid, 2000000000000), /duplicate JSON object key/);
+  const escapedDuplicate = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
+    Buffer.from('{"endsAt":4102444800000,"a":1,"\\u0061":2}'));
+  assert.throws(() => openSealedStrict(clientPrivate, escapedDuplicate, envelope.sid, 2000000000000), /duplicate JSON object key/);
+  const nested64 = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
+    Buffer.from(`{"endsAt":4102444800000,"nested":${'['.repeat(63)}0${']'.repeat(63)}}`));
+  assert.equal(openSealedStrict(clientPrivate, nested64, envelope.sid, 2000000000000).endsAt, 4102444800000);
   const excessiveNesting = sealRaw(clientPrivate.export({ format: 'jwk' }).x, envelope.sid,
-    Buffer.from(`${'['.repeat(66)}0${']'.repeat(66)}`));
+    Buffer.from(`{"endsAt":4102444800000,"nested":${'['.repeat(64)}0${']'.repeat(64)}}`));
   assert.throws(() => openSealedStrict(clientPrivate, excessiveNesting, envelope.sid, 2000000000000), /nesting exceeds limit/);
   assert.throws(() => openSealedStrict(clientPrivate, envelope, envelope.sid, Number.NaN), /clock value/);
   assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, ct: envelope.ct.slice(0, -4) }, envelope.sid, 2000000000000));
