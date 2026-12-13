@@ -58,3 +58,12 @@ GitHub Actions usage allowances are plan-dependent and are not a fixed number of
 - Read [the current policy assessment](../../docs/POLICY_RISK.md) before further work.
 - Quick Tunnels are documented by Cloudflare for testing and development and have no uptime guarantee; they are not a production availability promise.
 - The supplied runner archive did not include a licence or source manifest. Upstream MLMVPN file provenance and applicable notices remain under review. Do not strip copyright or licence notices from any source that is later established to be derived from an upstream project.
+
+## Readiness semantics
+
+The runner's WebSocket probe validates transport reachability (HTTP 101 and the WebSocket accept
+proof) only. It does **not** prove VLESS client authentication or successful application traffic.
+Accordingly, this source reports `transport-reachable`, never `ready`, until a separate
+router-side authenticated VLESS and application-level test supplies end-to-end evidence. The
+optional named-tunnel slot's local `/ready` metric is reported as `connectorReady` only; it is not
+counted as a client-reachable data path. Do not treat either signal as production readiness.

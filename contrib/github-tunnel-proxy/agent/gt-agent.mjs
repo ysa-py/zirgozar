@@ -89,7 +89,14 @@ const result = { v: 2, rev, phase: 'starting', hosts: [], wsPath: S.wsPath, comm
     xrayVersion: XRAY_VERSION, runner: {}, startedAt: T0, endsAt: DEADLINE, ending: false, errors: [], exits: [], catalog: null,
     // The ways in that are not Cloudflare: [{ host, kind }] (relays.mjs). A field of its own, so a
     // client that knows only quick tunnels never meets a name it would refuse.
-    relays: [] };
+    relays: [], transportReachable: false, endToEndVerified: false };
+function updatePathReadiness() {
+    result.transportReachable = result.hosts.length > 0 || result.relays.length > 0;
+    // A WebSocket 101 proves only that the edge reaches the inbound. It does not authenticate
+    // VLESS or prove application traffic. The router-side E2E verifier is not in this bundle.
+    result.endToEndVerified = false;
+    result.phase = result.transportReachable ? 'transport-reachable' : 'failed';
+}
 const fail = (where, e) => { const msg = `${where}: ${e && e.message ? e.message : e}`.replace(/(token|authorization|password|secret)[=: ]+[^ ]+/ig, '$1=[redacted]'); result.errors.push(msg.slice(0, 200)); if (result.errors.length > 50) result.errors.shift(); log(`ERROR ${msg.slice(0, 200)}`); };
 
 // ── publishing ──────────────────────────────────────────────────────────────────
@@ -469,7 +476,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
     fs.writeFileSync(path.join(WORK, 'xray.json'), JSON.stringify(buildXrayConfig({ uuid: S.uuid, wsPath: S.wsPath, exits: exitSlots(EXIT_UUIDS) })));
     exitBroker = createExitBroker({ work: WORK, log, sleep, pexec, xrayBin: XRAY_BIN, fetchPinned, onChange: () => {
         Object.assign(result, exitBroker.publicState());
-        if (result.phase === 'ready') {
+        if (result.transportReachable) {
             if (exitPublishTimer) clearTimeout(exitPublishTimer);
             exitPublishTimer = setTimeout(() => { exitPublishTimer = null; publish().catch((e) => fail('exit publish', e)); }, 1000);
         }
@@ -489,7 +496,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
     relayManager = relays;
     const relayP = await relays.begin();
     // The client only ever learns whether its slot answers — never the token, never an id.
-    if (SLOT) result.slot = { name: SLOT, ready: false };
+    if (SLOT) result.slot = { name: SLOT, ready: false, connectorReady: false, endToEndVerified: false };
     const geoP = (async () => {
         const geo = await curlJson('https://api.ip.sb/geoip') || await curlJson('https://ipinfo.io/json');
         if (geo) result.runner = { ip: geo.ip, country: geo.country_code || geo.country, city: geo.city, org: geo.organization || geo.asn_organization || geo.org };
@@ -503,21 +510,21 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
     // and anything that comes up after is published as it does (the client's status channel
     // picks it up).
     const bringing = tunnels.map((t) => bring(t).then(() => t.ok, () => false));
-    const slotP = slotProc ? bringSlot().then((ok) => { result.slot.ready = ok; return ok; }, () => false) : Promise.resolve(false);
+    const slotP = slotProc ? bringSlot().then((ok) => { result.slot.connectorReady = ok; return false; }, () => false) : Promise.resolve(false);
     const all = Promise.all([...bringing, slotP, ...relayP]);
-    await firstTrue([...bringing, slotP, ...relayP]);
+    await firstTrue([...bringing, ...relayP]);
     await Promise.race([all, sleep(8000)]);
     await Promise.race([geoP, sleep(5000)]);
     result.hosts = liveHosts();
     result.relays = relays.live();
-    const describe = () => `tunnels: ${tunnels.map((t) => (t.ok ? 'ok' : t.host === null && !t.status ? '…' : `FAIL(${t.status || 'no host'})`)).join(' ')}; stable ${SLOT || '-'}: ${result.slot && result.slot.ready ? 'ready' : SLOT && !SLOT_TOKEN ? 'no token' : SLOT ? 'not yet' : 'off'}; relays: ${relays.describe()}`;
+    const describe = () => `tunnels: ${tunnels.map((t) => (t.ok ? 'ok' : t.host === null && !t.status ? '…' : `FAIL(${t.status || 'no host'})`)).join(' ')}; stable ${SLOT || '-'} connector: ${result.slot && result.slot.connectorReady ? 'connected; path unverified' : SLOT && !SLOT_TOKEN ? 'no token' : SLOT ? 'not yet' : 'off'}; relays: ${relays.describe()}`;
     log(describe());
 
     // Any path is a way in: the quick tunnels, the stable one, or a relay alone.
-    const usable = () => result.hosts.length > 0 || !!(result.slot && result.slot.ready) || result.relays.length > 0;
-    result.phase = usable() ? 'ready' : 'failed';
+    updatePathReadiness();
+    const usable = () => result.transportReachable;
     const published = await publish();
-    if (!usable() || !published) { log(!usable() ? 'no tunnel came up' : 'session publication failed; refusing to report READY'); await shutdown(1); return; }
+    if (!usable() || !published) { log(!usable() ? 'no tunnel came up' : 'session publication failed; refusing to report transport reachability'); await shutdown(1); return; }
     relays.started();
     // The countries an exit can be asked for — fetched once the session is open, never before it —
     // then the ones the user chose (the `exits` input), started now so they are ready by the time
@@ -532,6 +539,8 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
     all.then(async () => {
         const before = JSON.stringify([result.hosts, result.slot]);
         result.hosts = liveHosts();
+        result.relays = relays.live();
+        updatePathReadiness();
         if (JSON.stringify([result.hosts, result.slot]) !== before) { log(`late: ${describe()}`); await publish(); }
     }).catch((e) => fail('late path publication', e));
 
@@ -574,7 +583,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             if (slotProc && !slotProc.spawnError && slotProc.exitCode === null) {
                 if (await slotReady()) {
                     slotMisses = 0;
-                    if (!result.slot.ready) { result.slot.ready = true; changed = true; log('stable tunnel ready'); }
+                    if (!result.slot.connectorReady) { result.slot.connectorReady = true; changed = true; log('stable tunnel connector ready; data path remains unverified'); }
                 } else if (++slotMisses >= HEALTH_MISSES) {
                     log('stable tunnel stopped answering; restarting its connector');
                     try { slotProc.kill('SIGKILL'); } catch (e) {}
@@ -587,7 +596,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             startSlot();
             slotMisses = 0;
             const ok = await bringSlot();
-            if (result.slot.ready !== ok) { result.slot.ready = ok; changed = true; }
+            if (result.slot.connectorReady !== ok) { result.slot.connectorReady = ok; changed = true; }
         }
         for (const t of tunnels) {
             if (t.bringing || (!t.proc.spawnError && t.proc.exitCode === null)) continue;
@@ -599,7 +608,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
         }
         // Said once, well before the end: the client uses it to have the next session ready.
         if (!result.ending && DEADLINE - Date.now() <= ENDING_LEAD_MS) { result.ending = true; changed = true; log('session ending soon'); }
-        if (changed) { result.hosts = liveHosts(); await publish(); }
+        if (changed) { result.hosts = liveHosts(); result.relays = relays.live(); updatePathReadiness(); await publish(); }
     }
     log('session over');
     await shutdown(0);

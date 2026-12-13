@@ -112,3 +112,25 @@ test('late path publication failures are caught and recorded', () => {
     'late publication rejections must be reported through the runner failure path',
   );
 });
+
+test('runner distinguishes transport reachability from authenticated end-to-end readiness', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.ok(agent.includes('endToEndVerified: false'));
+  assert.ok(agent.includes("result.phase = result.transportReachable ? 'transport-reachable' : 'failed';"));
+  assert.ok(agent.includes('result.endToEndVerified = false;'));
+  assert.ok(!agent.includes("result.phase = usable() ? 'ready' : 'failed';"));
+});
+
+test('local named-tunnel connector readiness is not counted as a verified client path', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.ok(agent.includes('connectorReady: false'));
+  assert.ok(agent.includes('result.slot.connectorReady = ok; return false;'));
+  assert.ok(!agent.includes('result.slot.ready = ok'));
+  assert.ok(agent.includes('await firstTrue([...bringing, ...relayP]);'));
+});
