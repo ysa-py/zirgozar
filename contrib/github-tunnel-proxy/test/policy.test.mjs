@@ -96,3 +96,19 @@ test('runner republishes tunnels recovered after their first health probe failed
   assert.match(agent, /secondaryLimit = false/);
   assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
 });
+
+test('late path publication failures are caught and recorded', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  const start = agent.indexOf('all.then(async () => {');
+  assert.notEqual(start, -1, 'late path publication continuation must exist');
+  const end = agent.indexOf('    // Stay up;', start);
+  assert.notEqual(end, -1, 'late path publication continuation boundary must exist');
+  const continuation = agent.slice(start, end);
+  assert.ok(
+    continuation.includes("}).catch((e) => fail('late path publication', e));"),
+    'late publication rejections must be reported through the runner failure path',
+  );
+});

@@ -533,7 +533,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
         const before = JSON.stringify([result.hosts, result.slot]);
         result.hosts = liveHosts();
         if (JSON.stringify([result.hosts, result.slot]) !== before) { log(`late: ${describe()}`); await publish(); }
-    });
+    }).catch((e) => fail('late path publication', e));
 
     // Stay up; bring back whatever dies — a process that exits, or a tunnel Cloudflare stopped
     // serving while its process kept running — and tell the client where it went.

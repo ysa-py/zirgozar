@@ -29,6 +29,7 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 | GT-118 | Process privilege | CAP_NET_RAW is set on a dedicated xray-exit copy, not the main inbound Xray executable | Added policy regression guard; runner CI queued | Source fix; CI pending |
 | GT-119 | OpenVPN logging | Overrides imported profile verbosity with --verb 3 to reduce packet-level logging growth on long-lived daemon files | Added policy regression guard; runner CI queued | Source fix; CI pending |
 | GT-120 | Secret scanning | Security workflow now scans the checked-out merge result with Gitleaks dir in addition to history, covering merge-resolution-only content | Added policy regression guard; security workflow CI queued | Source fix; CI pending |
+| GT-121 | Promise rejection handling | The late `Promise.all(...).then(async ...)` continuation awaited a follow-up publication without a terminal rejection handler; an unexpected seal/publication failure could become an unhandled rejection. Added a failure-path handler that records the error through `fail()` | Added a targeted policy regression test for the exact continuation; runner CI required | Source fix; CI pending |
 
 ## Open defects and unimplemented acceptance items
 
