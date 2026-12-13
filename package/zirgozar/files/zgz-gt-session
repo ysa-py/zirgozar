@@ -33,7 +33,7 @@ case "${1:-}" in
     fi
     tmp="$STATE/publisher.pub.$"
     trap 'rm -f "$tmp"' EXIT HUP INT TERM
-    printf '%s\\n' "$key" > "$tmp"
+    printf '%s\n' "$key" > "$tmp"
     chmod 600 "$tmp"
     mv "$tmp" "$STATE/publisher.pub"
     echo "publisher Ed25519 key pinned"
