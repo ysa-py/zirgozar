@@ -130,7 +130,7 @@ func sign(key []byte, method,path,requestID,expires string,body []byte)(string,e
 	for _,c:=range expires {if c<'0'||c>'9'{return "",errors.New("invalid expiry")}}
 	unix,err:=strconv.ParseInt(expires,10,64); if err!=nil{return "",errors.New("invalid expiry")}
 	now:=time.Now().Unix()
-	if unix < now-30 || unix > now+120 { return "",errors.New("expiry outside allowed time window") }
+	if strconv.FormatInt(unix,10)!=expires { return "",errors.New("non-canonical expiry") }; if unix < now-30 || unix > now+120 { return "",errors.New("expiry outside allowed time window") }
 	sum:=sha256.Sum256(body)
 	canonical:=method+"\n"+path+"\n"+requestID+"\n"+expires+"\n"+hex.EncodeToString(sum[:])
 	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
