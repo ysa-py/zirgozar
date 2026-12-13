@@ -17,7 +17,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install ShellCheck
-        run: sudo apt-get update -qq && sudo apt-get install -y shellcheck busybox-static
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The hosted Ubuntu image may contain a preconfigured Microsoft
+          # production feed. It is unrelated to these tools and has returned
+          # transient 403/unsigned InRelease errors, which abort apt-get update.
+          # Disable only source-list files that point at that third-party feed;
+          # keep the Ubuntu archive sources used to install ShellCheck/BusyBox.
+          while IFS= read -r -d '' source_file; do
+            if grep -q 'packages.microsoft.com' "$source_file"; then
+              sudo mv -- "$source_file" "${source_file}.zirgozar-disabled"
+            fi
+          done < <(sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \\( -name '*.list' -o -name '*.sources' \\) -print0)
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck busybox-static
       - name: Scan shell scripts (error severity)
         shell: bash
         run: |
