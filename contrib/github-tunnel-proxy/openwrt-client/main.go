@@ -39,6 +39,22 @@ type session struct {
 	StatusCommandKey string `json:"statusCommandKey"`
 }
 
+func writeNewFile(path string, data []byte, mode os.FileMode) error {
+	f,err:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,mode)
+	if err!=nil{return err}
+	ok:=false
+	defer func(){_ = f.Close(); if !ok {_ = os.Remove(path)}}()
+	if _,err=f.Write(data);err!=nil{return err}
+	if err=f.Sync();err!=nil{return err}
+	if err=f.Close();err!=nil{return err}
+	ok=true
+	return nil
+}
+func readSecret(path string) ([]byte,error) {
+	st,err:=os.Stat(path);if err!=nil{return nil,err}
+	if st.Mode().Perm() & 0077 != 0 {return nil,errors.New("secret file permissions must be 0600 or stricter")}
+	return os.ReadFile(path)
+}
 func b64(s string) ([]byte,error) {
 	b,err:=base64.RawURLEncoding.DecodeString(s)
 	if err!=nil || base64.RawURLEncoding.EncodeToString(b)!=s { return nil, errors.New("non-canonical base64url") }
@@ -58,6 +74,7 @@ func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
 	var e envelope
 	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
 	if err:=d.Decode(&e); err!=nil { return nil,err }
+	if err:=d.Decode(new(any)); err!=io.EOF { return nil,errors.New("trailing envelope JSON") }
 	if e.V!=2 || e.Alg!="x25519-hkdf-sha256-aes256gcm" || e.SID!=sid { return nil,errors.New("unsupported or mismatched session envelope") }
 	priv,err:=ecdh.X25519().NewPrivateKey(privRaw); if err!=nil{return nil,err}
 	epkRaw,err:=b64(e.EPK); if err!=nil || len(epkRaw)!=32{return nil,errors.New("invalid ephemeral public key")}
@@ -77,25 +94,26 @@ func openEnvelope(privRaw []byte, sid string, raw []byte) ([]byte,error) {
 // checkJSON rejects duplicate keys recursively before unmarshalling security-sensitive data.
 func checkJSON(raw []byte) error {
 	d:=json.NewDecoder(bytes.NewReader(raw)); d.UseNumber()
-	var value func() error
-	value=func() error {
+	var value func(int) error
+	value=func(depth int) error {
+		if depth>64{return errors.New("JSON nesting limit exceeded")}
 		t,err:=d.Token(); if err!=nil{return err}
 		switch x:=t.(type) {
 		case json.Delim:
 			switch x {
 			case '{':
 				seen:=map[string]bool{}
-				for d.More() { k,err:=d.Token(); if err!=nil{return err}; key,ok:=k.(string); if !ok{return errors.New("invalid object key")}; if seen[key]{return errors.New("duplicate JSON key")}; seen[key]=true; if err=value();err!=nil{return err} }
+				for d.More() { k,err:=d.Token(); if err!=nil{return err}; key,ok:=k.(string); if !ok{return errors.New("invalid object key")}; if seen[key]{return errors.New("duplicate JSON key")}; seen[key]=true; if err=value(depth+1);err!=nil{return err} }
 				end,err:=d.Token(); if err!=nil || end!=json.Delim('}') {return errors.New("invalid JSON object")}
 			case '[':
-				for d.More(){if err=value();err!=nil{return err}}
+				for d.More(){if err=value(depth+1);err!=nil{return err}}
 				end,err:=d.Token(); if err!=nil || end!=json.Delim(']'){return errors.New("invalid JSON array")}
 			default:return errors.New("unexpected JSON delimiter")
 			}
 		}
 		return nil
 	}
-	if err:=value();err!=nil{return err}
+	if err:=value(0);err!=nil{return err}
 	if _,err:=d.Token();err!=io.EOF{return errors.New("trailing JSON data")}
 	return nil
 }
@@ -126,24 +144,24 @@ func main(){
 		f:=flag.NewFlagSet("keygen",flag.ExitOnError); privOut:=f.String("private-out","","private key output file (created mode 0600)"); pubOut:=f.String("public-out","","public key output file"); _=f.Parse(os.Args[2:])
 		if *privOut=="" || *pubOut=="" {fail("keygen requires --private-out and --public-out")}
 		k,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{fail("keygen: %v",err)}
-		if err=os.WriteFile(*privOut,[]byte(base64.RawURLEncoding.EncodeToString(k.Bytes())+"\\n"),0600);err!=nil{fail("write private key: %v",err)}
-		if err=os.WriteFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
+		if err=writeNewFile(*privOut,[]byte(base64.RawURLEncoding.EncodeToString(k.Bytes())+"\\n"),0600);err!=nil{fail("write private key: %v",err)}
+		if err=writeNewFile(*pubOut,[]byte(base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())+"\\n"),0644);err!=nil{_ = os.Remove(*privOut);fail("write public key: %v",err)}
 		fmt.Println("X25519 keypair created; private key file mode 0600")
 	case "open":
 		f:=flag.NewFlagSet("open",flag.ExitOnError); privFile:=f.String("private-key-file","","private key file"); sid:=f.String("session-id","","session ID"); file:=f.String("envelope","","envelope JSON file"); keyOut:=f.String("key-out","","status key output file (created mode 0600)"); _=f.Parse(os.Args[2:])
 		if *privFile=="" || *keyOut=="" {fail("open requires --private-key-file and --key-out")}
-		privText,err:=os.ReadFile(*privFile);if err!=nil{fail("read private key: %v",err)}
+		privText,err:=readSecret(*privFile);if err!=nil{fail("read private key: %v",err)}
 		priv,err:=b64(strings.TrimSpace(string(privText)));if err!=nil||len(priv)!=32{fail("invalid private key")}
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
 		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
 		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
 		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
-		if err=os.WriteFile(*keyOut,[]byte(s.StatusCommandKey+"\\n"),0600);err!=nil{fail("write status key: %v",err)}
+		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\\n"),0600);err!=nil{fail("write status key: %v",err)}
 		fmt.Println("Session envelope authenticated; status key stored mode 0600")
 	case "sign":
 		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
-		if *keyFile=="" {fail("sign requires --key-file")}; keyText,err:=os.ReadFile(*keyFile);if err!=nil{fail("read status key: %v",err)}; key,err:=b64(strings.TrimSpace(string(keyText)));if err!=nil{fail("invalid status key")}
+		if *keyFile=="" {fail("sign requires --key-file")}; keyText,err:=readSecret(*keyFile);if err!=nil{fail("read status key: %v",err)}; key,err:=b64(strings.TrimSpace(string(keyText)));if err!=nil{fail("invalid status key")}
 		body,err:=os.ReadFile(*bodyFile);if err!=nil{fail("read body: %v",err)};if len(body)>4096{fail("body too large")}
 		mac,err:=sign(key,*method,*path,*rid,*expiry,body);if err!=nil{fail("sign: %v",err)}
 		fmt.Println(mac)
