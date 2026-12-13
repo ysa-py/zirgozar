@@ -192,13 +192,107 @@ export function sanitizeVpngateConfig(encoded, candidate = {}) {
     return `${output.join('\n')}\n`;
 }
 
+
+
+/** HMAC-SHA-256 status-command authentication. The key is per-session and must only be
+ * delivered inside the authenticated X25519/AES-GCM session envelope. */
+export function createStatusCommandKey() {
+    return crypto.randomBytes(32).toString('base64url');
+}
+
+export function statusCommandMac({ key, method, path, requestId, expires, body }) {
+    const keyBytes = Buffer.isBuffer(key) ? key : Buffer.from(String(key || ''), 'base64url');
+    if (keyBytes.length !== 32) throw new Error('invalid status command key');
+    const bodyBytes = Buffer.isBuffer(body) ? body : Buffer.from(body || '');
+    const digest = crypto.createHash('sha256').update(bodyBytes).digest('hex');
+    const canonical = [String(method).toUpperCase(), String(path), String(requestId), String(expires), digest].join('\n');
+    return crypto.createHmac('sha256', keyBytes).update(canonical, 'utf8').digest('hex');
+}
+
+export function verifyStatusCommand({ key, method, path, requestId, expires, mac, body, now = Date.now() }) {
+    const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body || '');
+    if (bytes.length > 4096 || String(method) !== 'POST' || !['/x', '/x/stop'].includes(path) ||
+        !/^[A-Za-z0-9_-]{16,64}$/.test(String(requestId || '')) ||
+        !/^(0|[1-9][0-9]{0,11})$/.test(String(expires || '')) ||
+        !/^[a-f0-9]{64}$/.test(String(mac || ''))) return false;
+    const expiry = Number(expires);
+    if (!Number.isSafeInteger(expiry) || expiry * 1000 < now - 30000 || expiry * 1000 > now + 120000) return false;
+    let expected;
+    try { expected = Buffer.from(statusCommandMac({ key, method, path, requestId, expires, body: bytes }), 'hex'); }
+    catch (e) { return false; }
+    const supplied = Buffer.from(String(mac), 'hex');
+    return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+/** Parse JSON while rejecting duplicate object keys (JSON.parse alone silently keeps the last). */
+export function parseJsonObjectNoDuplicateKeys(source) {
+    const text = String(source);
+    let i = 0;
+    const ws = () => { while (/[\\t\\n\\r ]/.test(text[i] || '') && i < text.length) i++; };
+    const stringToken = () => {
+        const start = i;
+        if (text[i++] !== '"') throw new Error('expected JSON string');
+        while (i < text.length) {
+            const c = text[i++];
+            if (c === '"') return JSON.parse(text.slice(start, i));
+            if (c === '\\\\') {
+                if (i >= text.length) throw new Error('invalid JSON escape');
+                i++;
+            } else if (c.charCodeAt(0) < 0x20) throw new Error('invalid JSON string');
+        }
+        throw new Error('unterminated JSON string');
+    };
+    const value = () => {
+        ws();
+        if (text[i] === '{') {
+            i++; ws();
+            const keys = new Set();
+            if (text[i] === '}') { i++; return; }
+            while (i < text.length) {
+                ws();
+                const key = stringToken();
+                if (keys.has(key)) throw new Error('duplicate JSON object key');
+                keys.add(key); ws();
+                if (text[i++] !== ':') throw new Error('invalid JSON object');
+                value(); ws();
+                if (text[i] === '}') { i++; return; }
+                if (text[i++] !== ',') throw new Error('invalid JSON object');
+            }
+            throw new Error('unterminated JSON object');
+        }
+        if (text[i] === '[') {
+            i++; ws();
+            if (text[i] === ']') { i++; return; }
+            while (i < text.length) {
+                value(); ws();
+                if (text[i] === ']') { i++; return; }
+                if (text[i++] !== ',') throw new Error('invalid JSON array');
+            }
+            throw new Error('unterminated JSON array');
+        }
+        if (text[i] === '"') { stringToken(); return; }
+        const start = i;
+        while (i < text.length && !/[\\s,\\]}]/.test(text[i])) i++;
+        if (start === i) throw new Error('invalid JSON value');
+        const token = text.slice(start, i);
+        if (!/^(?:true|false|null|-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)$/.test(token)) {
+            throw new Error('invalid JSON value');
+        }
+    };
+    value(); ws();
+    if (i !== text.length) throw new Error('trailing JSON data');
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('command body must be an object');
+    return parsed;
+}
+
 /** Idempotent request-ID replay guard with a short, bounded expiry window. */
 export function createReplayGuard({ maxEntries = 1024 } = {}) {
     const seen = new Map();
     return function accept(requestId, expiresAt, digest, now = Date.now()) {
         for (const [id, entry] of seen) if (entry.expiresAt < now) seen.delete(id);
-        if (!/^[A-Za-z0-9_-]{16,96}$/.test(String(requestId || '')) ||
-            !Number.isSafeInteger(expiresAt) || expiresAt < now || expiresAt > now + 60000 ||
+        if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(requestId || '')) ||
+            !Number.isSafeInteger(expiresAt) || expiresAt * 1000 < now - 30000 || expiresAt * 1000 > now + 120000 ||
             !/^[a-f0-9]{64}$/.test(String(digest || ''))) return { ok: false, replay: false };
         const previous = seen.get(requestId);
         if (previous) return { ok: previous.digest === digest, replay: true, response: previous.response || null };

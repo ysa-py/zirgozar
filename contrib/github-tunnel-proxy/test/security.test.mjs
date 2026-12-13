@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   safeChildEnv, selectXrayVersion, verifyWebSocketUpgrade,
   sanitizeVpngateConfig, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN,
+  createStatusCommandKey, statusCommandMac, verifyStatusCommand, parseJsonObjectNoDuplicateKeys,
 } from '../agent/security.mjs';
 
 const hash = 'a'.repeat(64);
@@ -114,4 +115,41 @@ test('cloudflared pin matches the verified official linux-amd64 release asset', 
     '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef',
   );
   assert.match(CLOUDFLARED_PIN.sha256, /^[a-f0-9]{64}$/);
+});
+
+
+test('status-command HMAC matches the deterministic cross-language vector', () => {
+  const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
+  const body = Buffer.from('{"cc":"DE","provider":"psiphon","requestId":"req-0001","expiresAt":1797148800}', 'utf8');
+  assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
+    'bfae7285ac8b885d7623d4df05a0b3554f982856e5612fbde77ebee189152530');
+  assert.equal(statusCommandMac({ key, method: 'POST', path: '/x', requestId: 'req-0001',
+    expires: '1797148800', body }),
+    '5a670ba0f417c24f3616230c45a73d54ed497eb9b0ab13b482f3ca3fd91c9359');
+});
+
+test('status-command verifier authenticates exact bytes, path, method, key and bounded freshness', () => {
+  const key = createStatusCommandKey();
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  const now = 1797148800000;
+  const expires = '1797148860';
+  const body = Buffer.from('{"cc":"DE","provider":"psiphon"}');
+  const mac = statusCommandMac({ key, method: 'POST', path: '/x', requestId: 'request_identifier_123', expires, body });
+  const base = { key, method: 'POST', path: '/x', requestId: 'request_identifier_123', expires, mac, body, now };
+  assert.equal(verifyStatusCommand(base), true);
+  assert.equal(verifyStatusCommand({ ...base, path: '/x/stop' }), false);
+  assert.equal(verifyStatusCommand({ ...base, method: 'GET' }), false);
+  assert.equal(verifyStatusCommand({ ...base, key: createStatusCommandKey() }), false);
+  assert.equal(verifyStatusCommand({ ...base, body: Buffer.from(body.toString() + ' ') }), false);
+  assert.equal(verifyStatusCommand({ ...base, expires: '1797149101' }), false);
+  assert.equal(verifyStatusCommand({ ...base, expires: '01797148860' }), false);
+  assert.equal(verifyStatusCommand({ ...base, mac: mac.toUpperCase() }), false);
+});
+
+test('status command JSON parser rejects duplicate keys, invalid shapes and trailing data', () => {
+  assert.deepEqual(parseJsonObjectNoDuplicateKeys('{"cc":"DE","nested":{"a":1}}'), { cc: 'DE', nested: { a: 1 } });
+  assert.throws(() => parseJsonObjectNoDuplicateKeys('{"cc":"DE","cc":"US"}'), /duplicate/);
+  assert.throws(() => parseJsonObjectNoDuplicateKeys('{"x":{"a":1,"a":2}}'), /duplicate/);
+  assert.throws(() => parseJsonObjectNoDuplicateKeys('[]'), /object/);
+  assert.throws(() => parseJsonObjectNoDuplicateKeys('{"x":1} trailing'), /invalid|trailing/);
 });

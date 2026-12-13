@@ -23,7 +23,7 @@ import { seal } from './seal.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
 import { createRelays, wsProbe } from './relays.mjs';
-import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN } from './security.mjs';
+import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN, createStatusCommandKey, verifyStatusCommand, parseJsonObjectNoDuplicateKeys } from './security.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
@@ -83,8 +83,8 @@ for (const v of EXIT_UUIDS) console.log(`::add-mask::${v}`);
 
 let rev = 0;
 const DEADLINE = T0 + KEEP_ALIVE_MINUTES * 60 * 1000;
-const COMMAND_TOKEN = rnd(32);
-const result = { v: 2, rev, phase: 'starting', hosts: [], wsPath: S.wsPath, commandToken: COMMAND_TOKEN,
+const STATUS_COMMAND_KEY = createStatusCommandKey();
+const result = { v: 2, rev, phase: 'starting', hosts: [], wsPath: S.wsPath, statusCommandKey: STATUS_COMMAND_KEY,
     uuids: { direct: S.uuid, ...Object.fromEntries(EXIT_UUIDS.map((u, i) => [`x${i + 1}`, u])) },
     xrayVersion: XRAY_VERSION, runner: {}, startedAt: T0, endsAt: DEADLINE, ending: false, errors: [], exits: [], catalog: null,
     // The ways in that are not Cloudflare: [{ host, kind }] (relays.mjs). A field of its own, so a
@@ -375,32 +375,43 @@ function startStatusServer() {
         if (req.method !== 'POST' || !['/x', '/x/stop'].includes(url.pathname) || !exitBroker) {
             res.writeHead(404); res.end(); return;
         }
-        const auth = String(req.headers.authorization || '');
-        const expected = Buffer.from(`Bearer ${COMMAND_TOKEN}`);
-        const supplied = Buffer.from(auth);
-        if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
-            res.writeHead(401); res.end(); return;
-        }
         const now = Date.now();
         commandWindow = commandWindow.filter((t) => t > now - 60000);
         if (commandWindow.length >= 20) { res.writeHead(429, { 'Retry-After': '60' }); res.end(); return; }
-        if (Number(req.headers['content-length'] || 0) > 4096) { res.writeHead(413); res.end(); return; }
-        let raw = '';
+        const declaredLength = req.headers['content-length'];
+        if ((declaredLength != null && (!/^(0|[1-9]\\d*)$/.test(String(declaredLength)) || Number(declaredLength) > 4096))) {
+            res.writeHead(413); res.end(); return;
+        }
         try {
+            const chunks = [];
+            let total = 0;
             for await (const chunk of req) {
-                raw += chunk.toString('utf8');
-                if (Buffer.byteLength(raw) > 4096) { res.writeHead(413); res.end(); return; }
+                const bytes = Buffer.from(chunk);
+                total += bytes.length;
+                if (total > 4096) { res.writeHead(413); res.end(); return; }
+                chunks.push(bytes);
             }
-            const body = JSON.parse(raw);
-            if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid command body');
+            const raw = Buffer.concat(chunks);
+            let rawText;
+            try { rawText = new TextDecoder('utf-8', { fatal: true }).decode(raw); }
+            catch (e) { res.writeHead(400); res.end(); return; }
+            const requestId = String(req.headers['x-gt-request-id'] || '');
+            const expires = String(req.headers['x-gt-expires'] || '');
+            const suppliedMac = String(req.headers['x-gt-auth'] || '');
+            if (req.headers.authorization || !verifyStatusCommand({
+                key: STATUS_COMMAND_KEY, method: req.method, path: url.pathname,
+                requestId, expires, mac: suppliedMac, body: raw, now,
+            })) { res.writeHead(401); res.end(); return; }
+            const body = parseJsonObjectNoDuplicateKeys(rawText);
             if (url.pathname === '/x') {
                 if (!/^[A-Za-z]{2}$/.test(String(body.cc || '')) ||
                     (body.provider != null && !['', 'psiphon', 'vpngate'].includes(String(body.provider)))) {
                     res.writeHead(400); res.end(); return;
                 }
             } else if (!/^x[1-6]$/.test(String(body.id || ''))) { res.writeHead(400); res.end(); return; }
-            const requestId = String(body.requestId || '');
-            const expiresAt = Number(body.expiresAt);
+            if (body.requestId != null && body.requestId !== requestId) { res.writeHead(400); res.end(); return; }
+            if (body.expiresAt != null && String(body.expiresAt) !== expires) { res.writeHead(400); res.end(); return; }
+            const expiresAt = Number(expires);
             const digest = crypto.createHash('sha256').update(raw).digest('hex');
             const accepted = acceptCommandId(requestId, expiresAt, digest, now);
             if (!accepted.ok) { res.writeHead(accepted.replay ? 409 : 400); res.end(); return; }
