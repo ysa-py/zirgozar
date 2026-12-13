@@ -125,3 +125,16 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Commits: `eaeda1bd1df16455c7e7be26dcf52028463667f7` (runner fix), `946a8f93a2b0823cc2a03a596943237e7755d6d8` (regression test), `969fb2f0abd2c0b820d93ae800651b08202ec0f1` (bug ledger).
 - GitHub Actions for the preceding head `8b7970f5365993f54a373f379ac1286a54a2a77f` were still queued when checked (runner tests, package build, coverage, CodeQL, parser fuzzing). New commits require fresh CI; **no CI pass is claimed**. Direct Git clone from this environment failed due DNS/network access, so the complete repository test suite was not run locally.
 - PR #10 remains open/Draft. No change to `master`, no force-push, no history rewrite. The provider-policy block on persistent GitHub-hosted user-traffic tunneling remains. Production router/LuCI/device/E2E/offline/hardware acceptance remains incomplete.
+
+
+## Post-merge continuation checkpoint — 2026-12-13
+
+- Verified PR #10 is **merged**, not open: merge commit `abeeed8cd12af2fbc476bd6654863dd64afa8190`; master remains public.
+- Corrected earlier progress text that described PR #10 as open/Draft. Those statements were accurate at the time they were written but are now historical.
+- The latest queried Actions runs for merge head `3c08803770d0b87d9a5479f2295dbf14792badc5` (runner tests, package build, coverage, CodeQL and parser fuzzing) were still **queued**. Their conclusions are unknown; no passing CI claim is made.
+- The supplied ZIP was independently re-opened and audited. It is an older source snapshot than the merged `contrib/github-tunnel-proxy/` code; its five JavaScript modules pass syntax parsing (5/5), but the workflow and runner contain the archive-specific issues listed in `docs/INPUT_ARCHIVE_AUDIT.md`.
+- Both supplied recordings were inspected. The first visibly requests broad repository and personal-user-data authorization and later displays “Session ready — not connected”; neither recording proves end-to-end application traffic, renewal, or offline recovery.
+- The ZIP's missing companion files and absent router-side client are recorded in `docs/INPUT_ARCHIVE_AUDIT.md`. The current repository already contains a more hardened experimental runner and policy gate; do not overwrite it with the older archive.
+- Current package baseline verified from `package/zirgozar/Makefile`: **5.9.19-r2**, not the user-stated 5.9.18-r2. No version downgrade or version substitution was made.
+- The GitHub-hosted persistent user-traffic tunnel remains blocked by the current provider-policy review. This is not a technical failure that can safely be fixed by changing workflow permissions or rotating accounts.
+- Full router-side implementation, full repository line-by-line audit, hardware acceptance, real ISP measurements and full offline fault-injection remain incomplete. The scope and open items remain in `docs/BUG_LEDGER.md`.
