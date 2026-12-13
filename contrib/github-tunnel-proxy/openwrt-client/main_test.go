@@ -9,6 +9,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"strconv"
 	"testing"
 	"time"
@@ -170,5 +173,35 @@ func TestEnvelopeInteroperability(t *testing.T) {
 	raw, _ = json.Marshal(env)
 	if _, err = openEnvelope(client.Bytes(), sid, raw, publisherPub); err == nil {
 		t.Fatal("wrong session accepted")
+	}
+}
+
+
+func TestSignedHTTPSCommandTransport(t *testing.T) {
+	key := bytes.Repeat([]byte{0x42}, 32)
+	body := []byte(`{"command":"status"}`)
+	rid := "request-1234567890"
+	expires := strconv.FormatInt(time.Now().Unix()+60, 10)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/x" { t.Errorf("unexpected request target: %s %s", r.Method, r.URL.Path) }
+		gotBody := new(bytes.Buffer)
+		_, _ = gotBody.ReadFrom(r.Body)
+		if !bytes.Equal(gotBody.Bytes(), body) { t.Errorf("request body changed: %q", gotBody.Bytes()) }
+		if r.Header.Get("X-GT-Request-ID") != rid || r.Header.Get("X-GT-Expires") != expires { t.Errorf("missing request metadata headers") }
+		wantMAC, err := sign(key, "POST", "/x", rid, expires, body)
+		if err != nil { t.Fatal(err) }
+		if r.Header.Get("X-GT-Auth") != wantMAC { t.Errorf("incorrect request MAC") }
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("accepted"))
+	}))
+	defer server.Close()
+	response, status, err := sendSignedRequest(server.Client(), server.URL, "/x", rid, expires, key, body)
+	if err != nil { t.Fatal(err) }
+	if status != http.StatusAccepted || string(response) != "accepted" { t.Fatalf("unexpected response: status=%d body=%q", status, response) }
+	if _, _, err := sendSignedRequest(server.Client(), strings.Replace(server.URL, "https://", "http://", 1), "/x", rid, expires, key, body); err == nil {
+		t.Fatal("plain HTTP endpoint accepted")
+	}
+	if _, _, err := sendSignedRequest(server.Client(), server.URL+"/unsafe", "/x", rid, expires, key, body); err == nil {
+		t.Fatal("endpoint with a path prefix accepted")
 	}
 }
