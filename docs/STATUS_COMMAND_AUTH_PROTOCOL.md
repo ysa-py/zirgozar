@@ -1,6 +1,6 @@
 # GitHub Tunnel status-command authentication contract
 
-Status: **design specification only — not implemented**  
+Status: **protocol implemented in experimental Runner; OpenWrt client/integration not implemented**  
 Date: 2026-12-13  
 Related open ledger item: GT-123
 
@@ -8,7 +8,7 @@ Related open ledger item: GT-123
 
 The experimental runner currently accepts a plaintext Bearer credential on the status-command endpoint. The outer TLS/WebSocket connection can terminate at a public relay. Such a relay can observe the bearer credential and replay it. Expiry and request-ID replay checks do not prevent theft before first use.
 
-This document specifies a replacement request-authentication contract. It does not claim that the current runner or router implements it. Do not deploy the existing bearer contract through an untrusted relay as though it had end-to-end command authentication.
+This document specifies the request-authentication contract. The experimental Runner now implements the server-side HMAC verification and rejects the legacy Bearer header. The OpenWrt client and end-to-end integration gates remain outstanding. Do not deploy the existing bearer contract through an untrusted relay as though it had end-to-end command authentication.
 
 ## Key material
 
@@ -127,7 +127,7 @@ Implementations in Node.js and the OpenWrt client must independently reproduce t
 
 This contract is not complete until all of the following exist:
 
-1. Runner implementation with no bearer fallback.
+1. Runner implementation with no bearer fallback. (Implemented in the current PR branch; CI and runtime integration still required.)
 2. Router-side OpenWrt client using the same canonicalization and constant-time verification tests where applicable.
 3. A shared cross-language vector suite including the vector above and all negative cases.
 4. A relay-observation test proving the captured request does not reveal the key.
