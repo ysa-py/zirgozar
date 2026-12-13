@@ -96,3 +96,10 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Verified that `test/test-aether-v240.js` validates Aether 2.4 option forwarding, not the installed binary's provenance/version digest.
 - Audited Profile B source: plan is `tor=chain, psiphon=reverse`; route `PROFILE_B_OUT` identifies the Tor chain exit and its carrier is `psiphon-reverse`. The current profile manager rejects reverse mode unless the Aether transport is MASQUE/H2.
 - Existing profile tests do not establish the reported real-world connectivity problem. Added a targeted contract regression to `test/test-profile-pipes.sh`, which is already included by `test/run.sh`. GT-124 remains open pending an actual pinned-Aether application-path test.
+
+## Latest checkpoint — 2026-12-13
+
+- Latest verified PR head: `8c134da17058178273ac223829478d7c0c0958b1`. PR #10 remains open and Draft; `master` is unchanged.
+- The latest commit adds the Profile B structural contract test and records the actual package-version/Xray-baseline differences. A follow-up review corrected the test assertions to compare tab-separated fields through `cut`, avoiding ambiguity in awk escape handling.
+- CI workflows for the 8c134da head were created (runner tests, package build, coverage, CodeQL, parser fuzzing). At the last query they were **queued**, with no conclusions. No CI pass is claimed.
+- The Profile B connectivity symptom remains an OPEN end-to-end defect; this checkpoint adds a regression for the source-defined contract, not a proof of real application traffic.
