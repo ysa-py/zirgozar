@@ -76,7 +76,7 @@ counted as a client-reachable data path. Do not treat either signal as productio
 
 ## Control-command security status
 
-The earlier Bearer-token design exposed command credentials to a relay that terminated the outer TLS connection. The experimental Runner has since been changed to reject Bearer authentication and require a per-session HMAC-SHA-256 request MAC. The OpenWrt companion decrypts the sealed envelope and signs exact request bytes, including deterministic vector, tamper, freshness, duplicate-JSON and envelope-interoperability tests. The envelope publisher is not yet cryptographically authenticated, so this is not yet a safe production trust chain. However, the companion is not yet connected to an HTTP transport or the router's UCI/procd/LuCI lifecycle. Do not use this as a production control channel until those integration and device tests pass.
+The earlier Bearer-token design exposed command credentials to a relay that terminated the outer TLS connection. The experimental Runner has since been changed to reject Bearer authentication and require a per-session HMAC-SHA-256 request MAC. The OpenWrt companion decrypts the sealed envelope and signs exact request bytes, including deterministic vector, tamper, freshness, duplicate-JSON and envelope-interoperability tests. The envelope publisher is now authenticated by a pinned Ed25519 signature. However, the companion is not yet connected to an HTTP transport or the router's UCI/procd/LuCI lifecycle. Do not use this as a production control channel until those integration and device tests pass.
 
 ## Publisher signing-key provisioning (required)
 
