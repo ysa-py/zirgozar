@@ -41,6 +41,16 @@ type session struct {
 	EndsAt int64 `json:"endsAt"`
 }
 
+func decodeSession(plain []byte) (session, error) {
+	var s session
+	if err := checkJSON(plain); err != nil { return s, err }
+	d := json.NewDecoder(bytes.NewReader(plain))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&s); err != nil { return s, err }
+	if err := d.Decode(new(any)); err != io.EOF { return s, errors.New("trailing session JSON") }
+	return s, nil
+}
+
 func validateSessionExpiry(endsAt int64, now time.Time) error {
 	if endsAt <= now.UnixMilli() {
 		return errors.New("session envelope is expired or has no valid endsAt")
@@ -166,8 +176,7 @@ func main(){
 		priv,err:=b64(strings.TrimSpace(string(privText)));if err!=nil||len(priv)!=32{fail("invalid private key")}
 		raw,err:=os.ReadFile(*file);if err!=nil{fail("read envelope: %v",err)}
 		plain,err:=openEnvelope(priv,*sid,raw);if err!=nil{fail("open envelope: %v",err)}
-		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
-		var s session; sessionDecoder:=json.NewDecoder(bytes.NewReader(plain)); sessionDecoder.DisallowUnknownFields(); if err=sessionDecoder.Decode(&s);err!=nil{fail("decode session: %v",err)}; if err=sessionDecoder.Decode(new(any));err!=io.EOF{fail("decode session: trailing JSON data")}
+		s, err := decodeSession(plain); if err != nil { fail("decode session: %v", err) }
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
 		if err=validateSessionExpiry(s.EndsAt,time.Now());err!=nil{fail("session expiry: %v",err)}
 		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\n"),0600);err!=nil{fail("write status key: %v",err)}
