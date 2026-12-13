@@ -32,3 +32,17 @@ jobs:
         run: npm run check
       - name: Unit and regression tests
         run: npm test
+      - name: Format and test OpenWrt cryptographic client
+        working-directory: contrib/github-tunnel-proxy/openwrt-client
+        run: |
+          test -z "$(gofmt -l .)"
+          go test ./...
+          go vet ./...
+      - name: Cross-compile static OpenWrt ARMv7 client
+        working-directory: contrib/github-tunnel-proxy/openwrt-client
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm
+          GOARM: '7'
+        run: go build -trimpath -ldflags='-s -w' -o /tmp/zgz-gt-armv7 .
