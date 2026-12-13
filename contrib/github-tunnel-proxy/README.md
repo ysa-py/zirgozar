@@ -8,6 +8,7 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/exits.mjs`: isolated VPN Gate/Psiphon exit slots.
 - `agent/relays.mjs`: outbound relay setup; SSH relays require explicit known-host pins, and localtunnel is used only when an already-installed binary path is supplied.
 - `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
+- `agent/open-seal.mjs`: strict Node.js reference opener for the v2 envelope, including canonical base64url checks, authenticated session-ID binding and expiry validation. It is not an OpenWrt client and provides no persistent replay store.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
 - No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
@@ -71,3 +72,7 @@ counted as a client-reachable data path. Do not treat either signal as productio
 ## Control-command security limitation
 
 The current experimental status client contract sends the decrypted `commandToken` as a Bearer authorization header. Because the VLESS inbound uses `decryption: 'none'` and a public relay may terminate the outer TLS connection, that relay can observe the command token and command contents. The replay guard is not a substitute for end-to-end command authentication. Do not use untrusted relay paths for sensitive operation until a matched router client and runner use a request MAC over method, path, request ID, expiry and body digest, with no plaintext bearer fallback. This repository does not yet contain that router client, so the limitation remains open.
+
+## Strict reference opener and vector
+
+`agent/open-seal.mjs` is a Node-only reference implementation for validating and opening the v2 envelope. Its deterministic regression vector and negative tests establish the runner-side protocol contract for this source tree. It is **not** an OpenWrt router client: no target-compatible crypto package, router key storage, persistent replay database, Device Flow, account/repository management or data-plane integration is included. The opener rejects expired/missing `endsAt` values, but is intentionally stateless; a caller must persist consumed session IDs to reject replay across process restarts.

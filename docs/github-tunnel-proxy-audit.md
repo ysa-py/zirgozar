@@ -63,3 +63,13 @@ The long-lived GitHub-hosted session workflow was removed after reviewing the Gi
 The runner's previous cloudflared pin (`2026.9.1`) was stale at this review date. The official Cloudflare `cloudflared` GitHub release API identified `2026.12.0` (published 2026-12-03); its `cloudflared-linux-amd64` asset reports SHA-256 `55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef`. The pin is centralized in `agent/security.mjs` and covered by a regression test. This update does not make the runner a supported GitHub-hosted production service.
 
 See `docs/POLICY_RISK.md`, `docs/DEPENDENCY_MATRIX.md`, `docs/BUG_LEDGER.md`, and `docs/PROGRESS.md` for current restrictions and unimplemented scope.
+
+## Continuation — strict reference opener
+
+Added `agent/open-seal.mjs` to make the existing v2 session format testable without inventing a router implementation. It enforces exact envelope fields, canonical unpadded base64url encodings, bounded ciphertext size, 32-byte X25519 public keys, 12-byte IV, 16-byte GCM tag, expected `sid`, authenticated decryption, JSON-object payload and a future integer `endsAt`; transient shared/key/plaintext buffers are cleared after use. The deterministic test fixture uses fixed client and ephemeral X25519 material and a fixed nonce. Tests verify wrong-key, wrong-id, expired, malformed, truncated and modified-tag rejection. Reopening the same envelope remains possible by design: the function is stateless, so persistent replay prevention is a router responsibility and remains unimplemented.
+
+Validation on this checkout: `cd contrib/github-tunnel-proxy && npm run check && npm test` — syntax passed and 26/26 tests passed. This is a Node reference/test result, not cross-language router compatibility, OpenWrt package coverage, or a live tunnel acceptance result.
+
+## Input limitation on this continuation
+
+The supplied DocSend URL returned an email access gate, and `vip-cloud-tunnel-main.tar.gz` plus both named Screenrecorder MP4s were not found in the workspace. No email was supplied to the gate. The archive/video review described elsewhere in repository history is not reasserted as a fresh review of these newly linked inputs.
