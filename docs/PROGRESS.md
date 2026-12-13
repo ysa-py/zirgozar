@@ -88,3 +88,11 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Wait for actual CI conclusions on the latest head and repair any reproducible failure.
 - Finish the permitted, source-level audit of existing LuCI/RPC/package integration without introducing a second RPC architecture or restoring the policy-blocked hosted tunnel workflow.
 - Keep the PR Draft and do not claim production readiness while the router-side, end-to-end, offline recovery and hardware acceptance blockers remain open.
+
+## Baseline and Profile B audit — 2026-12-13
+
+- Verified the main repository's package version from both `package/zirgozar/Makefile` and `build/packages.inc.sh`: **5.9.19-r2**. This differs from the directive's stated 5.9.18-r2. No package version was changed.
+- Verified `build/xray-version.sh` resolves GitHub's latest Xray release dynamically unless `XRAY_VERSION` is explicitly set. Therefore Xray 26.11.9 is not the main package's hard-coded default. The runner's pinned Xray map must not be assumed to mirror the package builder's dynamic version.
+- Verified that `test/test-aether-v240.js` validates Aether 2.4 option forwarding, not the installed binary's provenance/version digest.
+- Audited Profile B source: plan is `tor=chain, psiphon=reverse`; route `PROFILE_B_OUT` identifies the Tor chain exit and its carrier is `psiphon-reverse`. The current profile manager rejects reverse mode unless the Aether transport is MASQUE/H2.
+- Existing profile tests do not establish the reported real-world connectivity problem. Added a targeted contract regression to `test/test-profile-pipes.sh`, which is already included by `test/run.sh`. GT-124 remains open pending an actual pinned-Aether application-path test.

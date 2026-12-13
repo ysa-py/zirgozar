@@ -73,6 +73,18 @@ for combo in "a|dual-chain" "b|dual-chain" "c|dual-chain" "c|dual-reverse" "a b 
 	sed -i '/^route_pin=/d' "$RIG/uci.conf"
 done
 
+# Profile B is a distinct Psiphon reverse carrier + Aether + Tor chain.
+# This checks the worker plan and the registered route metadata; it is not an
+# end-to-end Internet-path test (that needs a real Aether/ISP test environment).
+rig_set aether_profile b
+rig_set profile_c_mode dual-chain
+run "[profile B] plan" 0 "$P" plan
+check "$("$P" plan | awk -F '\\t' 'NR == 1 { print $3 "\\t" $4 }')" "chain\treverse" 'Profile B keeps Tor chain and Psiphon reverse roles'
+run "[profile B] routes" 0 "$P" routes
+check "$("$P" routes | awk -F '\\t' '$1 == "PROFILE_B_OUT" { print $5 "\\t" $6 }')" "tor-chain-exit\tpsiphon-reverse" 'Profile B output is the Tor chain exit carried over Psiphon reverse'
+run "[profile B] validate" 0 "$P" validate
+check "$("$P" validate | grep -c 'ok b tor=chain psiphon=reverse protocol=masque/h2 psiphon_mode=cdn')" 1 'Profile B validates against the required MASQUE/H2 reverse transport'
+
 # every route name of the full set, as primary
 rig_set aether_profile 'a b c'; rig_set profile_c_mode dual-reverse
 for tag in $("$P" routes 2>/dev/null | cut -f1); do
