@@ -19,6 +19,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -171,9 +173,35 @@ func sign(key []byte, method,path,requestID,expires string,body []byte)(string,e
 	mac:=hmac.New(sha256.New,key); _,_=mac.Write([]byte(canonical))
 	return hex.EncodeToString(mac.Sum(nil)),nil
 }
+func sendSignedRequest(client *http.Client, endpoint, path, requestID, expires string, key, body []byte) ([]byte, int, error) {
+	if client == nil { return nil, 0, errors.New("HTTP client is required") }
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, 0, errors.New("endpoint must be an HTTPS origin without credentials, path, query, or fragment")
+	}
+	if path != "/x" && path != "/x/stop" { return nil, 0, errors.New("unsupported command path") }
+	mac, err := sign(key, "POST", path, requestID, expires, body)
+	if err != nil { return nil, 0, err }
+	u.Path = path
+	req, err := http.NewRequest(http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil { return nil, 0, err }
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GT-Request-ID", requestID)
+	req.Header.Set("X-GT-Expires", expires)
+	req.Header.Set("X-GT-Auth", mac)
+	resp, err := client.Do(req)
+	if err != nil { return nil, 0, err }
+	defer resp.Body.Close()
+	response, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
+	if err != nil { return nil, resp.StatusCode, err }
+	if len(response) > 64*1024 { return nil, resp.StatusCode, errors.New("response exceeds 64 KiB limit") }
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 { return response, resp.StatusCode, fmt.Errorf("command endpoint returned HTTP %d", resp.StatusCode) }
+	return response, resp.StatusCode, nil
+}
+
 func fail(format string,args ...any){fmt.Fprintf(os.Stderr,format+"\n",args...);os.Exit(2)}
 func main(){
-	if len(os.Args)<2 {fail("usage: zgz-gt keygen | open | sign")}
+	if len(os.Args)<2 {fail("usage: zgz-gt keygen | open | sign | request")}
 	switch os.Args[1] {
 	case "keygen":
 		f:=flag.NewFlagSet("keygen",flag.ExitOnError); privOut:=f.String("private-out","","private key output file (created mode 0600)"); pubOut:=f.String("public-out","","public key output file"); _=f.Parse(os.Args[2:])
@@ -205,6 +233,26 @@ func main(){
 		endsAt,err:=strconv.ParseInt(strings.TrimSpace(string(expiryText)),10,64);if err!=nil{fail("invalid stored session expiry")}
 		if err=validateSessionExpiry(endsAt,time.Now());err!=nil{fail("session expired: %v",err)}
 		fmt.Println("session-valid")
+	case "request":
+		f:=flag.NewFlagSet("request",flag.ExitOnError)
+		keyFile:=f.String("key-file","","status key file")
+		endpoint:=f.String("endpoint","","HTTPS origin of the independently operated command service")
+		path:=f.String("path","/x","command path: /x or /x/stop")
+		rid:=f.String("request-id","","unique request ID")
+		expiry:=f.String("expires","","Unix seconds")
+		bodyFile:=f.String("body-file","","exact raw JSON request body")
+		_=f.Parse(os.Args[2:])
+		if *keyFile=="" || *endpoint=="" || *bodyFile=="" { fail("request requires --key-file, --endpoint and --body-file") }
+		keyText,err:=readSecret(*keyFile); if err!=nil { fail("read status key: %v",err) }
+		key,err:=b64(strings.TrimSpace(string(keyText))); if err!=nil || len(key)!=32 { fail("invalid status key") }
+		expiryText,err:=readSecret(*keyFile+".expires"); if err!=nil { fail("read session expiry: %v",err) }
+		endsAt,err:=strconv.ParseInt(strings.TrimSpace(string(expiryText)),10,64); if err!=nil { fail("invalid stored session expiry") }
+		if err=validateSessionExpiry(endsAt,time.Now()); err!=nil { fail("session expired: %v",err) }
+		body,err:=os.ReadFile(*bodyFile); if err!=nil { fail("read body: %v",err) }
+		client:=&http.Client{Timeout:10*time.Second, CheckRedirect:func(_ *http.Request,_ []*http.Request) error { return http.ErrUseLastResponse }}
+		response,status,err:=sendSignedRequest(client,*endpoint,*path,*rid,*expiry,key,body)
+		if err!=nil { if len(response)>0 { fmt.Fprintln(os.Stderr,string(response)) }; fail("HTTPS command request: %v",err) }
+		fmt.Printf("HTTP %d\\n%s",status,response)
 	case "sign":
 		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
 		if *keyFile=="" {fail("sign requires --key-file")}; keyText,err:=readSecret(*keyFile);if err!=nil{fail("read status key: %v",err)}; key,err:=b64(strings.TrimSpace(string(keyText)));if err!=nil{fail("invalid status key")}
