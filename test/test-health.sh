@@ -3,6 +3,15 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 . "$(dirname "$0")/rig.sh"
 rig_setup
+# Health recovery invokes the real connect script, whose admission guard
+# requires an installed Xray executable even though these tests replace all
+# network/core behavior with fixtures. Provide a harmless executable so the
+# test covers health decisions rather than host package availability.
+cat > "$RIG/core/xray" <<'EOF_XRAY'
+#!/bin/sh
+exit 0
+EOF_XRAY
+chmod +x "$RIG/core/xray"
 cat >> "$RIG/lib/zgz-common.sh" <<'EOF'
 tunnel_running() { return 0; }
 bounded() { printf '%s\n' "$*" >> "$ZGZ_RUN/service.calls"; echo ready > "$ZGZ_STATUS"; return 0; }
