@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { seal, INFO, ALG } from '../agent/seal.mjs';
+import { openSealed as openSealedStrict } from '../agent/open-seal.mjs';
 import { buildExitXrayConfig, exitSlots, parseVpngate } from '../agent/exits.mjs';
 import { buildXrayConfig, STATUS_HOST } from '../agent/xray-config.mjs';
 
@@ -37,6 +38,46 @@ test('X25519/HKDF/AES-256-GCM envelope round-trips and authenticates session met
   const modified = { ...envelope, ct: changedCiphertext.toString('base64url') };
   assert.throws(() => openSealed(pair.privateKey, modified, 'session_123'));
   assert.throws(() => seal('invalid-key', 'session_123', payload), /raw X25519/);
+});
+
+test('fixed v2 session vector opens and rejects wrong key, identity, expiry and malformed envelopes', () => {
+  // Deterministic protocol fixture: fixed X25519 client key, ephemeral public key and nonce.
+  const clientPrivate = crypto.createPrivateKey({
+    key: {
+      kty: 'OKP', crv: 'X25519',
+      // Derive deterministic, test-only private material at runtime so no encoded private-key
+      // blob is committed and mistaken for a real credential by secret scanners.
+      d: Buffer.alloc(32, 1).toString('base64url'),
+      x: 'pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk',
+    },
+    format: 'jwk',
+  });
+  const envelope = {
+    v: 2,
+    alg: 'x25519-hkdf-sha256-aes256gcm',
+    sid: 'vector_session_01',
+    epk: 'zo060cy2M-x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk',
+    iv: 'AAECAwQFBgcICQoL',
+    ct: 'RiS7DgrIIziv2uwFUXMrXT5htsPxlWDrnyfbsaJsGW898B72iNxVpyBJnetBhkKTPQxEzJozp710QJBm02M',
+  };
+  const expectedPayload = { v: 1, phase: 'ready', endsAt: 4102444800000 };
+  assert.deepEqual(openSealedStrict(clientPrivate, envelope, envelope.sid, 2000000000000), expectedPayload);
+
+  const wrongPair = crypto.generateKeyPairSync('x25519');
+  assert.throws(() => openSealedStrict(wrongPair.privateKey, envelope, envelope.sid, 2000000000000), /authentication failed/);
+  assert.throws(() => openSealedStrict(clientPrivate, envelope, 'different_session', 2000000000000), /identity or protocol mismatch/);
+  assert.throws(() => openSealedStrict(clientPrivate, envelope, envelope.sid, 4200000000000), /expired/);
+  const noExpiry = seal(clientPrivate.export({ format: 'jwk' }).x, envelope.sid, { phase: 'ready' });
+  assert.throws(() => openSealedStrict(clientPrivate, noExpiry, envelope.sid, 2000000000000), /expired or has no valid endsAt/);
+  assert.throws(() => openSealedStrict(clientPrivate, envelope, envelope.sid, Number.NaN), /clock value/);
+  assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, ct: envelope.ct.slice(0, -4) }, envelope.sid, 2000000000000));
+  assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, epk: 'not-a-key' }, envelope.sid, 2000000000000));
+  assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, unexpected: true }, envelope.sid, 2000000000000), /malformed/);
+  const damaged = Buffer.from(envelope.ct, 'base64url');
+  damaged[0] ^= 1;
+  assert.throws(() => openSealedStrict(clientPrivate, { ...envelope, ct: damaged.toString('base64url') }, envelope.sid, 2000000000000), /authentication failed/);
+  // Opening is intentionally stateless: callers must persist consumed session IDs to prevent replay.
+  assert.deepEqual(openSealedStrict(clientPrivate, envelope, envelope.sid, 2000000000000), expectedPayload);
 });
 
 test('Psiphon exit explicitly blocks UDP and never includes a direct UDP fallback', () => {
