@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { seal, INFO, ALG, envelopeSigningMessage } from '../agent/seal.mjs';
+import { seal, INFO, ALG, envelopeSigningMessage, loadSigningKey } from '../agent/seal.mjs';
 import { buildExitXrayConfig, exitSlots, parseVpngate } from '../agent/exits.mjs';
 import { buildXrayConfig, STATUS_HOST } from '../agent/xray-config.mjs';
 
@@ -24,6 +24,13 @@ function openSealed(privateKey, envelope, expectedSession, publisherPublicKey) {
   decipher.setAuthTag(tag);
   return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8'));
 }
+
+test('publisher signing key is mandatory and must be Ed25519', () => {
+  assert.throws(() => loadSigningKey(''), /GT_SIGNING_PRIVATE_KEY is required/);
+  assert.throws(() => loadSigningKey('not a PEM key'), /Failed to parse private key|Invalid key object/i);
+  const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  assert.throws(() => loadSigningKey(rsa.privateKey.export({ type: 'pkcs8', format: 'pem' })), /must be an Ed25519/);
+});
 
 test('X25519/HKDF/AES-256-GCM envelope seals the per-session status HMAC key', () => {
   const pair = crypto.generateKeyPairSync('x25519');
