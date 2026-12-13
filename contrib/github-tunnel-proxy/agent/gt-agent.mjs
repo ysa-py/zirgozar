@@ -412,7 +412,7 @@ function startStatusServer() {
             if (body.requestId != null && body.requestId !== requestId) { res.writeHead(400); res.end(); return; }
             if (body.expiresAt != null && String(body.expiresAt) !== expires) { res.writeHead(400); res.end(); return; }
             const expiresAt = Number(expires);
-            const digest = crypto.createHash('sha256').update(raw).digest('hex');
+            const digest = crypto.createHash('sha256').update(req.method).update('\\n').update(url.pathname).update('\\n').update(raw).digest('hex');
             const accepted = acceptCommandId(requestId, expiresAt, digest, now);
             if (!accepted.ok) { res.writeHead(accepted.replay ? 409 : 400); res.end(); return; }
             if (accepted.replay) {

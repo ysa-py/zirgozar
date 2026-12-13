@@ -66,7 +66,7 @@ Compare the supplied and expected 32-byte MACs in constant time. Reject malforme
 
 - Require `now - 30 <= expires <= now + 120` (seconds); use a wall clock with bounded skew.
 - Reject timestamps outside the window before executing any command.
-- Retain accepted request IDs and their request-body digest/result for the whole session, bounded by a documented maximum. If the bound is reached, fail closed with a retryable capacity response; do not silently evict an unexpired ID and permit replay.
+- Retain accepted request IDs and a request fingerprint (`SHA-256(method + LF + exact path + LF + exact raw body)`) plus the result for the whole session, bounded by a documented maximum. If the bound is reached, fail closed with a retryable capacity response; do not silently evict an unexpired ID and permit replay.
 - A repeated ID with the same digest returns the stored result without re-executing the operation.
 - A repeated ID with a different digest is a conflict and is rejected.
 - Persisting the replay ledger is not required across process restart if the session key is destroyed and the session is invalidated on restart. If session continuity survives restart, the replay ledger must survive too.
