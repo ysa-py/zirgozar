@@ -38,6 +38,14 @@ type envelope struct {
 }
 type session struct {
 	StatusCommandKey string `json:"statusCommandKey"`
+	EndsAt int64 `json:"endsAt"`
+}
+
+func validateSessionExpiry(endsAt int64, now time.Time) error {
+	if endsAt <= now.UnixMilli() {
+		return errors.New("session envelope is expired or has no valid endsAt")
+	}
+	return nil
 }
 
 func writeNewFile(path string, data []byte, mode os.FileMode) error {
@@ -161,11 +169,24 @@ func main(){
 		if err=checkJSON(plain);err!=nil{fail("invalid session JSON: %v",err)}
 		var s session;if err=json.Unmarshal(plain,&s);err!=nil{fail("decode session: %v",err)}
 		key,err:=b64(s.StatusCommandKey);if err!=nil||len(key)!=32{fail("session has no valid statusCommandKey")}
+		if err=validateSessionExpiry(s.EndsAt,time.Now());err!=nil{fail("session expiry: %v",err)}
 		if err=writeNewFile(*keyOut,[]byte(s.StatusCommandKey+"\n"),0600);err!=nil{fail("write status key: %v",err)}
-		fmt.Println("Session envelope authenticated; status key stored mode 0600")
+		if err=writeNewFile(*keyOut+".expires",[]byte(strconv.FormatInt(s.EndsAt,10)+"\n"),0600);err!=nil{_ = os.Remove(*keyOut);fail("write session expiry: %v",err)}
+		fmt.Println("Session envelope authenticated; status key and expiry stored mode 0600")
+	case "validate":
+		f:=flag.NewFlagSet("validate",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); _=f.Parse(os.Args[2:])
+		if *keyFile=="" {fail("validate requires --key-file")}
+		if _,err:=readSecret(*keyFile);err!=nil{fail("read status key: %v",err)}
+		expiryText,err:=readSecret(*keyFile+".expires");if err!=nil{fail("read session expiry: %v",err)}
+		endsAt,err:=strconv.ParseInt(strings.TrimSpace(string(expiryText)),10,64);if err!=nil{fail("invalid stored session expiry")}
+		if err=validateSessionExpiry(endsAt,time.Now());err!=nil{fail("session expired: %v",err)}
+		fmt.Println("session-valid")
 	case "sign":
 		f:=flag.NewFlagSet("sign",flag.ExitOnError); keyFile:=f.String("key-file","","status key file"); method:=f.String("method","POST","HTTP method"); path:=f.String("path","/x","exact request path"); rid:=f.String("request-id","","unique request ID"); expiry:=f.String("expires","","Unix seconds"); bodyFile:=f.String("body-file","","exact raw request body file"); _=f.Parse(os.Args[2:])
 		if *keyFile=="" {fail("sign requires --key-file")}; keyText,err:=readSecret(*keyFile);if err!=nil{fail("read status key: %v",err)}; key,err:=b64(strings.TrimSpace(string(keyText)));if err!=nil{fail("invalid status key")}
+		expiryText,err:=readSecret(*keyFile+".expires");if err!=nil{fail("read session expiry: %v",err)}
+		endsAt,err:=strconv.ParseInt(strings.TrimSpace(string(expiryText)),10,64);if err!=nil{fail("invalid stored session expiry")}
+		if err=validateSessionExpiry(endsAt,time.Now());err!=nil{fail("session expired: %v",err)}
 		body,err:=os.ReadFile(*bodyFile);if err!=nil{fail("read body: %v",err)};if len(body)>4096{fail("body too large")}
 		mac,err:=sign(key,*method,*path,*rid,*expiry,body);if err!=nil{fail("sign: %v",err)}
 		fmt.Println(mac)
