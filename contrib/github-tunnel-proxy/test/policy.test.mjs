@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+function workflowFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return workflowFiles(fullPath);
+    return /\.ya?ml$/i.test(entry.name) ? [fullPath] : [];
+  });
+}
+
+test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', () => {
+  const directories = [
+    path.join(repositoryRoot, '.github', 'workflows'),
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows'),
+  ];
+  const forbidden = [
+    /\bnode\s+(?:\.\/)?agent\/gt-agent\.mjs\b/i,
+    /\bKEEP_ALIVE_MINUTES\b/i,
+    /\bcloudflared\s+tunnel\s+--url\b/i,
+  ];
+  const files = directories.flatMap(workflowFiles);
+  assert.ok(files.length > 0, 'expected repository CI workflows to be present');
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const pattern of forbidden) {
+      assert.doesNotMatch(source, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited long-lived tunnel launch pattern`);
+    }
+  }
+  assert.equal(
+    fs.existsSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows', 'vip-tunnel-v2.yml')),
+    false,
+    'the long-lived GitHub-hosted tunnel workflow must remain removed',
+  );
+});
+
+test('the retained Tunnel CI workflow pins Node 24-compatible Actions to reviewed full commit SHAs', () => {
+  const workflow = fs.readFileSync(
+    path.join(repositoryRoot, '.github', 'workflows', 'test-github-tunnel-runner.yml'),
+    'utf8',
+  );
+  const uses = [...workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  assert.ok(uses.length >= 2, 'expected checkout and setup-node actions');
+  for (const reference of uses) {
+    assert.match(reference, /^[^@]+@[a-f0-9]{40}$/i, `Action is not pinned to a full SHA: ${reference}`);
+  }
+  assert.deepEqual(uses.sort(), [
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
+  ].sort(), 'reviewed Node 24 Action revisions changed; re-audit their action.yml runtime before updating');
+});
+
+test('the policy decision remains documented and fail-closed', () => {
+  const policyPath = path.join(repositoryRoot, 'docs', 'POLICY_RISK.md');
+  assert.ok(fs.existsSync(policyPath), 'policy risk review is required');
+  const policy = fs.readFileSync(policyPath, 'utf8');
+  assert.match(policy, /BLOCKED for a GitHub-hosted persistent tunnel runtime/i);
+  assert.match(policy, /github-terms-for-additional-products-and-features/);
+  const safety = fs.readFileSync(path.join(repositoryRoot, 'docs', 'SAFETY.md'), 'utf8');
+  assert.match(safety, /## English/);
+  assert.match(safety, /## فارسی/);
+  assert.match(safety, /https:\/\/www\.accessnow\.org\/help\//);
+  assert.match(safety, /https:\/\/www\.frontlinedefenders\.org\/en\/programme\/digital-protection/);
+  assert.match(safety, /physical access|دسترسی فیزیکی/i);
+  assert.match(safety, /traffic patterns|الگوهای ترافیک/i);
+});
+
+test('security workflow scans both commit history and the checked-out merge result', () => {
+  const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
+  assert.match(workflow, /opts=.*--no-merges/);
+  assert.ok(workflow.includes('"$binary" dir'));
+  assert.ok(workflow.includes('tree-findings.json'));
+  assert.match(workflow, /checked-out result tree separately/i);
+});
+
+test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbosity', () => {
+  const exits = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'exits.mjs'), 'utf8');
+  assert.match(exits, /xray-exit/);
+  assert.match(exits, /setcap', 'cap_net_raw\+ep', exitXrayBin/);
+  assert.match(exits, /'--verb', '3'/);
+  assert.match(exits, /teardown\(slot, gen\)/);
+  assert.match(exits, /h\.gen !== expectedGen/);
+});
+
+test('runner republishes tunnels recovered after their first health probe failed', () => {
+  const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
+  assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
+  assert.match(agent, /current\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
+  assert.match(agent, /response\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
+  assert.match(agent, /secondaryLimit = false/);
+  assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
+});
+
+test('late path publication failures are caught and recorded', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  const start = agent.indexOf('all.then(async () => {');
+  assert.notEqual(start, -1, 'late path publication continuation must exist');
+  const end = agent.indexOf('    // Stay up;', start);
+  assert.notEqual(end, -1, 'late path publication continuation boundary must exist');
+  const continuation = agent.slice(start, end);
+  assert.ok(
+    continuation.includes("}).catch((e) => fail('late path publication', e));"),
+    'late publication rejections must be reported through the runner failure path',
+  );
+});
+
+test('runner distinguishes transport reachability from authenticated end-to-end readiness', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.ok(agent.includes('endToEndVerified: false'));
+  assert.ok(agent.includes("result.phase = result.transportReachable ? 'transport-reachable' : 'failed';"));
+  assert.ok(agent.includes('result.endToEndVerified = false;'));
+  assert.ok(!agent.includes("result.phase = usable() ? 'ready' : 'failed';"));
+});
+
+test('local named-tunnel connector readiness is not counted as a verified client path', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.ok(agent.includes('connectorReady: false'));
+  assert.ok(agent.includes('result.slot.connectorReady = ok; return false;'));
+  assert.ok(!agent.includes('result.slot.ready = ok'));
+  assert.ok(agent.includes('await firstTrue([...bringing, ...relayP]);'));
+});
+
+
+test('relay change callback handles and reports asynchronous publication failures', () => {
+  const relays = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'relays.mjs'),
+    'utf8',
+  );
+  const start = relays.indexOf('function changed() {');
+  const end = relays.indexOf('\n    function launch(r)', start);
+  assert.notEqual(start, -1, 'relay change callback must exist');
+  assert.notEqual(end, -1, 'relay launch boundary must exist');
+  const callback = relays.slice(start, end);
+  assert.match(callback, /Promise\.resolve\(\)\.then\(\(\) => onChange\(\)\)\.catch\(/);
+  assert.match(callback, /relay change callback failed/);
+  assert.doesNotMatch(callback, /catch\s*\(e\)\s*\{\s*\}/);
+});

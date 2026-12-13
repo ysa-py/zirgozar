@@ -1,0 +1,65 @@
+# GitHub Tunnel Proxy — source audit and implementation boundary
+
+## Scope
+
+This change packages and hardens the seven source files in the supplied `vip-cloud-tunnel-main.zip`. The archive contains no checksum/manifest file, so the seven SHA-256 values below were computed directly from the ZIP bytes; the previous statement that they were compared with an embedded manifest was incorrect. The hardened copy is staged under `contrib/github-tunnel-proxy/` so it cannot collide with the current router package or existing node engine.
+
+## Input archive checksums
+
+| Path inside ZIP | Bytes | SHA-256 |
+|---|---:|---|
+| `.github/workflows/vip-tunnel-v2.yml` | 1,801 | `2f98eddd6d57d18443adf6ef9bebe71cff6dd6fbb9daa70064e9d5cc2d930735` |
+| `README.md` | 131 | `8001867a15413bc531dd28660a26f056ce176d693b89ebf3ff5e3b9ae6b9cd05` |
+| `agent/exits.mjs` | 32,442 | `2194eead6d77be308ccda9be27195d8ac7b0411f10487dc947d2f2e64fb1ee2d` |
+| `agent/gt-agent.mjs` | 24,832 | `a00c85eb0b2e418c1b401529c19dce1bbe53299267017e87976c51284bfaa01e` |
+| `agent/relays.mjs` | 9,445 | `1276cc74e4fc81e1cf6f95ee25af08dc4c72cf740f071e3e29b03e6a8e3f317e` |
+| `agent/seal.mjs` | 1,520 | `f12e5c068af5472be29c2fbba76255c4c54ac680bfc8467fc25d91e950070772` |
+| `agent/xray-config.mjs` | 4,083 | `fea39feef80cc8f8118f69d9651b07aa60d996b5f6bd4b911e9827e7deb6fcfc` |
+
+The archive contains seven files (plus directory entries); it does not contain `security.mjs`, `package.json`, regression tests, or an embedded manifest. Those are PR additions, not archive contents.
+
+## Fixed in this runner foundation
+
+- **Xray selection:** exact-version selection is now fail-closed; the default is 26.11.9. The 26.11.9 x86_64 official release digest was checked against the GitHub release API before inclusion.
+- **Tunnel health:** arbitrary status codes no longer count as healthy. The probe verifies an RFC 6455 WebSocket upgrade, status 101 and the SHA-1 `Sec-WebSocket-Accept` value derived from its request key.
+- **GitHub publication:** requests have a 15-second abort deadline, redirects are rejected, publications are serialized, updates coalesce by content hash, retries are bounded and jittered, rate-limit headers are considered, and `rev` advances only after the Contents API confirms the write.
+- **Subprocess secrets:** GitHub credentials are removed from the inherited process environment and helper processes receive an allowlisted environment. The stable-tunnel token is passed only to its cloudflared child.
+- **Status commands:** the former GET mutations are changed to authenticated POST commands with input validation, request IDs, short expiries, rate limiting, replay checks and cached idempotent results. Client compatibility is not claimed until the router control client is updated.
+- **VPN Gate OpenVPN:** downloaded configuration is filtered through a strict data-only directive allowlist; arbitrary script/plugin/include/route commands are rejected, and remote endpoint matching is required. Invalid IPv4 values and malformed hostnames are rejected by the catalogue parser.
+- **Psiphon UDP:** all UDP is blocked on a Psiphon SOCKS exit, including DNS; no direct-UDP fallback remains.
+- **HTTP checks:** catalogue and probe requests use HTTPS, enforce successful HTTP response codes and validate response payloads. Missing geolocation is UNKNOWN and cannot produce READY.
+- **Relays and lifecycle:** runtime `npx` package resolution is removed; SSH relay connections require pinned host keys; stdout/stderr logs are bounded on every write (including long-lived processes); failed relay launches are terminated; runner subprocess spawn errors are handled; relay shutdown is awaited with a deadline.
+
+## Tests
+
+`npm run check` and `npm test` run on Node.js 22. The regression suite covers:
+
+- environment allowlisting and token exclusion;
+- exact Xray version selection;
+- positive and negative WebSocket upgrade validation;
+- VPN Gate allowlist and malicious directive rejection;
+- expired/mutated/replayed commands and idempotent response reuse;
+- bounded log rotation across repeated writes and oversized chunks;
+- X25519/HKDF/AES-256-GCM round-trip, associated-data binding and tamper rejection;
+- Psiphon UDP blackholing and VPN Gate interface binding;
+- endpoint and country parsing;
+- the Xray status-channel route being evaluated before the private-address block.
+
+## Not complete / not claimed
+
+The source bundle does not contain a router-side GitHub Device Flow/OAuth implementation, private repository provisioner, router-side sealed-payload decoder, or router command client. The current public Zirgozar tree also has no `github-tunnel-proxy` node adapter. Existing Aether/Tor/Psiphon/profile facilities were identified and must be reused, but the LuCI/RPC/ACL/UCI/procd/node/profile integration is not implemented by this runner-only change. No account is registered, no private repository is provisioned, no secret is written, and no workflow is dispatched by this PR. A bilingual safety document is added at `docs/SAFETY.md`; linking it into LuCI is deferred until the router-side view/RPC integration exists.
+
+No real OpenWrt AC-1304 device or Iranian WAN path was available. No live Tor/Psiphon/Aether composite route, router-side DNS, LAN policy routing, hardware resource usage, or make-before-break recovery was tested. CI/unit tests are not substituted for those acceptance tests.
+
+## Billing constraint
+
+The workflow refuses to start unless the repository owner sets `ZERO_BILLING_ENFORCED=verified-free-allowance` after independently confirming the applicable free allowance and billing settings. This guard is an owner attestation, not an API-verified quota meter. If allowance cannot be verified, leave the variable unset and the workflow remains blocked. Never rotate accounts to evade plan limits.
+
+
+## Policy gate and refreshed release pin
+
+The long-lived GitHub-hosted session workflow was removed after reviewing the GitHub Additional Product Terms effective 2026-08-27. Actions in this repository are restricted to ordinary software-project CI tasks; the persistent user-traffic tunnel must not be dispatched from GitHub-hosted runners. The retained Actions workflow runs syntax and unit/regression tests only. The new `test/policy.test.mjs` guards against reintroducing known long-lived tunnel launch patterns.
+
+The runner's previous cloudflared pin (`2026.9.1`) was stale at this review date. The official Cloudflare `cloudflared` GitHub release API identified `2026.12.0` (published 2026-12-03); its `cloudflared-linux-amd64` asset reports SHA-256 `55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef`. The pin is centralized in `agent/security.mjs` and covered by a regression test. This update does not make the runner a supported GitHub-hosted production service.
+
+See `docs/POLICY_RISK.md`, `docs/DEPENDENCY_MATRIX.md`, `docs/BUG_LEDGER.md`, and `docs/PROGRESS.md` for current restrictions and unimplemented scope.
