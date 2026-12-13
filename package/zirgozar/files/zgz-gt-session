@@ -21,6 +21,23 @@ case "${1:-}" in
     chmod 600 "$STATE/client.key"; chmod 644 "$STATE/client.pub"
     cat "$STATE/client.pub"
     ;;
+  trust-publisher)
+    prepare_dirs
+    key="${2:-}"
+    case "$key" in ''|*[!A-Za-z0-9_-]*) fail "publisher key must be 43-character base64url Ed25519 public key";; esac
+    [ "${#key}" -eq 43 ] || fail "publisher key must encode exactly 32 bytes"
+    if [ -e "$STATE/publisher.pub" ]; then
+      [ -f "$STATE/publisher.pub" ] && [ "$(cat "$STATE/publisher.pub")" = "$key" ] || fail "publisher key already pinned; refusing silent replacement"
+      echo "publisher key already pinned (unchanged)"
+      exit 0
+    fi
+    tmp="$STATE/publisher.pub.$"
+    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    printf '%s\\n' "$key" > "$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$STATE/publisher.pub"
+    echo "publisher Ed25519 key pinned"
+    ;;
   open)
     need_bin; prepare_dirs
     sid="${2:-}"; envelope="${3:-}"
@@ -55,7 +72,7 @@ case "${1:-}" in
     rm -f "$STATE/status.key" "$STATE/status.key.expires" "$STATE/session-id" "$RUN"/status-key.*
     ;;
   *)
-    echo 'usage: zgz-gt-session init|open SESSION_ID ENVELOPE_FILE (requires publisher.pub)|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
+    echo 'usage: zgz-gt-session init|trust-publisher BASE64URL_PUBLIC_KEY|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
     exit 2
     ;;
 esac
