@@ -215,8 +215,10 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         return p;
     }
 
-    async function teardown(slot) {
+    async function teardown(slot, expectedGen = null) {
         const h = slot.h || {};
+        // A stale start may clean up only its own generation, never a newer request's handles.
+        if (expectedGen !== null && h.gen !== expectedGen) return;
         slot.h = null;
         for (const p of [h.xray, h.psiphon]) { try { if (p && p.exitCode === null) p.kill('SIGKILL'); } catch (e) {} }
         if (h.pidFile) { try { const pid = (await sudo(['cat', h.pidFile])).stdout.trim(); if (/^\d+$/.test(pid)) await sudo(['kill', pid]); } catch (e) {} }
@@ -355,7 +357,7 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             }
         }
         if (!best) throw lastErr || new Error('no VPN Gate server answered');
-        slot.h = { ...best.h };
+        slot.h = { ...best.h, gen: slot.gen };
         slot.h.xray = startExitXray(slot, buildExitXrayConfig({ port: slot.port, provider: 'vpngate', dev: best.h.dev }));
         await sleep(700);
         const geo = await curlJson(slot.port, 'https://api.ip.sb/geoip');
@@ -385,7 +387,7 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         let spawnError = null;
         const p = spawn(bin, ['-config', cfgFile], { stdio: ['ignore', 'ignore', 'pipe'], env: safeChildEnv() });
         p.on('error', (e) => { spawnError = e; log(`exit ${slot.id} Psiphon spawn failed: ${String(e.message || e).slice(0, 100)}`); });
-        slot.h = { psiphon: p };
+        slot.h = { psiphon: p, gen: slot.gen };
         let tunnels = 0;
         let buf = '';
         p.stderr.on('data', (d) => {
@@ -449,7 +451,7 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             if (gen !== slot.gen) {
                 // A stop/re-request can invalidate this operation while its provider is still
                 // starting. Tear down only the resources this stale operation owns before return.
-                await teardown(slot);
+                await teardown(slot, gen);
                 return;
             }
             const [mbps, rttMs] = [await speedOf(slot.port), await rttOf(slot.port)];
