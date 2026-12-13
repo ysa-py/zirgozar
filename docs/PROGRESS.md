@@ -54,7 +54,7 @@ Addressed six concrete PR review findings on the current feature branch:
 - Place CAP_NET_RAW only on a dedicated exit-Xray copy, not the main network-facing Xray binary.
 - Force OpenVPN daemon verbosity to level 3 to reduce unbounded packet-level log growth.
 - Add a checked-out-tree Gitleaks scan alongside history scanning to catch merge-resolution-only secret content.
-- Added regression guards in test/policy.test.mjs for these source and workflow changes.
+- Added regression guards in `test/policy.test.mjs` for these source and workflow changes.
 - Latest observed runner, build, coverage, CodeQL, and parser-fuzz workflows for head 5558b33ebada61645de5ea7ea999939741dc5872 were queued, not completed. No passing CI claim is made for this head.
 
 ## Next gate
@@ -82,12 +82,6 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Additional security review found GT-123: the Bearer command token is carried on the VLESS/WS stream without VLESS encryption. A relay terminating the outer TLS can observe it. This is documented as an open protocol issue; no incompatible runner-only protocol change was made because the router-side status client is absent.
 - Main-branch inventory: 573 Git tree entries, 536 blobs; the existing LuCI integration is under `package/luci-app-zirgozar`, RPC backend `package/zirgozar/files/luci.zirgozar`, ACL `package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json`, with explicit frontend/package staging in `package/zirgozar/Makefile`.
 - Full repo-wide line-by-line audit, router integration, package build, OpenWrt hardware test, Iranian ISP measurement, and end-to-end profile validation are **not complete**. See GT-101 through GT-114 and GT-123.
-
-## Next gate
-
-- Wait for actual CI conclusions on the latest head and repair any reproducible failure.
-- Finish the permitted, source-level audit of existing LuCI/RPC/package integration without introducing a second RPC architecture or restoring the policy-blocked hosted tunnel workflow.
-- Keep the PR Draft and do not claim production readiness while the router-side, end-to-end, offline recovery and hardware acceptance blockers remain open.
 
 ## Baseline and Profile B audit — 2026-12-13
 
@@ -125,3 +119,13 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Commits: `eaeda1bd1df16455c7e7be26dcf52028463667f7` (runner fix), `946a8f93a2b0823cc2a03a596943237e7755d6d8` (regression test), `969fb2f0abd2c0b820d93ae800651b08202ec0f1` (bug ledger).
 - GitHub Actions for the preceding head `8b7970f5365993f54a373f379ac1286a54a2a77f` were still queued when checked (runner tests, package build, coverage, CodeQL, parser fuzzing). New commits require fresh CI; **no CI pass is claimed**. Direct Git clone from this environment failed due DNS/network access, so the complete repository test suite was not run locally.
 - PR #10 remains open/Draft. No change to `master`, no force-push, no history rewrite. The provider-policy block on persistent GitHub-hosted user-traffic tunneling remains. Production router/LuCI/device/E2E/offline/hardware acceptance remains incomplete.
+
+## Arena continuation — 2026-12-13
+
+- Current branch is `arena/abf58686-zirgozar`, initially at `abeeed8cd12af2fbc476bd6654863dd64afa8190` and clean. This pass does not change branches or remove files.
+- Searched the workspace for `vip-cloud-tunnel-main.tar.gz`, ZIP archives, MP4 recordings, and `vip-cloud-tunnel-bundle.txt`; none are present. The DocSend URL is not a local attachment. The earlier archive/video review entries above cannot be independently repeated against source bytes in this checkout. No source or video contents were fabricated.
+- `npm test` and `npm run check` in `contrib/github-tunnel-proxy` both passed: **25/25 tests**, and Node syntax checks for all six agent modules.
+- Full `sh test/run.sh` returned **exit 1**. `ucode` is absent. `test/test-aether-scan.js` fails because its required `ucode` command is unavailable. `test/test-core-check.sh` reports two behavioral assertions failing (Patterniha fallback and legacy Xray normalization) and then `ucode: not found`. `test/test-health.sh` reports missing generated rig state and 16 failures in this environment; root cause is not established. These are not considered passing or automatically dismissed as environmental.
+- No speculative production patch was made for those failures. No OpenWrt hardware, pinned Xray/Aether runtime, or network namespace acceptance was available.
+- No account authorization, repository provisioning, remote workflow dispatch, tunnel, paid service, or remote GitHub change was made. GitHub-hosted Actions remains policy-blocked for persistent user traffic per `docs/POLICY_RISK.md`.
+- Overall acceptance remains **NOT COMPLETE**; router integration, offline recovery, LuCI execution center, archive reinspection, runtime tests and device/network validation remain open.
