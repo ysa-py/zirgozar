@@ -153,5 +153,5 @@ test('status command JSON parser rejects duplicate keys, invalid shapes and trai
   assert.throws(() => parseJsonObjectNoDuplicateKeys('{"x":{"a":1,"a":2}}'), /duplicate/);
   assert.throws(() => parseJsonObjectNoDuplicateKeys('[]'), /object/);
   assert.throws(() => parseJsonObjectNoDuplicateKeys('{"x":1} trailing'), /invalid|trailing/);
-  assert.throws(() => parseJsonObjectNoDuplicateKeys('{'.repeat(66) + '0' + '}'.repeat(66)), /nesting/);
+  assert.throws(() => parseJsonObjectNoDuplicateKeys('{"x":'.repeat(66) + '0' + '}'.repeat(66)), /nesting/);
 });
