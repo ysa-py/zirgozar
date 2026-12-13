@@ -290,7 +290,7 @@ export function parseJsonObjectNoDuplicateKeys(source) {
 export function createReplayGuard({ maxEntries = 1024 } = {}) {
     const seen = new Map();
     return function accept(requestId, expiresAt, digest, now = Date.now()) {
-        for (const [id, entry] of seen) if (entry.expiresAt < now) seen.delete(id);
+        for (const [id, entry] of seen) if (entry.expiresAt * 1000 < now - 30000) seen.delete(id);
         if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(requestId || '')) ||
             !Number.isSafeInteger(expiresAt) || expiresAt * 1000 < now - 30000 || expiresAt * 1000 > now + 120000 ||
             !/^[a-f0-9]{64}$/.test(String(digest || ''))) return { ok: false, replay: false };

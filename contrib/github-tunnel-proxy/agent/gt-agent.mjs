@@ -372,13 +372,11 @@ function startStatusServer() {
         };
         const url = new URL(req.url || '/', 'http://status');
         if (req.method === 'GET' && url.pathname === '/s') return send(200);
-        if (req.method !== 'POST' || !['/x', '/x/stop'].includes(url.pathname) || !exitBroker) {
+        if (req.method !== 'POST' || url.search || !['/x', '/x/stop'].includes(url.pathname) || !exitBroker) {
             res.writeHead(404); res.end(); return;
         }
         const now = Date.now();
-        commandWindow = commandWindow.filter((t) => t > now - 60000);
-        if (commandWindow.length >= 20) { res.writeHead(429, { 'Retry-After': '60' }); res.end(); return; }
-        const declaredLength = req.headers['content-length'];
+                const declaredLength = req.headers['content-length'];
         if ((declaredLength != null && (!/^(0|[1-9]\\d*)$/.test(String(declaredLength)) || Number(declaredLength) > 4096))) {
             res.writeHead(413); res.end(); return;
         }
@@ -402,6 +400,8 @@ function startStatusServer() {
                 key: STATUS_COMMAND_KEY, method: req.method, path: url.pathname,
                 requestId, expires, mac: suppliedMac, body: raw, now,
             })) { res.writeHead(401); res.end(); return; }
+            commandWindow = commandWindow.filter((t) => t > now - 60000);
+            if (commandWindow.length >= 20) { res.writeHead(429, { 'Retry-After': '60' }); res.end(); return; }
             const body = parseJsonObjectNoDuplicateKeys(rawText);
             if (url.pathname === '/x') {
                 if (!/^[A-Za-z]{2}$/.test(String(body.cc || '')) ||

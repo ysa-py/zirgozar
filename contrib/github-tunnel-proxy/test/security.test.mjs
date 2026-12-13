@@ -56,16 +56,17 @@ test('VPN Gate configuration permits only a minimal remote-matched OpenVPN subse
 test('command replay guard rejects expiry and digest changes and returns cached idempotent result', () => {
   const guard = createReplayGuard({ maxEntries: 2 });
   const now = Date.now();
+  const expiry = Math.floor(now / 1000) + 30;
   const id = 'request_identifier_123';
   const digest = 'b'.repeat(64);
-  const first = guard(id, now + 30000, digest, now);
+  const first = guard(id, expiry, digest, now);
   assert.equal(first.ok, true);
   assert.equal(first.replay, false);
   first.save({ code: 200, body: 'done' });
-  assert.deepEqual(guard(id, now + 30000, digest, now), { ok: true, replay: true, response: { code: 200, body: 'done' } });
-  assert.equal(guard(id, now + 30000, 'c'.repeat(64), now).ok, false);
-  assert.equal(guard('bad', now + 30000, digest, now).ok, false);
-  assert.equal(guard('another_request_123', now + 120000, digest, now).ok, false);
+  assert.deepEqual(guard(id, expiry, digest, now), { ok: true, replay: true, response: { code: 200, body: 'done' } });
+  assert.equal(guard(id, expiry, 'c'.repeat(64), now).ok, false);
+  assert.equal(guard('bad', expiry, digest, now).ok, false);
+  assert.equal(guard('another_request_123', Math.floor(now / 1000) + 121, digest, now).ok, false);
 });
 
 test('log rotation remains bounded during repeated writes from a long-lived process', () => {
