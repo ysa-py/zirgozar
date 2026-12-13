@@ -70,3 +70,27 @@ test('the policy decision remains documented and fail-closed', () => {
   assert.match(safety, /physical access|دسترسی فیزیکی/i);
   assert.match(safety, /traffic patterns|الگوهای ترافیک/i);
 });
+
+test('security workflow scans both commit history and the checked-out merge result', () => {
+  const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
+  assert.match(workflow, /gitleaks git[\\s\\S]*--no-merges/);
+  assert.match(workflow, /gitleaks dir[\\s\\S]*tree-findings\\.json/);
+  assert.match(workflow, /checked-out result tree separately/i);
+});
+
+test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbosity', () => {
+  const exits = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'exits.mjs'), 'utf8');
+  assert.match(exits, /xray-exit/);
+  assert.match(exits, /setcap', 'cap_net_raw\+ep', exitXrayBin/);
+  assert.match(exits, /'--verb', '3'/);
+  assert.match(exits, /teardown\(slot, gen\)/);
+  assert.match(exits, /h\.gen !== expectedGen/);
+});
+
+test('runner republishes tunnels recovered after their first health probe failed', () => {
+  const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
+  assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
+  assert.match(agent, /response\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
+  assert.match(agent, /secondaryLimit = false/);
+  assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
+});
