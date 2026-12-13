@@ -47,7 +47,7 @@ endef
 define Package/zirgozar/install
 	$(INSTALL_DIR) $(1)/usr/libexec/zirgozar
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
-	if [ -x ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt ]; then $(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt $(1)/usr/bin/zgz-gt; fi
+	if [ -x ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt ]; then $(INSTALL_DIR) $(1)/usr/bin; $(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt $(1)/usr/bin/zgz-gt; fi
 
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_DATA) ./files/zirgozar.config $(1)/etc/config/zirgozar
