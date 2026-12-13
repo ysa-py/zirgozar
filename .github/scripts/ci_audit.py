@@ -26,7 +26,7 @@ expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
 
 # Steps that are legitimately skipped, with the reason that is shown to the user.
 ALLOWED_STEP_SKIPS = [
-    (r'^Build the OpenWrt GitHub Tunnel crypto helper \(AC1304 ARMv7 only\)
+    (r'^Build the OpenWrt GitHub Tunnel crypto helper \(AC1304 ARMv7 only\)$', 'architecture-specific helper is built only for the AC1304 ARMv7 target'),
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
 ]
 MANDATORY = ['test', 'live-smoke', 'release-gate']
