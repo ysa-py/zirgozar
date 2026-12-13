@@ -19,6 +19,17 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 | GT-011 | Provider policy | Removed the long-lived GitHub-hosted tunnel workflow; added a CI regression test to prevent reintroducing it in this repository | `test/policy.test.mjs`; runner test CI | Present; post-commit CI pending |
 | GT-012 | CI action runtime | Node 20 deprecation warning observed for the previously pinned checkout/setup-node actions; upgraded to reviewed v7.0.1/v7.2.0 commits whose action.yml declares Node 24 | `test/policy.test.mjs` exact-SHA assertion; GitHub runner test logs | Present; post-commit CI pending |
 
+## Additional runner findings fixed in this continuation
+
+| ID | Area | Finding / fix in branch | Regression evidence | Status |
+|---|---|---|---|---|
+| GT-115 | Tunnel recovery | A previously failed quick tunnel is now marked healthy and republishes its host when the outside-in WebSocket probe later succeeds | Added policy regression guard; runner CI queued for current head | Source fix; CI pending |
+| GT-116 | GitHub API rate limits | Treats unannotated 403 responses as retryable and applies a minimum 60-second delay when secondary-limit headers are absent; retries remain bounded | Added policy regression guard; runner CI queued | Source fix; CI pending |
+| GT-117 | Exit cancellation | Stale generation cleanup now checks the resource handle generation before teardown to avoid killing a newer request's provider handles | Added policy regression guard; runner CI queued | Source fix; CI pending |
+| GT-118 | Process privilege | CAP_NET_RAW is set on a dedicated xray-exit copy, not the main inbound Xray executable | Added policy regression guard; runner CI queued | Source fix; CI pending |
+| GT-119 | OpenVPN logging | Overrides imported profile verbosity with --verb 3 to reduce packet-level logging growth on long-lived daemon files | Added policy regression guard; runner CI queued | Source fix; CI pending |
+| GT-120 | Secret scanning | Security workflow now scans the checked-out merge result with Gitleaks dir in addition to history, covering merge-resolution-only content | Added policy regression guard; security workflow CI queued | Source fix; CI pending |
+
 ## Open defects and unimplemented acceptance items
 
 | ID | File / area | Remaining issue | Required evidence before closure | Status |
