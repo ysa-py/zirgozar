@@ -48,7 +48,8 @@ These results apply to the prior head only. The new policy test and pin update r
 
 Addressed six concrete PR review findings on the current feature branch:
 - Re-advertise a tunnel that recovers after its initial outside-in health probe.
-- Retry unannotated GitHub API 403 secondary-rate-limit responses with a bounded delay of at least one minute.
+- Retry unannotated GitHub API 403 secondary-rate-limit responses on both publication GET and PUT with a bounded delay of at least one minute.
+- Clean up generation-tagged provider handles even when an exit start fails after cancellation.
 - Make stale exit-provider teardown generation-aware.
 - Place CAP_NET_RAW only on a dedicated exit-Xray copy, not the main network-facing Xray binary.
 - Force OpenVPN daemon verbosity to level 3 to reduce unbounded packet-level log growth.
