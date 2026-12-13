@@ -163,7 +163,7 @@ func TestEnvelopeInteroperability(t *testing.T) {
 	unsigned := env; unsigned.Signature = ""
 	unsignedRaw, _ := json.Marshal(unsigned)
 	if _, err = openEnvelope(client.Bytes(), sid, unsignedRaw, publisherPub); err == nil { t.Fatal("unsigned envelope accepted") }
-	tampered := env; tampered.CT = tampered.CT[:len(tampered.CT)-1] + "A"
+	tampered := env; replacement := "A"; if tampered.CT[:1] == "A" { replacement = "B" }; tampered.CT = replacement + tampered.CT[1:]
 	tamperedRaw, _ := json.Marshal(tampered)
 	if _, err = openEnvelope(client.Bytes(), sid, tamperedRaw, publisherPub); err == nil { t.Fatal("tampered envelope accepted") }
 	env.SID = "other_session"
