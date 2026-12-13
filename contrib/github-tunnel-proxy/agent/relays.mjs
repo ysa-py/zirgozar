@@ -92,7 +92,14 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
         const now = JSON.stringify(live());
         if (now === lastLive) return;
         lastLive = now;
-        if (started) { try { onChange(); } catch (e) {} }
+        if (started) {
+            // onChange may return a Promise (the agent republishes session state). A synchronous
+            // try/catch does not observe an asynchronous rejection, which otherwise becomes a
+            // floating unhandled rejection. Keep the relay supervisor alive and surface the error.
+            Promise.resolve().then(() => onChange()).catch((e) => {
+                log(`relay change callback failed: ${String(e && e.message ? e.message : e).slice(0, 120)}`);
+            });
+        }
     }
 
     function launch(r) {
