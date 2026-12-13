@@ -748,6 +748,20 @@ jobs:
       - name: Build the Amnezia importer
         run: sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
 
+      - name: Build the OpenWrt GitHub Tunnel crypto helper (AC1304 ARMv7 only)
+        if: matrix.openwrt_arch == 'arm_cortex-a7_neon-vfpv4'
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm
+          GOARM: '7'
+        run: |
+          set -eu
+          mkdir -p prebuilt/arm_cortex-a7_neon-vfpv4
+          go build -trimpath -ldflags='-s -w' -o prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt ./contrib/github-tunnel-proxy/openwrt-client
+          file prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt
+
+
       # The Xray live smoke test is NOT repeated here: its binary is x86_64
       # and only runs on the dedicated `live-smoke` job. This job does what is
       # meaningful for ${{ matrix.openwrt_arch }}: a native package build and
