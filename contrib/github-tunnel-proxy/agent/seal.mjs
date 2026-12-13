@@ -16,11 +16,16 @@ export function envelopeSigningMessage(envelope) {
     ].join('\n'), 'utf8');
 }
 
-export function seal(clientPubRaw, sessionId, payload, signingKey = process.env.GT_SIGNING_PRIVATE_KEY) {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(String(clientPubRaw || ''))) throw new Error('client_pub is not a raw X25519 key');
+export function loadSigningKey(signingKey = process.env.GT_SIGNING_PRIVATE_KEY) {
     if (!signingKey) throw new Error('GT_SIGNING_PRIVATE_KEY is required; refusing unsigned session publication');
     const privateKey = crypto.createPrivateKey(signingKey.replace(/\\n/g, '\n'));
     if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('GT_SIGNING_PRIVATE_KEY must be an Ed25519 private key');
+    return privateKey;
+}
+
+export function seal(clientPubRaw, sessionId, payload, signingKey = process.env.GT_SIGNING_PRIVATE_KEY) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(String(clientPubRaw || ''))) throw new Error('client_pub is not a raw X25519 key');
+    const privateKey = loadSigningKey(signingKey);
     const clientPub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: clientPubRaw }, format: 'jwk' });
     const eph = crypto.generateKeyPairSync('x25519');
     const epk = eph.publicKey.export({ format: 'jwk' }).x;
