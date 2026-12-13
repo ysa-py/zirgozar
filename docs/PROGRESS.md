@@ -107,3 +107,12 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 ## Test assertion refinement — 2026-12-13
 
 - Refined the Profile B structural test to parse tab-delimited records using the same explicit IFS convention as the production shell scripts and emit pipe-delimited assertions. This avoids dependence on non-POSIX escape handling in `tr` or awk.
+
+## Current PR head and verification gate — 2026-12-13
+
+- Latest verified branch head: `c9821a242ff175ef0b0257c9ad9f6b14794cd30d`.
+- Profile B structural test now parses the tab-delimited plan and route records with POSIX shell `read` and an explicit tab IFS. This is committed but not yet verified by a completed CI run.
+- GitHub Actions generated runner tests, package build, CodeQL, coverage, parser fuzzing, and source-security checks for this head. Latest status observed: **queued**; no check has a success or failure conclusion yet.
+- `docs/SAFETY.md` is bilingual in one file (English and Persian sections). The independent digital-security support links are present.
+- The dependency matrix and manual-steps document are present; the latter explicitly says no production setup is supported and prohibits restoring the removed hosted tunnel runtime.
+- Overall acceptance remains **NOT COMPLETE**. The production tunnel feature, router client, integration, OpenWrt package acceptance, blackout harness, hardware tests and real network measurements remain blocked/open as listed in the bug ledger.
