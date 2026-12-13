@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# OpenWrt lifecycle wrapper for the experimental GitHub Tunnel crypto helper.
+set -eu
+BIN=/usr/bin/zgz-gt
+STATE=/etc/zirgozar/github-tunnel
+RUN=/var/run/zirgozar/github-tunnel
+umask 077
+fail() { echo "zgz-gt-session: $*" >&2; exit 1; }
+need_bin() { [ -x "$BIN" ] || fail "ARMv7 helper is not installed for this architecture"; }
+valid_sid() { case "$1" in ''|*[!A-Za-z0-9_-]*) return 1;; esac; [ "${#1}" -ge 6 ] && [ "${#1}" -le 64 ]; }
+prepare_dirs() { mkdir -p "$STATE" "$RUN"; chmod 700 "$STATE" "$RUN"; }
+case "${1:-}" in
+  init)
+    need_bin; prepare_dirs
+    if [ ! -e "$STATE/client.key" ] && [ ! -e "$STATE/client.pub" ]; then
+      "$BIN" keygen --private-out "$STATE/client.key" --public-out "$STATE/client.pub" >/dev/null
+    elif [ ! -s "$STATE/client.key" ] || [ ! -s "$STATE/client.pub" ]; then
+      fail "incomplete keypair; refusing to overwrite existing files"
+    fi
+    chmod 600 "$STATE/client.key"; chmod 644 "$STATE/client.pub"
+    cat "$STATE/client.pub"
+    ;;
+  open)
+    need_bin; prepare_dirs
+    sid="${2:-}"; envelope="${3:-}"
+    valid_sid "$sid" || fail "invalid session ID"
+    [ -s "$STATE/client.key" ] && [ -s "$envelope" ] || fail "client key or envelope missing"
+    tmp="$RUN/status-key.$$"
+    [ ! -e "$tmp" ] || fail "temporary key path already exists"
+    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    "$BIN" open --private-key-file "$STATE/client.key" --session-id "$sid" --envelope "$envelope" --key-out "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$STATE/status.key"
+    printf '%s\n' "$sid" > "$STATE/session-id.tmp"
+    chmod 600 "$STATE/session-id.tmp"
+    mv -f "$STATE/session-id.tmp" "$STATE/session-id"
+    ;;
+  sign)
+    need_bin; prepare_dirs
+    method="${2:-POST}"; path="${3:-}"; rid="${4:-}"; expires="${5:-}"; body="${6:-}"
+    [ -s "$STATE/status.key" ] && [ -s "$body" ] || fail "status key or request body missing"
+    "$BIN" sign --key-file "$STATE/status.key" --method "$method" --path "$path" --request-id "$rid" --expires "$expires" --body-file "$body"
+    ;;
+  status)
+    [ -x "$BIN" ] || fail "helper missing"
+    [ -s "$STATE/client.key" ] && [ -s "$STATE/client.pub" ] || fail "client keypair not initialized"
+    [ -s "$STATE/status.key" ] && [ -s "$STATE/session-id" ] || fail "session envelope not opened"
+    echo "crypto-client-ready (transport and UCI/procd integration not yet enabled)"
+    ;;
+  clear-session)
+    rm -f "$STATE/status.key" "$STATE/session-id" "$RUN"/status-key.*
+    ;;
+  *)
+    echo 'usage: zgz-gt-session init|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
+    exit 2
+    ;;
+esac

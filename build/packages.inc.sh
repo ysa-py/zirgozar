@@ -87,7 +87,7 @@ stage_zgz() {
 
 	install -d "$i/usr/libexec/zirgozar" "$i/etc/config" "$i/etc/init.d" \
 	           "$i/usr/libexec/rpcd" "$i/etc/zirgozar" "$i/etc/zirgozar/geo"
-	install -m 0755 "$amnezia" "$i/usr/libexec/zirgozar/zgz-amnezia"
+	install -m 0755 "$amnezia" "$i/usr/libexec/zirgozar/zgz-amnezia"\n\tif [ -x "$root/prebuilt/$(uname -m)/zgz-gt" ]; then :; fi
 	install -m 0644 "$f/zirgozar.config"   "$i/etc/config/zirgozar"
 	install -m 0644 "$f/zirgozar_clients.config" "$i/etc/config/zirgozar_clients"
 	install -m 0600 "$f/zirgozar_server.config" "$i/etc/config/zirgozar_server"
@@ -115,7 +115,7 @@ stage_zgz() {
 	install -d "$i/usr/share/zirgozar/client-manager"
 	install -m 0644 "$f/client-manager/LICENSE" "$f/client-manager/NOTICE" "$i/usr/share/zirgozar/client-manager/"
 
-	for s in $ZGZ_SCRIPTS; do
+	if [ -x "$root/prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt" ]; then\n\t\tinstall -d "$i/usr/bin"\n\t\tinstall -m 0755 "$root/prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt" "$i/usr/bin/zgz-gt"\n\tfi\n\n\tfor s in $ZGZ_SCRIPTS; do
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
 	done
 
