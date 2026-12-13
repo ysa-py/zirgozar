@@ -21,7 +21,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"\n\t"unicode/utf8"
+	"time"
+	"unicode/utf8"
 )
 
 const info = "vip-gt-session-v2"
