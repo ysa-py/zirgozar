@@ -26,12 +26,14 @@ case "${1:-}" in
     sid="${2:-}"; envelope="${3:-}"
     valid_sid "$sid" || fail "invalid session ID"
     [ -s "$STATE/client.key" ] && [ -s "$envelope" ] || fail "client key or envelope missing"
-    tmp="$RUN/status-key.$$"
-    [ ! -e "$tmp" ] || fail "temporary key path already exists"
-    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    tmp="$RUN/status-key.$"
+    expiry_tmp="$tmp.expires"
+    [ ! -e "$tmp" ] && [ ! -e "$expiry_tmp" ] || fail "temporary key path already exists"
+    trap 'rm -f "$tmp" "$expiry_tmp"' EXIT HUP INT TERM
     "$BIN" open --private-key-file "$STATE/client.key" --session-id "$sid" --envelope "$envelope" --key-out "$tmp"
-    chmod 600 "$tmp"
+    chmod 600 "$tmp" "$expiry_tmp"
     mv -f "$tmp" "$STATE/status.key"
+    mv -f "$expiry_tmp" "$STATE/status.key.expires"
     printf '%s\n' "$sid" > "$STATE/session-id.tmp"
     chmod 600 "$STATE/session-id.tmp"
     mv -f "$STATE/session-id.tmp" "$STATE/session-id"
@@ -46,10 +48,11 @@ case "${1:-}" in
     [ -x "$BIN" ] || fail "helper missing"
     [ -s "$STATE/client.key" ] && [ -s "$STATE/client.pub" ] || fail "client keypair not initialized"
     [ -s "$STATE/status.key" ] && [ -s "$STATE/session-id" ] || fail "session envelope not opened"
-    echo "crypto-client-ready (transport and UCI/procd integration not yet enabled)"
+    "$BIN" validate --key-file "$STATE/status.key" >/dev/null
+    echo "crypto-client-ready (session expiry enforced; transport and UCI/procd integration not yet enabled)"
     ;;
   clear-session)
-    rm -f "$STATE/status.key" "$STATE/session-id" "$RUN"/status-key.*
+    rm -f "$STATE/status.key" "$STATE/status.key.expires" "$STATE/session-id" "$RUN"/status-key.*
     ;;
   *)
     echo 'usage: zgz-gt-session init|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
