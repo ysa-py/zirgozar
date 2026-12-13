@@ -120,6 +120,7 @@ jobs:
       - name: Test the Amnezia importer
         run: |
           cd tools/amnezia && go test -race ./...
+          cd ../gtcrypto && go test -race ./...
           cd ../..
           sh build/build-amnezia.sh x86_64
           sh test/test-amnezia.sh

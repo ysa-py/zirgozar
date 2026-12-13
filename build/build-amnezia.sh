@@ -1,6 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+# Build the Amnezia importer and the dependency-free Git Tunnel crypto helper
+# for the requested OpenWrt architecture using the same target mapping.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 target="${1:-arm_cortex-a7_neon-vfpv4}"
@@ -23,5 +25,7 @@ case "$target" in
 esac
 export GOARCH GOARM GOMIPS GOMIPS64 GO386
 mkdir -p "$root/prebuilt/$target"
-cd "$root/tools/amnezia"
+cd "$root/tools/amnezia" || exit 1
 go build -trimpath -ldflags='-s -w' -o "$root/prebuilt/$target/zgz-amnezia" .
+cd "$root/tools/gtcrypto" || exit 1
+go build -trimpath -ldflags='-s -w' -o "$root/prebuilt/$target/zgz-gt-crypto" .

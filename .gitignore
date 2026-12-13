@@ -6,6 +6,7 @@ prebuilt/*/xray-version.txt
 prebuilt/*/sing-box
 prebuilt/*/sing-box-version.txt
 prebuilt/*/zgz-amnezia
+prebuilt/*/zgz-gt-crypto
 
 # tools downloaded for a test run, never shipped
 .test-tools/
