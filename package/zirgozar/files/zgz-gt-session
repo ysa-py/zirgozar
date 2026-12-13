@@ -72,6 +72,12 @@ case "${1:-}" in
     [ -s "$STATE/status.key" ] && [ -s "$body" ] || fail "status key or request body missing"
     "$BIN" sign --key-file "$STATE/status.key" --method "$method" --path "$path" --request-id "$rid" --expires "$expires" --body-file "$body"
     ;;
+  request)
+    need_bin; prepare_dirs
+    endpoint="${2:-}"; path="${3:-/x}"; rid="${4:-}"; expires="${5:-}"; body="${6:-}"
+    [ -s "$STATE/status.key" ] && [ -s "$body" ] || fail "status key or request body missing"
+    "$BIN" request --key-file "$STATE/status.key" --endpoint "$endpoint" --path "$path" --request-id "$rid" --expires "$expires" --body-file "$body"
+    ;;
   status)
     [ -x "$BIN" ] || fail "helper missing"
     [ -s "$STATE/client.key" ] && [ -s "$STATE/client.pub" ] || fail "client keypair not initialized"
@@ -83,7 +89,7 @@ case "${1:-}" in
     rm -f "$STATE/status.key" "$STATE/status.key.expires" "$STATE/session-id" "$RUN"/status-key.*
     ;;
   *)
-    echo 'usage: zgz-gt-session init|trust-publisher BASE64URL_PUBLIC_KEY|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
+    echo 'usage: zgz-gt-session init|trust-publisher BASE64URL_PUBLIC_KEY|open SESSION_ID ENVELOPE_FILE|sign METHOD PATH REQUEST_ID EXPIRES BODY_FILE|request HTTPS_ORIGIN PATH REQUEST_ID EXPIRES BODY_FILE|status|clear-session' >&2
     exit 2
     ;;
 esac
