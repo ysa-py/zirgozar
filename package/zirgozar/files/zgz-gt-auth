@@ -1,0 +1,116 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Router-side HMAC request signer for the experimental GitHub Tunnel protocol.
+// It never accepts a key on argv and never prints the key or request body.
+import { lstat, readfile, stdin, stderr } from 'fs';
+import { sha256 } from 'digest';
+
+function fail(message) {
+	stderr.write(`zgz-gt-auth: ${message}\n`);
+	exit(2);
+}
+
+function base64url_encode(bytes) {
+	return replace(replace(replace(b64enc(bytes), /\+/g, '-'), /\//g, '_'), /=+$/, '');
+}
+
+function base64url_decode(value) {
+	if (type(value) != 'string' || !match(value, /^[A-Za-z0-9_-]{43}$/))
+		return null;
+
+	let padded = replace(replace(value, /-/g, '+'), /_/g, '/') + '=';
+	let decoded = b64dec(padded);
+
+	if (type(decoded) != 'string' || length(decoded) != 32 || base64url_encode(decoded) != value)
+		return null;
+
+	return decoded;
+}
+
+// HMAC-SHA256 implemented from the standard 64-byte ipad/opad construction so
+// this works with the digest module shipped by the target OpenWrt ucode package.
+function hex_decode(value) {
+	let bytes = '';
+	for (let i = 0; i < length(value); i += 2)
+		bytes += chr(int(substr(value, i, 2), 16));
+	return bytes;
+}
+
+function xor_byte(left, right) {
+	let out = 0, bit = 1;
+	for (let i = 0; i < 8; i++) {
+		if ((left % 2) != (right % 2))
+			out += bit;
+		left = int(left / 2);
+		right = int(right / 2);
+		bit *= 2;
+	}
+	return out;
+}
+
+function hmac_sha256_hex(key, message) {
+	let ipad = '', opad = '';
+	for (let i = 0; i < 64; i++) {
+		let byte = i < length(key) ? ord(key, i) : 0;
+		ipad += chr(xor_byte(byte, 0x36));
+		opad += chr(xor_byte(byte, 0x5c));
+	}
+
+	let inner = hex_decode(sha256(ipad + message));
+	return sha256(opad + inner);
+}
+
+if (length(ARGV) != 4)
+	fail('usage: zgz-gt-auth KEY_FILE ROUTE REQUEST_ID EXPIRES_MS < exact-body.json');
+
+let [key_path, route, request_id, expiry_text] = ARGV;
+if (route != '/x' && route != '/x/stop')
+	fail('unsupported command route');
+if (!match(request_id, /^[A-Za-z0-9_-]{16,96}$/))
+	fail('invalid request ID');
+if (!match(expiry_text, /^(0|[1-9][0-9]{0,15})$/))
+	fail('invalid expiry');
+
+let key_stat = lstat(key_path);
+let slash = rindex(key_path, '/');
+let key_dir = slash < 0 ? '.' : (slash == 0 ? '/' : substr(key_path, 0, slash));
+let dir_stat = lstat(key_dir);
+if (!key_stat || key_stat.type != 'file' || key_stat.size != 43 ||
+    key_stat.perm.group_read || key_stat.perm.group_write || key_stat.perm.group_exec ||
+    key_stat.perm.other_read || key_stat.perm.other_write || key_stat.perm.other_exec ||
+    key_stat.perm.user_exec || !key_stat.perm.user_read ||
+    !dir_stat || dir_stat.type != 'directory' || dir_stat.perm.group_write || dir_stat.perm.other_write)
+	fail('command key must be in a non-writable directory and be a private regular 43-byte file');
+
+let key_text = readfile(key_path);
+if (type(key_text) != 'string' || !match(key_text, /^[A-Za-z0-9_-]{43}$/))
+	fail('command key encoding is invalid');
+let key = base64url_decode(key_text);
+if (key == null)
+	fail('command key encoding is invalid');
+
+let expires_at = int(expiry_text);
+let now_ms = time() * 1000;
+// ucode's portable core clock has one-second resolution. Keep a 1s lower guard and
+// 59s upper bound so the Node runner's precise 60s limit is never exceeded.
+if (expires_at <= now_ms + 1000 || expires_at > now_ms + 59000)
+	fail('expiry is outside the allowed command window');
+
+let body = stdin.read('all');
+if (type(body) != 'string' || length(body) > 4096)
+	fail('command body exceeds the 4096-byte limit');
+
+let canonical = `POST\n${route}\n${request_id}\n${expiry_text}\n${sha256(body)}`;
+let mac_hex = hmac_sha256_hex(key, canonical);
+if (type(mac_hex) != 'string' || !match(mac_hex, /^[a-f0-9]{64}$/))
+	fail('HMAC calculation failed');
+
+let signature = base64url_encode(hex_decode(mac_hex));
+if (!match(signature, /^[A-Za-z0-9_-]{43}$/))
+	fail('signature encoding failed');
+
+printf('%J\n', {
+	requestId: request_id,
+	expiresAt: expires_at,
+	signature,
+});

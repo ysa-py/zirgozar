@@ -152,7 +152,7 @@ jobs:
           sh -n build/live-smoke.sh
 
       - name: Install parser, firewall and DNS test tools
-        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev haproxy apache2-utils gawk
+        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev libmd-dev haproxy apache2-utils gawk
 
       - name: Test security hardening
         run: |
@@ -220,7 +220,7 @@ jobs:
             -DCMAKE_INSTALL_RPATH="$tools/ucode/lib" \
             -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DNL80211_SUPPORT=OFF \
             -DRTNL_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
-            -DSOCKET_SUPPORT=ON -DLOG_SUPPORT=OFF -DZLIB_SUPPORT=OFF
+            -DSOCKET_SUPPORT=ON -DLOG_SUPPORT=OFF -DZLIB_SUPPORT=OFF -DDIGEST_SUPPORT=ON
           cmake --build "$tools/ucode-build" --parallel 2
           cmake --install "$tools/ucode-build"
           echo "$tools/ucode/bin" >> "$GITHUB_PATH"
@@ -244,6 +244,9 @@ jobs:
           path: ${{ runner.temp }}/zirgozar-native-language-warnings/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Verify router HMAC signer against independent vector
+        run: python3 test/test-gt-auth-ucode.py "$(command -v ucode)" "$PWD/.test-tools/ucode/lib/ucode"
 
       - name: Test live WireGuard server
         run: |
