@@ -57,3 +57,5 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 ## Scope warning
 
 The current PR is an experimental runner foundation plus hardening/tests. It is not accepted as a complete GitHub Tunnel Proxy feature. All open rows above remain blockers; a green syntax/unit/build workflow must not be converted into a READY production-session claim.
+
+| GT-125 | Relay callback / async errors | `agent/relays.mjs` previously invoked the async session-publication callback inside a synchronous try/catch and discarded synchronous exceptions. Promise rejections were not caught, so relay-name changes could trigger unhandled publication failures. | Added Promise-aware rejection handling that logs a bounded error; added a source regression test ensuring the callback rejection is observed and not silently swallowed. | Source patch committed; current-head CI pending |
