@@ -91,6 +91,7 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
 test('runner republishes tunnels recovered after their first health probe failed', () => {
   const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
   assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
+  assert.match(agent, /current\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
   assert.match(agent, /response\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
   assert.match(agent, /secondaryLimit = false/);
   assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
