@@ -137,3 +137,8 @@ This contract is not complete until all of the following exist:
 8. UCI/procd/LuCI/RPC lifecycle, reviewed migration, CI/package validation and hardware tests on supported OpenWrt targets.
 
 Until those gates pass, GT-123 remains OPEN and this feature must not be described as production-secure or end-to-end ready.
+
+
+## Publisher authentication gate
+
+X25519 + HKDF + AES-256-GCM as currently implemented provides recipient confidentiality and authenticated ciphertext integrity, but it does not prove who created the envelope. Anyone who knows the client's public X25519 key can create a different valid ciphertext for that client. The client must not treat a successfully decrypted envelope as proof that it came from the intended Runner. Before production use, add an Ed25519 (or equivalent) signature over a canonical envelope representation, provision the corresponding public key through a trusted out-of-band channel, and reject unsigned or incorrectly signed envelopes. This is a separate property from the per-session HMAC used to authenticate status commands.
