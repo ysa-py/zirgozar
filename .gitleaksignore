@@ -22,3 +22,18 @@ ed8586e5d25c99b5bfdf0b1fdd45ac7439c0aaf9:install.sh:generic-api-key:24
 e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45
 e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46
 e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47
+
+# Checked-out-tree fingerprints for the three documented Psiphon public protocol keys
+# (rslKey, entryKey, exchangeKey); these are public verification/obfuscation constants,
+# not user or account credentials. Exact path/rule/line fingerprints only.
+contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45
+contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46
+contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47
+
+# Checked-out-tree fingerprints for deliberately synthetic WireGuard/WARP test fixtures.
+# Values decode to obvious test strings and are used only to validate config parsing.
+test/test-config.sh:generic-api-key:229
+test/test-config.sh:generic-api-key:245
+test/test-config.sh:generic-api-key:490
+test/test-config.sh:generic-api-key:517
+test/test-config.sh:generic-api-key:921
