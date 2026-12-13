@@ -116,3 +116,12 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - `docs/SAFETY.md` is bilingual in one file (English and Persian sections). The independent digital-security support links are present.
 - The dependency matrix and manual-steps document are present; the latter explicitly says no production setup is supported and prohibits restoring the removed hosted tunnel runtime.
 - Overall acceptance remains **NOT COMPLETE**. The production tunnel feature, router client, integration, OpenWrt package acceptance, blackout harness, hardware tests and real network measurements remain blocked/open as listed in the bug ledger.
+
+
+## Autonomous continuation — 2026-12-13 (relay callback error handling)
+
+- Re-inspected the uploaded `vip-cloud-tunnel-main.zip`: it contains the expected workflow, README and five agent modules (11 ZIP entries including directories); no embedded checksum manifest. Computed SHA-256 for each of the seven source files. Ran `node --check` against all five `.mjs` modules from the archive: **5/5 passed**. This is syntax validation of the supplied archive only, not a functional tunnel test.
+- Found GT-125 in the current PR runner: `agent/relays.mjs` called an asynchronous `onChange()` publisher inside a synchronous try/catch and silently swallowed synchronous exceptions; Promise rejections could escape as unhandled. Changed it to schedule the callback through a Promise chain, catch async/sync failures and log a bounded diagnostic. Added a source regression test and ledger entry.
+- Commits: `eaeda1bd1df16455c7e7be26dcf52028463667f7` (runner fix), `946a8f93a2b0823cc2a03a596943237e7755d6d8` (regression test), `969fb2f0abd2c0b820d93ae800651b08202ec0f1` (bug ledger).
+- GitHub Actions for the preceding head `8b7970f5365993f54a373f379ac1286a54a2a77f` were still queued when checked (runner tests, package build, coverage, CodeQL, parser fuzzing). New commits require fresh CI; **no CI pass is claimed**. Direct Git clone from this environment failed due DNS/network access, so the complete repository test suite was not run locally.
+- PR #10 remains open/Draft. No change to `master`, no force-push, no history rewrite. The provider-policy block on persistent GitHub-hosted user-traffic tunneling remains. Production router/LuCI/device/E2E/offline/hardware acceptance remains incomplete.
