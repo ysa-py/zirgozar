@@ -150,13 +150,12 @@ async function publishNow() {
                 log(`published rev ${rev} (${result.phase}, ${result.hosts.length} hosts)`);
                 return true;
             }
-            const limited = response.status === 429 || (response.status === 403 &&
-                (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
+            const limited = response.status === 429 || response.status === 403; // Unannotated secondary-limit 403s are transient too.
             if (!limited && response.status < 500 && response.status !== 409 && response.status !== 422) {
                 log(`publish PUT blocked HTTP ${response.status}`);
                 return false;
             }
-            const wait = retryDelay(response.headers, i);
+            const wait = retryDelay(response.headers, i, response.status === 403 && !response.headers.has('retry-after') && response.headers.get('x-ratelimit-remaining') !== '0');
             log(`publish PUT HTTP ${response.status}; retrying in ${Math.round(wait)} ms`);
             await sleep(wait);
         } catch (e) {
@@ -166,8 +165,10 @@ async function publishNow() {
     }
     return false;
 }
-function retryDelay(headers, attempt) {
+function retryDelay(headers, attempt, secondaryLimit = false) {
     const h = headers;
+    // GitHub advises at least a minute for secondary rate limits without Retry-After or
+    // exhausted-primary-limit headers. The retry loop is bounded; do not fail on the first 403.
     let delay = 750 * (2 ** attempt) + Math.floor(Math.random() * 500);
     if (h) {
         const retryAfter = h.get('retry-after');
@@ -182,6 +183,7 @@ function retryDelay(headers, attempt) {
             }
         }
     }
+    if (secondaryLimit) delay = Math.max(delay, 60000);
     return Math.max(250, Math.min(5 * 60 * 1000, delay));
 }
 
@@ -554,7 +556,13 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             }
             await Promise.all(tunnels.map(async (t) => {
                 if (t.bringing || t.proc.exitCode !== null) return;
-                if (await healthy(t)) { t.misses = 0; return; }
+                if (await healthy(t)) {
+                    t.misses = 0;
+                    // A tunnel that failed its initial probe can recover while its process stays
+                    // alive. Re-advertise it once the outside-in probe proves it is usable.
+                    if (!t.ok) { t.ok = true; changed = true; log(`tunnel ${t.n} recovered and is healthy`); }
+                    return;
+                }
                 t.misses = (t.misses || 0) + 1;
                 if (t.misses >= HEALTH_MISSES) {
                     log(`tunnel ${t.n} stopped answering through Cloudflare; replacing it`);
