@@ -150,7 +150,12 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                 }
                 // Binding a socket to a device (SO_BINDTODEVICE) needs CAP_NET_RAW; the exit Xray
                 // gets it as a file capability, instead of running as root.
-                await pexec('sudo', ['setcap', 'cap_net_raw+ep', xrayBin], { timeout: 30000 });
+                // Keep the packet-socket capability off the network-facing main Xray binary.
+                // Only a private copy used by exit-slot processes receives this privilege.
+                const exitXrayBin = path.join(work, 'xray-exit');
+                if (!fs.existsSync(exitXrayBin)) fs.copyFileSync(xrayBin, exitXrayBin);
+                fs.chmodSync(exitXrayBin, 0o755);
+                await pexec('sudo', ['setcap', 'cap_net_raw+ep', exitXrayBin], { timeout: 30000 });
                 return true;
             })().catch((e) => { openvpnReady = null; throw e; });
         }
@@ -196,7 +201,9 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         const file = path.join(work, `exit-${slot.id}.json`);
         fs.writeFileSync(file, JSON.stringify(cfg));
         const logFile = path.join(work, `exit-${slot.id}.log`);
-        const p = spawn(xrayBin, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
+        const exitXrayBin = path.join(work, 'xray-exit');
+        const executable = fs.existsSync(exitXrayBin) ? exitXrayBin : xrayBin;
+        const p = spawn(executable, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
         const writeLog = (chunk) => {
             try { appendBoundedLog(logFile, fs, chunk); }
             catch (e) { log(`exit ${slot.id} log write failed: ${String(e.message || e).slice(0, 100)}`); }
@@ -237,6 +244,10 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             await sudo(['openvpn', '--config', `${base}.ovpn`, '--auth-user-pass', `${base}.auth`, '--auth-nocache', '--route-nopull', '--pull-filter', 'ignore', 'route-ipv6', '--pull-filter', 'ignore', 'ifconfig-ipv6',
                 '--dev', dev, '--dev-type', 'tun',
                 '--data-ciphers', 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC', '--data-ciphers-fallback', 'AES-128-CBC',
+                // Keep packet-by-packet verbosity out of this long-lived log; the daemon log is
+                // still root-owned and polled for startup diagnostics, but traffic volume cannot
+                // turn it into an unbounded disk sink.
+                '--verb', '3',
                 '--connect-retry-max', '1', '--connect-timeout', '10', '--log', `${base}.log`, '--writepid', h.pidFile, '--daemon']);
             // openvpn runs as root and writes its log 0600 — read it with sudo (the spike's lesson).
             let up = false;
@@ -435,7 +446,12 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                     } else throw e;
                 }
             }
-            if (gen !== slot.gen) return;           // stopped or re-asked meanwhile
+            if (gen !== slot.gen) {
+                // A stop/re-request can invalidate this operation while its provider is still
+                // starting. Tear down only the resources this stale operation owns before return.
+                await teardown(slot);
+                return;
+            }
             const [mbps, rttMs] = [await speedOf(slot.port), await rttOf(slot.port)];
             Object.assign(slot, { state: 'ready', provider: r.server === 'psiphon' ? 'psiphon' : provider, ip: r.ip, city: r.city, udp: r.udp, mbps, rttMs, busy: false,
                 // The address's own country, as the far side sees it — not the provider's label.
