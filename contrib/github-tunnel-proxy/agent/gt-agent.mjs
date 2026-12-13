@@ -46,6 +46,7 @@ const KEEP_ALIVE_MINUTES = Math.min(350, Math.max(5, parseInt(process.env.KEEP_A
 if (!/^[A-Za-z0-9_-]{6,64}$/.test(SESSION_ID)) throw new Error('bad SESSION_ID');
 if (!/^[A-Za-z0-9_-]{43}$/.test(CLIENT_PUB)) throw new Error('bad CLIENT_PUB');
 if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(REPO)) throw new Error('bad GITHUB_REPOSITORY');
+if (!process.env.GT_SIGNING_PRIVATE_KEY) throw new Error('GT_SIGNING_PRIVATE_KEY is required; refusing to publish unsigned envelopes');
 
 // Pinned to the digests GitHub reports for these release assets. Xray follows the client's
 // requested core version; an unsupported version is rejected rather than silently downgraded.
