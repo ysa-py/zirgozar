@@ -758,7 +758,10 @@ jobs:
         run: |
           set -eu
           mkdir -p prebuilt/arm_cortex-a7_neon-vfpv4
-          go build -trimpath -ldflags='-s -w' -o prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt ./contrib/github-tunnel-proxy/openwrt-client
+          (
+            cd contrib/github-tunnel-proxy/openwrt-client
+            go build -trimpath -ldflags='-s -w' -o "${GITHUB_WORKSPACE}/prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt" .
+          )
           file prebuilt/arm_cortex-a7_neon-vfpv4/zgz-gt
 
 
