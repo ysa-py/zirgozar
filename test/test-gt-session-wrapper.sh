@@ -47,4 +47,28 @@ if sh "$WRAPPER" trust-publisher "${key%?}" >/dev/null 2>&1; then
 fi
 
 [ "$(find "$STATE" -type f | wc -l | tr -d ' ')" = 1 ]
-echo "PASS: publisher key pinning is atomic-path safe, newline-correct, idempotent and replacement-resistant"
+# Two first-time pins with different keys must never overwrite one another.
+RACE_STATE="$TMP/race-state"
+RACE_RUN="$TMP/race-run"
+mkdir -p "$RACE_STATE" "$RACE_RUN"
+RACE_WRAPPER="$TMP/zgz-gt-session-race"
+sed \
+  -e "s|^BIN=.*|BIN=$BIN|" \
+  -e "s|^STATE=.*|STATE=$RACE_STATE|" \
+  -e "s|^RUN=.*|RUN=$RACE_RUN|" \
+  "$ROOT/package/zirgozar/files/zgz-gt-session" > "$RACE_WRAPPER"
+chmod 700 "$RACE_WRAPPER"
+sh "$RACE_WRAPPER" trust-publisher "$key" > "$TMP/race-1.log" 2>&1 &
+p1=$!
+sh "$RACE_WRAPPER" trust-publisher "$other_key" > "$TMP/race-2.log" 2>&1 &
+p2=$!
+s1=0; wait "$p1" || s1=$?
+s2=0; wait "$p2" || s2=$?
+if [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]; then
+  echo "concurrent trust-publisher calls both succeeded with different keys" >&2
+  exit 1
+fi
+winner="$(cat "$RACE_STATE/publisher.pub")"
+[ "$winner" = "$key" ] || [ "$winner" = "$other_key" ]
+[ "$(find "$RACE_STATE" -type f | wc -l | tr -d " ")" = 1 ]
+echo "PASS: publisher key pinning is newline-correct, idempotent, no-clobber under concurrency, and replacement-resistant"
