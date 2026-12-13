@@ -74,6 +74,25 @@ func TestEnvelopeRejectsDuplicateFields(t *testing.T) {
 	}
 }
 
+func TestSessionPayloadRejectsUnknownAndTrailingFields(t *testing.T) {
+	valid := `{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","endsAt":1797148800000}`
+	if _, err := decodeSession([]byte(valid)); err != nil {
+		t.Fatalf("valid session rejected: %v", err)
+	}
+	unknown := `{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","endsAt":1797148800000,"unexpected":true}`
+	if _, err := decodeSession([]byte(unknown)); err == nil {
+		t.Fatal("unknown session field accepted")
+	}
+	trailing := valid + ` {}`
+	if _, err := decodeSession([]byte(trailing)); err == nil {
+		t.Fatal("trailing session JSON accepted")
+	}
+	duplicate := `{"statusCommandKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","endsAt":1797148800000,"endsAt":1797148800000}`
+	if _, err := decodeSession([]byte(duplicate)); err == nil {
+		t.Fatal("duplicate session field accepted")
+	}
+}
+
 func TestSessionExpiry(t *testing.T) {
 	if err := validateSessionExpiry(time.Now().Add(time.Minute).UnixMilli(), time.Now()); err != nil {
 		t.Fatalf("future session rejected: %v", err)
