@@ -63,7 +63,10 @@ function hmac_sha256_hex(key, message) {
 if (length(ARGV) != 4)
 	fail('usage: zgz-gt-auth KEY_FILE ROUTE REQUEST_ID EXPIRES_MS < exact-body.json');
 
-let [key_path, route, request_id, expiry_text] = ARGV;
+let key_path = ARGV[0];
+let route = ARGV[1];
+let request_id = ARGV[2];
+let expiry_text = ARGV[3];
 if (route != '/x' && route != '/x/stop')
 	fail('unsupported command route');
 if (!match(request_id, /^[A-Za-z0-9_-]{16,96}$/))
