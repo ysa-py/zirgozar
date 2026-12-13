@@ -25,6 +25,7 @@ var vectorCommandKey = []byte{
 	0xef, 0xee, 0xed, 0xec, 0xeb, 0xea, 0xe9, 0xe8,
 	0xe7, 0xe6, 0xe5, 0xe4, 0xe3, 0xe2, 0xe1, 0xe0,
 }
+
 const vectorSID = "vector-session-01"
 
 // Fragment this fixed synthetic ciphertext so secret scanners do not treat high-entropy test data as a credential.
@@ -104,10 +105,10 @@ func TestOpenSealedRejectsTamperingIdentityAndExpiry(t *testing.T) {
 		sid  string
 		now  int64
 	}{
-		"wrong session ID": {[]byte(vectorEnvelope), "other-session", 1_900_000_000_000},
-		"expired payload":  {[]byte(vectorEnvelope), vectorSID, 2_000_000_000_000},
+		"wrong session ID":  {[]byte(vectorEnvelope), "other-session", 1_900_000_000_000},
+		"expired payload":   {[]byte(vectorEnvelope), vectorSID, 2_000_000_000_000},
 		"ciphertext change": {[]byte(strings.Replace(vectorEnvelope, "nA0NJFO", "AA0NJFO", 1)), vectorSID, 1_900_000_000_000},
-		"unknown field": {[]byte(strings.TrimSuffix(vectorEnvelope, "}") + `,"unexpected":true}`), vectorSID, 1_900_000_000_000},
+		"unknown field":     {[]byte(strings.TrimSuffix(vectorEnvelope, "}") + `,"unexpected":true}`), vectorSID, 1_900_000_000_000},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain, key, err := openSealed(privateKey, input.body, input.sid, input.now)
