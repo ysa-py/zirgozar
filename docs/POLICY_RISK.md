@@ -60,6 +60,15 @@ The SSH reverse relays in the runner are independent third parties. Their uptime
 
 The runner's VLESS inbound currently uses `decryption: 'none'`; the fact that the router-to-edge leg uses HTTPS/SSH does not mean every relay operator is unable to inspect data after termination. This must remain disclosed until an end-to-end transport-security design is implemented and tested.
 
+
+## 5A. Status-command credential exposure
+
+The current experimental runner includes `commandToken` inside the X25519-sealed session result, but the client is expected to send that value as a plain `Authorization: Bearer` header to the status endpoint. The runner's VLESS inbound is configured with `decryption: 'none'`. When the outer HTTPS connection terminates at a public relay or edge, that intermediary can inspect the forwarded WebSocket/VLESS byte stream and therefore can observe the bearer credential and status-command body. TLS from the router to the relay protects only that hop; it does not provide end-to-end confidentiality to the runner.
+
+Consequences: a malicious or compromised relay may capture the bearer token and attempt to invoke the currently exposed exit start/stop commands until the session ends. The short expiry and request replay guard reduce replay duration and duplicate execution, but do not protect a bearer token that was stolen before its first use.
+
+Do not treat public relays as trusted. Before any deployment, replace the bearer token on the wire with an end-to-end request authenticator (for example, HMAC over method, path, request ID, expiry and body digest using a session key only available inside the sealed envelope), and implement the matching router-side client. Reject stale timestamps, duplicate IDs and invalid MACs; do not retain a bearer compatibility fallback. Add a relay-observation/replay test. This protocol change is deliberately not made in the runner alone because the corresponding router client is absent from this repository and an unpaired change would break compatibility without completing the security property.
+
 ## 6. OAuth consent seen in the supplied screen recording
 
 A supplied video frame of the MLMVPN authorization flow displayed requests for public/private repository access, full personal user-data access, and permission to update GitHub Action workflow files. This is much broader than should be requested without a complete operation-by-operation justification. No OAuth application has been created or authorized by this change. A future Device Flow must use a supported application type and the narrowest permissions that actually support each operation; it must not copy the broad consent screen as-is.

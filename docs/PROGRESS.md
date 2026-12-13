@@ -71,3 +71,20 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Updated `docs/BUG_LEDGER.md` to record the mitigation without claiming it is fully validated. A test using the exact pinned Xray binary and controlled hostnames resolving to private/metadata IPs is still required.
 - New commits: `1eaa48f22233ea780978684c217393644a449032` (Xray routing mitigation), `8143d899e7cb15b4824ed151a274d014958d253b` (regression assertion), `78dd4285444f1e1665eff464e433737444d75ff` (bug ledger status).
 - Queried GitHub Actions for the latest commit; no workflow runs were returned yet. No post-change CI pass is claimed.
+
+## Continued implementation — 2026-12-13 (latest verified head)
+
+- Latest PR head: `d23594a08b96e25f19b69fe982e947c5144ca06d`; PR #10 remains open and Draft. The public `master` branch was not changed.
+- Pushed commit `322f6ac9ec201377aa9a10be45f01c458a4a0aff`: attached a terminal rejection handler to late path publication and added a regression guard plus GT-121 ledger entry.
+- Pushed commit `d23594a08b96e25f19b69fe982e947c5144ca06d`: separated transport reachability from authenticated end-to-end readiness; a WebSocket 101 no longer means `ready`, and the local named-tunnel connector metric cannot qualify as a client-reachable path. Added two regression guards, README semantics and GT-122.
+- Source fetches at the latest head confirmed both changes, their tests and ledger entries are present.
+- CI for the latest head was created but remained **queued** when queried: runner tests, package build, coverage, CodeQL, parser fuzzing and source-security checks. No result or pass is claimed until GitHub reports a completed conclusion.
+- Additional security review found GT-123: the Bearer command token is carried on the VLESS/WS stream without VLESS encryption. A relay terminating the outer TLS can observe it. This is documented as an open protocol issue; no incompatible runner-only protocol change was made because the router-side status client is absent.
+- Main-branch inventory: 573 Git tree entries, 536 blobs; the existing LuCI integration is under `package/luci-app-zirgozar`, RPC backend `package/zirgozar/files/luci.zirgozar`, ACL `package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json`, with explicit frontend/package staging in `package/zirgozar/Makefile`.
+- Full repo-wide line-by-line audit, router integration, package build, OpenWrt hardware test, Iranian ISP measurement, and end-to-end profile validation are **not complete**. See GT-101 through GT-114 and GT-123.
+
+## Next gate
+
+- Wait for actual CI conclusions on the latest head and repair any reproducible failure.
+- Finish the permitted, source-level audit of existing LuCI/RPC/package integration without introducing a second RPC architecture or restoring the policy-blocked hosted tunnel workflow.
+- Keep the PR Draft and do not claim production readiness while the router-side, end-to-end, offline recovery and hardware acceptance blockers remain open.

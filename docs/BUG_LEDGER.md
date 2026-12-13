@@ -6,15 +6,15 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 
 | ID | Area | Finding / change present in PR source | Validation evidence | Status |
 |---|---|---|---|---|
-| GT-001 | Xray selection | Unknown requested Xray versions are rejected by exact selection; no silent fallback to an older map entry | `test/tunnel.test.mjs`, `test/security.test.mjs`; runner test CI | Present + CI |
-| GT-002 | Tunnel readiness | WebSocket health requires HTTP 101 and a valid `Sec-WebSocket-Accept` proof | `test/security.test.mjs`; runner test CI | Present + CI |
+| GT-001 | Xray selection | Unknown requested Xray versions are rejected by exact selection; no silent fallback to an older map entry | `test/tunnel.test.mjs`, `test/security.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-002 | Tunnel readiness | WebSocket health requires HTTP 101 and a valid `Sec-WebSocket-Accept` proof | `test/security.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
 | GT-003 | Publication | Serialized, bounded publication retries; hash coalescing; revision advances only after successful write | Source inspection of `agent/gt-agent.mjs`; test suite exercises publication fingerprint | Present; deeper fault-injection still needed |
-| GT-004 | Secrets | Child environment is allowlisted; GitHub token is removed before child processes are launched | `test/security.test.mjs`; runner test CI | Present + CI |
-| GT-005 | Status commands | Mutating commands use authenticated POST, request IDs, expiry and replay checks rather than unauthenticated GET mutations | `test/security.test.mjs`; runner test CI | Present + CI |
-| GT-006 | VPN Gate | Downloaded OpenVPN configuration is restricted to a data-only directive allowlist and matching remote endpoint | `test/security.test.mjs`, `test/tunnel.test.mjs`; runner test CI | Present + CI |
-| GT-007 | Psiphon | Psiphon exit UDP is blackholed rather than falling through to the runner's default route | `test/tunnel.test.mjs`; runner test CI | Present + CI |
-| GT-008 | Logs/processes | Log writes remain bounded with rotation; spawn failures and bounded shutdown are handled | `test/security.test.mjs`; runner test CI | Present + CI |
-| GT-009 | Relays | SSH host-key checking requires supplied pins; dynamic `npx` installation of localtunnel is removed | Source inspection of `agent/relays.mjs`; runner test CI | Present + CI |
+| GT-004 | Secrets | Child environment is allowlisted; GitHub token is removed before child processes are launched | `test/security.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-005 | Status commands | Mutating commands use authenticated POST, request IDs, expiry and replay checks rather than unauthenticated GET mutations | `test/security.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-006 | VPN Gate | Downloaded OpenVPN configuration is restricted to a data-only directive allowlist and matching remote endpoint | `test/security.test.mjs`, `test/tunnel.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-007 | Psiphon | Psiphon exit UDP is blackholed rather than falling through to the runner's default route | `test/tunnel.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-008 | Logs/processes | Log writes remain bounded with rotation; spawn failures and bounded shutdown are handled | `test/security.test.mjs`; runner test CI | Present; earlier CI only (current head pending) |
+| GT-009 | Relays | SSH host-key checking requires supplied pins; dynamic `npx` installation of localtunnel is removed | Source inspection of `agent/relays.mjs`; runner test CI | Present; earlier CI only (current head pending) |
 | GT-010 | cloudflared pin | Updated from 2026.9.1 to official 2026.12.0 linux-amd64 asset, using the SHA-256 digest returned by the official Cloudflare GitHub release API on 2026-12-13 | `test/security.test.mjs`; official release asset metadata | Present; post-commit CI pending |
 | GT-011 | Provider policy | Removed the long-lived GitHub-hosted tunnel workflow; added a CI regression test to prevent reintroducing it in this repository | `test/policy.test.mjs`; runner test CI | Present; post-commit CI pending |
 | GT-012 | CI action runtime | Node 20 deprecation warning observed for the previously pinned checkout/setup-node actions; upgraded to reviewed v7.0.1/v7.2.0 commits whose action.yml declares Node 24 | `test/policy.test.mjs` exact-SHA assertion; GitHub runner test logs | Present; post-commit CI pending |
@@ -54,3 +54,4 @@ Review date: 2026-12-13. “Present + CI” means the current PR source contains
 ## Scope warning
 
 The current PR is an experimental runner foundation plus hardening/tests. It is not accepted as a complete GitHub Tunnel Proxy feature. All open rows above remain blockers; a green syntax/unit/build workflow must not be converted into a READY production-session claim.
+| GT-123 | Status command authentication | The client contract sends the unsealed `commandToken` as a Bearer header over VLESS/WS with `decryption: 'none'`; a relay terminating the outer TLS can inspect and steal it. Expiry/replay checks do not prevent first-use credential theft | Matched router+runner HMAC request protocol; relay capture/replay integration tests; no plaintext bearer fallback | Open — protocol/client counterpart absent |
