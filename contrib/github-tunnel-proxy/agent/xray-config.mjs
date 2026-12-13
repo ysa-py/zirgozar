@@ -43,7 +43,7 @@ export function buildXrayConfig({ uuid, wsPath, wsPort = WS_PORT, statusPort = S
             } },
             ...exitOutbounds,
         ],
-        routing: { domainStrategy: 'AsIs', rules: [
+        routing: { domainStrategy: 'IPIfNonMatch', rules: [
             // FIRST: the status channel, by name — before the private-address block, which would
             // otherwise be the right answer for anything that ends up on loopback.
             { type: 'field', domain: [`full:${STATUS_HOST}`], outboundTag: 'status' },
