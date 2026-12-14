@@ -1548,9 +1548,12 @@ gt_valid_label() {
 	[ "${#1}" -le 63 ]
 }
 
-gt_valid_uint() { # <value> <min> <max>
+gt_valid_uint() { # <value> <min> <max>; never ends in a bare && test
 	case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
-	[ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+	if [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; then
+		return 0
+	fi
+	return 1
 }
 
 gt_single_line() {
