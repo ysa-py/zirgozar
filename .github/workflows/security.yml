@@ -200,12 +200,15 @@ jobs:
           printf '%s\n' 'public fixture' > "$fixture/check.txt"
           git -C "$fixture" add check.txt
           git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm clean
-          "$binary" git --redact=100 --no-banner --exit-code 23 "$fixture"
+          # Both controls run with the repository config (.gitleaks.toml), so an
+          # allowlist that is too broad makes this step fail instead of silently
+          # disabling detection.
+          "$binary" git --redact=100 --no-banner --exit-code 23 --config .gitleaks.toml "$fixture"
           # Construct an artificial token at runtime; it is not a real credential.
           printf 'token=%s%s\n' 'ghp_' 'aB7dE9fG2hJ4kL6mN8pQ0rS3tU5vW1xYz9C4' > "$fixture/check.txt"
           git -C "$fixture" add check.txt
           git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm synthetic
-          if "$binary" git --redact=100 --no-banner --exit-code 23 "$fixture"; then
+          if "$binary" git --redact=100 --no-banner --exit-code 23 --config .gitleaks.toml "$fixture"; then
             echo 'Gitleaks failed to detect the synthetic control' >&2
             exit 1
           else
@@ -225,6 +228,7 @@ jobs:
           report="$work/findings.json"
           set +e
           "$binary" git --redact=100 --no-banner --exit-code 1 \
+            --config .gitleaks.toml \
             --report-format json --report-path "$report" \
             --gitleaks-ignore-path .gitleaksignore --log-opts "$opts" .
           scan_rc=$?
@@ -243,6 +247,7 @@ jobs:
           # checked-out result tree separately so merge-resolution-only secrets cannot escape.
           set +e
           "$binary" dir --redact=100 --no-banner --exit-code 1 \
+            --config .gitleaks.toml \
             --report-format json --report-path "$work/tree-findings.json" \
             --gitleaks-ignore-path .gitleaksignore .
           tree_rc=$?
