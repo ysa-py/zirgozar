@@ -28,6 +28,7 @@ import { createRelays, wsProbe } from './relays.mjs';
 import { readBoundedResponse, cancelResponseBody } from './http-bounds.mjs';
 import { parseStrictJson } from './strict-json.mjs';
 import { isRateLimited, retryDelay } from './github-retry.mjs';
+import { recordHealth } from './supervisor-health.mjs';
 import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN } from './security.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -362,6 +363,13 @@ async function bring(t) {
     }
 }
 const liveHosts = () => tunnels.filter((t) => t.ok && t.host).map((t) => ({ host: t.host }));
+function publishCurrentSoon(where) {
+    result.hosts = liveHosts();
+    result.relays = relayManager ? relayManager.live() : [];
+    updatePathReadiness();
+    publish().then((ok) => { if (!ok) fail(where, new Error('state publication did not complete')); })
+        .catch((error) => fail(where, error));
+}
 /** True as soon as any of `promises` resolves true; false once all have settled without one. */
 function firstTrue(promises) {
     return new Promise((resolve) => {
@@ -569,34 +577,47 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             }
             await Promise.all(tunnels.map(async (t) => {
                 if (t.bringing || t.proc.exitCode !== null) return;
-                if (await healthy(t)) {
-                    t.misses = 0;
+                const transition = recordHealth(t, await healthy(t), HEALTH_MISSES);
+                if (transition.recovered) {
                     // A tunnel that failed its initial probe can recover while its process stays
                     // alive. Re-advertise it once the outside-in probe proves it is usable.
-                    if (!t.ok) { t.ok = true; changed = true; log(`tunnel ${t.n} recovered and is healthy`); }
-                    return;
+                    changed = true;
+                    log(`tunnel ${t.n} recovered and is healthy`);
                 }
-                t.misses = (t.misses || 0) + 1;
-                if (t.misses >= HEALTH_MISSES) {
+                if (transition.changed) changed = true;
+                if (transition.quarantine) {
                     log(`tunnel ${t.n} stopped answering through Cloudflare; replacing it`);
-                    t.ok = false;
                     try { t.proc.kill('SIGKILL'); } catch (e) {}
                     await sleep(500);
                 }
             }));
             // The stable tunnel: cloudflared's own readiness, the same two-miss rule.
             if (slotProc && !slotProc.spawnError && slotProc.exitCode === null) {
-                if (await slotReady()) {
-                    slotMisses = 0;
-                    if (!result.slot.connectorReady) { result.slot.connectorReady = true; changed = true; log('stable tunnel connector ready; data path remains unverified'); }
-                } else if (++slotMisses >= HEALTH_MISSES) {
+                const slotHealth = { ok: result.slot.connectorReady, misses: slotMisses };
+                const transition = recordHealth(slotHealth, await slotReady(), HEALTH_MISSES);
+                slotMisses = slotHealth.misses;
+                if (transition.recovered) {
+                    result.slot.connectorReady = true;
+                    changed = true;
+                    log('stable tunnel connector ready; data path remains unverified');
+                }
+                if (transition.quarantine) {
+                    if (result.slot.connectorReady) { result.slot.connectorReady = false; changed = true; }
                     log('stable tunnel stopped answering; restarting its connector');
                     try { slotProc.kill('SIGKILL'); } catch (e) {}
                     await sleep(500);
                 }
             }
         }
+        if (changed) {
+            publishCurrentSoon('health-state publication');
+            changed = false;
+        }
         if (slotProc && (slotProc.spawnError || slotProc.exitCode !== null) && Date.now() < DEADLINE) {
+            if (result.slot?.connectorReady) {
+                result.slot.connectorReady = false;
+                publishCurrentSoon('stable connector failure publication');
+            }
             log('stable tunnel connector died; restarting');
             startSlot();
             slotMisses = 0;
@@ -608,6 +629,7 @@ process.once('SIGTERM', () => { log('received SIGTERM; shutting down'); shutdown
             const restarts = t.restarts + 1;
             log(`tunnel ${t.n} died; restarting`);
             Object.assign(t, startTunnel(t.n), { restarts, misses: 0 });
+            publishCurrentSoon(`tunnel ${t.n} replacement publication`);
             await bring(t);
             changed = true;
         }

@@ -107,7 +107,9 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
 
 test('runner republishes tunnels recovered after their first health probe failed', () => {
   const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
-  assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
+  assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
+  assert.match(agent, /if \(transition\.recovered\)[\s\S]*?changed = true;/);
+  assert.match(agent, /publishCurrentSoon\('health-state publication'\)/);
   const retry = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'github-retry.mjs'), 'utf8');
   assert.match(retry, /status === 429/);
   assert.match(retry, /secondary rate limit|abuse detection|rate limit exceeded/);
@@ -155,6 +157,18 @@ test('local named-tunnel connector readiness is not counted as a verified client
   assert.ok(agent.includes('await firstTrue([...bringing, ...relayP]);'));
 });
 
+
+test('runner publishes health quarantine and recovery transitions instead of retaining stale paths', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
+  assert.match(agent, /if \(transition\.changed\) changed = true;/);
+  assert.match(agent, /if \(transition\.quarantine\)\s*\{[\s\S]*?t\.proc\.kill\('SIGKILL'\)/);
+  assert.match(agent, /publishCurrentSoon\('health-state publication'\)/);
+  assert.match(agent, /result\.slot\.connectorReady = false/);
+});
 
 test('relay change callback handles and reports asynchronous publication failures', () => {
   const relays = fs.readFileSync(
