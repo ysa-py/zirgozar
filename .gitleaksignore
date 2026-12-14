@@ -27,9 +27,9 @@ e1fc8d5beeb12ff36c8e03319ed2fa9d69ae86c1:contrib/github-tunnel-proxy/agent/exits
 # Psiphon embeds public signature/obfuscation keys in its public client configuration; the five
 # test/test-config.sh values are deliberately invalid base64-encoded placeholder strings used by
 # config-generation tests. This does not ignore other files, rules, or line locations.
-contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45
 contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46
 contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47
+contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:48
 test/test-config.sh:generic-api-key:229
 test/test-config.sh:generic-api-key:245
 test/test-config.sh:generic-api-key:490

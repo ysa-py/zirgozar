@@ -74,9 +74,9 @@ test('the policy decision remains documented and fail-closed', () => {
 test('Gitleaks tree-scan allowlist is limited to reviewed public keys and synthetic fixtures', () => {
   const ignores = fs.readFileSync(path.join(repositoryRoot, '.gitleaksignore'), 'utf8').split(/\r?\n/);
   const expected = [
-    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45',
     'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46',
     'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47',
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:48',
     'test/test-config.sh:generic-api-key:229',
     'test/test-config.sh:generic-api-key:245',
     'test/test-config.sh:generic-api-key:490',
