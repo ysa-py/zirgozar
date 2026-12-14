@@ -61,7 +61,16 @@ private key, never overwrites one, and refuses to replace the committed public k
 `ZGZ_REPLACE_TRUST_ANCHOR=yes` (replacing it means existing users must add the new key).
 
 Secret scanning uses the pinned gitleaks CLI (version + SHA-256 in `security.yml`), not `gitleaks-action`,
-which still targets the deprecated Node.js 20 runtime.
+which still targets the deprecated Node.js 20 runtime. `.gitleaks.toml` extends the default ruleset and
+attaches path-plus-exact-value allowlists to the single `generic-api-key` rule for the reviewed non-secret
+fixtures; the clean and synthetic-positive controls run with that config, so an over-broad allowlist fails
+the job instead of silently disabling detection. `.gitleaksignore` remains only for historical fingerprints.
+
+Go helpers are gated by `.github/workflows/go-checks.yml` (push/PR paths `tools/**`): `gofmt -l`/`gofmt -d`
+must find no unformatted file, then `go vet ./...` and `go test -race -count=1 ./...` run for both
+`tools/amnezia` and `tools/gtcrypto`. `release.yml` repeats the gates and requires `prebuilt/x86_64/xray` to
+exist after `build-core.sh` instead of letting the probe silently skip. `.github/workflows/gt-rotate-dispatch.yml`
+is a control-plane credential check; it never hosts a tunnel and a dry run (`peek`) never writes rotation state.
 
 ### Skipped-step audit (what run #78 looked like, and what replaced it)
 
