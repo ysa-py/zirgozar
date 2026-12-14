@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 . "$(dirname "$0")/rig.sh"
 rig_setup
+if ! command -v ucode >/dev/null 2>&1; then
+	echo 'skip - WAN ISP response parsing requires ucode'
+	exit 0
+fi
 
 cat > "$RIG/bin/ip" <<'IP'
 #!/bin/sh

@@ -25,6 +25,9 @@ import { createCommandHandler } from './command-server.mjs';
 import { buildXrayConfig, WS_PORT, STATUS_PORT } from './xray-config.mjs';
 import { createExitBroker, exitSlots, EXIT_SLOTS } from './exits.mjs';
 import { createRelays, wsProbe } from './relays.mjs';
+import { readBoundedResponse, cancelResponseBody } from './http-bounds.mjs';
+import { parseStrictJson } from './strict-json.mjs';
+import { isRateLimited, retryDelay } from './github-retry.mjs';
 import { safeChildEnv, selectXrayVersion, createReplayGuard, appendBoundedLog, assertTrustedDownloadUrl, publicationFingerprint, CLOUDFLARED_PIN } from './security.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -136,66 +139,81 @@ async function publishNow() {
     const content = Buffer.from(JSON.stringify(seal(CLIENT_PUB, SESSION_ID, snapshot))).toString('base64');
     for (let i = 0; i < 5; i++) {
         let sha;
-        try {
-            const current = await gh('GET', url);
-            if (current.ok) sha = (await current.json()).sha;
-            else if (current.status !== 404 && current.status !== 409 && current.status !== 422) {
-                const limited = current.status === 429 || current.status === 403; // Unannotated secondary-limit 403s are transient too.
-                if (!limited && current.status < 500) { log(`publish GET blocked HTTP ${current.status}`); return false; }
-                const wait = retryDelay(current.headers, i, current.status === 403 && !current.headers.has('retry-after') && current.headers.get('x-ratelimit-remaining') !== '0');
-                log(`publish GET HTTP ${current.status}; retrying in ${Math.round(wait)} ms`);
-                await sleep(wait);
-                continue;
-            }
-        } catch (e) {
-            log(`publish GET: ${String(e.message || e).slice(0, 120)}`);
-            await sleep(retryDelay(null, i));
+        let current;
+        try { current = await gh('GET', url); }
+        catch (e) {
+            const wait = retryDelay(null, i);
+            if (Date.now() + wait >= DEADLINE) return false;
+            log(`publish GET: ${String(e.message || e).slice(0, 120)}; retrying in ${Math.round(wait)} ms`);
+            await sleep(wait);
             continue;
         }
+        if (current.ok) {
+            try {
+                const body = parseStrictJson(await readBoundedResponse(current, 256 * 1024, 'GitHub contents response'));
+                if (!body || Array.isArray(body) || typeof body.sha !== 'string' || !/^[a-f0-9]{40}$/.test(body.sha)) {
+                    log('publish GET returned malformed contents metadata; stopping publication');
+                    return false;
+                }
+                sha = body.sha;
+            } catch (e) {
+                await cancelResponseBody(current);
+                log(`publish GET response rejected: ${String(e.message || e).slice(0, 120)}`);
+                return false;
+            }
+        } else if (current.status !== 404) {
+            const status = current.status;
+            const rateLimited = await responseIsRateLimited(current);
+            await cancelResponseBody(current);
+            const retryable = rateLimited || status >= 500 || status === 409;
+            if (!retryable) { log(`publish GET blocked HTTP ${status}; stopping without account or provider fallback`); return false; }
+            const wait = retryDelay(current.headers, i, rateLimited && !current.headers.has('retry-after') && current.headers.get('x-ratelimit-remaining') !== '0');
+            if (Date.now() + wait >= DEADLINE) { log(`publish GET HTTP ${status}; retry window exceeds session lifetime, stopping`); return false; }
+            log(`publish GET HTTP ${status}; retrying in ${Math.round(wait)} ms`);
+            await sleep(wait);
+            continue;
+        } else await cancelResponseBody(current);
         try {
             const response = await gh('PUT', url, { message: 'GitHub Tunnel: update sealed session', content, ...(sha ? { sha } : {}) });
             if (response.ok) {
+                await cancelResponseBody(response);
                 rev = candidateRev;
                 result.rev = candidateRev;
                 lastPublishedHash = fingerprint;
                 log(`published rev ${rev} (${result.phase}, ${result.hosts.length} hosts)`);
                 return true;
             }
-            const limited = response.status === 429 || response.status === 403; // Unannotated secondary-limit 403s are transient too.
-            if (!limited && response.status < 500 && response.status !== 409 && response.status !== 422) {
-                log(`publish PUT blocked HTTP ${response.status}`);
+            const status = response.status;
+            const rateLimited = await responseIsRateLimited(response);
+            await cancelResponseBody(response);
+            const retryable = rateLimited || status >= 500 || status === 409;
+            if (!retryable) {
+                log(`publish PUT blocked HTTP ${status}; stopping without account or provider fallback`);
                 return false;
             }
-            const wait = retryDelay(response.headers, i, response.status === 403 && !response.headers.has('retry-after') && response.headers.get('x-ratelimit-remaining') !== '0');
-            log(`publish PUT HTTP ${response.status}; retrying in ${Math.round(wait)} ms`);
+            const wait = retryDelay(response.headers, i, rateLimited && !response.headers.has('retry-after') && response.headers.get('x-ratelimit-remaining') !== '0');
+            if (Date.now() + wait >= DEADLINE) { log(`publish PUT HTTP ${status}; retry window exceeds session lifetime, stopping`); return false; }
+            log(`publish PUT HTTP ${status}; retrying in ${Math.round(wait)} ms`);
             await sleep(wait);
         } catch (e) {
-            log(`publish PUT: ${String(e.message || e).slice(0, 120)}`);
-            await sleep(retryDelay(null, i));
+            const wait = retryDelay(null, i);
+            if (Date.now() + wait >= DEADLINE) return false;
+            log(`publish PUT: ${String(e.message || e).slice(0, 120)}; retrying in ${Math.round(wait)} ms`);
+            await sleep(wait);
         }
     }
     return false;
 }
-function retryDelay(headers, attempt, secondaryLimit = false) {
-    const h = headers;
-    // GitHub advises at least a minute for secondary rate limits without Retry-After or
-    // exhausted-primary-limit headers. The retry loop is bounded; do not fail on the first 403.
-    let delay = 750 * (2 ** attempt) + Math.floor(Math.random() * 500);
-    if (h) {
-        const retryAfter = h.get('retry-after');
-        if (retryAfter) {
-            const seconds = Number(retryAfter);
-            const parsed = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
-            if (Number.isFinite(parsed) && parsed > 0) delay = parsed;
-        } else {
-            const reset = Number(h.get('x-ratelimit-reset'));
-            if (h.get('x-ratelimit-remaining') === '0' && Number.isFinite(reset) && reset > 0) {
-                delay = Math.max(delay, reset * 1000 - Date.now());
-            }
-        }
-    }
-    if (secondaryLimit) delay = Math.max(delay, 60000);
-    return Math.max(250, Math.min(5 * 60 * 1000, delay));
+async function responseIsRateLimited(response) {
+    const status = response.status;
+    if (status !== 403 && status !== 429) return false;
+    const retryAfter = response.headers.has('retry-after');
+    const primaryLimit = response.headers.get('x-ratelimit-remaining') === '0';
+    if (status === 429 || retryAfter || primaryLimit) return isRateLimited(status, response.headers);
+    try {
+        const body = parseStrictJson(await readBoundedResponse(response, 64 * 1024, 'GitHub error response'));
+        return isRateLimited(status, response.headers, body?.message);
+    } catch { return false; }
 }
 
 // ── binaries ────────────────────────────────────────────────────────────────────
@@ -205,16 +223,19 @@ async function fetchPinned({ url, sha256 }) {
     for (let redirects = 0; redirects <= 5; redirects++) {
         res = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(90000) });
         if (![301, 302, 303, 307, 308].includes(res.status)) break;
-        if (redirects === 5) throw new Error('binary download exceeded redirect limit');
+        if (redirects === 5) { await cancelResponseBody(res); throw new Error('binary download exceeded redirect limit'); }
         const location = res.headers.get('location');
-        if (!location) throw new Error('binary download redirect omitted Location');
-        target = assertTrustedDownloadUrl(new URL(location, target).toString());
+        if (!location) { await cancelResponseBody(res); throw new Error('binary download redirect omitted Location'); }
+        const next = new URL(location, target).toString();
+        await cancelResponseBody(res);
+        target = assertTrustedDownloadUrl(next);
     }
-    if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : 'unknown'} for ${path.basename(new URL(url).pathname)}`);
-    const announced = Number(res.headers.get('content-length') || 0);
-    if (announced > 100 * 1024 * 1024) throw new Error('binary artifact is oversized');
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > 100 * 1024 * 1024) throw new Error('binary artifact is oversized');
+    if (!res || !res.ok) {
+        const status = res ? res.status : 'unknown';
+        await cancelResponseBody(res);
+        throw new Error(`HTTP ${status} for ${path.basename(new URL(url).pathname)}`);
+    }
+    const buf = await readBoundedResponse(res, 100 * 1024 * 1024, 'binary artifact');
     const got = crypto.createHash('sha256').update(buf).digest('hex');
     if (got !== sha256) throw new Error(`sha256 mismatch for ${path.basename(url)}`);
     const file = path.join(WORK, path.basename(new URL(url).pathname));
@@ -272,6 +293,7 @@ async function slotReady() {
     try {
         if (!slotProc || slotProc.spawnError || slotProc.exitCode !== null) return false;
         const r = await fetch(`http://127.0.0.1:${SLOT_METRICS}/ready`, { signal: AbortSignal.timeout(3000) });
+        await cancelResponseBody(r);
         return r.status === 200;
     } catch (e) { return false; }
 }
@@ -300,7 +322,10 @@ async function resolveHost(t, timeoutMs = 90000) {
         if (t.proc.spawnError || t.proc.exitCode !== null) return null;
         try {
             const r = await fetch(`http://127.0.0.1:${t.metrics}/quicktunnel`, { signal: AbortSignal.timeout(3000) });
-            if (r.ok) { const j = await r.json(); if (j && j.hostname) return j.hostname; }
+            if (r.ok) {
+                const j = parseStrictJson(await readBoundedResponse(r, 16 * 1024, 'cloudflared metrics response'));
+                if (j && typeof j.hostname === 'string' && /^[a-z0-9-]+\.trycloudflare\.com$/.test(j.hostname)) return j.hostname;
+            } else await cancelResponseBody(r);
         } catch (e) {}
         try {
             const m = fs.readFileSync(t.logFile, 'utf8').match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);

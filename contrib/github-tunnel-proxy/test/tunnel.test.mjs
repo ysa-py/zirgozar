@@ -170,7 +170,7 @@ test('stopping during VPN Gate startup drains the pending lane before allowing s
   const broker = createExitBroker({
     work, log: () => {}, sleep: async () => {}, xrayBin,
     fetchPinned: async () => { throw new Error('unexpected download'); },
-    fetchImpl: async () => ({ ok: true, text: async () => csv }),
+    fetchImpl: async () => new Response(csv, { status: 200 }),
     pexec: async (executable, args) => {
       commands.push([executable, args]);
       if (executable === 'which') return { stdout: '/usr/sbin/openvpn' };

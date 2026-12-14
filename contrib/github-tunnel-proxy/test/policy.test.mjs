@@ -108,10 +108,13 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
 test('runner republishes tunnels recovered after their first health probe failed', () => {
   const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
   assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
-  assert.match(agent, /current\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
-  assert.match(agent, /response\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
-  assert.match(agent, /secondaryLimit = false/);
-  assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
+  const retry = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'github-retry.mjs'), 'utf8');
+  assert.match(retry, /status === 429/);
+  assert.match(retry, /secondary rate limit|abuse detection|rate limit exceeded/);
+  assert.match(retry, /providerDelay = Math\.max\(providerDelay \|\| 0, 60_000\)/);
+  assert.match(retry, /return Math\.max\(250, providerDelay\)/);
+  assert.match(agent, /Date\.now\(\) \+ wait >= DEADLINE/);
+  assert.match(agent, /stopping without account or provider fallback/);
 });
 
 test('late path publication failures are caught and recorded', () => {

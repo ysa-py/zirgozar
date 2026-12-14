@@ -24,6 +24,7 @@
 // Asked for through the authenticated status channel (xray-config.mjs): POST /x starts a slot;
 // POST /x/stop stops one. The client must sign the method/path/request-ID/expiry/body digest with the sealed commandKey.
 import { spawn } from 'node:child_process';
+import { readBoundedResponse } from './http-bounds.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { safeChildEnv, sanitizeVpngateConfig, appendBoundedLog } from './security.mjs';
@@ -124,9 +125,13 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
     async function refreshCatalog() {
         try {
             const res = await fetchImpl('https://www.vpngate.net/api/iphone/', { signal: AbortSignal.timeout(20000) });
-            if (!res.ok) throw new Error(`VPN Gate catalogue HTTP ${res.status}`);
-            const text = await res.text();
-            if (!text || text.length > 12 * 1024 * 1024) throw new Error('VPN Gate catalogue is empty or oversized');
+            if (!res.ok) {
+                try { await res.body?.cancel(); } catch {}
+                throw new Error(`VPN Gate catalogue HTTP ${res.status}`);
+            }
+            const bytes = await readBoundedResponse(res, 12 * 1024 * 1024, 'VPN Gate catalogue');
+            const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            if (!text) throw new Error('VPN Gate catalogue is empty');
             vpngateList = parseVpngate(text);
             catalog.vpngate = Object.fromEntries(Object.entries(vpngateList).map(([cc, l]) => [cc, l.length]));
             catalog.at = Date.now();

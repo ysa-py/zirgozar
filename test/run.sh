@@ -25,6 +25,7 @@ else
 fi
 sh test/test-package-publish.sh || rc=1
 sh test/test-profile-lock.sh || rc=1
+sh test/test-rig-isolation.sh || rc=1
 sh test/test-profile-numbers.sh || rc=1
 node test/test-profiles-ui.js || rc=1
 node test/test-i18n.js || rc=1

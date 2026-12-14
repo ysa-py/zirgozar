@@ -51,10 +51,9 @@ The source bundle does not contain a router-side GitHub Device Flow/OAuth implem
 
 No real OpenWrt AC-1304 device or Iranian WAN path was available. No live Tor/Psiphon/Aether composite route, router-side DNS, LAN policy routing, hardware resource usage, or make-before-break recovery was tested. CI/unit tests are not substituted for those acceptance tests.
 
-## Billing constraint
+## Superseded billing-gate note
 
-The workflow refuses to start unless the repository owner sets `ZERO_BILLING_ENFORCED=verified-free-allowance` after independently confirming the applicable free allowance and billing settings. This guard is an owner attestation, not an API-verified quota meter. If allowance cannot be verified, leave the variable unset and the workflow remains blocked. Never rotate accounts to evade plan limits.
-
+An earlier workflow draft used `ZERO_BILLING_ENFORCED=verified-free-allowance` as an owner assertion. It was never an API-verified quota meter and it does not authorize deployment. That workflow was removed; no billing variable, free allowance, private repository, or account count may be used to re-enable GitHub-hosted user-traffic tunnel execution. Respect provider restrictions and stop on limits; do not rotate accounts to continue.
 
 ## Policy gate and refreshed release pin
 
@@ -69,6 +68,12 @@ See `docs/POLICY_RISK.md`, `docs/DEPENDENCY_MATRIX.md`, `docs/BUG_LEDGER.md`, an
 Added `agent/open-seal.mjs` to make the existing v2 session format testable without inventing a router implementation. It enforces exact envelope fields, canonical unpadded base64url encodings, bounded ciphertext size, 32-byte X25519 public keys, 12-byte IV, 16-byte GCM tag, expected `sid`, authenticated decryption, JSON-object payload and a future integer `endsAt`; transient shared/key/plaintext buffers are cleared after use. The deterministic test fixture uses fixed client and ephemeral X25519 material and a fixed nonce. Tests verify wrong-key, wrong-id, expired, malformed, truncated and modified-tag rejection. Reopening the same envelope remains possible by design: the function is stateless, so persistent replay prevention is a router responsibility and remains unimplemented.
 
 Validation on this checkout: `cd contrib/github-tunnel-proxy && npm run check && npm test` — syntax passed and 26/26 tests passed. This is a Node reference/test result, not cross-language router compatibility, OpenWrt package coverage, or a live tunnel acceptance result.
+
+## Continuation — bounded runner HTTP and provider-safe retry — 2026-12-13
+
+Added a bounded streaming reader for the runner's VPN Gate catalog, GitHub Contents/error responses, pinned binary downloads and local metrics. The reader enforces byte limits independently of `Content-Length`, cancels oversized streams, and the catalog decoder rejects invalid UTF-8. GitHub retry classification now distinguishes permission-denied 403s from rate limits; honors valid `Retry-After` and primary reset deadlines without truncating them; fails closed on malformed provider deadlines; applies bounded exponential jitter only to ordinary transient failures; and stops when a wait exceeds the session deadline rather than switching accounts/providers. This does not enable or authorize running user traffic on GitHub-hosted Actions.
+
+Validation on this working tree: runner `npm run check` and `npm test` passed (**55/55**, no skips); the repository `sh test/run.sh` exited 0 with **1,989 checks passed and 0 failed**. The repository suite now scopes logs to each private test rig and emits explicit skips for Ucode-dependent checks when `ucode` is unavailable. This environment had no Ucode/digest module, live Xray binary, nft/kernel access, or network namespaces; those cases were skipped, not verified. Go tests/vet/race and Ucode signer vectors could not be run here because the Go and Ucode toolchains are absent. No target router, provider, or censored network was exercised.
 
 ## Input limitation on this continuation
 
