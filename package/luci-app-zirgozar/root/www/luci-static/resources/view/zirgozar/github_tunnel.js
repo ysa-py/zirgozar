@@ -352,7 +352,7 @@ return view.extend({
 
 		var watchdogCard = pui.card(_('Adaptive watchdog'), 'pulse', '#f59e0b', E('div', {}, [
 			E('p', { 'class': 'cbi-value-description' },
-				_('The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Three hard restarts per window at most, so a dead uplink can never become a restart storm.')),
+				_('The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Six hard restarts per window at most, so a dead uplink can never become a restart storm.')),
 			E('table', { 'class': 'table' }, E('tbody', {}, wdRows)),
 			E('div', { 'class': 'cbi-section-actions' }, pui.btn(_('Save the watchdog'), 'primary', function() {
 				var writes = wdFields.map(function(f) {

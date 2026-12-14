@@ -2236,6 +2236,7 @@ return baseclass.extend({ strings: {
 	"The label may only hold letters, digits, - and _.": "标签只能包含字母、数字、- 和 _。",
 	"The service did not start: it needs a token and an init script.": "服务未启动：它需要一个令牌和初始化脚本。",
 	"The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Three hard restarts per window at most, so a dead uplink can never become a restart storm.": "看门狗探测真实隧道，平均响应时间，并在两个界限之间移动探测间隔和失败阈值：缓慢或不稳定的链路被密切观察，稳定的链路则不受打扰。每个窗口最多三次强制重启，因此断掉的上行链路永远不会变成重启风暴。",
+	"The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Six hard restarts per window at most, so a dead uplink can never become a restart storm.": "看门狗探测真实隧道，平均响应时间，并在两个界限之间移动探测间隔和失败阈值：缓慢或不稳定的链路被密切观察，稳定的链路则不受打扰。每个窗口最多六次强制重启，因此断掉的上行链路永远不会变成重启风暴。",
 	"Token": "令牌",
 	"Token directory": "令牌目录",
 	"Token stored for %s.": "已为 %s 保存令牌。",

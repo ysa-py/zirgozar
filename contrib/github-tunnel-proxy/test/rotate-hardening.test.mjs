@@ -570,6 +570,12 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
   assert.match(view, /function truthy\(value\)/);
   assert.doesNotMatch(view, /live\.running === 1 \|\| live\.running === '1'/, "boolean running state must use the shared coercion");
   assert.match(view, /truthy\(r\.ok\)/);
+  assert.match(view, /Six hard restarts per window at most/, "the view must state the real restart budget (6 per 10 minutes)");
+  assert.doesNotMatch(view, /Three hard restarts per window at most/);
+  for (const rel of ["i18n.js", "lang_zh.js", "lang_ru.js"]) {
+    const catalog = readFileSync(join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar", rel), "utf8");
+    assert.ok(catalog.includes("Six hard restarts per window at most"), `${rel} must carry the corrected restart-budget string`);
+  }
   assert.ok((view.match(/\.catch\(function\(e\)/g) ?? []).length >= 4, "RPC failures must be caught in every action handler");
   assert.doesNotMatch(view, /On GitHub the same rule runs in Actions: one account per run/, "the view must not claim Actions opens a tunnel session");
   const syntax = spawnSync(process.execPath, ["--check", VIEW], { encoding: "utf8" });
@@ -802,6 +808,31 @@ test("hardening+integration: a failing switch hook rolls the link back, reports 
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
     assert.deepEqual(state.invalid, []);
     assert.doesNotMatch(agent.logs(), /unit-test-(?:alpha|bravo)-token/);
+  } finally {
+    await stopAgent(agent.child);
+    await closeFakeControl(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: the agent rejects a lease id containing whitespace before touching any state", async () => {
+  const dir = tempDir();
+  const leases = [{ leaseId: "lease id with spaces", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "alpha", tokenEnv: "GT_ALPHA_TOKEN" } }];
+  const { state, server, url } = await startFakeControl(leases);
+  const fixture = makeAgentFixture(dir, url, "true");
+  const agent = startAgent(fixture.env);
+  try {
+    await waitFor(() => state.claims.length >= 1, 20_000, `agent did not claim; logs:\n${agent.logs()}`);
+    const logHas = (needle) => {
+      try { return readFileSync(fixture.env.GT_LOG_FILE, "utf8").includes(needle); } catch { return false; }
+    };
+    await waitFor(() => logHas("invalid claim response"), 12_000, `an unsafe lease was not rejected; logs:\n${agent.logs()}`);
+    await delay(1200);
+    assert.equal(state.reports.length, 0, "an invalid claim must never be reported as if it were a lease");
+    assert.equal(existsSync(join(fixture.stateDir, "lease")), false, "an invalid lease must not be persisted");
+    assert.equal(existsSync(join(fixture.sessionDir, "current")), false, "no session may be staged for an invalid lease");
+    assert.deepEqual(readdirSync(join(fixture.sessionDir, "sessions")), [], "the sessions directory must stay empty");
+    assert.doesNotMatch(agent.logs() + readFileSync(fixture.env.GT_LOG_FILE, "utf8"), /unit-test-alpha-token/, "the token must never be logged");
   } finally {
     await stopAgent(agent.child);
     await closeFakeControl(server);

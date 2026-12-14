@@ -96,6 +96,10 @@ valid_label() {
 # allowed and escaped as JSON strings when sent back.
 valid_lease() {
 	[ "${#1}" -ge 1 ] && [ "${#1}" -le 128 ] || return 1
+	# `status` prints one space-separated "lease=<id> account=..." record and
+	# LuCI parses it field by field. A lease id containing a space would make
+	# that record ambiguous, so whitespace is rejected even though it prints.
+	case "$1" in *' '*) return 1 ;; esac
 	_bad="$(printf '%s' "$1" | LC_ALL=C tr -d '\040-\176')"
 	[ -z "$_bad" ]
 }

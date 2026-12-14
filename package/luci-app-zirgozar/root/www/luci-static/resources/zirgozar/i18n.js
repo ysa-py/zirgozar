@@ -1264,6 +1264,7 @@ var FA = {
 	'The label may only hold letters, digits, - and _.': 'برچسب تنها می‌تواند حرف، رقم، - و _ داشته باشد.',
 	'The service did not start: it needs a token and an init script.': 'سرویس آغاز نشد: به یک توکن و اسکریپت آغاز نیاز دارد.',
 	'The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Three hard restarts per window at most, so a dead uplink can never become a restart storm.': 'نگهبان تونل واقعی را می‌کاود، زمان پاسخ را میانگین می‌گیرد و فاصله کاوش و آستانه خطا را میان دو کران جابه‌جا می‌کند: پیوند کند یا ناسالم زیر نظر دقیق می‌رود و پیوند پایدار به حال خود رها می‌شود. در هر بازه حداکثر سه راه‌اندازی دوباره، تا پیوند مرده هرگز به توفان راه‌اندازی دوباره تبدیل نشود.',
+	'The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Six hard restarts per window at most, so a dead uplink can never become a restart storm.': 'نگهبان تونل واقعی را می‌کاود، زمان پاسخ را میانگین می‌گیرد و فاصله کاوش و آستانه خطا را میان دو کران جابه‌جا می‌کند: پیوند کند یا ناسالم زیر نظر دقیق می‌رود و پیوند پایدار به حال خود رها می‌شود. در هر بازه حداکثر شش راه‌اندازی دوباره، تا پیوند مرده هرگز به توفان راه‌اندازی دوباره تبدیل نشود.',
 	'Token': 'توکن',
 	'Token directory': 'پوشه توکن‌ها',
 	'Token stored for %s.': 'توکن برای %s ذخیره شد.',
