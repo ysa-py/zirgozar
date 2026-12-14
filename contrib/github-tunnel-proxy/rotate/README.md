@@ -15,6 +15,8 @@ Nothing in this directory stores or transmits a GitHub token.
 | `gh-account-rotator.mjs` | `.github/` workflow helper | Actions side: one account per run, masked token |
 | `propagate-github-tunnel.sh` | workstation | installs the workflow in a repository owned by every account |
 | `../../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point |
+| `../../../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
+| `../../../package/zirgozar/files/luci.zirgozar` | `/usr/libexec/rpcd/luci.zirgozar` | `gtrotate` (read) and `gtrotate_action` (write) ubus methods behind that page |
 
 ## Rotation contract
 
@@ -48,6 +50,54 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
 5. the new session must pass `warm_checks` probes within `overlap_ms`; then the
    previous lease is released as `success`, otherwise the previous link is
    restored (rollback) and the new lease is reported as `failure`
+
+## Adaptive probe engine (GT-105)
+
+The watchdog does not probe on a fixed clock. `sh gt-rotate-watchdog.sh selftest`
+runs the engine against fixed inputs and is part of `npm test`:
+
+* every probe is timed from `/proc/uptime` in centiseconds (wrapped hourly, so a
+  32-bit shell cannot overflow after 248 days of uptime);
+* successful probes feed an EWMA (alpha 0.3). One slow answer does not move the
+  baseline, a sustained drift does; a failure raises the failure counter and
+  leaves the latency baseline alone;
+* the interval starts at `interval` and moves by 5 s per step: down per
+  consecutive failure (bounded by `interval - interval_min`), down when the
+  baseline is slower than `high_latency_cs`, up when the link is healthy - then
+  clamped into `[interval_min, interval_max]`;
+* a sub-500 ms baseline lets one missed probe count, because a miss there is a
+  break and not congestion;
+* the learned state (`<ewma_cs> <failures>`) is persisted in
+  `<state_dir>/adaptive.state`, so a watchdog respawn continues with what it
+  learned instead of starting blind.
+
+`option adaptive '0'` in the `watchdog` section pins the interval and the
+threshold to the configured values again. The interval is never allowed below
+one second: a nonsense range must not turn into a busy loop.
+
+## Web interface (LuCI)
+
+**Services -> Zirgozar -> GitHub Tunnel** (`zirgozar/github_tunnel`) is the
+router-side control panel. It reads everything through `luci.zirgozar.gtrotate`
+and changes everything through `luci.zirgozar.gtrotate_action`, so the page
+works with the ACL that already exists for the rest of the application:
+
+* lease, active account, ring cursor, tunnel reachability, watchdog state;
+* the account list (label + whether a credential is stored) with add/remove.
+  A token is written to `<token_dir>/<label>` with mode 0600 and is never sent
+  back to the browser, to the control plane, or to a log;
+* the anti-ban plan (control plane URL, router label, planned rotation, lease
+  TTL, health interval and fail limit, warm-up probes, overlap, offline
+  fallback, optional shared secret);
+* the adaptive watchdog bounds and the live EWMA readout;
+* start / stop / restart, **Switch account now** (fast switch), and **Forget
+  learned state** (cooldowns, cursor, adaptive baseline - tokens untouched).
+
+The packaged service installs disabled-by-configuration rather than
+auto-started: `zirgozar-gt-rotate` is enabled when the first token is stored
+and the service is started from that page. The init script refuses to start an
+empty rotation (`rotation_has_token`), so a router with no accounts never fills
+its log with "no account available".
 
 ## Watchdog contract
 

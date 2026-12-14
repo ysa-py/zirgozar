@@ -332,3 +332,40 @@ test("rotation: the UCI config declares the section names the scripts and the in
     );
   }
 });
+
+// --- adaptive probe engine (GT-105) -----------------------------------------
+
+test("rotation: the adaptive watchdog engine passes its own self-test", () => {
+  const run = spawnSync("sh", [WATCHDOG, "selftest"], { encoding: "utf8" });
+  assert.equal(run.status, 0, `watchdog selftest failed:\n${run.stdout}${run.stderr}`);
+  assert.match(run.stdout, /selftest: passed/);
+  assert.match(run.stdout, /ok - first success seeds the latency/);
+  assert.match(run.stdout, /ok - a failure shortens the interval/);
+  assert.match(run.stdout, /ok - the interval is clamped to the range/);
+});
+
+test("rotation: the adaptive engine options are declared in the UCI config", () => {
+  const config = readFileSync(UCI_CONFIG, "utf8");
+  const watchdog = config.slice(config.indexOf("config watchdog"));
+  for (const option of ["adaptive", "interval_min", "interval_max", "high_latency_cs"]) {
+    assert.match(
+      watchdog,
+      new RegExp(`option ${option} '\\d+'`),
+      `zirgozar_gt_rotate.watchdog.${option} must have a numeric default`,
+    );
+  }
+  const init = readFileSync(join(ROTATE, "zirgozar-gt-rotate.init"), "utf8");
+  // A rotation with no token has nothing to rotate; starting the agent anyway
+  // would only fill the log and hold a lease hot for no reason.
+  assert.match(init, /rotation_has_token/);
+  assert.match(init, /config_get_bool enabled rotation enabled 1/);
+});
+
+test("rotation: the watchdog keeps its state across a respawn", () => {
+  const script = readFileSync(WATCHDOG, "utf8");
+  assert.match(script, /ADAPTIVE_FILE="\$WD_STATE_DIR\/adaptive\.state"/);
+  assert.match(script, /load_adaptive/);
+  assert.match(script, /save_adaptive/);
+  // The interval must never fall below interval_min, or the probe would spin.
+  assert.match(script, /\[ "\$WD_INTERVAL_MIN" -lt 1 \] && WD_INTERVAL_MIN=1/);
+});

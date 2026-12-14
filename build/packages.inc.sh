@@ -120,13 +120,23 @@ stage_zgz() {
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
 	done
 
+	# Multi-account GitHub Tunnel rotation. The scripts are kept in contrib/ so
+	# the standalone installer, the OpenWrt Makefile and this builder all ship
+	# the same bytes; the service is not enabled until a token is added.
+	rot="$root/contrib/github-tunnel-proxy/rotate"
+	install -m 0755 "$rot/gt-rotate-agent.sh" "$i/usr/libexec/zirgozar/gt-rotate-agent.sh"
+	install -m 0755 "$rot/gt-rotate-watchdog.sh" "$i/usr/libexec/zirgozar/gt-rotate-watchdog.sh"
+	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
+	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
+	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
+
 	# One place the version is written down, read back by the web interface.
 	# Two places would eventually disagree, and the one people look at would
 	# be the wrong one.
 	printf '%s\n' "$PKGVER" > "$i/etc/zirgozar/version"
 	chmod 0644 "$i/etc/zirgozar/version"
 
-	printf '%s\n' /etc/config/zirgozar /etc/config/zirgozar_server /etc/config/zirgozar_clients > "$work/zirgozar.conffiles"
+	printf '%s\n' /etc/config/zirgozar /etc/config/zirgozar_server /etc/config/zirgozar_clients /etc/config/zirgozar_gt_rotate > "$work/zirgozar.conffiles"
 
 	cat > "$work/zirgozar.postinst" <<EOF
 # 'timeout' is not on every OpenWrt image - a stock 25.12 does not have it,
@@ -312,7 +322,7 @@ stage_luci_assets() {
 	install -d "$i/www/luci-static/resources/view/zirgozar" \
 	           "$i/www/luci-static/resources/zirgozar" \
 	           "$i/usr/share/luci/menu.d" "$i/usr/share/rpcd/acl.d"
-	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log; do
+	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel; do
 		install -m 0644 "$l/www/luci-static/resources/view/zirgozar/$v.js" \
 			"$i/www/luci-static/resources/view/zirgozar/$v.js"
 	done

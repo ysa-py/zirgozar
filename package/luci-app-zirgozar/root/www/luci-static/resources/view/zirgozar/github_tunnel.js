@@ -1,0 +1,368 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+ * Part of Zirgozar - https://github.com/dreamboxone/zirgozar
+ *
+ * GitHub Tunnel: the multi-account rotation. One GitHub account at a time in
+ * strict round-robin, with the cursor, the cooldowns and the adaptive probe
+ * baseline kept on the router and in the GitHub Actions cache, so no account is
+ * ever used twice in a row and none is used more often than its plan allows.
+ *
+ * The page shows which account holds the lease, which ones are cooling down,
+ * and lets the administrator add a token, start the procd service or ask the
+ * agent for a fast switch. A token is written to
+ * /etc/zirgozar/gt-tokens/<label> with mode 0600 and is never read back into
+ * the browser: the router only reports that a credential is there.
+ */
+
+'use strict';
+'require view';
+'require rpc';
+'require poll';
+'require uci';
+'require zirgozar.i18n as i18n';
+'require zirgozar.ui as pui';
+
+var _ = i18n.tr;
+
+var callStatus = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate',
+                               expect: { '': {} } });
+var callAct = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate_action',
+                            params: [ 'action', 'label', 'token', 'section', 'option', 'value' ],
+                            expect: { '': {} } });
+
+function act(action, o) {
+	o = o || {};
+	return callAct(action, o.label || '', o.token || '', o.section || '',
+	                o.option || '', o.value || '');
+}
+
+function line(label, el) {
+	return E('tr', { 'class': 'tr' }, [
+		E('td', { 'class': 'td left', 'width': '38%' }, label),
+		E('td', { 'class': 'td left' }, el)
+	]);
+}
+
+function input(id, value, type) {
+	return E('input', {
+		'id': id,
+		'type': type || 'text',
+		'class': 'cbi-input-text',
+		'style': 'width:100%;min-width:12em',
+		'value': value == null ? '' : String(value),
+		'autocomplete': 'off',
+		'spellcheck': 'false'
+	});
+}
+
+function flag(id, value) {
+	return E('input', { 'id': id, 'type': 'checkbox', 'checked': value ? true : null });
+}
+
+function txt(id) {
+	var el = document.getElementById(id);
+	return el ? String(el.value || '').trim() : '';
+}
+
+function on(id) {
+	var el = document.getElementById(id);
+	return el && el.checked ? '1' : '0';
+}
+
+/* One line under the buttons reports what the router answered. */
+function say(el, text, bad) {
+	el.textContent = text;
+	el.style.color = bad ? '#dc2626' : '#16a34a';
+}
+
+return view.extend({
+	__init__: function() { return pui.mount(this); },
+
+	load: function() {
+		return Promise.all([
+			callStatus().catch(function() { return {}; }),
+			uci.load('zirgozar').catch(function() { return null; })
+		]);
+	},
+
+	render: function(data) {
+		var status = data[0] || {};
+		var lang = uci.get('zirgozar', 'config', 'lang');
+		if (lang && typeof i18n.setLang === 'function') i18n.setLang(lang);
+
+		var live = {};
+		var message = E('div', { 'class': 'cbi-value-description', 'role': 'status' }, '');
+
+		var pill = E('span', { 'class': 'mk-badge' }, '');
+		var activeEl = E('span', {}, '');
+		var leaseEl = E('span', {}, '');
+		var healthEl = E('span', {}, '');
+		var cursorEl = E('span', {}, '');
+		var adaptiveEl = E('span', {}, '');
+		var tokenDirEl = E('span', {}, '');
+		var accountsEl = E('tbody', {}, []);
+
+		/* ---------------- accounts ---------------- */
+		function renderAccounts() {
+			var accounts = (live.accounts && typeof live.accounts === 'object') ? live.accounts : {};
+			var labels = Object.keys(accounts).sort();
+			var rows = [];
+			if (!labels.length) {
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'colspan': '3' },
+						_('No account yet. Add a GitHub token below: the rotation has nothing to rotate until one is stored.'))
+				]));
+			}
+			labels.forEach(function(label) {
+				var entry = accounts[label] || {};
+				var badge = entry.ready
+					? E('span', { 'style': 'color:#16a34a' }, _('stored'))
+					: E('span', { 'style': 'color:#dc2626' }, _('too short to be a token'));
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left' }, E('strong', {}, label)),
+					E('td', { 'class': 'td left' }, badge),
+					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
+						return act('token-remove', { label: label }).then(function(r) {
+							say(message, (r && r.ok) ? _('Removed %s.').format(label)
+							                         : _('Could not remove %s.').format(label), !(r && r.ok));
+							return refresh();
+						});
+					}, 'trash'))
+				]));
+			});
+			while (accountsEl.firstChild) accountsEl.firstChild.remove();
+			rows.forEach(function(r) { accountsEl.appendChild(r); });
+		}
+
+		function paint() {
+			var running = live.running === 1 || live.running === '1';
+			var wd = live.watchdog === 1 || live.watchdog === '1';
+			pill.textContent = running ? _('running') : _('stopped');
+			pill.style.color = running ? '#16a34a' : '#dc2626';
+			activeEl.textContent = live.account || _('none');
+			leaseEl.textContent = live.lease_id
+				? live.lease_id + (live.age ? ' · ' + live.age : '') + (live.mode ? ' · ' + live.mode : '')
+				: _('no lease');
+			healthEl.textContent = (live.health === 'ok' ? _('reachable') : _('unreachable'))
+				+ (wd ? ' · ' + _('watchdog active') : ' · ' + _('watchdog stopped'));
+			healthEl.style.color = live.health === 'ok' ? '#16a34a' : '#dc2626';
+			cursorEl.textContent = live.cursor || _('not set yet');
+			adaptiveEl.textContent = _('latency %s cs, consecutive failures %s, probe every %s s, fail limit %s')
+				.format(Number(live.adaptive_ewma_cs || 0), Number(live.adaptive_fails || 0),
+				        live.wd_interval || '20', live.wd_fail_limit || '2');
+			tokenDirEl.textContent = live.token_dir || '/etc/zirgozar/gt-tokens';
+			renderAccounts();
+		}
+
+		function refresh() {
+			return callStatus().then(function(r) {
+				live = r || live;
+				paint();
+			}).catch(function() { return null; });
+		}
+
+		live = status;
+		paint();
+
+		/* ---------------- cards ---------------- */
+		var buttons = E('div', { 'class': 'cbi-section-actions' }, [
+			pui.btn(_('Start'), 'primary', function() {
+				return act('start').then(function(r) {
+					say(message, (r && r.ok) ? _('Rotation service started.')
+						: _('The service did not start: it needs a token and an init script.'), !(r && r.ok));
+					return refresh();
+				});
+			}, 'power'),
+			' ',
+			pui.btn(_('Restart'), 'soft-blue', function() {
+				return act('restart').then(function(r) {
+					say(message, (r && r.ok) ? _('Rotation service restarted.') : _('Restart failed.'), !(r && r.ok));
+					return refresh();
+				});
+			}, 'refresh'),
+			' ',
+			pui.btn(_('Switch account now'), 'soft-blue', function() {
+				return act('switch').then(function() {
+					say(message, _('The agent was asked for a fast switch: the new account is warmed up before the live session is replaced.'), false);
+					return refresh();
+				});
+			}, 'send'),
+			' ',
+			pui.btn(_('Stop'), 'soft-blue', function() {
+				return act('stop').then(function(r) {
+					say(message, (r && r.ok) ? _('Rotation service stopped.') : _('Stop failed.'), !(r && r.ok));
+					return refresh();
+				});
+			}, 'close'),
+			' ',
+			pui.btn(_('Forget learned state'), 'soft-blue', function() {
+				return act('reset').then(function() {
+					say(message, _('Cooldowns, cursor and adaptive baseline were cleared. The tokens are untouched.'), false);
+					return refresh();
+				});
+			}, 'trash')
+		]);
+
+		var stateCard = pui.card(_('Multi-account rotation'), 'send', '#22c55e', E('div', {}, [
+			E('table', { 'class': 'table' }, E('tbody', {}, [
+				line(_('Service'), pill),
+				line(_('Account holding the lease'), activeEl),
+				line(_('Lease'), leaseEl),
+				line(_('Tunnel'), healthEl),
+				line(_('Next in the ring'), cursorEl),
+				line(_('Adaptive watchdog'), adaptiveEl),
+				line(_('Token directory'), tokenDirEl)
+			])),
+			buttons,
+			message
+		]));
+
+		/* Accounts + token form. */
+		var labelIn = input('gt-new-label', '', 'text');
+		var tokenIn = input('gt-new-token', '', 'password');
+		var accountsCard = pui.card(_('GitHub accounts'), 'users', '#3b82f6', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' },
+				_('One token per account. It is stored with mode 0600 and never sent to the control plane or shown again.')),
+			E('table', { 'class': 'table' }, [
+				E('thead', { 'class': 'thead' }, E('tr', { 'class': 'tr' }, [
+					E('th', { 'class': 'th left' }, _('Label')),
+					E('th', { 'class': 'th left' }, _('Credential')),
+					E('th', { 'class': 'th right' }, '')
+				])),
+				accountsEl
+			]),
+			E('table', { 'class': 'table' }, E('tbody', {}, [
+				line(_('New label'), labelIn),
+				line(_('Token'), tokenIn),
+				E('tr', { 'class': 'tr' }, E('td', { 'class': 'td left', 'colspan': '2' },
+					pui.btn(_('Store the token'), 'primary', function() {
+						var label = txt('gt-new-label'), token = txt('gt-new-token');
+						if (!/^[A-Za-z0-9_-]{1,32}$/.test(label)) {
+							say(message, _('The label may only hold letters, digits, - and _.'), true);
+							return null;
+						}
+						return act('token-add', { label: label, token: token }).then(function(r) {
+							if (r && r.ok) {
+								tokenIn.value = '';
+								say(message, _('Token stored for %s.').format(label), false);
+							} else {
+								say(message, _('Refused: %s').format((r && r.error) || _('unknown error')), true);
+							}
+							return refresh();
+						});
+					}, 'check')))
+			]))
+		]));
+
+		/* Anti-ban plan: the UCI options the agent reads on every loop. */
+		var fields = [
+			[ 'control_url', _('Control plane URL'), live.control_url ],
+			[ 'label', _('Router label'), live.label ],
+			[ 'rotate_after', _('Planned rotation (seconds)'), live.rotate_after ],
+			[ 'lease_ttl', _('Lease TTL (seconds)'), live.lease_ttl ],
+			[ 'health_interval', _('Health interval (seconds)'), live.health_interval ],
+			[ 'health_fail_limit', _('Failures before a switch'), live.health_fail_limit ],
+			[ 'warm_checks', _('Warm-up probes'), live.warm_checks ],
+			[ 'overlap_ms', _('Zero-downtime overlap (ms)'), live.overlap_ms ]
+		];
+		var planRows = fields.map(function(f) {
+			return line(f[1], input('gt-' + f[0], f[2], 'text'));
+		});
+		planRows.push(line(_('Offline round-robin fallback'), flag('gt-local_fallback', String(live.local_fallback) === '1')));
+		planRows.push(line(_('Shared secret (empty keeps the current one)'), input('gt-agent_key', '', 'password')));
+
+		var planCard = pui.card(_('Anti-ban plan'), 'shield', '#8b5cf6', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' },
+				_('Each account is used once per session, never twice in a row, never more often than its hourly and daily cap. A failure puts it on an exponential cooldown instead of retrying it.')),
+			E('table', { 'class': 'table' }, E('tbody', {}, planRows)),
+			E('div', { 'class': 'cbi-section-actions' }, pui.btn(_('Save the plan'), 'primary', function() {
+				var writes = fields.map(function(f) {
+					return { option: f[0], value: txt('gt-' + f[0]) };
+				});
+				writes.push({ option: 'local_fallback', value: on('gt-local_fallback') });
+				var secret = txt('gt-agent_key');
+				if (secret) writes.push({ option: 'agent_key', value: secret });
+
+				/* One ubus call per option, in order: rpcd is single-threaded per
+				   connection and a half-applied plan is worse than none. */
+				var failed = null;
+				var chain = Promise.resolve();
+				writes.forEach(function(w) {
+					chain = chain.then(function() {
+						if (failed) return null;
+						return act('set', { section: 'rotation', option: w.option, value: w.value })
+							.then(function(r) {
+								if (!r || !r.ok) failed = w.option + ': ' + ((r && r.error) || _('refused'));
+							});
+					});
+				});
+				return chain.then(function() {
+					say(message, failed ? _('Not saved: %s').format(failed)
+						: _('Plan saved. Restart the service for it to take effect.'), !!failed);
+					return refresh();
+				});
+			}, 'check'))
+		]));
+
+		/* Adaptive watchdog engine (GT-105). */
+		var wdFields = [
+			[ 'wd_interval', _('Base probe interval (seconds)'), live.wd_interval ],
+			[ 'wd_interval_min', _('Fastest probe interval (seconds)'), live.wd_interval_min ],
+			[ 'wd_interval_max', _('Slowest probe interval (seconds)'), live.wd_interval_max ],
+			[ 'wd_high_latency_cs', _('Slow link threshold (centiseconds)'), live.wd_high_latency_cs ],
+			[ 'wd_stale_after', _('Agent heartbeat timeout (seconds)'), live.wd_stale_after ],
+			[ 'wd_fail_limit', _('Failures before a switch'), live.wd_fail_limit ],
+			[ 'wd_grace', _('Grace period before a restart (seconds)'), live.wd_grace ]
+		];
+		var wdRows = wdFields.map(function(f) {
+			return line(f[1], input('gt-' + f[0], f[2], 'text'));
+		});
+		wdRows.push(line(_('Adaptive probing'), flag('gt-wd_adaptive', String(live.wd_adaptive) === '1')));
+		wdRows.push(line(_('Watchdog enabled'), flag('gt-wd_enabled', String(live.wd_enabled) === '1')));
+
+		var watchdogCard = pui.card(_('Adaptive watchdog'), 'pulse', '#f59e0b', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' },
+				_('The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Three hard restarts per window at most, so a dead uplink can never become a restart storm.')),
+			E('table', { 'class': 'table' }, E('tbody', {}, wdRows)),
+			E('div', { 'class': 'cbi-section-actions' }, pui.btn(_('Save the watchdog'), 'primary', function() {
+				var writes = wdFields.map(function(f) {
+					var key = f[0].replace(/^wd_/, '');
+					return { option: key, value: txt('gt-' + f[0]) };
+				});
+				writes.push({ option: 'adaptive', value: on('gt-wd_adaptive') });
+				writes.push({ option: 'enabled', value: on('gt-wd_enabled') });
+				var failed = null;
+				var chain = Promise.resolve();
+				writes.forEach(function(w) {
+					chain = chain.then(function() {
+						if (failed) return null;
+						return act('set', { section: 'watchdog', option: w.option, value: w.value })
+							.then(function(r) {
+								if (!r || !r.ok) failed = w.option + ': ' + ((r && r.error) || _('refused'));
+							});
+					});
+				});
+				return chain.then(function() {
+					say(message, failed ? _('Not saved: %s').format(failed)
+						: _('Watchdog settings saved. Restart the service for them to take effect.'), !!failed);
+					return refresh();
+				});
+			}, 'check'))
+		]));
+
+		var helpCard = pui.card(_('How the rotation behaves'), 'book', '#64748b', E('div', {}, [
+			E('p', {}, _('One account per session. The agent claims the next one in the ring while the current session still serves traffic, stages it, warms it up with real probes, and only then replaces the live session. If the warm-up fails, the previous link is restored and the new account is reported as failed.')),
+			E('p', {}, _('On GitHub the same rule runs in Actions: one account per run, the cursor moves after the last one back to the first, and the state is restored from the cache, so a fresh runner continues the rotation instead of always starting with the first account.')),
+			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
+		]));
+
+		poll.add(function() { return refresh(); }, 5);
+
+		return pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});
