@@ -71,6 +71,21 @@ test('the policy decision remains documented and fail-closed', () => {
   assert.match(safety, /traffic patterns|الگوهای ترافیک/i);
 });
 
+test('Gitleaks tree-scan allowlist is limited to reviewed public keys and synthetic fixtures', () => {
+  const ignores = fs.readFileSync(path.join(repositoryRoot, '.gitleaksignore'), 'utf8').split(/\r?\n/);
+  const expected = [
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:45',
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46',
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47',
+    'test/test-config.sh:generic-api-key:229',
+    'test/test-config.sh:generic-api-key:245',
+    'test/test-config.sh:generic-api-key:490',
+    'test/test-config.sh:generic-api-key:517',
+    'test/test-config.sh:generic-api-key:921',
+  ];
+  for (const fingerprint of expected) assert.ok(ignores.includes(fingerprint), `missing exact reviewed finding: ${fingerprint}`);
+});
+
 test('security workflow scans both commit history and the checked-out merge result', () => {
   const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
   assert.match(workflow, /opts=.*--no-merges/);
@@ -85,7 +100,9 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
   assert.match(exits, /setcap', 'cap_net_raw\+ep', exitXrayBin/);
   assert.match(exits, /'--verb', '3'/);
   assert.match(exits, /teardown\(slot, gen\)/);
-  assert.match(exits, /h\.gen !== expectedGen/);
+  assert.match(exits, /if \(expectedGen !== null && gen !== expectedGen\) continue/);
+  assert.match(exits, /assertCurrent\(slot, gen\)/);
+  assert.match(exits, /slot\.state = 'stopping'/);
 });
 
 test('runner republishes tunnels recovered after their first health probe failed', () => {

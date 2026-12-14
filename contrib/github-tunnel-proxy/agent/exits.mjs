@@ -22,7 +22,7 @@
 //                 has no UDP, so the exit Xray blackholes UDP instead of leaking via the runner.
 //
 // Asked for through the authenticated status channel (xray-config.mjs): POST /x starts a slot;
-// POST /x/stop stops one. The client must send the sealed commandToken and a short-lived request ID.
+// POST /x/stop stops one. The client must sign the method/path/request-ID/expiry/body digest with the sealed commandKey.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -107,7 +107,7 @@ export function parseVpngate(csv) {
     return byCc;
 }
 
-export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned, onChange, ownIp = () => '' }) {
+export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned, onChange, ownIp = () => '', spawnProcess = spawn, fetchImpl = fetch }) {
     const slots = [];
     const catalog = { vpngate: {}, psiphon: PSIPHON_REGIONS_GUESS.slice(), at: 0, psiphonSeen: false };
     let vpngateList = {};
@@ -117,13 +117,13 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
 
     function init(uuids) {
         for (const s of exitSlots(uuids)) {
-            slots.push({ ...s, n: slots.length + 1, state: 'idle', country: '', provider: '', ip: '', city: '', mbps: 0, rttMs: 0, udp: false, error: '', since: 0, busy: false, gen: 0, misses: 0 });
+            slots.push({ ...s, n: slots.length + 1, state: 'idle', country: '', provider: '', ip: '', city: '', mbps: 0, rttMs: 0, udp: false, error: '', since: 0, busy: false, gen: 0, misses: 0, pending: new Map(), running: null });
         }
     }
 
     async function refreshCatalog() {
         try {
-            const res = await fetch('https://www.vpngate.net/api/iphone/', { signal: AbortSignal.timeout(20000) });
+            const res = await fetchImpl('https://www.vpngate.net/api/iphone/', { signal: AbortSignal.timeout(20000) });
             if (!res.ok) throw new Error(`VPN Gate catalogue HTTP ${res.status}`);
             const text = await res.text();
             if (!text || text.length > 12 * 1024 * 1024) throw new Error('VPN Gate catalogue is empty or oversized');
@@ -203,7 +203,7 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         const logFile = path.join(work, `exit-${slot.id}.log`);
         const exitXrayBin = path.join(work, 'xray-exit');
         const executable = fs.existsSync(exitXrayBin) ? exitXrayBin : xrayBin;
-        const p = spawn(executable, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
+        const p = spawnProcess(executable, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'], env: safeChildEnv() });
         const writeLog = (chunk) => {
             try { appendBoundedLog(logFile, fs, chunk); }
             catch (e) { log(`exit ${slot.id} log write failed: ${String(e.message || e).slice(0, 100)}`); }
@@ -215,16 +215,42 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         return p;
     }
 
+    function track(slot, gen, handle) {
+        handle.gen = gen;
+        if (!slot.pending.has(gen)) slot.pending.set(gen, new Set());
+        slot.pending.get(gen).add(handle);
+        return handle;
+    }
+    function untrack(slot, gen, handle) {
+        const handles = slot.pending.get(gen);
+        if (!handles) return;
+        handles.delete(handle);
+        if (!handles.size) slot.pending.delete(gen);
+    }
+    function assertCurrent(slot, gen) {
+        if (slot.gen !== gen) throw new Error('exit operation superseded');
+    }
+
     async function teardown(slot, expectedGen = null) {
-        const h = slot.h || {};
-        // A stale start may clean up only its own generation, never a newer request's handles.
-        if (expectedGen !== null && h.gen !== expectedGen) return;
-        slot.h = null;
-        for (const p of [h.xray, h.psiphon]) { try { if (p && p.exitCode === null) p.kill('SIGKILL'); } catch (e) {} }
-        if (h.pidFile) { try { const pid = (await sudo(['cat', h.pidFile])).stdout.trim(); if (/^\d+$/.test(pid)) await sudo(['kill', pid]); } catch (e) {} }
-        if (h.dev) {
-            try { await sudo(['ip', 'rule', 'del', 'oif', h.dev, 'lookup', h.table || String(TABLE_BASE + slot.n)]); } catch (e) {}
-            try { await sudo(['ip', 'route', 'flush', 'table', h.table || String(TABLE_BASE + slot.n)]); } catch (e) {}
+        // A stale operation can only clear its own generation. Handles are tracked as soon as
+        // resources are started, including parallel VPN Gate lanes not yet adopted as slot.h.
+        const handles = [];
+        if (slot.h && (expectedGen === null || slot.h.gen === expectedGen)) {
+            handles.push(slot.h);
+            slot.h = null;
+        }
+        for (const [gen, pending] of slot.pending) {
+            if (expectedGen !== null && gen !== expectedGen) continue;
+            handles.push(...pending);
+            slot.pending.delete(gen);
+        }
+        for (const h of handles) {
+            for (const p of [h.xray, h.psiphon]) { try { if (p && p.exitCode === null) p.kill('SIGKILL'); } catch (e) {} }
+            if (h.pidFile) { try { const pid = (await sudo(['cat', h.pidFile])).stdout.trim(); if (/^\d+$/.test(pid)) await sudo(['kill', pid]); } catch (e) {} }
+            if (h.dev) {
+                try { await sudo(['ip', 'rule', 'del', 'oif', h.dev, 'lookup', h.table || String(TABLE_BASE + slot.n)]); } catch (e) {}
+                try { await sudo(['ip', 'route', 'flush', 'table', h.table || String(TABLE_BASE + slot.n)]); } catch (e) {}
+            }
         }
     }
 
@@ -233,16 +259,18 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
      * One VPN Gate server brought up on its own tun device and policy table, and measured through
      * that device from here (address, country, speed, delay). Returns the handle to keep or drop.
      */
-    async function tryVpngate(slot, c, lane) {
+    async function tryVpngate(slot, c, lane, gen) {
+        assertCurrent(slot, gen);
         const dev = `tun${10 + lane * 10 + slot.n}`;
         const table = String(TABLE_BASE + lane * 10 + slot.n);
         const base = path.join(work, `vg-${slot.id}-${lane}`);
-        const h = { dev, table, pidFile: `${base}.pid` };
+        const h = track(slot, gen, { dev, table, pidFile: `${base}.pid` });
         const safeConfig = sanitizeVpngateConfig(c.cfg, c);
         fs.writeFileSync(`${base}.ovpn`, safeConfig, { mode: 0o600 });
         // VPN Gate's published login for OpenVPN (some servers answer AUTH_FAILED without it).
         fs.writeFileSync(`${base}.auth`, 'vpn\nvpn\n', { mode: 0o600 });
         try {
+            assertCurrent(slot, gen);
             await sudo(['openvpn', '--config', `${base}.ovpn`, '--auth-user-pass', `${base}.auth`, '--auth-nocache', '--route-nopull', '--pull-filter', 'ignore', 'route-ipv6', '--pull-filter', 'ignore', 'ifconfig-ipv6',
                 '--dev', dev, '--dev-type', 'tun',
                 '--data-ciphers', 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC', '--data-ciphers-fallback', 'AES-128-CBC',
@@ -251,41 +279,53 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                 // turn it into an unbounded disk sink.
                 '--verb', '3',
                 '--connect-retry-max', '1', '--connect-timeout', '10', '--log', `${base}.log`, '--writepid', h.pidFile, '--daemon']);
+            assertCurrent(slot, gen);
             // openvpn runs as root and writes its log 0600 — read it with sudo (the spike's lesson).
             let up = false;
             let gaveUp = false;
             for (let i = 0; i < 30 && !up && !gaveUp; i++) {
                 await sleep(1000);
+                assertCurrent(slot, gen);
                 const text = (await sudo(['cat', `${base}.log`]).catch(() => ({ stdout: '' }))).stdout || '';
+                assertCurrent(slot, gen);
                 up = /Initialization Sequence Completed/.test(text);
                 // OpenVPN has already said it is done: no point waiting out the rest of 30 s.
                 gaveUp = !up && /Exiting due to fatal error|AUTH_FAILED|process exiting/i.test(text);
             }
+            assertCurrent(slot, gen);
             if (!up) {
                 // OpenVPN's own last words, not a guess: the reason goes into the slot's error.
                 const tail = ((await sudo(['cat', `${base}.log`]).catch(() => ({ stdout: '' }))).stdout || '')
                     .split('\n').map((l) => l.replace(/^\S+ \S+ \S+ \S+ \S+ /, '').trim())
                     .filter((l) => l && !/^(OpenVPN|library versions|WARNING: --|DEPRECATED)/i.test(l)).slice(-2).join(' | ');
+                assertCurrent(slot, gen);
                 throw new Error(`${gaveUp ? 'refused' : 'did not come up in 30 s'}${tail ? ` (${tail.slice(0, 140)})` : ''}`);
             }
+            assertCurrent(slot, gen);
             await sudo(['ip', 'route', 'replace', 'default', 'dev', dev, 'table', table]);
+            assertCurrent(slot, gen);
             await sudo(['ip', 'rule', 'add', 'oif', dev, 'lookup', table, 'priority', String(1000 + lane * 10 + slot.n)]);
+            assertCurrent(slot, gen);
             const viaDev = ['--interface', dev];
             let geo = null;
             try { geo = JSON.parse((await pexec('curl', ['-fSs', '--proto', '=https', '--connect-timeout', '5', '--max-time', '12', ...viaDev, 'https://api.ip.sb/geoip'], { timeout: 15000 })).stdout); } catch (e) { geo = null; }
+            assertCurrent(slot, gen);
             if (!geo || !geo.ip) throw new Error('egress geolocation is unknown; refusing READY');
             const t = Date.now();
             let rttMs = 0;
             try { const probe = await pexec('curl', ['-fSs', '--proto', '=https', '-o', '/dev/null', '--connect-timeout', '5', '--max-time', '8', '-w', '%{http_code}', ...viaDev, 'https://www.google.com/generate_204'], { timeout: 10000 }); rttMs = /^2\d\d$/.test(String(probe.stdout).trim()) ? Date.now() - t : 0; } catch (e) { rttMs = 0; }
+            assertCurrent(slot, gen);
             let mbps = 0;
             try {
                 const out = (await pexec('curl', ['-fSs', '--proto', '=https', '-o', '/dev/null', '--connect-timeout', '5', '--max-time', '7', '-r', '0-40000000', '-w', '%{size_download} %{time_starttransfer} %{time_total} %{http_code}', ...viaDev, TEST_FILE], { timeout: 10000 }).catch((e) => ({ stdout: e.stdout || '' }))).stdout;
                 const [bytes, ttfb, total, status] = String(out).trim().split(/\s+/).map(Number);
                 mbps = status >= 200 && status < 300 && bytes > 65536 ? +(bytes * 8 / Math.max(0.5, (total || 0) - (ttfb || 0)) / 1e6).toFixed(1) : 0;
             } catch (e) { mbps = 0; }
+            assertCurrent(slot, gen);
             return { h, c, geo, rttMs, mbps };
         } catch (e) {
             await dropVpngate(h);
+            untrack(slot, gen, h);
             throw e;
         }
     }
@@ -328,8 +368,10 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         return out;
     }
 
-    async function viaVpngate(slot, cc) {
+    async function viaVpngate(slot, cc, gen) {
+        assertCurrent(slot, gen);
         await ensureOpenvpn();
+        assertCurrent(slot, gen);
         const cands = vpngateCandidates(cc);
         if (!cands.length) throw new Error(`VPN Gate has no server in ${cc}`);
         const deadline = Date.now() + VPNGATE_SEARCH_MS;
@@ -343,30 +385,42 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             const batch = cands.slice(next, next + lanes.length);
             const first = next;
             next += batch.length;
-            const got = await Promise.all(batch.map((c, i) => tryVpngate(slot, c, lanes[i])
+            const got = await Promise.all(batch.map((c, i) => tryVpngate(slot, c, lanes[i], gen)
                 .then((r) => ({ ...r, lane: lanes[i] }))
                 .catch((e) => { lastErr = e; log(`exit ${slot.id}: VPN Gate ${cc} #${first + i + 1} failed: ${String(e.message || e).slice(0, 110)}`); return null; })));
+            if (slot.gen !== gen) {
+                for (const r of got.filter(Boolean)) { await dropVpngate(r.h); untrack(slot, gen, r.h); }
+                assertCurrent(slot, gen);
+            }
             for (const r of got.filter(Boolean)) {
                 const better = !best || r.mbps > best.mbps || (r.mbps === best.mbps && (r.rttMs || 1e9) < (best.rttMs || 1e9));
                 if (better) {
-                    if (best) { log(`exit ${slot.id}: VPN Gate ${cc}: ${r.mbps} Mbit/s ${r.rttMs} ms beats ${best.mbps} Mbit/s`); await dropVpngate(best.h); }
+                    if (best) { log(`exit ${slot.id}: VPN Gate ${cc}: ${r.mbps} Mbit/s ${r.rttMs} ms beats ${best.mbps} Mbit/s`); await dropVpngate(best.h); untrack(slot, gen, best.h); }
                     best = r;
                 } else {
                     await dropVpngate(r.h);
+                    untrack(slot, gen, r.h);
                 }
             }
+            assertCurrent(slot, gen);
         }
         if (!best) throw lastErr || new Error('no VPN Gate server answered');
-        slot.h = { ...best.h, gen: slot.gen };
+        assertCurrent(slot, gen);
+        untrack(slot, gen, best.h);
+        slot.h = { ...best.h, gen };
         slot.h.xray = startExitXray(slot, buildExitXrayConfig({ port: slot.port, provider: 'vpngate', dev: best.h.dev }));
         await sleep(700);
+        assertCurrent(slot, gen);
         const geo = await curlJson(slot.port, 'https://api.ip.sb/geoip');
-        if (!geo || !geo.ip) { await teardown(slot); throw new Error('egress geolocation is unknown; refusing READY'); }
+        assertCurrent(slot, gen);
+        if (!geo || !geo.ip) { await teardown(slot, gen); throw new Error('egress geolocation is unknown; refusing READY'); }
         return { ip: geo.ip, country: geo.country_code || '', city: geo.city || '', udp: true, server: best.c.host };
     }
 
-    async function viaPsiphon(slot, cc) {
+    async function viaPsiphon(slot, cc, gen) {
+        assertCurrent(slot, gen);
         const bin = await ensurePsiphon();
+        assertCurrent(slot, gen);
         const dir = path.join(work, `psi-${slot.id}`);
         fs.mkdirSync(path.join(dir, 'osl'), { recursive: true });
         const b64 = (u) => Buffer.from(u, 'utf8').toString('base64');
@@ -385,9 +439,9 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         const cfgFile = path.join(dir, 'config.json');
         fs.writeFileSync(cfgFile, JSON.stringify(cfg));
         let spawnError = null;
-        const p = spawn(bin, ['-config', cfgFile], { stdio: ['ignore', 'ignore', 'pipe'], env: safeChildEnv() });
+        const p = spawnProcess(bin, ['-config', cfgFile], { stdio: ['ignore', 'ignore', 'pipe'], env: safeChildEnv() });
         p.on('error', (e) => { spawnError = e; log(`exit ${slot.id} Psiphon spawn failed: ${String(e.message || e).slice(0, 100)}`); });
-        slot.h = { psiphon: p, gen: slot.gen };
+        slot.h = { psiphon: p, gen };
         let tunnels = 0;
         let buf = '';
         p.stderr.on('data', (d) => {
@@ -407,14 +461,18 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             }
         });
         for (let s = 0; s < 90 && tunnels < 1; s++) {
+            assertCurrent(slot, gen);
             if (spawnError) throw new Error(`psiphon could not start: ${String(spawnError.message || spawnError).slice(0, 100)}`);
             if (p.exitCode !== null) throw new Error('psiphon exited');
             await sleep(1000);
         }
         if (tunnels < 1) throw new Error(`Psiphon found no ${cc} server in 90 s`);
+        assertCurrent(slot, gen);
         slot.h.xray = startExitXray(slot, buildExitXrayConfig({ port: slot.port, provider: 'psiphon', psiphonPort: psPort }));
         await sleep(700);
+        assertCurrent(slot, gen);
         const geo = await curlJson(slot.port, 'https://api.ip.sb/geoip');
+        assertCurrent(slot, gen);
         if (!geo || !geo.ip) throw new Error('egress geolocation is unknown; refusing READY');
         return { ip: geo.ip, country: geo.country_code || '', city: geo.city || '', udp: false, server: 'psiphon' };
     }
@@ -425,10 +483,10 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         changed();
         try {
             let r;
-            if (provider === 'psiphon') r = await viaPsiphon(slot, cc);
+            if (provider === 'psiphon') r = await viaPsiphon(slot, cc, gen);
             else {
                 try {
-                    r = await viaVpngate(slot, cc);
+                    r = await viaVpngate(slot, cc, gen);
                 } catch (e) {
                     // VPN Gate is volunteers: a country's servers can all be down at once (measured:
                     // every JP one at one moment, KR fine). Asked for the COUNTRY without a provider,
@@ -436,11 +494,12 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                     // and visible in the slot's provider (TCP only).
                     if (slot.auto && catalog.psiphon.includes(cc) && gen === slot.gen) {
                         log(`exit ${slot.id}: VPN Gate ${cc} failed (${String(e.message || e).slice(0, 100)}); trying Psiphon for ${cc}`);
-                        await teardown(slot);
+                        await teardown(slot, gen);
+                        assertCurrent(slot, gen);
                         slot.provider = 'psiphon';
                         changed();
                         try {
-                            r = await viaPsiphon(slot, cc);
+                            r = await viaPsiphon(slot, cc, gen);
                         } catch (e2) {
                             // Both said no: both reasons, so the panel does not blame the wrong one.
                             throw new Error(`VPN Gate: ${String(e.message || e).slice(0, 90)} — Psiphon: ${String(e2.message || e2).slice(0, 70)}`);
@@ -454,7 +513,11 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                 await teardown(slot, gen);
                 return;
             }
-            const [mbps, rttMs] = [await speedOf(slot.port), await rttOf(slot.port)];
+            assertCurrent(slot, gen);
+            const mbps = await speedOf(slot.port);
+            assertCurrent(slot, gen);
+            const rttMs = await rttOf(slot.port);
+            assertCurrent(slot, gen);
             Object.assign(slot, { state: 'ready', provider: r.server === 'psiphon' ? 'psiphon' : provider, ip: r.ip, city: r.city, udp: r.udp, mbps, rttMs, busy: false,
                 // The address's own country, as the far side sees it — not the provider's label.
                 seenCountry: r.country || '', server: r.server || '' });
@@ -464,11 +527,20 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
                 await teardown(slot, gen);
                 return;
             }
-            await teardown(slot);
+            await teardown(slot, gen);
+            if (gen !== slot.gen) return;
             Object.assign(slot, { state: 'failed', error: String(e.message || e).slice(0, 160), busy: false });
             log(`exit ${slot.id}: ${provider} ${cc} failed: ${slot.error}`);
         }
         changed();
+    }
+
+    function startBring(slot, cc, provider, auto = slot.auto) {
+        const operation = bring(slot, cc, provider, auto);
+        slot.running = operation;
+        operation.then(() => { if (slot.running === operation) slot.running = null; },
+            () => { if (slot.running === operation) slot.running = null; });
+        return operation;
     }
 
     /** Start (or reuse) an exit for a country. Returns the slot's public view, or throws. */
@@ -483,7 +555,7 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         if (have) return view(have);
         const free = slots.find((s) => s.state === 'idle' || s.state === 'failed');
         if (!free) throw Object.assign(new Error('every exit slot is in use — free one first'), { status: 409 });
-        bring(free, cc, provider, auto).catch(() => {});
+        startBring(free, cc, provider, auto).catch(() => {});
         return view(free);
     }
 
@@ -493,6 +565,12 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
         if (!slot) throw Object.assign(new Error('no such exit'), { status: 404 });
         if (leak) { log(`exit ${slot.id}: the client saw it leave from this runner's own address`); avoid(slot); }
         slot.gen++;
+        slot.state = 'stopping';
+        slot.busy = true;
+        changed();
+        const running = slot.running;
+        await teardown(slot);
+        if (running) await running.catch(() => {});
         await teardown(slot);
         Object.assign(slot, { state: 'idle', country: '', provider: '', ip: '', city: '', mbps: 0, rttMs: 0, udp: false, error: '', busy: false, server: '' });
         changed();
@@ -538,19 +616,26 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
     async function supervise() {
         for (const slot of slots) {
             if (slot.state !== 'ready' || slot.busy) continue;
+            const gen = slot.gen;
+            const country = slot.country;
+            const provider = slot.provider;
             const ok = (await rttOf(slot.port)) > 0;
+            if (slot.gen !== gen || slot.state !== 'ready') continue;
             const leak = ok ? await leakOf(slot) : '';
+            if (slot.gen !== gen || slot.state !== 'ready') continue;
             if (ok && !leak) { slot.misses = 0; continue; }
             if (!leak && ++slot.misses < 2) continue;
-            log(`exit ${slot.id}: ${leak || 'stopped carrying data'}; bringing ${slot.country} up again`);
+            log(`exit ${slot.id}: ${leak || 'stopped carrying data'}; bringing ${country} up again`);
             if (leak) {
                 // Why, for the next person reading this log — then never that server again.
                 const d = await describeTunnel(slot).catch(() => '');
                 if (d) log(`exit ${slot.id}: ${d}`);
+                if (slot.gen !== gen || slot.state !== 'ready') continue;
                 avoid(slot);
             }
-            await teardown(slot);
-            bring(slot, slot.country, slot.provider).catch(() => {});
+            await teardown(slot, gen);
+            if (slot.gen !== gen || slot.state !== 'ready') continue;
+            startBring(slot, country, provider).catch(() => {});
         }
     }
 
@@ -564,7 +649,19 @@ export function createExitBroker({ work, log, sleep, pexec, xrayBin, fetchPinned
             catalog: { vpngate: catalog.vpngate, psiphon: catalog.psiphon, psiphonSeen: catalog.psiphonSeen, at: catalog.at },
         };
     }
-    async function stopAll() { for (const s of slots) { try { await teardown(s); } catch (e) {} } }
+    async function stopAll() {
+        for (const s of slots) {
+            s.gen++;
+            s.state = 'stopping';
+            s.busy = true;
+            const running = s.running;
+            try { await teardown(s); } catch (e) {}
+            if (running) { try { await running; } catch (e) {} }
+            try { await teardown(s); } catch (e) {}
+            Object.assign(s, { state: 'idle', country: '', provider: '', ip: '', city: '', mbps: 0, rttMs: 0, udp: false, error: '', busy: false, server: '' });
+        }
+        changed();
+    }
 
     return { init, refreshCatalog, request, stop, supervise, publicState, stopAll, slots, avoidedFor: (cc) => [...(avoided.get(cc) || [])] };
 }

@@ -23,6 +23,22 @@ version = (ROOT / 'build/packages.inc.sh').read_text().split('VERSION=', 1)[1].s
 revision = (ROOT / 'build/packages.inc.sh').read_text().split('RELEASE=', 1)[1].splitlines()[0]
 version += '-r' + revision
 ui = 'www/luci-static/resources/zirgozar/i18n.js'
+required_gt_crypto = 'usr/libexec/zirgozar/zgz-gt-crypto'
+makefile_lines = (ROOT / 'package/zirgozar/Makefile').read_text().splitlines()
+for helper in ('zgz-amnezia', 'zgz-gt-crypto'):
+    assert any(line.startswith('\t') and f'/{helper} ' in line for line in makefile_lines), (
+        f'{helper} install must be a tab-indented Make recipe')
+
+# The router crypto helper is cross-compiled just like the existing Go helper,
+# then staged into both package formats; otherwise clean release builds would
+# reference a prebuilt binary that does not exist.
+for script in ('build/build-ipk.sh', 'build/build-apk.sh'):
+    source = (ROOT / script).read_text()
+    assert 'build/build-gtcrypto.sh' in source, f'{script} must build the router crypto helper'
+    assert 'zgz-gt-crypto' in source, f'{script} must stage the router crypto helper'
+for script in ('build/build-ipk.sh', 'build/build-apk.sh', '.github/workflows/release.yml'):
+    source = (ROOT / script).read_text()
+    assert 'build-gtcrypto.sh' in source, f'{script} must build the router crypto helper for target packages'
 optional_core_files = {
     f'{directory}/{name}'
     for directory, names in (
@@ -82,6 +98,9 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
     # All dependencies are supplied by a local test-only package; no feeds or
     # host services are used. Actual archive scripts are deliberately disabled.
     deps = (ROOT / 'build/packages.inc.sh').read_text().split('ZGZ_DEPS="', 1)[1].split('"', 1)[0]
+    makefile = (ROOT / 'package/zirgozar/Makefile').read_text()
+    assert 'ucode-mod-digest' in deps.split(), 'release package dependencies must include the signer digest module'
+    assert '+ucode-mod-digest' in makefile, 'OpenWrt package dependencies must include the signer digest module'
     empty = work / 'empty'
     empty.mkdir()
     dependency = work / 'dependencies.apk'
@@ -132,6 +151,8 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
     command(*fresh, '--initdb', 'add', dependency, main_apk)
     assert (fresh_root / 'etc/apk/keys/zirgozar.pem').read_bytes() == release_key
     assert (work / 'apk-fresh' / ui).exists()
+    gt_crypto = work / 'apk-fresh' / required_gt_crypto
+    assert gt_crypto.is_file() and gt_crypto.stat().st_mode & 0o111, 'X25519 envelope opener is missing or not executable'
     for filename in optional_core_files:
         assert not (work / 'apk-fresh' / filename).exists(), filename
     print('PASS: real apk fresh installation needs only the main application package')
@@ -141,6 +162,8 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
             assert b'Replaces: luci-app-zirgozar' in controls.extractfile('./control').read()
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read()), mode='r:gz') as payload:
             assert payload.extractfile('./' + ui).read() == (ROOT / 'package/luci-app-zirgozar/root' / ui).read_bytes()
+            gt_crypto_member = payload.getmember('./' + required_gt_crypto)
+            assert gt_crypto_member.isfile() and gt_crypto_member.mode & 0o111
             assert optional_core_files.isdisjoint(name.removeprefix('./') for name in payload.getnames())
     print('PASS: IPK contains complete UI and replacement metadata, without bundled cores')
     if args.opkg:

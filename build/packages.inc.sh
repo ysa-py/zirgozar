@@ -34,7 +34,7 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # would drag a second copy onto routers that do not need one, and refusing to
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
-ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs luci-base rpcd-mod-iwinfo conntrack flock"
+ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
 LUCI_DEPS="zirgozar"
 
 ZGZ_DESC="Transparent proxy client for OpenWrt built on Xray, for Iran. Reads its server list every quarter of an hour, sifts a hundred servers with one handshake each and then measures only the ones that answered, ten at a time, until it finds one fast enough. Optional Iran routing split, per-day traffic accounting, and both nftables and iptables."
@@ -50,7 +50,7 @@ LUCI_DESC="Compatibility package for older updaters; the web interface is includ
 CRON_LIST='*/15 * * * * /usr/libexec/zgz-refresh >/dev/null 2>&1'
 CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 
-ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile"
+ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth"
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() {
@@ -79,15 +79,16 @@ publish_archive() (
 	fi
 )
 
-# stage_zgz <staging-root> <source-root> <amnezia-binary>
+# stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary>
 stage_zgz() {
-	work="$1"; root="$2"; amnezia="$3"
+	work="$1"; root="$2"; amnezia="$3"; gtcrypto="$4"
 	f="$root/package/zirgozar/files"
 	i="$work/zirgozar"
 
 	install -d "$i/usr/libexec/zirgozar" "$i/etc/config" "$i/etc/init.d" \
 	           "$i/usr/libexec/rpcd" "$i/etc/zirgozar" "$i/etc/zirgozar/geo"
 	install -m 0755 "$amnezia" "$i/usr/libexec/zirgozar/zgz-amnezia"
+	install -m 0755 "$gtcrypto" "$i/usr/libexec/zirgozar/zgz-gt-crypto"
 	install -m 0644 "$f/zirgozar.config"   "$i/etc/config/zirgozar"
 	install -m 0644 "$f/zirgozar_clients.config" "$i/etc/config/zirgozar_clients"
 	install -m 0600 "$f/zirgozar_server.config" "$i/etc/config/zirgozar_server"

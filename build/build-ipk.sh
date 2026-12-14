@@ -31,6 +31,7 @@ WORK="${ZGZ_WORK:-${TMPDIR:-/tmp}/zirgozar-ipk-build}"
 DIST="$ROOT/dist"
 
 sh "$ROOT/build/build-amnezia.sh" "$ARCH"
+sh "$ROOT/build/build-gtcrypto.sh" "$ARCH"
 
 echo ">>> arch    : $ARCH"
 echo ">>> version : $PKGVER"
@@ -120,7 +121,7 @@ finalize() {
 	echo ">>> built $(basename "$out") ($(du -h "$out" | cut -f1))"
 }
 
-stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia"
+stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia" "$ROOT/prebuilt/$ARCH/zgz-gt-crypto"
 stage_luci_assets "$WORK" "$ROOT"
 finalize zirgozar "$ARCH" "$ZGZ_DEPS" "$ZGZ_DESC"
 

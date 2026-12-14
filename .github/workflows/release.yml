@@ -117,9 +117,14 @@ jobs:
         working-directory: tools/amnezia
         run: go test -run='^$' -fuzz=FuzzDecodeLink -fuzztime=30s -parallel=2
 
+      - name: Check Go formatting for the router crypto helper
+        run: test -z "$(gofmt -l tools/gtcrypto)"
       - name: Test the Amnezia importer
         run: |
           cd tools/amnezia && go test -race ./...
+          cd ../gtcrypto
+          go test -race ./...
+          go vet ./...
           cd ../..
           sh build/build-amnezia.sh x86_64
           sh test/test-amnezia.sh
@@ -152,7 +157,7 @@ jobs:
           sh -n build/live-smoke.sh
 
       - name: Install parser, firewall and DNS test tools
-        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev haproxy apache2-utils gawk
+        run: sudo -E sh build/ci-install-apt.sh busybox-static nftables dnsmasq-base openvpn util-linux cmake pkg-config libjson-c-dev libmd-dev haproxy apache2-utils gawk
 
       - name: Test security hardening
         run: |
@@ -220,7 +225,7 @@ jobs:
             -DCMAKE_INSTALL_RPATH="$tools/ucode/lib" \
             -DUBUS_SUPPORT=OFF -DUCI_SUPPORT=OFF -DNL80211_SUPPORT=OFF \
             -DRTNL_SUPPORT=OFF -DRESOLV_SUPPORT=OFF -DULOOP_SUPPORT=OFF \
-            -DSOCKET_SUPPORT=ON -DLOG_SUPPORT=OFF -DZLIB_SUPPORT=OFF
+            -DSOCKET_SUPPORT=ON -DLOG_SUPPORT=OFF -DZLIB_SUPPORT=OFF -DDIGEST_SUPPORT=ON
           cmake --build "$tools/ucode-build" --parallel 2
           cmake --install "$tools/ucode-build"
           echo "$tools/ucode/bin" >> "$GITHUB_PATH"
@@ -244,6 +249,9 @@ jobs:
           path: ${{ runner.temp }}/zirgozar-native-language-warnings/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Verify router HMAC signer against independent vector
+        run: python3 test/test-gt-auth-ucode.py "$(command -v ucode)" "$PWD/.test-tools/ucode/lib/ucode"
 
       - name: Test live WireGuard server
         run: |
@@ -745,8 +753,10 @@ jobs:
           go-version: stable
           cache: false
 
-      - name: Build the Amnezia importer
-        run: sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
+      - name: Build the Amnezia importer and router crypto helper
+        run: |
+          sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
+          sh build/build-gtcrypto.sh ${{ matrix.openwrt_arch }}
 
       # The Xray live smoke test is NOT repeated here: its binary is x86_64
       # and only runs on the dedicated `live-smoke` job. This job does what is
@@ -755,7 +765,7 @@ jobs:
       - name: Report this architecture's test scope
         run: |
           echo "Xray live smoke test: NOT APPLICABLE on ${{ matrix.openwrt_arch }} — it runs once in the dedicated live-smoke job (x86_64 binary)."
-          echo "This job: Amnezia importer build, APK build+sign+verify, IPK build, content/permission/version checks, unified-package migration."
+          echo "This job: Go helper builds, APK build+sign+verify, IPK build, content/permission/version checks, unified-package migration."
 
       - name: Fetch the apk tool from an OpenWrt SDK
         run: |
@@ -1037,6 +1047,7 @@ jobs:
           set -euo pipefail
           sudo -E sh build/ci-install-apt.sh qemu-user libclang-dev
           sh build/build-amnezia.sh arm_cortex-a9
+          sh build/build-gtcrypto.sh arm_cortex-a9
           RIG_AMNEZIA_ARCH=arm_cortex-a9 RIG_AMNEZIA_CPU=cortex-a9,vfp=off,vfp-d32=off,neon=off sh test/test-amnezia.sh
           sh build/build-warp-softfloat.sh warp-plus release
           sh build/build-warp-softfloat.sh vwarp release
