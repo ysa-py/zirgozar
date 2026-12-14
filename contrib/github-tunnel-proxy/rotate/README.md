@@ -49,6 +49,29 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
    previous lease is released as `success`, otherwise the previous link is
    restored (rollback) and the new lease is reported as `failure`
 
+## Watchdog contract
+
+`gt-rotate-watchdog.sh` runs as the second procd instance and treats the tunnel
+as dead when either signal says so:
+
+* `<state_dir>/heartbeat` - the epoch timestamp the agent writes **atomically on
+  startup and on every loop iteration** - is missing or older than
+  `stale_after` (default 90s). The HTTP lease heartbeat is not a substitute: it
+  is skipped for local/offline leases and only sent after a healthy probe;
+* `gt-rotate-agent.sh health` fails `fail_limit` times in a row: the watchdog
+  requests a fast account switch (`SIGUSR1` to the agent) and, when reachability
+  does not come back within `grace` seconds, restarts the service.
+
+Hard restarts are capped at 6 per 10 minutes, so a broken uplink cannot turn
+into a restart storm.
+
+The UCI section **names** in `zirgozar_gt_rotate.config` must stay equal to the
+section types (`rotation`, `watchdog`), because the agent, the watchdog, the
+init script and the installer address options as
+`zirgozar_gt_rotate.rotation.<option>` / `zirgozar_gt_rotate.watchdog.<option>`
+and the installer creates them with `uci set zirgozar_gt_rotate.rotation=rotation`.
+`test/rotate.test.mjs` asserts the match.
+
 ## Router installation
 
 ```sh

@@ -12,10 +12,11 @@
 // cooldown handling fails CI instead of silently hammering an account.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { once } from "node:events";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +24,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROTATE = join(HERE, "..", "rotate");
 const ROTATOR = join(ROTATE, "gh-account-rotator.mjs");
 const LOCAL_RR = join(ROTATE, "gt-rotate-local-rr.sh");
+const AGENT = join(ROTATE, "gt-rotate-agent.sh");
+const WATCHDOG = join(ROTATE, "gt-rotate-watchdog.sh");
+const UCI_CONFIG = join(ROTATE, "zirgozar_gt_rotate.config");
 
 /** Low-entropy synthetic labels: no credential-shaped literals in this file. */
 function fakeTokens(labels) {
@@ -208,5 +212,123 @@ test("rotation: the offline fallback journal is a compactable, human-readable st
     assert.match(status.stdout, /cursor=[ab]/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("rotation: the agent refreshes <state_dir>/heartbeat so the watchdog does not restart it", async () => {
+  // gt-rotate-watchdog.sh hard-restarts the service when
+  // <state_dir>/heartbeat is missing or older than stale_after, and that file
+  // must be written by the agent itself: the HTTP heartbeat is skipped for
+  // local/offline leases. Before this assertion existed the agent never wrote
+  // the file and the watchdog would restart a perfectly healthy tunnel.
+  const dir = makeStateDir();
+  const stateDir = join(dir, "run");
+  const stderr = [];
+  const child = spawn("sh", [AGENT, "run"], {
+    env: {
+      ...process.env,
+      // Nothing listens on this port: the claim fails immediately, which keeps
+      // the agent in its "no account available" loop without a control plane.
+      GT_CONTROL_URL: "http://127.0.0.1:9",
+      GT_STATE_DIR: stateDir,
+      GT_SESSION_DIR: join(dir, "sessions"),
+      GT_TOKEN_DIR: join(dir, "tokens"),
+      GT_LOCAL_FALLBACK: "0",
+      GT_SWITCH_CMD: "true",
+      GT_HEALTH_CMD: "true",
+      GT_HEALTH_INTERVAL: "1",
+      GT_ROTATE_AFTER: "600",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.resume();
+  child.stderr.on("data", (chunk) => stderr.push(String(chunk)));
+
+  try {
+    const heartbeat = join(stateDir, "heartbeat");
+    let value = "";
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      if (existsSync(heartbeat)) {
+        value = readFileSync(heartbeat, "utf8").trim();
+        if (/^\d+$/.test(value)) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert.match(
+      value,
+      /^\d{9,11}$/,
+      `the agent must write an epoch timestamp to ${heartbeat}; stderr: ${stderr.join("")}`,
+    );
+    const age = Math.floor(Date.now() / 1000) - Number(value);
+    assert.ok(age >= 0 && age < 60, `heartbeat is not fresh (${age}s old)`);
+
+    // Both sides must agree on the path and on the default state directory,
+    // otherwise the watchdog reads a file nobody writes.
+    const agentSource = readFileSync(AGENT, "utf8");
+    const watchdogSource = readFileSync(WATCHDOG, "utf8");
+    assert.match(agentSource, /HEARTBEAT_FILE="\$GT_STATE_DIR\/heartbeat"/);
+    assert.match(watchdogSource, /HEARTBEAT_FILE="\$WD_STATE_DIR\/heartbeat"/);
+    assert.match(agentSource, /GT_STATE_DIR="\$\(cfg state_dir "\$\{GT_STATE_DIR:-\}" '\/var\/run\/zirgozar-gt'\)"/);
+    assert.match(watchdogSource, /_val=\/var\/run\/zirgozar-gt/);
+    // The loop has to beat on every iteration, not only once at startup.
+    assert.ok(
+      (agentSource.match(/^\s*beat$/gm) ?? []).length >= 2,
+      "cmd_run must call beat on startup and on every loop iteration",
+    );
+  } finally {
+    child.kill("SIGTERM");
+    if (child.exitCode === null) {
+      await Promise.race([once(child, "exit"), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rotation: the UCI config declares the section names the scripts and the installer read", () => {
+  // UCI resolves zirgozar_gt_rotate.<section>.<option> by SECTION NAME, while
+  // install-gt-rotate.sh creates the sections as
+  // `uci set zirgozar_gt_rotate.rotation=rotation`. A config file that names the
+  // sections 'main' therefore silently disables every option.
+  const config = readFileSync(UCI_CONFIG, "utf8");
+  const sections = {};
+  for (const line of config.split("\n")) {
+    const found = /^\s*config\s+(\S+)\s+'([^']+)'\s*$/.exec(line);
+    if (found) sections[found[1]] = found[2];
+  }
+  assert.deepEqual(
+    sections,
+    { rotation: "rotation", watchdog: "watchdog" },
+    "section names must equal the section types so zirgozar_gt_rotate.rotation.<option> resolves",
+  );
+
+  const declared = new Set(Object.values(sections));
+  for (const file of ["gt-rotate-agent.sh", "gt-rotate-watchdog.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init"]) {
+    const text = readFileSync(join(ROTATE, file), "utf8");
+    for (const ref of text.matchAll(/zirgozar_gt_rotate\.([A-Za-z_][A-Za-z0-9_]*)\./g)) {
+      assert.ok(
+        declared.has(ref[1]),
+        `${file} reads UCI section "${ref[1]}" but the config only declares: ${[...declared].join(", ")}`,
+      );
+    }
+  }
+
+  const install = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
+  assert.match(install, /uci set zirgozar_gt_rotate\.rotation=rotation/);
+  assert.match(install, /uci set zirgozar_gt_rotate\.watchdog=watchdog/);
+
+  const init = readFileSync(join(ROTATE, "zirgozar-gt-rotate.init"), "utf8");
+  assert.match(init, /config_load zirgozar_gt_rotate/);
+  assert.match(init, /config_get_bool enabled rotation enabled 1/);
+  assert.match(init, /config_get_bool wd_enabled watchdog enabled 1/);
+
+  // Every default the installer pushes must exist in the shipped config file.
+  for (const found of install.matchAll(/set_default (\w+)\.(\w+) /g)) {
+    assert.match(
+      config,
+      new RegExp(`^\\s*option ${found[2]} `, "m"),
+      `install-gt-rotate.sh sets ${found[1]}.${found[2]} but the config has no such option`,
+    );
   }
 });

@@ -37,6 +37,22 @@ log() {
 
 now() { date +%s; }
 
+# beat - refresh <state_dir>/heartbeat atomically (write to a temporary file in
+# the same directory, then rename it into place).
+#
+# gt-rotate-watchdog.sh treats a missing or stale (<stale_after> seconds)
+# timestamp as a hung agent and hard-restarts the service, so this file has to
+# be refreshed on startup and on every loop iteration. The HTTP heartbeat
+# (heartbeat_lease) is not a substitute: it is skipped for local/offline leases
+# and is only sent after a successful health check, so a healthy but offline
+# agent would look dead to the watchdog.
+beat() {
+	_btmp="$HEARTBEAT_FILE.$$"
+	if printf '%s\n' "$(now)" >"$_btmp" 2>/dev/null; then
+		mv -f "$_btmp" "$HEARTBEAT_FILE" 2>/dev/null || rm -f "$_btmp"
+	fi
+}
+
 # cfg <uci-option> <env-override> <default>
 cfg() {
 	_val="$2"
@@ -73,6 +89,7 @@ load_config() {
 	LEASE_FILE="$GT_STATE_DIR/lease"
 	SWITCH_REQUEST="$GT_STATE_DIR/switch-request"
 	PID_FILE="$GT_STATE_DIR/agent.pid"
+	HEARTBEAT_FILE="$GT_STATE_DIR/heartbeat"
 	APPLIED_FILE="$GT_STATE_DIR/applied"
 	CURRENT_LINK="$GT_SESSION_DIR/current"
 	export GT_STATE_DIR GT_SESSION_DIR GT_TOKEN_DIR GT_CONTROL_URL
@@ -466,6 +483,9 @@ cmd_run() {
 	mkdir -p "$GT_STATE_DIR" "$GT_SESSION_DIR/sessions" "$GT_TOKEN_DIR" 2>/dev/null
 	chmod 700 "$GT_SESSION_DIR" "$GT_TOKEN_DIR" "$GT_STATE_DIR" 2>/dev/null
 	printf '%s\n' "$$" >"$PID_FILE"
+	# Startup beat: the watchdog must not see a stale file while the first claim
+	# and the lease restore below are still in flight.
+	beat
 
 	LEASE_ID=""
 	LEASE_ACCOUNT=""
@@ -500,6 +520,9 @@ cmd_run() {
 	fi
 
 	while :; do
+		# Refresh the watchdog heartbeat before any blocking work (claim,
+		# warm-up, health probes, sleep). A stale file means "restart me".
+		beat
 		if [ -f "$SWITCH_REQUEST" ]; then
 			rm -f "$SWITCH_REQUEST"
 			FORCE_SWITCH=1
