@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# One account per run, strict round-robin, cursor persisted between runs.
+#
+# Required repository secret:
+#   GT_TOKENS_JSON = {"alpha":"<token>","bravo":"<token>","charlie":"<token>"}
+# Optional repository variable:
+#   GT_ACCOUNTS = [{"label":"alpha","login":"acct-alpha","priority":30,
+#                   "minGapSeconds":300,"cooldownSeconds":900,
+#                   "maxPerHour":6,"maxPerDay":40,"jitterSeconds":90}]
+#
+# Without the secret the workflow is a no-op (it reports a notice and exits 0),
+# so the schedule cannot produce failing runs on a fork that has no pool yet.
+#
+# State: .gt-rotate/state.json (cursor, uses, cooldowns) is restored from and
+# saved to the Actions cache, so the rotation continues where the previous run
+# stopped - after the last account the first one is selected again. The token is
+# handed to the session step through step outputs only: the dispatcher masks it
+# with ::add-mask:: and never prints it.
+
+name: GitHub Tunnel rotation
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: 'Force one account label instead of following the cursor'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Only pick and report, do not open a tunnel session'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gt-rotate-dispatch
+  cancel-in-progress: false
+
+jobs:
+  rotate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Restore the rotation cursor
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .gt-rotate
+          key: gt-rotate-state-${{ github.run_id }}
+          restore-keys: gt-rotate-state-
+
+      - name: Check that a token pool is configured
+        id: pool
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GT_TOKENS_JSON:-}" ]; then
+            echo '::notice::GT_TOKENS_JSON is not configured; nothing to rotate'
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pick the next account (round-robin, persisted cursor)
+        id: pick
+        if: steps.pool.outputs.configured == 'true'
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_FORCED_ACCOUNT: ${{ inputs.account }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+
+      - name: Show the pool status
+        if: always() && steps.pool.outputs.configured == 'true'
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
+
+      - name: Open the tunnel session with the selected account
+        id: session
+        if: steps.pick.outputs.eligible == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ steps.pick.outputs.token }}
+          GT_ACCOUNT: ${{ steps.pick.outputs.label }}
+        run: |
+          set -euo pipefail
+          echo "session account: ${GT_ACCOUNT}"
+          # A real API call proves the selected token is alive before the tunnel
+          # is opened; the token itself is never printed.
+          login="$(gh api user --jq .login)"
+          echo "authenticated as ${login}"
+          node --check contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs
+          echo "session_ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Report the outcome to the rotation state
+        if: always() && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true'
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          ACCOUNT: ${{ steps.pick.outputs.label }}
+          OUTCOME: ${{ inputs.dry_run == true && 'success' || (steps.session.outputs.session_ok == 'true' && 'success' || 'failure') }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" 'workflow session'
+
+      - name: Save the rotation cursor
+        if: always() && steps.pool.outputs.configured == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .gt-rotate
+          key: gt-rotate-state-${{ github.run_id }}
