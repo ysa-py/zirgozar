@@ -81,11 +81,12 @@ UCI
 	ZGZ_LIB="$RIG/lib"
 	ZGZ_ETC="$RIG/etc"
 	ZGZ_RUN="$RIG/run"
+	ZGZ_LOG="$ZGZ_RUN/zirgozar.log"
 	ZGZ_OWN_DIR="$RIG/core"
 	ZGZ_CONFIG_JSON="$RIG/var/etc/zirgozar.json"
 	ZGZ_TEST_UCI="$RIG/uci.conf"
 	PATH="$RIG/bin:$PATH"
-	export ZGZ_LIB ZGZ_ETC ZGZ_RUN ZGZ_OWN_DIR ZGZ_CONFIG_JSON ZGZ_TEST_UCI PATH
+	export ZGZ_LIB ZGZ_ETC ZGZ_RUN ZGZ_LOG ZGZ_OWN_DIR ZGZ_CONFIG_JSON ZGZ_TEST_UCI PATH
 }
 
 # rig_set key value

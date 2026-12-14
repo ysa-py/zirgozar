@@ -3,6 +3,32 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 . "$(dirname "$0")/rig.sh"
 rig_setup
+# Some development shells omit /usr/sbin even when the system nft binary is
+# installed there. Put the real binary on PATH before probing its capability.
+if ! command -v nft >/dev/null 2>&1 && [ -x /usr/sbin/nft ]; then
+	PATH="$RIG/bin:/usr/sbin:$PATH"
+	export PATH
+fi
+# The split-resolver renderer selects the nft policy path by checking whether
+# nft can list tables. Keep that capability check deterministic on hosts where
+# the binary is absent or netlink is denied; the runner below supplies the
+# command boundary for unit assertions. Never treat this stub as syntax or
+# kernel validation.
+RIG_NFT_STUB=0
+if ! command -v nft >/dev/null 2>&1 || ! nft list tables >/dev/null 2>&1 ||
+   ! printf '%s\n' 'table inet zgz_probe {' ' chain input {' '  type filter hook input priority 0;' '  policy accept;' ' }' '}' | nft --check -f - >/dev/null 2>&1; then
+	cat > "$RIG/bin/nft" <<'NFT_STUB'
+#!/bin/sh
+case "$*" in
+	'list tables') exit 0 ;;
+	*) exit 1 ;;
+esac
+NFT_STUB
+	chmod +x "$RIG/bin/nft"
+	RIG_NFT_STUB=1
+	echo '  skip - nft/netlink/kernel check unavailable; using a list-tables stub for split-policy generation'
+fi
+export RIG_NFT_STUB
 mkdir -p "$RIG/dropins" "$RIG/system-dns"
 sed '/^case "${1:-}" in/,$d' "$RIG/lib/zgz-dns" > "$RIG/dns-functions"
 cat > "$RIG/dns-runner" <<'EOF'
@@ -61,9 +87,9 @@ grep -q 'oifname "lo" meta l4proto { tcp, udp } th dport 53' "$RIG/run/guard.nft
 grep -q 'meta skuid != { 453 } return' "$RIG/run/guard.nft" && ok 'second guard uses real daemon UID' || bad 'runtime guard missing'
 DNS_UID=0 run_dns success
 grep -q 'meta skuid != { 0 } return' "$RIG/run/guard.nft" && ok 'root UID remains protected' || bad 'root guard missing'
-if command -v nft >/dev/null 2>&1; then
+if [ "$RIG_NFT_STUB" != 1 ] && command -v nft >/dev/null 2>&1; then
  if nft --check -f "$RIG/run/guard.nft" >"$RIG/nft.err" 2>&1; then ok 'real nft accepts both output hooks'; else bad "nft: $(head -2 "$RIG/nft.err")"; fi
-else echo '  skip - real nft check requires nftables'; fi
+else echo '  skip - real nft/kernel check unavailable'; fi
 for failure in uid-fail private-fail; do
  reset_dns
  if run_dns "$failure"; then bad "$failure must fail"; else ok "$failure fails"; fi
@@ -255,7 +281,7 @@ rig_set encrypted_dns_policy strict
 reset_dns
 run_dns success || bad 'strict guard failed to install'
 grep -q 'th dport { 853, 5353 }' "$RIG/run/guard.nft" && ok 'strict guard covers TLS DNS and alternative DNS' || bad 'strict ports missing'
-if command -v nft >/dev/null 2>&1 && command -v unshare >/dev/null 2>&1; then
+if [ "$RIG_NFT_STUB" != 1 ] && command -v nft >/dev/null 2>&1 && command -v unshare >/dev/null 2>&1; then
  python3 "$RIG_SRC/test/test-dns-firewall.py" "$RIG/run/guard.nft"
  case "$?" in 0) ok 'live encrypted DNS firewall checks' ;; 77) echo '  skip - network namespace unavailable here' ;; *) bad 'live encrypted DNS firewall checks failed' ;; esac
 fi
@@ -346,9 +372,9 @@ fi
 reset_dns
 run_dns success || bad 'split DNS guard failed'
 grep -q 'meta skuid 32769 ip daddr 192.0.2.53' "$RIG/run/guard.nft" && ok 'only split resolver UID can use direct DNS' || bad 'direct DNS UID exception missing'
-if command -v nft >/dev/null 2>&1; then
+if [ "$RIG_NFT_STUB" != 1 ] && command -v nft >/dev/null 2>&1; then
  if nft --check -f "$RIG/run/guard.nft" > "$RIG/nft.err" 2>&1; then ok 'split DNS mark and guard parse'; else bad "split guard: $(head -2 "$RIG/nft.err")"; fi
-fi
+else echo '  skip - real nft syntax/kernel check unavailable'; fi
 touch "$RIG/run/legacy-domain-table" "$RIG/run/ir-domains.applied"
 run_dns success || bad 'cleanup of old domain bypass failed'
 if [ -e "$RIG/run/legacy-domain-table" ] || [ -e "$RIG/run/ir-domains.applied" ]; then

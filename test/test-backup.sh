@@ -134,4 +134,14 @@ sh "$ROUTER" restore >/dev/null 2>&1
 check "$?" 1 'a file that is not an archive is refused'
 check "$(sed -n "s/.*option node '\(.*\)'/\1/p" "$ZGZ_UCI_DIR/zirgozar")" n1 'the settings are untouched by all of them'
 
+# Large filesystems can make awk's default number formatting switch to
+# scientific notation. Shell arithmetic needs a plain decimal byte count.
+cat > "$RIG/bin/df" <<'DF'
+#!/bin/sh
+printf 'Filesystem 1K-blocks Used Available Use%% Mounted on\n/dev/root 1 0 3000000000 0%% /\n'
+DF
+chmod +x "$RIG/bin/df"
+. "$RIG/lib/zgz-common.sh"
+check "$(free_bytes /)" 3072000000000 'free-space bytes stay shell-safe on large filesystems'
+
 rig_report

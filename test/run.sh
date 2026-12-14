@@ -25,6 +25,7 @@ else
 fi
 sh test/test-package-publish.sh || rc=1
 sh test/test-profile-lock.sh || rc=1
+sh test/test-rig-isolation.sh || rc=1
 sh test/test-profile-numbers.sh || rc=1
 node test/test-profiles-ui.js || rc=1
 node test/test-i18n.js || rc=1
@@ -39,6 +40,16 @@ python3 test/test-build-xray-version.py || rc=1
 python3 test/test-lx-releases.py || rc=1
 if command -v ucode >/dev/null 2>&1; then
 	python3 test/test-lx-config.py || rc=1
+fi
+if [ -n "${RIG_UCODE_MODULE_DIR:-}" ]; then
+	if command -v ucode >/dev/null 2>&1; then
+		python3 test/test-gt-auth-ucode.py "$(command -v ucode)" "$RIG_UCODE_MODULE_DIR" || rc=1
+	else
+		echo "  FAIL - RIG_UCODE_MODULE_DIR was set, but ucode is not installed"
+		rc=1
+	fi
+else
+	echo "  skip - router Ucode signer vector needs RIG_UCODE_MODULE_DIR (ucode digest module path)"
 fi
 python3 test/test-unified-update.py || rc=1
 python3 test/test-rpcd-reload.py || rc=1
@@ -63,6 +74,7 @@ sh test/test-lx-options.sh || rc=1
 sh test/test-dns-bootstrap.sh || rc=1
 sh test/test-balancing.sh || rc=1
 sh test/test-balancing-worker.sh || rc=1
+sh test/test-killswitch-iptables.sh || rc=1
 # The profile suites run under the release build with a check-count floor, so
 # a suite that skipped itself or ran half its checks fails there. They are
 # listed here too, otherwise `sh test/run.sh` says "all suites passed" for a

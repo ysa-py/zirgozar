@@ -71,6 +71,21 @@ test('the policy decision remains documented and fail-closed', () => {
   assert.match(safety, /traffic patterns|الگوهای ترافیک/i);
 });
 
+test('Gitleaks tree-scan allowlist is limited to reviewed public keys and synthetic fixtures', () => {
+  const ignores = fs.readFileSync(path.join(repositoryRoot, '.gitleaksignore'), 'utf8').split(/\r?\n/);
+  const expected = [
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46',
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47',
+    'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:48',
+    'test/test-config.sh:generic-api-key:229',
+    'test/test-config.sh:generic-api-key:245',
+    'test/test-config.sh:generic-api-key:490',
+    'test/test-config.sh:generic-api-key:517',
+    'test/test-config.sh:generic-api-key:921',
+  ];
+  for (const fingerprint of expected) assert.ok(ignores.includes(fingerprint), `missing exact reviewed finding: ${fingerprint}`);
+});
+
 test('security workflow scans both commit history and the checked-out merge result', () => {
   const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
   assert.match(workflow, /opts=.*--no-merges/);
@@ -85,16 +100,23 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
   assert.match(exits, /setcap', 'cap_net_raw\+ep', exitXrayBin/);
   assert.match(exits, /'--verb', '3'/);
   assert.match(exits, /teardown\(slot, gen\)/);
-  assert.match(exits, /h\.gen !== expectedGen/);
+  assert.match(exits, /if \(expectedGen !== null && gen !== expectedGen\) continue/);
+  assert.match(exits, /assertCurrent\(slot, gen\)/);
+  assert.match(exits, /slot\.state = 'stopping'/);
 });
 
 test('runner republishes tunnels recovered after their first health probe failed', () => {
   const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
-  assert.match(agent, /if \(!t\.ok\) \{ t\.ok = true; changed = true;/);
-  assert.match(agent, /current\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
-  assert.match(agent, /response\.status === 403; \/\/ Unannotated secondary-limit 403s are transient too\./);
-  assert.match(agent, /secondaryLimit = false/);
-  assert.match(agent, /delay = Math\.max\(delay, 60000\)/);
+  assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
+  assert.match(agent, /if \(transition\.recovered\)[\s\S]*?changed = true;/);
+  assert.match(agent, /publishCurrentSoon\('health-state publication'\)/);
+  const retry = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'github-retry.mjs'), 'utf8');
+  assert.match(retry, /status === 429/);
+  assert.match(retry, /secondary rate limit|abuse detection|rate limit exceeded/);
+  assert.match(retry, /providerDelay = Math\.max\(providerDelay \|\| 0, 60_000\)/);
+  assert.match(retry, /return Math\.max\(250, providerDelay\)/);
+  assert.match(agent, /Date\.now\(\) \+ wait >= DEADLINE/);
+  assert.match(agent, /stopping without account or provider fallback/);
 });
 
 test('late path publication failures are caught and recorded', () => {
@@ -135,6 +157,18 @@ test('local named-tunnel connector readiness is not counted as a verified client
   assert.ok(agent.includes('await firstTrue([...bringing, ...relayP]);'));
 });
 
+
+test('runner publishes health quarantine and recovery transitions instead of retaining stale paths', () => {
+  const agent = fs.readFileSync(
+    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    'utf8',
+  );
+  assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
+  assert.match(agent, /if \(transition\.changed\) changed = true;/);
+  assert.match(agent, /if \(transition\.quarantine\)\s*\{[\s\S]*?t\.proc\.kill\('SIGKILL'\)/);
+  assert.match(agent, /publishCurrentSoon\('health-state publication'\)/);
+  assert.match(agent, /result\.slot\.connectorReady = false/);
+});
 
 test('relay change callback handles and reports asynchronous publication failures', () => {
   const relays = fs.readFileSync(

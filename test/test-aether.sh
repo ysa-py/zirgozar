@@ -5,8 +5,13 @@
 
 . "$(dirname "$0")/rig.sh"
 rig_setup
-node "$RIG_SRC/test/test-aether-scan.js" || bad 'Aether scan result parsing failed'
 node "$RIG_SRC/test/test-aether-ui.js" || bad 'Aether UI corrupts share links'
+if ! command -v ucode >/dev/null 2>&1; then
+	echo 'skip - Aether scan and runtime checks require ucode; install the pinned OpenWrt-compatible ucode build'
+	rig_report
+	exit $?
+fi
+node "$RIG_SRC/test/test-aether-scan.js" || bad 'Aether scan result parsing failed'
 . "$ZGZ_LIB/zgz-common.sh"
 WORK="$RIG/aether-test"
 mkdir -p "$WORK"

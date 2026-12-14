@@ -27,7 +27,19 @@ if len(sys.argv) < 3:
 signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError('firewall tests exceeded 25 seconds')))
 signal.alarm(25)
 run('ip', 'link', 'set', 'lo', 'up')
-run('ip', 'link', 'add', 'wan-test', 'type', 'dummy')
+try:
+    run('ip', 'link', 'add', 'wan-test', 'type', 'dummy')
+except subprocess.CalledProcessError as error:
+    # Some containers permit entering a net namespace but still lack CAP_NET_ADMIN
+    # or the dummy interface kernel support. Report a local capability skip rather
+    # than turning an unavailable harness into a product regression. CI stays strict.
+    if os.environ.get('CI') != 'true' and any(
+        marker in (error.output or '')
+        for marker in ('Operation not permitted', 'Operation not supported', 'Unknown device type')
+    ):
+        print('  skip - network namespace lacks required link/kernel capability')
+        sys.exit(77)
+    raise
 run('ip', 'link', 'set', 'wan-test', 'up')
 run('ip', 'addr', 'add', '192.0.2.1/24', 'dev', 'wan-test')
 run('ip', '-6', 'addr', 'add', '2001:db8:1::1/64', 'dev', 'wan-test', 'nodad')

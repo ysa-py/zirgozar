@@ -711,6 +711,12 @@ ipt_must() {
 	echo "iptables $* failed" >&2
 	return 1
 }
+ipt6_must() {
+	ip6tables -w 2 "$@" >/dev/null 2>&1 && return 0
+	ip6tables "$@" >/dev/null 2>&1 && return 0
+	echo "ip6tables $* failed" >&2
+	return 1
+}
 
 ipt_up() {
 	_devs="$1"
@@ -1485,16 +1491,20 @@ ACL
 	return 0
 }
 
+ks_ipt6_down() {
+	command -v ip6tables >/dev/null 2>&1 || return 0
+	ipt_drop_jumps filter FORWARD ZGZ_KS6 ip6tables
+	ipt_kill_chain filter ZGZ_KS6 ip6tables
+	return 0
+}
+
 ks_ipt_down() {
 	command -v iptables >/dev/null 2>&1 || return 0
 	ipt_drop_jumps filter FORWARD ZGZ_KS iptables
 	for _c in $(iptables -t filter -S 2>/dev/null | sed -n 's/^-N \(ZGZ_KS[0-9A-Z]*\)$/\1/p'); do
 		ipt_kill_chain filter "$_c" iptables
 	done
-	if command -v ip6tables >/dev/null 2>&1; then
-		ipt_drop_jumps filter FORWARD ZGZ_KS6 ip6tables
-		ipt_kill_chain filter ZGZ_KS6 ip6tables
-	fi
+	ks_ipt6_down
 	command -v ipset >/dev/null 2>&1 && { ipset destroy $KS_IPSET >/dev/null 2>&1 || true; }
 	rm -f "$KS_APPLIED"
 	return 0
@@ -1503,8 +1513,13 @@ ks_ipt_down() {
 ks_ipt_up() {
 	_devs="$1"
 	_rules="$(ks_ipt_rules "$_devs")" || return 1
-	if [ "$(cfg encrypted_dns_policy proxy)" = strict ] && grep -q . /proc/net/if_inet6 2>/dev/null; then
-		command -v ip6tables >/dev/null 2>&1 || return 1
+	_ks_need6=0
+	if [ "$ipv6_mode" != "off" ] || [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
+		command -v ip6tables >/dev/null 2>&1 || {
+			echo "Kill switch requires ip6tables for the selected IPv6/DNS policy" >&2
+			return 1
+		}
+		_ks_need6=1
 	fi
 	_sig="$(printf '%s\n%s\n' "$_devs" "$_rules" | md5sum | cut -c1-32)"
 	# Taking it down to put it up again leaves a moment with nothing in the
@@ -1543,24 +1558,33 @@ ks_ipt_up() {
 		ipt_must -t filter -I FORWARD 1 -i "$_d" -j ZGZ_KS || { ks_ipt_down; return 1; }
 	done
 
-	if { [ "$ipv6_mode" != "off" ] || [ "$(cfg encrypted_dns_policy proxy)" = strict ]; } && command -v ip6tables >/dev/null 2>&1; then
-		ipt6 -t filter -N ZGZ_KS6
-		ipt6 -t filter -A ZGZ_KS6 -m conntrack --ctdir REPLY -j RETURN
+	if [ "$_ks_need6" = 1 ]; then
+		if ! ipt6_must -t filter -N ZGZ_KS6 ||
+		   ! ipt6_must -t filter -A ZGZ_KS6 -m conntrack --ctdir REPLY -j RETURN; then
+			ks_ipt6_down
+			return 1
+		fi
 		for _d in $_devs; do
-			ipt6 -t filter -A ZGZ_KS6 -o "$_d" -j RETURN
+			ipt6_must -t filter -A ZGZ_KS6 -o "$_d" -j RETURN || { ks_ipt6_down; return 1; }
 		done
 		if [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
-			_ks_ports="$(strict_dns_ports)" || return 1
+			_ks_ports="$(strict_dns_ports)" || { ks_ipt6_down; return 1; }
 			for _ks_p in 53 $_ks_ports; do
-				for _ks_proto in tcp udp; do ipt6 -t filter -A ZGZ_KS6 -p "$_ks_proto" --dport "$_ks_p" -j DROP; done
+				for _ks_proto in tcp udp; do
+					ipt6_must -t filter -A ZGZ_KS6 -p "$_ks_proto" --dport "$_ks_p" -j DROP || { ks_ipt6_down; return 1; }
+				done
 			done
 		fi
-		ipt6 -t filter -A ZGZ_KS6 -d ::1/128 -j RETURN
-		ipt6 -t filter -A ZGZ_KS6 -d fc00::/7 -j RETURN
-		ipt6 -t filter -A ZGZ_KS6 -d fe80::/10 -j RETURN
-		if [ "$ipv6_mode" = off ]; then ipt6 -t filter -A ZGZ_KS6 -j RETURN; else ipt6 -t filter -A ZGZ_KS6 -j DROP; fi
+		ipt6_must -t filter -A ZGZ_KS6 -d ::1/128 -j RETURN || { ks_ipt6_down; return 1; }
+		ipt6_must -t filter -A ZGZ_KS6 -d fc00::/7 -j RETURN || { ks_ipt6_down; return 1; }
+		ipt6_must -t filter -A ZGZ_KS6 -d fe80::/10 -j RETURN || { ks_ipt6_down; return 1; }
+		if [ "$ipv6_mode" = off ]; then
+			ipt6_must -t filter -A ZGZ_KS6 -j RETURN || { ks_ipt6_down; return 1; }
+		else
+			ipt6_must -t filter -A ZGZ_KS6 -j DROP || { ks_ipt6_down; return 1; }
+		fi
 		for _d in $_devs; do
-			ipt6 -t filter -I FORWARD 1 -i "$_d" -j ZGZ_KS6
+			ipt6_must -t filter -I FORWARD 1 -i "$_d" -j ZGZ_KS6 || { ks_ipt6_down; return 1; }
 		done
 	fi
 	echo "$_sig" > "$KS_APPLIED" 2>/dev/null || true
@@ -1568,9 +1592,67 @@ ks_ipt_up() {
 }
 
 ks_loaded() {
-	nft list table inet $KS_TABLE >/dev/null 2>&1 && return 0
-	command -v iptables >/dev/null 2>&1 && iptables -t filter -S ZGZ_KS >/dev/null 2>&1 && return 0
-	return 1
+	_ks_devs="$(lan_devices)"
+	[ -n "$_ks_devs" ] || return 1
+	_ks_table="$(nft list table inet "$KS_TABLE" 2>/dev/null)" || _ks_table=""
+	if [ -n "$_ks_table" ]; then
+		# A same-named but empty/partial table is not evidence of an active guard.
+		# If replacement failed, however, a still-valid iptables guard may remain;
+		# only prefer nftables when its effective rules pass the same checks.
+		_ks_chain="$(nft list chain inet "$KS_TABLE" forward 2>/dev/null)" || _ks_chain=""
+		_ks_nft_ok=1
+		printf '%s\n' "$_ks_chain" | grep -q 'hook forward' || _ks_nft_ok=0
+		printf '%s\n' "$_ks_chain" | grep -q 'iifname !=' || _ks_nft_ok=0
+		for _d in $_ks_devs; do
+			printf '%s\n' "$_ks_chain" | grep -F 'iifname !=' | grep -Fq "\"$_d\"" || _ks_nft_ok=0
+		done
+		if { [ "$client_proxy" = "1" ] || [ "$ipv6_mode" != "off" ]; } &&
+		   ! printf '%s\n' "$_ks_chain" | grep -Eq 'counter.*drop'; then
+			_ks_nft_ok=0
+		fi
+		if [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
+			_ks_dns_ports="$(strict_dns_ports)" || _ks_nft_ok=0
+			for _p in 53 $_ks_dns_ports; do
+				printf '%s\n' "$_ks_chain" | grep -Eq "th dport .*([ {,])$_p([ ,}]|$).*drop" || _ks_nft_ok=0
+			done
+		fi
+		[ "$_ks_nft_ok" = 1 ] && return 0
+	fi
+	command -v iptables >/dev/null 2>&1 || return 1
+	_ks_ipt_chain="$(iptables -t filter -S ZGZ_KS 2>/dev/null)" || return 1
+	if [ "$client_proxy" = "1" ]; then
+		printf '%s\n' "$_ks_ipt_chain" | grep -qE '^-A ZGZ_KS -j DROP$' || return 1
+	fi
+	if [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
+		_ks_dns_ports="$(strict_dns_ports)" || return 1
+		for _p in 53 $_ks_dns_ports; do
+			for _proto in tcp udp; do
+				printf '%s\n' "$_ks_ipt_chain" | grep -qE "^-A ZGZ_KS -p $_proto --dport $_p -j DROP$" || return 1
+			done
+		done
+	fi
+	for _d in $_ks_devs; do
+		iptables -t filter -C FORWARD -i "$_d" -j ZGZ_KS >/dev/null 2>&1 || return 1
+	done
+	if [ "$ipv6_mode" != "off" ] || [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
+		command -v ip6tables >/dev/null 2>&1 || return 1
+		_ks_ipt6_chain="$(ip6tables -t filter -S ZGZ_KS6 2>/dev/null)" || return 1
+		if [ "$ipv6_mode" != "off" ]; then
+			printf '%s\n' "$_ks_ipt6_chain" | grep -qE '^-A ZGZ_KS6 -j DROP$' || return 1
+		fi
+		if [ "$(cfg encrypted_dns_policy proxy)" = strict ]; then
+			_ks_dns_ports="$(strict_dns_ports)" || return 1
+			for _p in 53 $_ks_dns_ports; do
+				for _proto in tcp udp; do
+					printf '%s\n' "$_ks_ipt6_chain" | grep -qE "^-A ZGZ_KS6 -p $_proto --dport $_p -j DROP$" || return 1
+				done
+			done
+		fi
+		for _d in $_ks_devs; do
+			ip6tables -t filter -C FORWARD -i "$_d" -j ZGZ_KS6 >/dev/null 2>&1 || return 1
+		done
+	fi
+	return 0
 }
 
 ks_down() {
@@ -1590,20 +1672,21 @@ ks_up() {
 	_devs="$(lan_devices)"
 	case "$_backend" in
 		nft)
-			ks_ipt_down
 			if ! ks_nft_up "$_devs"; then
 				warn "Kill switch: could not load the nftables ruleset"
 				say_message "The Kill switch could not be put in place, so nothing is holding traffic back if the tunnel fails. The Runtime Logs page says why."
 				return 1
 			fi
+			# Do not remove the previous backend until its replacement committed.
+			ks_ipt_down
 			;;
 		ipt)
-			ks_nft_down
 			if ! ks_ipt_up "$_devs"; then
 				warn "Kill switch: could not install the iptables rules"
 				say_message "The Kill switch could not be put in place, so nothing is holding traffic back if the tunnel fails. The Runtime Logs page says why."
 				return 1
 			fi
+			ks_nft_down
 			;;
 	esac
 	echo "$_backend" > "$ZGZ_RUN/ks.backend" 2>/dev/null || true

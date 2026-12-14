@@ -69,7 +69,7 @@ export function wsProbe(host, wsPath, headers = {}, timeoutMs = 10000) {
  * The relays of one session. `onChange` is called whenever the set of live names changes after
  * [start] — the agent republishes, so the client hears about a name that moved.
  */
-export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange = () => {} }) {
+export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange = () => {}, spawnProcess = spawn, probe = wsProbe }) {
     const key = path.join(work, 'relay_key');
     const known = path.join(work, 'relay_known_hosts');
     const ssh = (...rest) => ['ssh', ['-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -107,10 +107,12 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
         r.text = '';
         r.host = null;
         r.ok = false;
+        r.status = 0;
+        r.spawnError = null;
         r.misses = 0;
         const logFile = path.join(work, `relay-${r.kind}.log`);
         // stdin stays an open pipe: an SSH session whose stdin hits EOF is closed by some relays.
-        const p = spawn(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeChildEnv() });
+        const p = spawnProcess(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], env: safeChildEnv() });
         const take = (b) => {
             const s = b.toString('utf8');
             try { appendBoundedLog(logFile, fs, b); }
@@ -141,7 +143,7 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
             const probeUntil = Date.now() + 25000;
             let status = 0;
             while (Date.now() < probeUntil && r.proc.exitCode === null) {
-                status = await wsProbe(r.host, wsPath, RELAY_HEADERS[r.kind] || {});
+                status = await probe(r.host, wsPath, RELAY_HEADERS[r.kind] || {});
                 if (status === 101) break;
                 await sleep(2000);
             }
@@ -152,6 +154,9 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
             return r.ok;
         } catch (e) {
             r.fails++;
+            r.ok = false;
+            r.host = null;
+            kill(r);
             return false;
         } finally {
             r.bringing = false;
@@ -188,7 +193,7 @@ export function createRelays({ work, log, pexec, sleep, wsPort, wsPath, onChange
             if (health) {
                 await Promise.all(relays.map(async (r) => {
                     if (r.bringing || !r.ok || !r.proc || r.proc.exitCode !== null) return;
-                    if ((await wsProbe(r.host, wsPath, RELAY_HEADERS[r.kind] || {})) === 101) { r.misses = 0; return; }
+                    if ((await probe(r.host, wsPath, RELAY_HEADERS[r.kind] || {})) === 101) { r.misses = 0; return; }
                     if (++r.misses >= HEALTH_MISSES) {
                         log(`relay ${r.kind} stopped answering; replacing it`);
                         r.ok = false;
