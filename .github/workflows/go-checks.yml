@@ -1,0 +1,60 @@
+name: Go helper gates
+
+# Root cause of the old ineffective gate: `gofmt -l` lived in the runner-tests
+# job whose path filter only matched contrib/**, and `gofmt -w .` rewrites files
+# instead of failing. This workflow is triggered by tools/** (and by its own
+# definition), installs Go explicitly, and fails on unformatted files, vet
+# findings or failing tests. `gofmt -l`/`-d` never modify the checkout.
+on:
+  push:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/go-checks.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/go-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  go-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - tools/amnezia
+          - tools/gtcrypto
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: stable
+          cache: false
+      - name: Go formatting gate
+        working-directory: ${{ matrix.module }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo '::error::these Go files are not gofmt-clean:'
+            printf '%s\n' "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+          count="$(find . -type f -name '*.go' | wc -l | tr -d ' ')"
+          test "$count" -gt 0
+          echo "gofmt: $count Go files in ${{ matrix.module }} are clean"
+      - name: Go vet
+        working-directory: ${{ matrix.module }}
+        run: go vet ./...
+      - name: Go tests with the race detector
+        working-directory: ${{ matrix.module }}
+        run: go test -race -count=1 ./...

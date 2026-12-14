@@ -21,28 +21,12 @@ jobs:
       run:
         working-directory: contrib/github-tunnel-proxy
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
-      - name: Go formatting gate
-        working-directory: .
-        run: |
-          set -euo pipefail
-          # `gofmt -w .` rewrites files and never fails, so it cannot gate
-          # anything. List-based checking makes an unformatted Go file fail CI.
-          files="$(git ls-files '*.go')"
-          if [ -z "$files" ]; then
-            echo 'no Go files are tracked'
-            exit 0
-          fi
-          unformatted="$(gofmt -l $files)"
-          if [ -n "$unformatted" ]; then
-            echo '::error::these Go files are not gofmt-clean:'
-            printf '%s\n' "$unformatted"
-            exit 1
-          fi
-          echo "gofmt: $(printf '%s\n' "$files" | wc -l) Go files are clean"
       - name: Syntax check
         run: npm run check
       - name: Unit and regression tests
