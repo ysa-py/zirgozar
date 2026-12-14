@@ -131,9 +131,22 @@ return view.extend({
 				var badge = entry.ready
 					? E('span', { 'style': 'color:#16a34a' }, _('stored'))
 					: E('span', { 'style': 'color:#dc2626' }, _('too short to be a token'));
+					/* Anti-ban state from the local round-robin journal, when this
+					   label also exists in accounts.list: eligible, cooldown, gap,
+					   hourly_cap, daily_cap or anti_repeat, plus the minutes until
+					   the next allowed slot. The state is a technical identifier
+					   and is shown as-is in a monospace face. */
+					var ring = (live.ring && typeof live.ring === 'object') ? live.ring[label] : null;
+					var ringEl = null;
+					if (ring && ring.state) {
+						var retry = Number(ring.retry_seconds || 0);
+						ringEl = E('span', {
+							'style': 'margin-right:6px;font-family:monospace;font-size:11px;opacity:.85'
+						}, String(ring.state) + (retry > 0 ? ' · ' + Math.ceil(retry / 60) + 'm' : ''));
+					}
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, E('strong', {}, label)),
-					E('td', { 'class': 'td left' }, badge),
+					E('td', { 'class': 'td left' }, ringEl ? [ badge, ' ', ringEl ] : badge),
 					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
 						return act('token-remove', { label: label }).then(function(r) {
 							say(message, (r && r.ok) ? _('Removed %s.').format(label)

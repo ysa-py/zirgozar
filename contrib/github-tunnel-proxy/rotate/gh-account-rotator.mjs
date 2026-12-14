@@ -422,12 +422,41 @@ export function acquireLock(env = process.env) {
       }
     }
     if (lockIsStale(lockPath, staleMs)) {
+      // Reclaim by rename(2) first (atomic, same directory), then verify what
+      // was moved really was the stale lock. If a fresh owner won the race and
+      // its lock was moved, put it back instead of deleting a live lock.
+      const grave = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString("hex")}`;
       try {
-        rmSync(lockPath, { recursive: true, force: true });
-        log(`removed stale rotation lock ${lockPath}`);
-        continue;
+        renameSync(lockPath, grave);
       } catch {
-        // Someone else may have reclaimed it; evaluate again.
+        // Another process reclaimed it first; evaluate the path again.
+      }
+      if (existsSync(grave)) {
+        let movedOwner = null;
+        let movedLen = 0;
+        try {
+          const rawOwner = readFileSync(join(grave, "owner.json"), "utf8");
+          movedLen = rawOwner.length;
+          movedOwner = JSON.parse(rawOwner);
+        } catch {
+          movedOwner = null;
+        }
+        const movedWasLive = Boolean(movedOwner) && movedLen > 0 && movedOwner.host === hostname()
+          && Number.isInteger(movedOwner.pid) && processAlive(movedOwner.pid);
+        if (movedWasLive) {
+          try {
+            if (!existsSync(lockPath)) renameSync(grave, lockPath);
+          } catch {
+            // The path was taken meanwhile; the moved lock is dropped below.
+          }
+        }
+        if (existsSync(grave)) {
+          try { rmSync(grave, { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+        if (!movedWasLive) log(`removed stale rotation lock ${lockPath}`);
+        attempts += 1;
+        sleepSync(Math.min(25 + attempts * 25, 250));
+        continue;
       }
     }
     if (Date.now() - started >= timeoutMs) {

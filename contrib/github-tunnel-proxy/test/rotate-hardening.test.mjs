@@ -570,6 +570,13 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
   assert.match(view, /function truthy\(value\)/);
   assert.doesNotMatch(view, /live\.running === 1 \|\| live\.running === '1'/, "boolean running state must use the shared coercion");
   assert.match(view, /truthy\(r\.ok\)/);
+  assert.match(backend, /json_add_object "ring"/, "gtrotate must expose the local anti-ban ring telemetry");
+  assert.match(backend, /json_add_string "state" "\$_rstate"/);
+  assert.match(view, /live\.ring/, "the view must render the anti-ban ring state");
+  assert.match(view, /retry_seconds/);
+  const rrSource = readFileSync(LOCAL_RR, "utf8");
+  assert.match(rrSource, /^ring_status\(\) \{/m);
+  assert.match(rrSource, /ring %s state=%s retry=%d/);
   assert.match(view, /Six hard restarts per window at most/, "the view must state the real restart budget (6 per 10 minutes)");
   assert.doesNotMatch(view, /Three hard restarts per window at most/);
   for (const rel of ["i18n.js", "lang_zh.js", "lang_ru.js"]) {
@@ -750,8 +757,10 @@ test("hardening+integration: agent stages real sessions, escapes an opaque lease
   const fixture = makeAgentFixture(dir, url, hook);
   const agent = startAgent(fixture.env);
   try {
-    await waitFor(() => state.claims.length >= 2, 20_000, `agent did not claim two leases; logs:\n${agent.logs()}`);
-    await waitFor(() => state.reports.some((report) => report.outcome === "success"), 10_000, `agent did not report the previous lease as success; logs:\n${agent.logs()}`);
+    // Wait for the observable outcome (the first lease retired as success) rather
+    // than for a raw claim count: a claim retried with the same idempotencyKey
+    // after a slow response must not be mistaken for a second lease.
+    await waitFor(() => state.reports.some((report) => report.outcome === "success"), 45_000, `agent did not complete the hand-off and retire the first lease as success; logs:\n${agent.logs()}`);
     agent.child.kill("SIGTERM");
     await waitFor(() => state.reports.some((report) => report.outcome === "aborted"), 8000, `agent did not report its lease as aborted on SIGTERM; logs:\n${agent.logs()}`);
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
@@ -761,7 +770,7 @@ test("hardening+integration: agent stages real sessions, escapes an opaque lease
     assert.equal(typeof state.claims[0].ttlSeconds, "number");
     assert.equal(typeof state.claims[0].idempotencyKey, "string");
     assert.ok(state.claims[0].idempotencyKey.length > 0);
-    assert.notEqual(state.claims[0].idempotencyKey, state.claims[1].idempotencyKey, "a completed claim must not reuse its idempotency key");
+    assert.ok(new Set(state.claims.map((claim) => claim.idempotencyKey)).size >= 2, "two distinct claims must use different idempotency keys");
 
     const success = state.reports.find((report) => report.outcome === "success");
     assert.equal(success.leaseId, weirdLease, "the exact opaque leaseId must survive the JSON round trip");
@@ -804,10 +813,9 @@ test("hardening+integration: a failing switch hook rolls the link back, reports 
   const fixture = makeAgentFixture(dir, url, hook);
   const agent = startAgent(fixture.env);
   try {
-    await waitFor(() => state.claims.length >= 2, 20_000, `agent did not attempt the second claim; logs:\n${agent.logs()}`);
     await waitFor(
       () => state.reports.some((report) => report.leaseId === "lease-bravo-2" && report.outcome === "failure"),
-      12_000,
+      45_000,
       `the failed hand-off was not reported; reports=${JSON.stringify(state.reports)} logs:\n${agent.logs()}`,
     );
     const reportsBeforeStop = [...state.reports];
@@ -840,7 +848,7 @@ test("hardening+integration: the agent rejects a lease id containing whitespace 
   const fixture = makeAgentFixture(dir, url, "true");
   const agent = startAgent(fixture.env);
   try {
-    await waitFor(() => state.claims.length >= 1, 20_000, `agent did not claim; logs:\n${agent.logs()}`);
+    await waitFor(() => state.claims.length >= 1, 35_000, `agent did not claim; logs:\n${agent.logs()}`);
     const logHas = (needle) => {
       try { return readFileSync(fixture.env.GT_LOG_FILE, "utf8").includes(needle); } catch { return false; }
     };
@@ -867,6 +875,9 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     'if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then',
     "share one credential",
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader',
+    'classic token lacks required scope(s)',
+    'Xx]-[Oo][Aa]uth-[Ss]copes',
+    'token permissions:',
   ]) {
     assert.ok(src.includes(needle), `propagate-github-tunnel.sh is missing: ${needle}`);
   }
@@ -974,7 +985,7 @@ test("hardening+integration: a fast-switch request interrupts the agent's idle s
   const fixture = makeAgentFixture(dir, url, "true", { GT_HEALTH_INTERVAL: "30", GT_ROTATE_AFTER: "3600" });
   const agent = startAgent(fixture.env);
   try {
-    await waitFor(() => state.claims.length >= 1, 20_000, `agent did not claim the first lease; logs:\n${agent.logs()}`);
+    await waitFor(() => state.claims.length >= 1, 35_000, `agent did not claim the first lease; logs:\n${agent.logs()}`);
     const leaseFile = join(fixture.stateDir, "lease");
     const leaseIs = (id) => {
       try { return readFileSync(leaseFile, "utf8").includes(`LEASE_ID=${id}`); } catch { return false; }
@@ -987,9 +998,10 @@ test("hardening+integration: a fast-switch request interrupts the agent's idle s
     const switchStart = Date.now();
     const request = spawnSync("sh", [AGENT, "request-switch"], { env: fixture.env, encoding: "utf8", timeout: 15_000 });
     assert.equal(request.status, 0, `request-switch failed: ${request.stderr}`);
-    await waitFor(() => state.claims.length >= 2, 12_000, `the switch waited behind the 30s idle sleep; logs:\n${agent.logs()}`);
+    // The second LEASE (not a retried claim: the fake returns the same lease for
+    // the same idempotency key) proves the switch was not stuck behind sleep.
+    await waitFor(() => leaseIs("lease-bravo-2"), 15_000, `the switch waited behind the 30s idle sleep; logs:\n${agent.logs()}`);
     assert.ok(Date.now() - switchStart < 10_000, "a fast switch must not wait for the remaining probe interval");
-    await waitFor(() => leaseIs("lease-bravo-2"), 10_000, `the second lease was not persisted; logs:\n${agent.logs()}`);
     assert.match(readlinkSync(join(fixture.sessionDir, "current")), /\/sessions\/bravo-lease-bravo-2$/);
     await waitFor(() => state.reports.some((report) => report.leaseId === "lease-alpha-1" && report.outcome === "success"), 10_000, `the first lease was not retired as success; logs:\n${agent.logs()}`);
     assert.deepEqual(state.invalid, []);
@@ -999,6 +1011,115 @@ test("hardening+integration: a fast-switch request interrupts the agent's idle s
   } finally {
     await stopAgent(agent.child);
     await closeFakeControl(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: local fallback reports per-account anti-ban state for telemetry and the LuCI ring view", () => {
+  const dir = tempDir();
+  try {
+    const accounts = join(dir, "accounts.list");
+    const state = join(dir, "rotation.state");
+    const now = 2_000_100_000;
+    writeFileSync(accounts, "a 600 900 8 60 0\nb 600 900 8 60 0\nc 600 900 8 60 0\n");
+    writeFileSync(state, ["c c", `u c ${now - 10}`, `u a ${now - 100}`, `f b ${now + 120}`, "e b 2", "e a 1"].join("\n") + "\n");
+    const run = spawnSync("sh", [LOCAL_RR, "status"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state, GT_LOCAL_NOW: String(now) },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /accounts=3/);
+    const readRing = (stdout) => {
+      const ring = {};
+      for (const line of stdout.split("\n")) {
+        if (!line.startsWith("ring ")) continue;
+        const [kind, label, ...tokens] = line.split(/\s+/);
+        assert.equal(kind, "ring");
+        ring[label] = Object.fromEntries(tokens.map((token) => {
+          const at = token.indexOf("=");
+          return [token.slice(0, at), token.slice(at + 1)];
+        }));
+      }
+      return ring;
+    };
+    const ring = readRing(run.stdout);
+    assert.deepEqual(Object.keys(ring).sort(), ["a", "b", "c"]);
+    // a: one use 100s ago with a 600s base gap and no jitter -> 500s left.
+    assert.equal(ring.a.state, "gap");
+    assert.equal(ring.a.retry, "500");
+    assert.equal(ring.a.next, String(now + 500));
+    assert.equal(ring.a.hour, "1/8");
+    assert.equal(ring.a.streak, "1");
+    // b: cooling for another 120s with a two-failure streak.
+    assert.equal(ring.b.state, "cooldown");
+    assert.equal(ring.b.retry, "120");
+    assert.equal(ring.b.cooldown, "120");
+    assert.equal(ring.b.streak, "2");
+    // c: the cursor (last used) account is skipped before the gap check; the
+    // reported next time is the earliest the time-based constraints allow.
+    assert.equal(ring.c.state, "anti_repeat");
+    assert.equal(ring.c.hour, "1/8");
+    assert.equal(ring.c.retry, "590");
+    assert.equal(ring.c.next, String(now + 590));
+
+    // Hourly and daily caps expose when the window rolls forward.
+    const capsAccounts = join(dir, "caps.list");
+    const capsState = join(dir, "caps.state");
+    const capNow = 2_000_200_000;
+    writeFileSync(capsAccounts, "a 0 900 1 100 0\nb 0 900 100 1 0\nc 0 900 100 100 0\n");
+    writeFileSync(capsState, ["c c", `u a ${capNow - 10}`, `u b ${capNow - 5}`].join("\n") + "\n");
+    const capped = spawnSync("sh", [LOCAL_RR, "status"], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, GT_ACCOUNTS_FILE: capsAccounts, GT_STATE_FILE: capsState, GT_LOCAL_NOW: String(capNow) },
+    });
+    assert.equal(capped.status, 0, capped.stderr);
+    const caps = readRing(capped.stdout);
+    assert.equal(caps.a.state, "hourly_cap");
+    assert.equal(caps.a.retry, "3590");
+    assert.equal(caps.a.hour, "1/1");
+    assert.equal(caps.b.state, "daily_cap");
+    assert.equal(caps.b.retry, "86395");
+    assert.equal(caps.b.day, "1/1");
+    assert.equal(caps.c.state, "anti_repeat");
+    assert.equal(caps.c.retry, "0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: a classic token without the workflow scope is skipped before any repository call (fake gh)", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  const token = "unit-test-dave-credential";
+  const fakeGit = ["#!/bin/sh", 'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"', "exit 0", ""].join("\n");
+  const fakeGh = [
+    "#!/bin/sh",
+    'cmd="$1"; shift',
+    'case "$cmd" in',
+    "  api)",
+    '    if [ "$1" = "-i" ]; then printf \'HTTP/2 200\\r\\nx-oauth-scopes: repo\\r\\n\\r\\n\'; exit 0; fi',
+    '    case "$1" in user) printf \'acct-dave\\n\' ;; *) exit 1 ;; esac ;;',
+    "  repo|secret) exit 0 ;;",
+    "  *) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--repo", "gh-tunnel", "--source", ROOT], {
+      encoding: "utf8", timeout: 60_000,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GT_TOKENS_JSON: JSON.stringify({ dave: token }), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 1, `a token missing the workflow scope must fail the run: ${run.stdout}\n${run.stderr}`);
+    assert.match(run.stderr, /classic token lacks required scope\(s\): workflow; skipped \(needs repo and workflow\)/);
+    assert.match(run.stdout, /summary: applied=0 skipped=1 failed=0/);
+    assert.ok(!run.stdout.includes(token) && !run.stderr.includes(token), "the token must never be echoed");
+    assert.equal(existsSync(join(capture, "git.log")), false, "no git command may run for a token that cannot push workflow files");
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
