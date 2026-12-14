@@ -81,14 +81,14 @@ publish_archive() (
 
 # stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary>
 stage_zgz() {
-	work="$1"; root="$2"; amnezia="$3"; gtcrypto="$4"
+	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"
 	f="$root/package/zirgozar/files"
 	i="$work/zirgozar"
 
 	install -d "$i/usr/libexec/zirgozar" "$i/etc/config" "$i/etc/init.d" \
 	           "$i/usr/libexec/rpcd" "$i/etc/zirgozar" "$i/etc/zirgozar/geo"
 	install -m 0755 "$amnezia" "$i/usr/libexec/zirgozar/zgz-amnezia"
-	install -m 0755 "$gtcrypto" "$i/usr/libexec/zirgozar/zgz-gt-crypto"
+	install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-crypto"
 	install -m 0644 "$f/zirgozar.config"   "$i/etc/config/zirgozar"
 	install -m 0644 "$f/zirgozar_clients.config" "$i/etc/config/zirgozar_clients"
 	install -m 0600 "$f/zirgozar_server.config" "$i/etc/config/zirgozar_server"

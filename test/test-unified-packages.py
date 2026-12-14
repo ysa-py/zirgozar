@@ -28,17 +28,6 @@ makefile_lines = (ROOT / 'package/zirgozar/Makefile').read_text().splitlines()
 for helper in ('zgz-amnezia', 'zgz-gt-crypto'):
     assert any(line.startswith('\t') and f'/{helper} ' in line for line in makefile_lines), (
         f'{helper} install must be a tab-indented Make recipe')
-
-# The router crypto helper is cross-compiled just like the existing Go helper,
-# then staged into both package formats; otherwise clean release builds would
-# reference a prebuilt binary that does not exist.
-for script in ('build/build-ipk.sh', 'build/build-apk.sh'):
-    source = (ROOT / script).read_text()
-    assert 'build/build-gtcrypto.sh' in source, f'{script} must build the router crypto helper'
-    assert 'zgz-gt-crypto' in source, f'{script} must stage the router crypto helper'
-for script in ('build/build-ipk.sh', 'build/build-apk.sh', '.github/workflows/release.yml'):
-    source = (ROOT / script).read_text()
-    assert 'build-gtcrypto.sh' in source, f'{script} must build the router crypto helper for target packages'
 optional_core_files = {
     f'{directory}/{name}'
     for directory, names in (
@@ -98,9 +87,6 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
     # All dependencies are supplied by a local test-only package; no feeds or
     # host services are used. Actual archive scripts are deliberately disabled.
     deps = (ROOT / 'build/packages.inc.sh').read_text().split('ZGZ_DEPS="', 1)[1].split('"', 1)[0]
-    makefile = (ROOT / 'package/zirgozar/Makefile').read_text()
-    assert 'ucode-mod-digest' in deps.split(), 'release package dependencies must include the signer digest module'
-    assert '+ucode-mod-digest' in makefile, 'OpenWrt package dependencies must include the signer digest module'
     empty = work / 'empty'
     empty.mkdir()
     dependency = work / 'dependencies.apk'

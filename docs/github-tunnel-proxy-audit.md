@@ -72,7 +72,7 @@ Validation on this checkout: `cd contrib/github-tunnel-proxy && npm run check &&
 
 ## Input limitation on this continuation
 
-The supplied DocSend URL returned an email access gate, and `vip-cloud-tunnel-main.tar.gz` was not found in the workspace. No email was supplied to the gate. Both Screenrecorder MP4s were later retrieved from Dropbox; a limited sample-frame review is recorded in the 2026-12-13 continuation in `docs/PROGRESS.md` and finding GT-142 in `docs/BUG_LEDGER.md`. The recordings were not completely played or exhaustively reviewed. The archive/video review described elsewhere in repository history is not reasserted as a fresh review of newly linked inputs.
+The supplied DocSend URL returned an email access gate, and `vip-cloud-tunnel-main.tar.gz` plus both named Screenrecorder MP4s were not found in the workspace. No email was supplied to the gate. The archive/video review described elsewhere in repository history is not reasserted as a fresh review of these newly linked inputs.
 
 ## Continuation — HMAC command protocol and live socket tests — 2026-12-13
 

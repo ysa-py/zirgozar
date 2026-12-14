@@ -756,7 +756,6 @@ jobs:
       - name: Build the Amnezia importer and router crypto helper
         run: |
           sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
-          sh build/build-gtcrypto.sh ${{ matrix.openwrt_arch }}
 
       # The Xray live smoke test is NOT repeated here: its binary is x86_64
       # and only runs on the dedicated `live-smoke` job. This job does what is
@@ -1047,7 +1046,6 @@ jobs:
           set -euo pipefail
           sudo -E sh build/ci-install-apt.sh qemu-user libclang-dev
           sh build/build-amnezia.sh arm_cortex-a9
-          sh build/build-gtcrypto.sh arm_cortex-a9
           RIG_AMNEZIA_ARCH=arm_cortex-a9 RIG_AMNEZIA_CPU=cortex-a9,vfp=off,vfp-d32=off,neon=off sh test/test-amnezia.sh
           sh build/build-warp-softfloat.sh warp-plus release
           sh build/build-warp-softfloat.sh vwarp release

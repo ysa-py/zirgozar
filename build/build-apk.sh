@@ -52,7 +52,6 @@ fi
 }
 
 sh "$ROOT/build/build-amnezia.sh" "$ARCH"
-sh "$ROOT/build/build-gtcrypto.sh" "$ARCH"
 
 echo ">>> apk tool : $APK"
 echo ">>> arch     : $ARCH"

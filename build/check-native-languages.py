@@ -52,7 +52,15 @@ def main(output):
             handle.write(summary)
     for item in compiled:
         if item["returncode"]:
-            print(item["path"], item["stderr"])
+            detail = item["stderr"].strip() or f"ucode exited {item['returncode']} without a diagnostic"
+            print(item["path"], detail)
+            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
+                    handle.write(f"\n### Ucode compile failure: `{item['path']}`\n\n```text\n{detail}\n```\n")
+            # Keep the diagnostic readable through the Checks annotations API as well
+            # as in the raw Actions log (which may not be directly downloadable).
+            escaped = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error file={item['path']}::Ucode compile failed: {escaped}")
     if result.returncode:
         print(result.stderr)
     return int(bool(failures or result.returncode))

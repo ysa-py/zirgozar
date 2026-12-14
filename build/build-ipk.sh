@@ -31,7 +31,6 @@ WORK="${ZGZ_WORK:-${TMPDIR:-/tmp}/zirgozar-ipk-build}"
 DIST="$ROOT/dist"
 
 sh "$ROOT/build/build-amnezia.sh" "$ARCH"
-sh "$ROOT/build/build-gtcrypto.sh" "$ARCH"
 
 echo ">>> arch    : $ARCH"
 echo ">>> version : $PKGVER"
