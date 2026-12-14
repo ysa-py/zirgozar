@@ -12,7 +12,7 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/command-auth.mjs` and `agent/command-server.mjs`: method/path/request/body-bound HMAC command authentication, HTTP handler, and crash-persistent fail-closed runner replay journal.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
-- No workflow in this repository starts or hosts a user tunnel. Only the bounded source-test workflow remains.
+- No workflow in this repository starts or hosts a user tunnel. The rotation workflow is a control-plane credential check only; the other workflows are source, packaging and security tests.
 
 > **Policy gate — do not deploy a persistent user-traffic tunnel on GitHub-hosted Actions.** The included Actions workflow is for project tests only. Do not copy the removed `vip-tunnel-v2.yml` into a private repository or use account rotation to keep a runner alive. See [the provider-risk review](../../docs/POLICY_RISK.md).
 

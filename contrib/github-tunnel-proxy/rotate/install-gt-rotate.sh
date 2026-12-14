@@ -39,12 +39,29 @@ for f in gt-rotate-agent.sh gt-rotate-watchdog.sh gt-rotate-local-rr.sh zirgozar
 done
 [ -x /sbin/procd ] || die 'procd not found: this service is for OpenWrt'
 
+copy_file() { # copy_file <mode> <source> <destination>
+	_mode="$1"
+	_src="$2"
+	_dst="$3"
+	_tmp="${_dst}.tmp.$$"
+	mkdir -p "$(dirname "$_dst")" || die "cannot create the directory for $_dst"
+	rm -f "$_tmp" 2>/dev/null
+	if ! cp "$_src" "$_tmp" 2>/dev/null; then
+		rm -f "$_tmp" 2>/dev/null
+		die "cannot copy $_src"
+	fi
+	chmod "$_mode" "$_tmp" || { rm -f "$_tmp"; die "cannot set the mode of $_dst"; }
+	if ! mv -f "$_tmp" "$_dst" 2>/dev/null; then
+		rm -f "$_tmp" 2>/dev/null
+		die "cannot install $_dst"
+	fi
+}
+
 log "installing scripts into $BIN_DIR"
-mkdir -p "$BIN_DIR"
-install -m 0755 "$SRC_DIR/gt-rotate-agent.sh" "$BIN_DIR/gt-rotate-agent.sh"
-install -m 0755 "$SRC_DIR/gt-rotate-watchdog.sh" "$BIN_DIR/gt-rotate-watchdog.sh"
-install -m 0755 "$SRC_DIR/gt-rotate-local-rr.sh" "$BIN_DIR/gt-rotate-local-rr.sh"
-install -m 0755 "$SRC_DIR/zirgozar-gt-rotate.init" "$INIT"
+copy_file 0755 "$SRC_DIR/gt-rotate-agent.sh" "$BIN_DIR/gt-rotate-agent.sh"
+copy_file 0755 "$SRC_DIR/gt-rotate-watchdog.sh" "$BIN_DIR/gt-rotate-watchdog.sh"
+copy_file 0755 "$SRC_DIR/gt-rotate-local-rr.sh" "$BIN_DIR/gt-rotate-local-rr.sh"
+copy_file 0755 "$SRC_DIR/zirgozar-gt-rotate.init" "$INIT"
 
 log 'preparing state and token directories'
 mkdir -p "$STATE_DIR/sessions" "$TOKEN_DIR"
@@ -68,6 +85,7 @@ set_default() {
 	[ -n "$(uci -q get "zirgozar_gt_rotate.$1" 2>/dev/null)" ] || uci set "zirgozar_gt_rotate.$1=$2"
 }
 set_default rotation.enabled 1
+set_default rotation.label openwrt-router
 set_default rotation.lease_ttl 300
 set_default rotation.rotate_after 600
 set_default rotation.overlap_ms 500
@@ -76,6 +94,7 @@ set_default rotation.health_interval 20
 set_default rotation.health_fail_limit 2
 set_default rotation.switch_cmd '/etc/init.d/zirgozar reload'
 set_default rotation.local_fallback 1
+set_default rotation.local_rr "$BIN_DIR/gt-rotate-local-rr.sh"
 set_default rotation.token_dir "$TOKEN_DIR"
 set_default rotation.session_dir "$STATE_DIR"
 set_default rotation.state_dir /var/run/zirgozar-gt
@@ -85,6 +104,10 @@ set_default watchdog.enabled 1
 set_default watchdog.interval 20
 set_default watchdog.stale_after 90
 set_default watchdog.fail_limit 2
+set_default watchdog.adaptive 1
+set_default watchdog.interval_min 10
+set_default watchdog.interval_max 60
+set_default watchdog.high_latency_cs 150
 set_default watchdog.grace 8
 set_default watchdog.service zirgozar-gt-rotate
 if [ -n "$CONTROL_URL" ]; then

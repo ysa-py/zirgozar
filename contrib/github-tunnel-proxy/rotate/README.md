@@ -37,7 +37,9 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
 * strict round-robin over the ring; after the last account the first one is selected again
 * minimum gap between two uses of the same account plus deterministic jitter
 * hourly and daily caps per account; a capped account is skipped, never retried
-* exponential cooldown after a failure; three consecutive failures park the account
+* exponential cooldown after a failure: every consecutive failure doubles the wait (up to
+  six hours) and a reported `success` resets the streak; a failed previous-lease report is
+  queued durably and retried instead of being lost
 * state (cursor, uses, cooldowns) is persisted, so restarts and reboots do not
   reset the rotation and do not burn an extra account
 
@@ -47,9 +49,18 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
 2. the token is written to `<session_dir>/sessions/<label>-<lease>/token` (mode 0600)
 3. the `current` symlink is replaced atomically (`mv -Tf`, or `ln -sfn` on BusyBox without `-T`)
 4. the switch hook (`/etc/init.d/zirgozar reload`) reloads the tunnel
-5. the new session must pass `warm_checks` probes within `overlap_ms`; then the
-   previous lease is released as `success`, otherwise the previous link is
-   restored (rollback) and the new lease is reported as `failure`
+5. the new session must pass `warm_checks` probes within `overlap_ms`; only after
+   the state is persisted is the previous lease retired with outcome `success`.
+   A failed release is written to `<session_dir>/pending-reports/` and retried, so
+   an old lease cannot silently stay active beside the new one;
+6. a missing token, a failing file write, a non-zero switch hook or a failed
+   warm-up restores the previous link, runs the hook again, re-checks the old
+   session and reports the new lease as `failure`. The previous lease is never
+   released as success in that case.
+
+The agent owns an atomic `mkdir` lock (`<state_dir>/agent.lock`) with stale-lock
+recovery, so a procd respawn overlapping a dying predecessor cannot run two
+agents. The local round-robin uses the same locking discipline for its journal.
 
 ## Adaptive probe engine (GT-105)
 
@@ -93,11 +104,14 @@ works with the ACL that already exists for the rest of the application:
 * start / stop / restart, **Switch account now** (fast switch), and **Forget
   learned state** (cooldowns, cursor, adaptive baseline - tokens untouched).
 
-The packaged service installs disabled-by-configuration rather than
-auto-started: `zirgozar-gt-rotate` is enabled when the first token is stored
-and the service is started from that page. The init script refuses to start an
-empty rotation (`rotation_has_token`), so a router with no accounts never fills
-its log with "no account available".
+The packaged service is not enabled at package-install time. Storing the first
+token while `rotation.enabled` is `1` enables the boot symlink and starts the
+service; `Stop` writes `enabled=0`, so adding another token later does not
+restart it behind the administrator's back. The init script refuses to start an
+empty rotation (`rotation_has_token`), and the LuCI `start`/`restart` actions
+verify that a token exists and that the agent is actually running before they
+return `ok`. Storing or removing a token is an atomic temp-file/rename with mode
+`0600`; token contents are never returned by `gtrotate`.
 
 ## Watchdog contract
 
@@ -145,34 +159,104 @@ ShellCheck-clean at warning severity.
 
 ## GitHub Actions side
 
-`gh-account-rotator.mjs` keeps `{cursor, uses, cooldowns}` in
-`.gt-rotate/state.json` (restored from and saved to the Actions cache by the
-workflow). Every run selects exactly one account, masks its token with
-`::add-mask::`, reports the outcome and exits with a documented status code:
+`gh-account-rotator.mjs` keeps `{version, cursor, accounts, uses, cooldowns,
+failureStreak, lastError}` in `.gt-rotate/state.json` (restored from and saved
+to the Actions cache by the workflow). State and lock handling are production
+code, not conventions:
+
+* every mutation runs under an atomic `mkdir` lock (`state.json.lock`); a lock
+  whose owning pid is gone or which is older than its stale interval is
+  recovered automatically, while a live owner makes the caller wait up to a
+  bounded timeout;
+* state is written to a private temp file, `fsync`ed, renamed and the directory
+  `fsync`ed, so a killed runner leaves either the old or the new state, never a
+  half-written JSON document;
+* a corrupt state file fails closed with exit 1 and is left untouched for
+  inspection. `GT_ACCOUNTS` replaces the persisted ring on every run, so removing
+  an account from the pool takes effect immediately; duplicate labels, invalid
+  types and non-numeric limits are rejected with exit 2;
+* the same account is never selected twice in a row while more than one
+  account exists. `GT_FORCED_ACCOUNT` only overrides the starting point: it
+  still respects enabled, cooldown, min gap, hourly/daily caps, anti-repeat and
+  token availability. A forced pick that is not eligible exits 4 unchanged;
+* `minGapSeconds + deterministic jitter` is enforced between uses, caps use the
+  exact timestamp at which enough old uses have rolled out of the window, and a
+  failure doubles the cooldown until it reaches the six-hour cap. Success
+  resets the streak, so one old failure does not make every later cooldown
+  unbounded;
+* a use whose token is missing is not recorded as a use and does not put the
+  account on cooldown. The cursor still moves past that entry so the remaining
+  ring can be served; the next run uses the following account;
+* `next` masks the token with `::add-mask::` before anything else, writes the
+  token only to `GITHUB_OUTPUT`, prints `token=***` in human-readable output and
+  redacts token-shaped values in stored/logged errors. Even a short token is
+  masked. `used_last_hour` / `used_last_day` include the new selection.
+
+Every run selects exactly one account and exits with a documented status code:
 
 | exit | meaning |
 | --- | --- |
-| 0 | an account was selected |
-| 4 | no eligible account now (`eligible=false`, `retry_after_ms` in the outputs) |
-| 5 | the selected account has no token in `GT_TOKENS_JSON` |
+| 0 | an account was selected (or a report/status/reset succeeded) |
+| 1 | lock timeout, corrupt state, write failure or another runtime error |
+| 2 | usage error or invalid configuration (labels, types, limits, forced account) |
+| 4 | no eligible account now (`eligible=false`, `retry_after_ms` and `reason` in the outputs) |
+| 5 | the selected account has no token in `GT_TOKENS_JSON` (`eligible=false`, `reason=missing_token`) |
+
+`gh-account-rotator.mjs peek` is the dry-run entry point: it runs the same
+selection and prints `eligible`, `dry_run=true`, the would-be label/login and
+counters, but writes no state, consumes no use, masks no token and emits no
+token. Use it for previews instead of calling `next` and discarding the result.
 
 Configure the pool with the repository secret `GT_TOKENS_JSON`
 (`{"alpha":"<token>","bravo":"<token>"}`) and optionally the variable
 `GT_ACCOUNTS` with per-account limits. Without the secret the workflow reports a
 notice and exits successfully, so a fork with no pool never produces red runs.
 
-To install the workflow in a repository owned by each account:
+**This workflow is a control-plane credential check only.** It selects and
+verifies one account credential per run, records the outcome and persists the
+cursor; it does not start a tunnel or carry user traffic. Repository policy
+(`docs/POLICY_RISK.md` and `contrib/github-tunnel-proxy/README.md`) and the
+GitHub Actions terms do not allow GitHub-hosted runners to host general user
+traffic. `dry_run=true` uses `peek`: it never consumes a use and never reports a
+real success/failure outcome. Exit 4 is reported as a notice, not a failed job;
+exit 5 remains fatal. The "Verify the selected account credential" step is
+exactly that: `gh api user` plus a check that the output contained
+`credential_ok=true`.
+
+To install the control-plane workflow in a repository owned by each account:
 
 ```sh
 export GT_TOKENS_JSON='{"alpha":"<token>","bravo":"<token>"}'
 sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --dry-run
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --repo gh-tunnel --private
+sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --repo gh-tunnel
 ```
+
+New repositories are private by default (`--public` is an explicit opt-in) and
+the script pushes a real `origin`, which the previous revision forgot for newly
+created repositories. The default secret stores only the token of the account
+that owns the repository. `--share-pool` stores every token in every repository;
+that makes cross-account selection possible in each repository but any one
+repository compromise would expose the whole pool, so it is opt-in and warned
+about. Authentication uses an ephemeral `http.extraheader` for one git command;
+secrets go to `gh` through stdin, never through a temporary file or a remote URL.
 
 ## Tests
 
-`contrib/github-tunnel-proxy/test/rotate.test.mjs` runs in the existing
-"GitHub Tunnel runner tests" workflow (`npm test`). It asserts the round-robin
-order and wrap-around, that an account is never selected twice in a row, cursor
-persistence, token masking, the hourly cap refusal, the cooldown skip and the
-offline fallback journal, and that every shell helper passes `sh -n`.
+`contrib/github-tunnel-proxy/test/rotate.test.mjs` and
+`rotate-hardening.test.mjs` run in the existing "GitHub Tunnel runner tests"
+workflow (`npm test`). They cover the pure accounting rules (jitter, min gap,
+hourly/daily caps and rollover, bounded exponential backoff, anti-repeat for
+multi-account rings versus allowed single-account repetition), prune, dry-run
+`peek`, missing tokens, forced overrides, corrupt state, concurrent locking and
+stale-lock recovery, the local fallback's journal/lock/exponential cooldown,
+the LuCI/ubus/ACL/menu packaging contract, the workflow's dry-run contract, and
+propagation dry-run. Two integration tests start the real agent against a local
+HTTP control plane: one drives a round-robin hand-off with a lease id containing
+quotes and a backslash (proving JSON escaping and path sanitisation), the other
+makes the switch hook fail once to prove rollback, failure reporting and that
+the old lease is never retired as success. `sh -n` and `node --check` cover the
+remaining helpers.
+
+Go formatting/vet/tests for `tools/amnezia` and `tools/gtcrypto` are enforced by
+`.github/workflows/go-checks.yml` (and again in `release.yml`); see
+`.github/workflows/test-github-tunnel-runner.yml` for the Node suite.

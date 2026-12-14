@@ -130,6 +130,9 @@ load_config() {
 	WD_FAIL_LIMIT="$(cfg fail_limit "${WD_FAIL_LIMIT:-}" '2')"
 	WD_GRACE="$(cfg grace "${WD_GRACE:-}" '8')"
 	WD_SERVICE="$(cfg service "${WD_SERVICE:-}" 'zirgozar-gt-rotate')"
+	WD_PROBE_TIMEOUT="${WD_PROBE_TIMEOUT:-10}"
+	case "$WD_PROBE_TIMEOUT" in ''|*[!0-9]*) WD_PROBE_TIMEOUT=10 ;; esac
+	[ "$WD_PROBE_TIMEOUT" -lt 1 ] && WD_PROBE_TIMEOUT=1
 	WD_STATE_DIR="$(state_dir)"
 	HEARTBEAT_FILE="$WD_STATE_DIR/heartbeat"
 	RESTART_FILE="$WD_STATE_DIR/watchdog.restarts"
@@ -215,6 +218,10 @@ restart_service() {
 	fi
 	case "${_start:-}" in ''|*[!0-9]*) _start=0 ;; esac
 	case "${_count:-}" in ''|*[!0-9]*) _count=0 ;; esac
+	if [ ! -x "/etc/init.d/${WD_SERVICE}" ]; then
+		log "init script /etc/init.d/${WD_SERVICE} is missing"
+		return 1
+	fi
 	if [ "$_start" -eq 0 ] || [ "$((_now - _start))" -gt 600 ]; then
 		_start="$_now"
 		_count=0
@@ -224,20 +231,31 @@ restart_service() {
 		return 1
 	fi
 	_count=$((_count + 1))
-	printf '%s %s\n' "$_start" "$_count" >"$RESTART_FILE" 2>/dev/null
-	log "restarting ${WD_SERVICE} (${_count}/${RESTART_BUDGET} in this window)"
-	if [ -x "/etc/init.d/${WD_SERVICE}" ]; then
-		"/etc/init.d/${WD_SERVICE}" restart >/dev/null 2>&1 || log "restart of ${WD_SERVICE} failed"
+	_btmp="${RESTART_FILE}.tmp.$$"
+	if printf '%s %s\n' "$_start" "$_count" >"$_btmp" 2>/dev/null; then
+		mv -f "$_btmp" "$RESTART_FILE" 2>/dev/null || rm -f "$_btmp" 2>/dev/null
 	else
-		log "init script /etc/init.d/${WD_SERVICE} is missing"
-		return 1
+		rm -f "$_btmp" 2>/dev/null
 	fi
+	log "restarting ${WD_SERVICE} (${_count}/${RESTART_BUDGET} in this window)"
+	"/etc/init.d/${WD_SERVICE}" restart >/dev/null 2>&1 || log "restart of ${WD_SERVICE} failed"
 	return 0
 }
 
 agent_health() {
 	[ -r "$AGENT" ] || return 1
-	sh "$AGENT" health >/dev/null 2>&1
+	# The agent normally answers from a local probe, but a user-supplied
+	# health_cmd (or a stuck nc) must not hang the watchdog forever. Run it in
+	# the background and kill it after WD_PROBE_TIMEOUT seconds.
+	sh "$AGENT" health >/dev/null 2>&1 &
+	_ah_pid=$!
+	( sleep "${WD_PROBE_TIMEOUT:-10}"; kill -TERM "$_ah_pid" 2>/dev/null ) >/dev/null 2>&1 &
+	_ah_watch=$!
+	wait "$_ah_pid" 2>/dev/null
+	_ah_rc=$?
+	kill "$_ah_watch" 2>/dev/null
+	wait "$_ah_watch" 2>/dev/null
+	return "$_ah_rc"
 }
 
 # probe - one health check and the time it took, in centiseconds.
@@ -270,7 +288,16 @@ cmd_loop() {
 		fi
 		case "$_hb" in ''|*[!0-9]*) _hb=0 ;; esac
 
-		if [ "$_hb" -eq 0 ] || [ "$((_now - _hb))" -gt "$WD_STALE_AFTER" ]; then
+		if [ "$_hb" -eq 0 ]; then
+			log "agent heartbeat is missing: hard restart"
+			if restart_service; then
+				ADAPTIVE_FAILS=0
+				save_adaptive
+			fi
+			sleep "$WD_INTERVAL"
+			continue
+		fi
+		if [ "$((_now - _hb))" -gt "$WD_STALE_AFTER" ]; then
 			log "agent heartbeat is stale ($((_now - _hb))s > ${WD_STALE_AFTER}s): hard restart"
 			if restart_service; then
 				ADAPTIVE_FAILS=0

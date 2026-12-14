@@ -1496,9 +1496,9 @@ fail() {
 # Multi-account rotation, OpenWrt side (see contrib/github-tunnel-proxy/rotate).
 # The agent leases one GitHub account at a time and resolves its token locally;
 # no token is ever returned by these methods or written to a log. `gtrotate`
-# reads the state, `gtrotate_action` takes the few actions an administrator
-# needs. Both answer immediately: every action is a local file operation or an
-# init script call, never a request to the control plane.
+# reads the state, `gtrotate_action` validates one administrator action and
+# answers with a jshn JSON object. ACL entries in
+# /usr/share/rpcd/acl.d/luci-app-zirgozar.json must list both method names.
 GT_ROTATE_DIR="$ZGZ_LIB/zirgozar"
 GT_AGENT="$GT_ROTATE_DIR/gt-rotate-agent.sh"
 GT_LOCAL_RR="$GT_ROTATE_DIR/gt-rotate-local-rr.sh"
@@ -1519,7 +1519,94 @@ gt_running() { # gt_running <pattern> -> 1 (running) or 0
 	fi
 }
 
-gt_bool() { [ "$1" = 1 ] && printf 'true' || printf 'false'; }
+gt_is_on() {
+	case "${1:-}" in
+		1|true|on|yes) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+gt_valid_bool() {
+	case "${1:-}" in
+		1|0|true|false|on|off|yes|no) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+gt_normalize_bool() {
+	case "${1:-}" in
+		1|true|on|yes) printf '1' ;;
+		0|false|off|no) printf '0' ;;
+		*) return 1 ;;
+	esac
+}
+
+gt_valid_label() {
+	case "${1:-}" in
+		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 63 ]
+}
+
+gt_valid_uint() { # <value> <min> <max>
+	case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+}
+
+gt_single_line() {
+	case "${1:-}" in
+		*'
+'*) return 1 ;;
+	esac
+	_gt_cr="$(printf '\r')"
+	case "${1:-}" in
+		*"$_gt_cr"*) return 1 ;;
+	esac
+	return 0
+}
+
+gt_path_ok() {
+	case "${1:-}" in
+		/*) ;;
+		*) return 1 ;;
+	esac
+	case "$1" in
+		*..*|*' '*|*'	'*) return 1 ;;
+	esac
+	[ "${#1}" -le 200 ]
+}
+
+gt_has_tokens() { # gt_has_tokens <dir>
+	for _hf in "$1"/*; do
+		[ -f "$_hf" ] && [ -s "$_hf" ] && return 0
+	done
+	return 1
+}
+
+# gt_reply <key value> ... - a successful reply. Known numeric keys become JSON
+# numbers, known boolean keys become JSON booleans, every other value is a
+# single-line string that jshn escapes. Never pass token material here.
+gt_reply() {
+	json_init
+	json_add_boolean ok 1
+	while [ "$#" -ge 2 ]; do
+		_rk="$1"
+		_rv="$2"
+		shift 2
+		case "$_rk" in
+			running|watchdog|installed|key_set|has_tokens|started|stopped|removed|requested)
+				if gt_is_on "$_rv"; then json_add_boolean "$_rk" 1; else json_add_boolean "$_rk" 0; fi
+				;;
+			bytes|adaptive_ewma_cs|adaptive_fails|pending_reports)
+				case "$_rv" in ''|*[!0-9-]*) json_add_int "$_rk" 0 ;; *) json_add_int "$_rk" "$_rv" ;; esac
+				;;
+			*)
+				json_add_string "$_rk" "$_rv"
+				;;
+		esac
+	done
+	json_dump
+}
 
 gt_lease_field() { # gt_lease_field <agent status> <key>
 	printf '%s\n' "$1" | grep '^lease=' | tail -1 | tr ' ' '\n' |
@@ -1527,17 +1614,49 @@ gt_lease_field() { # gt_lease_field <agent status> <key>
 }
 
 method_gtrotate() {
-	_lease="$(sh "$GT_AGENT" status 2>/dev/null)"
-	_rr="$(sh "$GT_LOCAL_RR" status 2>/dev/null)"
+	_lease="$(sh "$GT_AGENT" status 2>/dev/null)" || _lease=""
+	_rr="$(sh "$GT_LOCAL_RR" status 2>/dev/null)" || _rr=""
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	_session_dir="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
-	_adapt="$(cat "$_state_dir/adaptive.state" 2>/dev/null)"
+	_adapt="$(cat "$_state_dir/adaptive.state" 2>/dev/null || true)"
+	_ewma="$(printf '%s' "$_adapt" | awk '{print $1 + 0}')"
+	_afails="$(printf '%s' "$_adapt" | awk '{print $2 + 0}')"
+	_installed=0
+	[ -x "$GT_AGENT" ] && _installed=1
+	_has_tokens=0
+	gt_has_tokens "$_tok" && _has_tokens=1
+	_pending=0
+	for _pf in "$_session_dir/pending-reports"/report.*; do
+		[ -f "$_pf" ] && _pending=$((_pending + 1))
+	done
 
 	json_init
-	json_add_boolean "installed" "$([ -x "$GT_AGENT" ] && echo 1 || echo 0)"
+	json_add_boolean "installed" "$_installed"
 	json_add_boolean "running" "$(gt_running gt-rotate-agent.sh)"
 	json_add_boolean "watchdog" "$(gt_running gt-rotate-watchdog.sh)"
+	json_add_boolean "has_tokens" "$_has_tokens"
 	json_add_string "health" "$(printf '%s\n' "$_lease" | sed -n 's/^health=//p' | tail -1)"
+	json_add_string "control_url" "$(gt_opt rotation control_url '')"
+	json_add_string "label" "$(gt_opt rotation label openwrt-router)"
+	json_add_string "rotate_after" "$(gt_opt rotation rotate_after 600)"
+	json_add_string "lease_ttl" "$(gt_opt rotation lease_ttl 300)"
+	json_add_string "health_interval" "$(gt_opt rotation health_interval 20)"
+	json_add_string "health_fail_limit" "$(gt_opt rotation health_fail_limit 2)"
+	json_add_string "warm_checks" "$(gt_opt rotation warm_checks 2)"
+	json_add_string "overlap_ms" "$(gt_opt rotation overlap_ms 500)"
+	json_add_string "local_fallback" "$(gt_opt rotation local_fallback 1)"
+	json_add_string "token_dir" "$_tok"
+	json_add_boolean "key_set" "$([ -n "$(gt_opt rotation agent_key '')" ] && echo 1 || echo 0)"
+	json_add_string "wd_enabled" "$(gt_opt watchdog enabled 1)"
+	json_add_string "wd_adaptive" "$(gt_opt watchdog adaptive 1)"
+	json_add_string "wd_interval" "$(gt_opt watchdog interval 20)"
+	json_add_string "wd_interval_min" "$(gt_opt watchdog interval_min 10)"
+	json_add_string "wd_interval_max" "$(gt_opt watchdog interval_max 60)"
+	json_add_string "wd_high_latency_cs" "$(gt_opt watchdog high_latency_cs 150)"
+	json_add_string "wd_stale_after" "$(gt_opt watchdog stale_after 90)"
+	json_add_string "wd_fail_limit" "$(gt_opt watchdog fail_limit 2)"
+	json_add_string "wd_grace" "$(gt_opt watchdog grace 8)"
 
 	_lease_id="$(printf '%s\n' "$_lease" | sed -n 's/^lease=//p' | tail -1)"
 	if [ "$_lease_id" = none ] || [ -z "$_lease_id" ]; then
@@ -1553,151 +1672,311 @@ method_gtrotate() {
 	fi
 	json_add_string "active_link" "$(printf '%s\n' "$_lease" | sed -n 's/^active_link=//p' | tail -1)"
 	json_add_string "cursor" "$(printf '%s\n' "$_rr" | sed -n 's/^cursor=//p' | tail -1)"
-	json_add_string "local" "$(json_escape "$_rr")"
-
-	json_add_string "control_url" "$(gt_opt rotation control_url '')"
-	json_add_string "label" "$(gt_opt rotation label openwrt-router)"
-	json_add_string "rotate_after" "$(gt_opt rotation rotate_after 600)"
-	json_add_string "lease_ttl" "$(gt_opt rotation lease_ttl 300)"
-	json_add_string "health_interval" "$(gt_opt rotation health_interval 20)"
-	json_add_string "health_fail_limit" "$(gt_opt rotation health_fail_limit 2)"
-	json_add_string "warm_checks" "$(gt_opt rotation warm_checks 2)"
-	json_add_string "overlap_ms" "$(gt_opt rotation overlap_ms 500)"
-	json_add_string "local_fallback" "$(gt_opt rotation local_fallback 1)"
-	json_add_string "token_dir" "$_tok"
-	json_add_boolean "key_set" "$([ -n "$(gt_opt rotation agent_key '')" ] && echo 1 || echo 0)"
-
-	json_add_string "wd_enabled" "$(gt_opt watchdog enabled 1)"
-	json_add_string "wd_adaptive" "$(gt_opt watchdog adaptive 1)"
-	json_add_string "wd_interval" "$(gt_opt watchdog interval 20)"
-	json_add_string "wd_interval_min" "$(gt_opt watchdog interval_min 10)"
-	json_add_string "wd_interval_max" "$(gt_opt watchdog interval_max 60)"
-	json_add_string "wd_high_latency_cs" "$(gt_opt watchdog high_latency_cs 150)"
-	json_add_string "wd_stale_after" "$(gt_opt watchdog stale_after 90)"
-	json_add_string "wd_fail_limit" "$(gt_opt watchdog fail_limit 2)"
-	json_add_string "wd_grace" "$(gt_opt watchdog grace 8)"
+	json_add_string "local" "$_rr"
 
 	# Adaptive engine baseline: "<ewma_cs> <consecutive_failures>".
-	_ewma="$(printf '%s' "$_adapt" | awk '{print $1 + 0}')"
-	_afails="$(printf '%s' "$_adapt" | awk '{print $2 + 0}')"
 	json_add_int "adaptive_ewma_cs" "${_ewma:-0}"
 	json_add_int "adaptive_fails" "${_afails:-0}"
+	json_add_int "pending_reports" "$_pending"
 
 	# One entry per account label. The token file only tells us a credential is
-	# there (and whether it is long enough to be one); its contents stay on the
-	# router and are never read into this response.
+	# there (and how long it is); its contents stay on the router and are never
+	# read into this response or written to the log.
 	json_add_object "accounts"
-	for _f in "$_tok"/*; do
-		[ -f "$_f" ] || continue
-		_l="${_f##*/}"
-		case "$_l" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
-		_sz="$(wc -c <"$_f" 2>/dev/null | tr -d ' ')"
-		case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
-		json_add_object "$_l"
-		json_add_string "label" "$_l"
-		json_add_int "bytes" "$_sz"
-		json_add_boolean "ready" "$([ "$_sz" -ge 20 ] && echo 1 || echo 0)"
-		json_close_object
-	done
+	if [ -d "$_tok" ]; then
+		for _f in "$_tok"/*; do
+			[ -f "$_f" ] || continue
+			_l="${_f##*/}"
+			gt_valid_label "$_l" || continue
+			_sz="$(wc -c <"$_f" 2>/dev/null | tr -d ' ')"
+			case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
+			json_add_object "$_l"
+			json_add_string "label" "$_l"
+			json_add_int "bytes" "$_sz"
+			json_add_boolean "ready" "$([ "$_sz" -ge 20 ] && echo 1 || echo 0)"
+			json_close_object
+		done
+	fi
 	json_close_object
 	json_dump
 }
 
+# One validated UCI write. The option allowlist is per-section and the value is
+# checked for type and range before it reaches uci; a string option is never
+# allowed to contain a newline, so it cannot inject a second UCI command.
+gt_apply_setting() { # <section> <option> <value>; prints a normalized value or returns 1
+	_s="$1"
+	_o="$2"
+	_v="$3"
+	gt_single_line "$_v" || return 1
+	[ "${#_v}" -le 4096 ] || return 1
+	case "$_s" in
+		rotation)
+			case "$_o" in
+				enabled|local_fallback)
+					gt_normalize_bool "$_v"
+					;;
+				control_url)
+					case "$_v" in
+						http://?*|https://?*) ;;
+						*) return 1 ;;
+					esac
+					[ "${#_v}" -le 512 ] || return 1
+					case "$_v" in *' '*|*'"'*|*"'"*|*'<'*|*'>'*) return 1 ;; esac
+					printf '%s' "$_v"
+					;;
+				agent_key)
+					[ "${#_v}" -le 4096 ] || return 1
+					printf '%s' "$_v"
+					;;
+				label)
+					gt_valid_label "$_v" || return 1
+					printf '%s' "$_v"
+					;;
+				lease_ttl)
+					gt_valid_uint "$_v" 30 86400 || return 1
+					printf '%s' "$_v"
+					;;
+				rotate_after)
+					gt_valid_uint "$_v" 1 2592000 || return 1
+					printf '%s' "$_v"
+					;;
+				overlap_ms)
+					gt_valid_uint "$_v" 0 60000 || return 1
+					printf '%s' "$_v"
+					;;
+				warm_checks)
+					gt_valid_uint "$_v" 1 20 || return 1
+					printf '%s' "$_v"
+					;;
+				health_interval)
+					gt_valid_uint "$_v" 1 3600 || return 1
+					printf '%s' "$_v"
+					;;
+				health_fail_limit)
+					gt_valid_uint "$_v" 1 20 || return 1
+					printf '%s' "$_v"
+					;;
+				health_cmd|switch_cmd)
+					[ "${#_v}" -le 1024 ] || return 1
+					printf '%s' "$_v"
+					;;
+				local_port)
+					gt_valid_uint "$_v" 1 65535 || return 1
+					printf '%s' "$_v"
+					;;
+				tunnel_match)
+					case "$_v" in
+						''|-*|*[!A-Za-z0-9_.-]*) return 1 ;;
+					esac
+					[ "${#_v}" -le 64 ] || return 1
+					printf '%s' "$_v"
+					;;
+				token_dir|session_dir|state_dir)
+					gt_path_ok "$_v" || return 1
+					printf '%s' "$_v"
+					;;
+				*) return 1 ;;
+			esac
+			;;
+		watchdog)
+			case "$_o" in
+				enabled|adaptive)
+					gt_normalize_bool "$_v"
+					;;
+				interval)
+					gt_valid_uint "$_v" 1 3600 || return 1
+					printf '%s' "$_v"
+					;;
+				interval_min|interval_max)
+					gt_valid_uint "$_v" 1 3600 || return 1
+					printf '%s' "$_v"
+					;;
+				high_latency_cs)
+					gt_valid_uint "$_v" 1 600000 || return 1
+					printf '%s' "$_v"
+					;;
+				stale_after)
+					gt_valid_uint "$_v" 5 86400 || return 1
+					printf '%s' "$_v"
+					;;
+				fail_limit)
+					gt_valid_uint "$_v" 1 20 || return 1
+					printf '%s' "$_v"
+					;;
+				grace)
+					gt_valid_uint "$_v" 0 300 || return 1
+					printf '%s' "$_v"
+					;;
+				service)
+					case "$_v" in
+						''|-*|*[!A-Za-z0-9_.-]*) return 1 ;;
+					esac
+					[ "${#_v}" -le 64 ] || return 1
+					printf '%s' "$_v"
+					;;
+				*) return 1 ;;
+			esac
+			;;
+		*) return 1 ;;
+	esac
+}
+
+gt_wait_running() { # wait briefly for procd to start the agent
+	_i=0
+	while [ "$_i" -lt 10 ]; do
+		[ "$(gt_running gt-rotate-agent.sh)" = 1 ] && return 0
+		_i=$((_i + 1))
+		sleep 0.2 2>/dev/null || sleep 1
+	done
+	[ "$(gt_running gt-rotate-agent.sh)" = 1 ]
+}
+
 method_gtrotate_action() {
-	read -r input
+	read -r input || input=''
 	[ -n "$input" ] || input='{}'
 	# Assigned by json_get_var below; shellcheck cannot see that.
-	action='' label='' token='' section='' option='' value=''
-	json_load "$input" 2>/dev/null
-	json_get_var action action
-	json_get_var label label
-	json_get_var token token
-	json_get_var section section
-	json_get_var option option
-	json_get_var value value
+	action=''
+	label=''
+	token=''
+	section=''
+	option=''
+	value=''
+	if ! json_load "$input" 2>/dev/null; then
+		fail 'invalid request body'
+		return 0
+	fi
+	json_get_var action action 2>/dev/null || true
+	json_get_var label label 2>/dev/null || true
+	json_get_var token token 2>/dev/null || true
+	json_get_var section section 2>/dev/null || true
+	json_get_var option option 2>/dev/null || true
+	json_get_var value value 2>/dev/null || true
 	_act="${action:-}"
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
-	caught=0
+	_sess="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
+	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+
 	case "$_act" in
-		start|stop|restart)
-			_rc=0
-			case "$_act" in
-				start)
-					uci -q set "$GT_CONFIG.rotation.enabled=1"
-					uci -q commit "$GT_CONFIG"
-					[ -x "$GT_INIT" ] && "$GT_INIT" enable >/dev/null 2>&1
-					[ -x "$GT_INIT" ] && "$GT_INIT" start >/dev/null 2>&1 || _rc=1
-					;;
-				stop)
-					[ -x "$GT_INIT" ] && "$GT_INIT" stop >/dev/null 2>&1
-					uci -q set "$GT_CONFIG.rotation.enabled=0"
-					uci -q commit "$GT_CONFIG"
-					;;
-				restart)
-					[ -x "$GT_INIT" ] && "$GT_INIT" restart >/dev/null 2>&1 || _rc=1
-					;;
-			esac
-			printf '{"ok":%s,"action":"%s","running":%s}\n' \
-				"$(gt_bool "$_rc")" "$_act" "$(gt_bool "$(gt_running gt-rotate-agent.sh)")"
+		start)
+			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
+			gt_has_tokens "$_tok" || { fail 'no account token has been stored'; return 0; }
+			uci -q set "$GT_CONFIG.rotation.enabled=1" 2>/dev/null
+			uci -q commit "$GT_CONFIG" 2>/dev/null
+			"$GT_INIT" enable >/dev/null 2>&1 || true
+			if ! "$GT_INIT" start >/dev/null 2>&1; then
+				fail 'the rotation service did not start'
+				return 0
+			fi
+			if ! gt_wait_running; then
+				fail 'the rotation service was started but the agent is not running'
+				return 0
+			fi
+			gt_reply action start running 1
+			;;
+		stop)
+			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
+			"$GT_INIT" stop >/dev/null 2>&1 || true
+			uci -q set "$GT_CONFIG.rotation.enabled=0" 2>/dev/null
+			uci -q commit "$GT_CONFIG" 2>/dev/null
+			gt_reply action stop running "$(gt_running gt-rotate-agent.sh)"
+			;;
+		restart)
+			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
+			gt_has_tokens "$_tok" || { fail 'no account token has been stored'; return 0; }
+			[ "$(gt_opt rotation enabled 1)" = 1 ] || { fail 'rotation is disabled; use Start instead of Restart'; return 0; }
+			if ! "$GT_INIT" restart >/dev/null 2>&1; then
+				fail 'the rotation service did not restart'
+				return 0
+			fi
+			if ! gt_wait_running; then
+				fail 'the rotation service was restarted but the agent is not running'
+				return 0
+			fi
+			gt_reply action restart running 1
 			;;
 		switch)
-			# Ask the agent for a fast account switch: it claims the next lease
-			# in the ring, warms it up and only then replaces the live session.
-			sh "$GT_AGENT" request-switch >/dev/null 2>&1
-			printf '{"ok":true,"action":"switch"}\n'
+			[ -x "$GT_AGENT" ] || { fail 'the rotation agent is not installed'; return 0; }
+			[ "$(gt_running gt-rotate-agent.sh)" = 1 ] || { fail 'the rotation agent is not running'; return 0; }
+			if ! sh "$GT_AGENT" request-switch >/dev/null 2>&1; then
+				fail 'the agent refused the switch request'
+				return 0
+			fi
+			gt_reply action switch requested 1
 			;;
 		reset)
-			# Forget what was learned: cooldowns, the cursor and the adaptive
-			# baseline. The tokens are untouched.
-			rm -f "$(gt_opt rotation state_dir /var/run/zirgozar-gt)/adaptive.state" \
-				"$(gt_opt rotation state_dir /var/run/zirgozar-gt)/watchdog.restarts" \
-				"$(gt_opt rotation session_dir /etc/zirgozar/gt)/rotation.state" 2>/dev/null
-			printf '{"ok":true,"action":"reset"}\n'
+			if [ -x "$GT_LOCAL_RR" ]; then
+				sh "$GT_LOCAL_RR" reset >/dev/null 2>&1 || { fail 'cannot reset the local rotation state'; return 0; }
+			else
+				rm -f "$_sess/rotation.state" 2>/dev/null || true
+			fi
+			rm -f "$_state_dir/adaptive.state" "$_state_dir/watchdog.restarts" 2>/dev/null || true
+			logger -t luci.zirgozar 'GitHub Tunnel learned state was reset (tokens untouched)' 2>/dev/null || true
+			gt_reply action reset
 			;;
 		token-add)
-			case "$label" in ''|*[!A-Za-z0-9_-]*) printf '{"ok":false,"error":"bad label"}\n'; caught=1 ;; esac
-			[ "$caught" = 1 ] || case "$token" in ''|*[!A-Za-z0-9_.-]*) printf '{"ok":false,"error":"bad token"}\n'; caught=1 ;; esac
-			[ "$caught" = 1 ] || [ "${#token}" -ge 20 ] || { printf '{"ok":false,"error":"token too short"}\n'; caught=1; }
-			[ "$caught" = 1 ] || {
-				mkdir -p "$_tok" 2>/dev/null
-				chmod 700 "$_tok" 2>/dev/null
-				if ( umask 077; printf '%s' "$token" >"$_tok/$label.tmp" 2>/dev/null && mv -f "$_tok/$label.tmp" "$_tok/$label" 2>/dev/null ); then
-					printf '{"ok":true,"action":"token-add","label":"%s"}\n' "$label"
-				else
-					rm -f "$_tok/$label.tmp" 2>/dev/null
-					printf '{"ok":false,"error":"cannot store token"}\n'
-				fi
-			}
+			gt_valid_label "$label" || { fail 'the label may only hold letters, digits, dots, - and _ and must start with a letter or digit'; return 0; }
+			gt_single_line "$token" || { fail 'the token must be a single line'; return 0; }
+			case "$token" in ''|*[!A-Za-z0-9_.-]*) fail 'the token contains unsupported characters'; return 0 ;; esac
+			[ "${#token}" -ge 20 ] && [ "${#token}" -le 4096 ] || { fail 'the token length is not plausible'; return 0; }
+			gt_path_ok "$_tok" || { fail 'token_dir must be an absolute path without .. or spaces'; return 0; }
+			[ -L "$_tok" ] && { fail 'the token directory must not be a symlink'; return 0; }
+			mkdir -p "$_tok" 2>/dev/null && chmod 700 "$_tok" 2>/dev/null || { fail 'cannot prepare the token directory'; return 0; }
+			_tmp="$_tok/.${label}.tmp.$$"
+			rm -f "$_tmp" 2>/dev/null
+			if ( umask 077; printf '%s' "$token" >"$_tmp" ) 2>/dev/null && chmod 600 "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_tok/$label" 2>/dev/null; then
+				chmod 600 "$_tok/$label" 2>/dev/null || true
+			else
+				rm -f "$_tmp" 2>/dev/null
+				fail 'cannot store the token'
+				return 0
+			fi
+			# First token: if rotation is enabled, start it and enable the boot
+			# symlink. A service stopped from this page has enabled=0 and is left
+			# stopped; adding another token then never starts it behind the
+			# administrator's back.
+			_started=0
+			if [ -x "$GT_INIT" ] && [ "$(gt_running gt-rotate-agent.sh)" != 1 ] && [ "$(gt_opt rotation enabled 1)" = 1 ]; then
+				"$GT_INIT" enable >/dev/null 2>&1 || true
+				"$GT_INIT" start >/dev/null 2>&1 || true
+				gt_wait_running || true
+				_started="$(gt_running gt-rotate-agent.sh)"
+			fi
+			gt_reply action token-add label "$label" started "$_started"
 			;;
 		token-remove)
-			case "$label" in
-				''|*[!A-Za-z0-9_-]*) printf '{"ok":false,"error":"bad label"}\n' ;;
-				*) rm -f "$_tok/$label" 2>/dev/null
-				   printf '{"ok":true,"action":"token-remove","label":"%s"}\n' "$label" ;;
-			esac
+			gt_valid_label "$label" || { fail 'bad label'; return 0; }
+			_removed=0
+			_stopped=0
+			if [ -e "$_tok/$label" ]; then
+				if rm -f "$_tok/$label" 2>/dev/null; then
+					_removed=1
+				else
+					fail 'cannot remove the token file'
+					return 0
+				fi
+			fi
+			if [ "$_removed" = 1 ] && [ -x "$GT_INIT" ] && ! gt_has_tokens "$_tok"; then
+				"$GT_INIT" stop >/dev/null 2>&1 || true
+				_stopped=1
+			fi
+			gt_reply action token-remove label "$label" removed "$_removed" stopped "$_stopped"
 			;;
 		set)
-			_nl='
-'
-			case "$section" in
-				rotation|watchdog) ;;
-				*) section=''; printf '{"ok":false,"error":"bad section"}\n'; caught=1 ;;
-			esac
-			case "$option" in
-				enabled|control_url|agent_key|label|lease_ttl|rotate_after|overlap_ms|warm_checks|health_interval|health_fail_limit|health_cmd|switch_cmd|local_fallback|tunnel_match|local_port|token_dir|session_dir|state_dir|interval|interval_min|interval_max|adaptive|high_latency_cs|stale_after|grace|fail_limit|service) ;;
-				*) option=''; printf '{"ok":false,"error":"option not editable"}\n'; caught=1 ;;
-			esac
-			case "$value" in
-				*"$_nl"*) printf '{"ok":false,"error":"value must be one line"}\n'; caught=1 ;;
-			esac
-			[ "$caught" = 1 ] || if uci -q set "$GT_CONFIG.$section.$option=$value" 2>/dev/null && uci -q commit "$GT_CONFIG" 2>/dev/null; then
-				printf '{"ok":true,"action":"set","section":"%s","option":"%s"}\n' "$section" "$option"
-			else
-				printf '{"ok":false,"error":"uci set failed"}\n'
+			_section="${section:-}"
+			_option="${option:-}"
+			if ! _normalized="$(gt_apply_setting "$_section" "$_option" "$value")"; then
+				fail 'the value is not valid for this option'
+				return 0
 			fi
+			if ! uci -q set "$GT_CONFIG.$_section.$_option=$_normalized" 2>/dev/null || ! uci -q commit "$GT_CONFIG" 2>/dev/null; then
+				fail 'the UCI configuration could not be saved'
+				return 0
+			fi
+			gt_reply action set section "$_section" option "$_option"
 			;;
 		*)
-			printf '{"ok":false,"error":"unknown action"}\n'
+			fail 'unknown action'
 			;;
 	esac
 }

@@ -1,0 +1,810 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Hardening and end-to-end regression tests for the multi-account rotation:
+//   * pure accounting rules (jitter, gap, daily/hourly caps, exponential cooldown)
+//   * the rotator's atomic state, lock, dry-run, missing-token and failure paths
+//   * the local round-robin fallback (anti-repeat, lock recovery, exponential cooldown)
+//   * the LuCI/ubus/ACL/menu contract and the Actions workflow dry-run contract
+//   * a real agent process talking to a fake HTTP control plane: escaped lease
+//     ids, staging, hook rollback and outcome reporting.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import http from "node:http";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
+  rmSync, statSync, utimesSync, writeFileSync,
+} from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import {
+  backoffMs, evaluate, jitterFor, prune, selectNext,
+} from "../rotate/gh-account-rotator.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..", "..", "..");
+const ROTATE = join(HERE, "..", "rotate");
+const ROTATOR = join(ROTATE, "gh-account-rotator.mjs");
+const LOCAL_RR = join(ROTATE, "gt-rotate-local-rr.sh");
+const AGENT = join(ROTATE, "gt-rotate-agent.sh");
+const PROPAGATE = join(ROTATE, "propagate-github-tunnel.sh");
+const VIEW = join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js");
+const BACKEND = join(ROOT, "package/zirgozar/files/luci.zirgozar");
+const ACL = join(ROOT, "package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json");
+const MENU = join(ROOT, "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json");
+const PKG_MAKEFILE = join(ROOT, "package/zirgozar/Makefile");
+const DISPATCH = join(ROOT, ".github/workflows/gt-rotate-dispatch.yml");
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function tempDir() {
+  return mkdtempSync(join(tmpdir(), "gt-rotate-hardening-"));
+}
+
+function account(label, extra = {}) {
+  return {
+    label, priority: 10, minGapSeconds: 0, cooldownSeconds: 2, jitterSeconds: 0,
+    maxPerHour: 100, maxPerDay: 100, ...extra,
+  };
+}
+
+function rotationEnv(dir, extra = {}) {
+  const alpha = account("alpha", { priority: 30 });
+  const bravo = account("bravo", { priority: 20 });
+  const charlie = account("charlie", { priority: 10 });
+  return {
+    GT_ROTATE_STATE: join(dir, "state.json"),
+    GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token", bravo: "unit-test-bravo-token", charlie: "unit-test-charlie-token" }),
+    GT_ACCOUNTS: JSON.stringify([alpha, bravo, charlie]),
+    ...extra,
+  };
+}
+
+function parseGithubOutput(text) {
+  const out = {};
+  const lines = String(text || "").split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line) continue;
+    const heredoc = /^([^=<]+)<<(.+)$/.exec(line);
+    if (heredoc) {
+      const value = [];
+      i += 1;
+      while (i < lines.length && lines[i] !== heredoc[2]) { value.push(lines[i]); i += 1; }
+      out[heredoc[1]] = value.join("\n");
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq > 0) out[line.slice(0, eq)] = line.slice(eq + 1);
+  }
+  return out;
+}
+
+/** Run the rotator with an isolated Actions output file and parse its outputs. */
+function runRotator(args, env) {
+  const dir = tempDir();
+  const outputFile = join(dir, "github-output");
+  writeFileSync(outputFile, "");
+  const result = spawnSync(process.execPath, [ROTATOR, ...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, ...env, GITHUB_OUTPUT: outputFile },
+  });
+  const outputs = existsSync(outputFile) ? parseGithubOutput(readFileSync(outputFile, "utf8")) : {};
+  rmSync(dir, { recursive: true, force: true });
+  return { ...result, outputs };
+}
+
+function spawnRotatorAsync(args, env, outputFile) {
+  writeFileSync(outputFile, "");
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [ROTATOR, ...args], {
+      env: { ...process.env, ...env, GITHUB_OUTPUT: outputFile },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.on("close", (status) => resolve({
+      status, stdout, stderr, outputs: parseGithubOutput(readFileSync(outputFile, "utf8")),
+    }));
+  });
+}
+
+async function waitFor(predicate, timeoutMs, message) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (predicate()) return;
+    if (Date.now() >= deadline) throw new Error(message);
+    await delay(50);
+  }
+}
+
+test("hardening: jitter is deterministic and bounded; min gap adds it to the base gap", () => {
+  const now = 1_800_000_000_000;
+  const plain = account("alpha", { minGapSeconds: 5, jitterSeconds: 0 });
+  const jittered = account("alpha", { minGapSeconds: 5, jitterSeconds: 30 });
+  const uses = [{ label: "alpha", at: now - 10_000 }];
+  const state = { cursor: "bravo", accounts: [plain, jittered], uses, cooldowns: {}, failureStreak: {}, lastError: {} };
+
+  assert.equal(jitterFor(plain, uses), 0);
+  const j1 = jitterFor(jittered, uses);
+  const j2 = jitterFor(jittered, uses);
+  assert.equal(j1, j2, "jitter must be deterministic for the same label and use count");
+  assert.ok(j1 >= 0 && j1 < 30, `jitter ${j1} outside [0, 30)`);
+
+  // A use exactly at now-gap is eligible; one millisecond earlier is not.
+  const exact = now - (5 + j1) * 1000;
+  const atEdge = { ...state, uses: [{ label: "alpha", at: exact }] };
+  assert.equal(evaluate(jittered, atEdge, now).eligible, true);
+  const beforeEdge = { ...state, uses: [{ label: "alpha", at: exact + 1 }] };
+  const blocked = evaluate(jittered, beforeEdge, now);
+  assert.equal(blocked.eligible, false);
+  assert.equal(blocked.reason, "min_gap");
+  assert.equal(blocked.until, exact + 1 + (5 + j1) * 1000);
+});
+
+test("hardening: hourly and daily caps report the exact rollover and never go negative", () => {
+  const now = 1_800_000_000_000;
+  const hourly = account("alpha", { maxPerHour: 2, maxPerDay: 10 });
+  const hourlyState = {
+    cursor: "bravo", accounts: [hourly], cooldowns: {},
+    uses: [{ label: "alpha", at: now - HOUR + 1000 }, { label: "alpha", at: now - HOUR + 2000 }],
+  };
+  const hourVerdict = evaluate(hourly, hourlyState, now);
+  assert.equal(hourVerdict.eligible, false);
+  assert.equal(hourVerdict.reason, "hourly_cap");
+  assert.equal(hourVerdict.until, now - HOUR + 1000 + HOUR, "the oldest capped use decides the next slot");
+
+  const daily = account("alpha", { maxPerHour: 100, maxPerDay: 2 });
+  const dailyState = {
+    cursor: "bravo", accounts: [daily], cooldowns: {},
+    uses: [{ label: "alpha", at: now - DAY + 1000 }, { label: "alpha", at: now - DAY + 2000 }],
+  };
+  const dayVerdict = evaluate(daily, dailyState, now);
+  assert.equal(dayVerdict.eligible, false);
+  assert.equal(dayVerdict.reason, "daily_cap");
+  assert.equal(dayVerdict.until, now - DAY + 1000 + DAY);
+
+  // Uses older than two days are not needed by any cap and prune must return them filtered.
+  assert.deepEqual(prune([{ label: "alpha", at: now - 2 * DAY - 1 }, { label: "alpha", at: now - 2 * DAY + 1 }], now).length, 1);
+});
+
+test("hardening: selection is anti-repeat for multi-account rings, but a single account may repeat", () => {
+  const now = 1_800_000_000_000;
+  const alpha = account("alpha", { priority: 2 });
+  const bravo = account("bravo", { priority: 1 });
+  const multi = {
+    cursor: "alpha", accounts: [alpha, bravo], uses: [{ label: "alpha", at: now - 3600_000 }],
+    cooldowns: { bravo: now + 60_000 }, failureStreak: {}, lastError: {},
+  };
+  const blocked = selectNext(multi, now, null);
+  assert.equal(blocked.pick, null, "alpha must not be selected twice in a row while bravo is cooling down");
+  assert.equal(blocked.nextAt, now + 60_000);
+
+  const forced = selectNext(multi, now, "alpha");
+  assert.equal(forced.pick, null);
+  assert.equal(forced.reason, "anti_repeat");
+  assert.throws(() => selectNext(multi, now, "nobody"), /not in the current ring/);
+
+  const single = {
+    cursor: "alpha", accounts: [alpha], uses: [{ label: "alpha", at: now - 3600_000 }],
+    cooldowns: {}, failureStreak: {}, lastError: {},
+  };
+  assert.equal(selectNext(single, now, null).pick.label, "alpha", "a one-account ring has no other account to serve");
+});
+
+test("hardening: exponential cooldown is bounded, and failure reset only happens on success", () => {
+  const a = account("alpha", { cooldownSeconds: 900 });
+  assert.equal(backoffMs(a, 1), 900_000);
+  assert.equal(backoffMs(a, 2), 1_800_000);
+  assert.equal(backoffMs(a, 3), 3_600_000);
+  assert.equal(backoffMs(a, 6), 14_400_000, "the exponent is capped at four doublings");
+	const b = account("bravo", { cooldownSeconds: 1800 });
+	assert.equal(backoffMs(b, 6), 6 * HOUR, "the cooldown itself is capped at six hours");
+  assert.equal(backoffMs({ cooldownSeconds: 0 }, 3), 0);
+});
+
+test("hardening: old uses are pruned from the persisted state file", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  const now = Date.now();
+  writeFileSync(env.GT_ROTATE_STATE, JSON.stringify({
+    version: 1, cursor: "alpha",
+    accounts: JSON.parse(env.GT_ACCOUNTS),
+    uses: [
+      { label: "alpha", at: now - 3 * DAY }, { label: "bravo", at: now - 3 * DAY }, { label: "charlie", at: now - 3 * DAY },
+      { label: "alpha", at: now - 2 * DAY + 60_000 },
+    ],
+    cooldowns: {},
+  }));
+  try {
+    const run = runRotator(["next"], env);
+    assert.equal(run.status, 0, run.stderr);
+    const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.ok(state.uses.every((use) => use.at > Date.now() - 2 * DAY), "no use older than the retention window may survive");
+    assert.deepEqual(state.uses.map((use) => use.label).sort(), ["alpha", "bravo"], "the retained alpha use plus the next selection");
+    assert.ok(state.uses.filter((use) => use.label === "alpha").every((use) => use.at > Date.now() - 2 * DAY));
+    assert.equal(statSync(env.GT_ROTATE_STATE).mode & 0o777, 0o600, "rotation state is private");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: peek is a true dry run: no state write, no use, no token output", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  try {
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 0, first.stderr);
+    const stateBefore = readFileSync(env.GT_ROTATE_STATE, "utf8");
+    const before = JSON.parse(stateBefore);
+
+    const preview = runRotator(["peek"], env);
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(preview.outputs.dry_run, "true");
+    assert.equal(preview.outputs.token, undefined, "peek must never emit a token");
+    assert.equal(readFileSync(env.GT_ROTATE_STATE, "utf8"), stateBefore, "peek must not modify state.json");
+    assert.equal(preview.outputs.label, "bravo", "the dry-run preview must show the account the next real run would pick");
+    assert.doesNotMatch(preview.stdout + preview.stderr, /unit-test-bravo-token/, "no credential material in a preview");
+
+    const real = runRotator(["next"], env);
+    assert.equal(real.status, 0, real.stderr);
+    assert.equal(real.outputs.label, preview.outputs.label);
+    const after = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.equal(after.uses.length, before.uses.length + 1);
+    assert.equal(real.outputs.token, "unit-test-bravo-token", "the token is delivered through GITHUB_OUTPUT only");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: a missing token is never counted as a use, and the cursor moves past it", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  env.GT_TOKENS_JSON = JSON.stringify({ alpha: "", bravo: "unit-test-bravo-token", charlie: "unit-test-charlie-token" });
+  try {
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 5, first.stderr);
+    assert.equal(first.outputs.eligible, "false");
+    assert.equal(first.outputs.reason, "missing_token");
+    assert.equal(first.outputs.label, "alpha");
+    const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.equal(state.uses.length, 0, "nothing was dispatched, so nothing may be recorded as a use");
+    assert.equal(state.cursor, "alpha", "the cursor moves past the unusable entry");
+
+    const second = runRotator(["next"], env);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(second.outputs.label, "bravo");
+    const after = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.deepEqual(after.uses.map((use) => use.label), ["bravo"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: forced override cannot bypass anti-repeat, caps or a disabled account", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  env.GT_ACCOUNTS = JSON.stringify([
+    account("alpha", { priority: 30 }), account("bravo", { priority: 20 }), account("charlie", { priority: 10, enabled: false }),
+  ]);
+  try {
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.outputs.label, "alpha");
+    const stateBefore = readFileSync(env.GT_ROTATE_STATE, "utf8");
+
+    const repeated = runRotator(["next"], { ...env, GT_FORCED_ACCOUNT: "alpha" });
+    assert.equal(repeated.status, 4);
+    assert.equal(repeated.outputs.reason, "anti_repeat");
+    assert.equal(readFileSync(env.GT_ROTATE_STATE, "utf8"), stateBefore, "a refused forced pick must not alter state");
+
+    const disabled = runRotator(["next"], { ...env, GT_FORCED_ACCOUNT: "charlie" });
+    assert.equal(disabled.status, 4);
+    assert.equal(disabled.outputs.reason, "disabled");
+
+    const unknown = runRotator(["next"], { ...env, GT_FORCED_ACCOUNT: "nobody" });
+    assert.equal(unknown.status, 2);
+    assert.match(unknown.stderr, /not in the current ring/);
+
+    const next = runRotator(["next"], { ...env, GT_FORCED_ACCOUNT: "bravo" });
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(next.outputs.label, "bravo");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: reported failures grow the cooldown exponentially, success resets it and errors are redacted", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  env.GT_ACCOUNTS = JSON.stringify([account("alpha", { cooldownSeconds: 60 })]);
+  env.GT_TOKENS_JSON = JSON.stringify({ alpha: "unit-test-alpha-token" });
+  try {
+    const t0 = Date.now();
+    const first = runRotator(["report", "alpha", "failure", "first failure"], env);
+    assert.equal(first.status, 0, first.stderr);
+    const d1 = Number(first.outputs.cooldown_until) - t0;
+    assert.ok(d1 >= 59_000 && d1 <= 65_000, `first cooldown should be ~60s, got ${d1}ms`);
+    assert.equal(first.outputs.failure_streak, "1");
+
+    const second = runRotator(["report", "alpha", "failure", "leaked unit-test-alpha-token in error"], env);
+    assert.equal(second.status, 0, second.stderr);
+    const d2 = Number(second.outputs.cooldown_until) - Date.now();
+    assert.ok(d2 >= 118_000 && d2 <= 125_000, `second cooldown should be ~120s, got ${d2}ms`);
+    assert.equal(second.outputs.failure_streak, "2");
+    const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.doesNotMatch(state.lastError.alpha, /unit-test-alpha-token/, "stored error must be redacted");
+    assert.match(state.lastError.alpha, /\[redacted\]/);
+    assert.doesNotMatch(second.stderr, /unit-test-alpha-token/, "logged error must be redacted");
+
+    const success = runRotator(["report", "alpha", "success"], env);
+    assert.equal(success.status, 0, success.stderr);
+    assert.equal(success.outputs.cooldown_until, "0");
+    assert.equal(success.outputs.failure_streak, "0");
+    const afterSuccess = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.ok(!(state.cooldowns.alpha > 0) || !(afterSuccess.cooldowns.alpha > 0), "success must clear the cooldown");
+
+    const third = runRotator(["report", "alpha", "failure", "after recovery"], env);
+    assert.equal(third.status, 0, third.stderr);
+    const d3 = Number(third.outputs.cooldown_until) - Date.now();
+    assert.ok(d3 >= 58_000 && d3 <= 65_000, `a success must reset the streak so the next cooldown is 60s again, got ${d3}ms`);
+    assert.equal(third.outputs.failure_streak, "1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: invalid config and a corrupt state file fail closed without overwriting state", () => {
+  const dir = tempDir();
+  try {
+    const state = join(dir, "state.json");
+    writeFileSync(state, "{not-json");
+    const env = rotationEnv(dir, { GT_ROTATE_STATE: state });
+    const corrupt = runRotator(["next"], env);
+    assert.equal(corrupt.status, 1);
+    assert.match(corrupt.stderr, /cannot read rotation state/);
+    assert.equal(readFileSync(state, "utf8"), "{not-json", "a corrupt state file must be left for inspection");
+
+    for (const bad of ['["alpha"]', '{"alpha": 5}', '{"bad label":"unit-test-token"}', "not-json"]) {
+      const target = join(dir, `invalid-${Math.random().toString(16).slice(2)}.json`);
+      const result = runRotator(["next"], {
+        GT_ROTATE_STATE: target,
+        GT_TOKENS_JSON: bad,
+        GT_ACCOUNTS: JSON.stringify([account("alpha")]),
+      });
+      assert.notEqual(result.status, 0, `GT_TOKENS_JSON=${bad} should be rejected`);
+      assert.equal(existsSync(target), false, "invalid input must not create state");
+    }
+    const badAccounts = runRotator(["next"], {
+      GT_ROTATE_STATE: join(dir, "accounts-bad.json"),
+      GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token" }),
+      GT_ACCOUNTS: JSON.stringify([{ label: "alpha", minGapSeconds: "300" }]),
+    });
+    assert.equal(badAccounts.status, 2);
+    assert.match(badAccounts.stderr, /minGapSeconds must be a finite number/);
+
+    const duplicate = runRotator(["next"], {
+      GT_ROTATE_STATE: join(dir, "accounts-dup.json"),
+      GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token" }),
+      GT_ACCOUNTS: JSON.stringify([account("alpha"), account("alpha")]),
+    });
+    assert.equal(duplicate.status, 2);
+    assert.match(duplicate.stderr, /duplicate label/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: concurrent next calls are serialized by the lock and never select the same account", async () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  try {
+    const [a, b] = await Promise.all([
+      spawnRotatorAsync(["next"], env, join(dir, "out-a")),
+      spawnRotatorAsync(["next"], env, join(dir, "out-b")),
+    ]);
+    assert.equal(a.status, 0, a.stderr);
+    assert.equal(b.status, 0, b.stderr);
+    assert.notEqual(a.outputs.label, b.outputs.label, "two concurrent selections must not both see the same cursor");
+    assert.deepEqual([a.outputs.label, b.outputs.label].sort(), ["alpha", "bravo"]);
+    const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.equal(state.uses.length, 2);
+    assert.deepEqual(state.uses.map((use) => use.label).sort(), ["alpha", "bravo"]);
+    assert.equal(existsSync(`${env.GT_ROTATE_STATE}.lock`), false, "the lock directory must be released");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: a stale state lock is recovered, while a live owner causes a bounded timeout", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  const lockDir = `${env.GT_ROTATE_STATE}.lock`;
+  try {
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 0, first.stderr);
+
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(join(lockDir, "owner.json"), JSON.stringify({ pid: 999_999_999, host: hostname(), startedAt: Date.now() - 60_000, nonce: "stale" }));
+    const recovered = runRotator(["next"], { ...env, GT_ROTATE_LOCK_STALE_MS: "30000" });
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.match(recovered.stderr, /removed stale rotation lock/);
+    assert.equal(existsSync(lockDir), false);
+
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(join(lockDir, "owner.json"), JSON.stringify({ pid: process.pid, host: hostname(), startedAt: Date.now(), nonce: "live" }));
+    const stateBefore = readFileSync(env.GT_ROTATE_STATE, "utf8");
+    const busy = runRotator(["next"], { ...env, GT_ROTATE_LOCK_TIMEOUT_MS: "120", GT_ROTATE_LOCK_STALE_MS: "60000" });
+    assert.equal(busy.status, 1);
+    assert.match(busy.stderr, /locked by another process/);
+    assert.equal(readFileSync(env.GT_ROTATE_STATE, "utf8"), stateBefore, "a busy lock must not partially advance state");
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: a short token is still masked before output", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir);
+  env.GT_TOKENS_JSON = JSON.stringify({ alpha: "short" });
+  env.GT_ACCOUNTS = JSON.stringify([account("alpha")]);
+  try {
+    const run = runRotator(["next"], env);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^::add-mask::short$/m, "even a short token must be masked");
+    const visible = run.stdout.split("\n").filter((line) => !line.startsWith("::add-mask::")).join("\n");
+    assert.doesNotMatch(visible, /short/, "the token must not be printed in a normal output line");
+    assert.equal(run.outputs.token, "short");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeLocalAccounts(dir) {
+  const accounts = join(dir, "accounts.list");
+  writeFileSync(accounts, "# label gap cooldown maxHour maxDay jitter\na 0 10 100 100 0\nb 0 10 100 100 0\n");
+  return accounts;
+}
+
+function localRr(env, args, extraEnv = {}) {
+  return spawnSync("sh", [LOCAL_RR, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...extraEnv } });
+}
+
+test("hardening: local fallback refuses to repeat the cursor account and recovers a stale lock", () => {
+  const dir = tempDir();
+  const accounts = writeLocalAccounts(dir);
+  const state = join(dir, "rotation.state");
+  const env = { GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    writeFileSync(state, `c a\nf b ${now + 60_000}\nu a ${now - 100}\n`);
+    const blocked = localRr(env, ["next"]);
+    assert.equal(blocked.status, 3, "a cooling b must not make the fallback immediately reuse a");
+    assert.equal(blocked.stdout.trim(), "");
+
+    // For the stale-lock part, move the cursor to b so a is the next eligible
+    // account; otherwise the anti-repeat rule alone would make next fail.
+    writeFileSync(state, `c b\nf b ${now + 60_000}\n`);
+    const lock = `${state}.lock`;
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "owner"), "999999999 1\n");
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(lock, old, old);
+    const recovered = localRr(env, ["next"]);
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.equal(recovered.stdout.trim(), "a");
+    assert.equal(existsSync(lock), false, "the stale lock directory must be cleared");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: local fallback cooldown is exponential and reset by success; reset clears the journal", () => {
+  const dir = tempDir();
+  const accounts = writeLocalAccounts(dir);
+  const state = join(dir, "rotation.state");
+  const fixedNow = "2000000000";
+  const env = { GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
+  try {
+    const nowSec = 2_000_000_000;
+    const failed1 = localRr(env, ["report", "a", "failure"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(failed1.status, 0, failed1.stderr);
+    const failed2 = localRr(env, ["report", "a", "failure"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(failed2.status, 0, failed2.stderr);
+    let journal = readFileSync(state, "utf8");
+    assert.match(journal, /^f a (\d+)$/m);
+    const cooldownUntil = journal.match(/^f a (\d+)$/m)[1];
+    assert.match(journal, /^e a 2$/m, "two failures must be tracked as a streak");
+    assert.ok(Number(cooldownUntil) > nowSec, "a cooldown expiry must be persisted");
+
+    const fixed = localRr(env, ["report", "a", "success"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(fixed.status, 0, fixed.stderr);
+    journal = readFileSync(state, "utf8");
+    assert.match(journal, /^ok a$/m);
+    assert.match(journal, /^e a 0$/m);
+    const picked = localRr(env, ["next"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(picked.stdout.trim(), "a", "an explicit success clears the cooldown");
+
+    const reset = localRr(env, ["reset"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(reset.status, 0, reset.stderr);
+    assert.equal(readFileSync(state, "utf8"), "");
+    const status = localRr(env, ["status"], { GT_LOCAL_NOW: fixedNow });
+    assert.equal(status.status, 0);
+    assert.match(status.stdout, /accounts=2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => {
+  const acl = JSON.parse(readFileSync(ACL, "utf8"))["luci-app-zirgozar"];
+  assert.ok(acl.read.ubus["luci.zirgozar"].includes("gtrotate"), "ACL read must grant gtrrotate");
+  assert.ok(acl.write.ubus["luci.zirgozar"].includes("gtrotate_action"), "ACL write must grant gtrrotate_action");
+
+  const menu = JSON.parse(readFileSync(MENU, "utf8"));
+  assert.equal(menu["admin/services/zirgozar/github_tunnel"].action.path, "zirgozar/github_tunnel");
+
+  const backend = readFileSync(BACKEND, "utf8");
+  assert.match(backend, /method_gtrotate\(\)/);
+  assert.match(backend, /method_gtrotate_action\(\)/);
+	assert.match(backend, /^\s*gtrotate\) method_gtrotate ;;$/m);
+	assert.match(backend, /^\s*gtrotate_action\) method_gtrotate_action ;;$/m);
+  for (const action of ["start", "stop", "restart", "switch", "reset", "token-add", "token-remove", "set"]) {
+    assert.ok(backend.includes(`\t\t${action})`) || backend.includes(`\t\t\t\t${action})`) || backend.includes(`${action})`), `backend action missing: ${action}`);
+  }
+  assert.ok(backend.includes("gt_apply_setting"), "UCI set values must go through the per-section validator");
+  assert.ok(backend.includes("gt_valid_label"), "token labels must be validated");
+  assert.doesNotMatch(backend, /printf '\{\\"ok\\":%s[^}]*\$_act/, "backend must not build JSON by raw printf interpolation");
+
+  const view = readFileSync(VIEW, "utf8");
+  assert.match(view, /method: 'gtrotate'/);
+  assert.match(view, /method: 'gtrotate_action'/);
+  assert.match(view, /function truthy\(value\)/);
+  assert.doesNotMatch(view, /live\.running === 1 \|\| live\.running === '1'/, "boolean running state must use the shared coercion");
+  assert.match(view, /truthy\(r\.ok\)/);
+  assert.ok((view.match(/\.catch\(function\(e\)/g) ?? []).length >= 4, "RPC failures must be caught in every action handler");
+  assert.doesNotMatch(view, /On GitHub the same rule runs in Actions: one account per run/, "the view must not claim Actions opens a tunnel session");
+  const syntax = spawnSync(process.execPath, ["--check", VIEW], { encoding: "utf8" });
+  assert.equal(syntax.status, 0, syntax.stderr);
+
+  const makefile = readFileSync(PKG_MAKEFILE, "utf8");
+  assert.match(makefile, /^\/etc\/config\/zirgozar_gt_rotate$/m, "the OpenWrt package must preserve the new UCI config on upgrade");
+});
+
+test("hardening: the dispatch workflow uses peek for dry runs and never reports a dry run as success", () => {
+  const workflow = readFileSync(DISPATCH, "utf8");
+  assert.match(workflow, /gh-account-rotator\.mjs peek/);
+  assert.match(workflow, /dry_run != true/);
+  assert.match(workflow, /Report the real credential outcome/);
+  assert.doesNotMatch(workflow, /inputs\.dry_run == true && 'success'/, "dry-run must not fabricate a success outcome");
+  assert.doesNotMatch(workflow, /Open the tunnel session/, "the workflow is a credential check, not a hosted tunnel");
+  assert.match(workflow, /does not host/);
+	assert.doesNotMatch(workflow, /echo[^\n]*(?:\$\{?GT_TOKENS_JSON|steps\.pick\.outputs\.token)/, "the workflow must not echo the pool or the selected token");
+});
+
+test("hardening: propagation dry-run is honest, never prints tokens and rejects invalid labels", () => {
+  const env = { ...process.env, GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token", bravo: "unit-test-bravo-token" }) };
+  const run = spawnSync("sh", [PROPAGATE, "--dry-run"], { encoding: "utf8", env, timeout: 30_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /dry-run complete: no repository, branch or secret was changed/);
+  assert.match(run.stdout, /would verify the token, ensure gh-tunnel/);
+  assert.doesNotMatch(run.stdout + run.stderr, /unit-test-(?:alpha|bravo)-token/, "dry-run must never echo tokens");
+  assert.doesNotMatch(run.stdout, /Every repository now runs/, "an old misleading completion line must be gone");
+
+  const bad = spawnSync("sh", [PROPAGATE, "--dry-run"], {
+    encoding: "utf8", timeout: 30_000,
+    env: { ...process.env, GT_TOKENS_JSON: JSON.stringify({ "bad label": "unit-test-alpha-token" }) },
+  });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /invalid account label/);
+  assert.doesNotMatch(bad.stdout + bad.stderr, /unit-test-alpha-token/);
+});
+
+// ---------------------------------------------------------------------------
+// Real agent process against a fake HTTP control plane.
+
+async function startFakeControl(leases) {
+  const state = { claims: [], reports: [], heartbeats: [], invalid: [], next: 0 };
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      let parsed = {};
+      try {
+        parsed = body ? JSON.parse(body) : {};
+      } catch {
+        state.invalid.push({ path: req.url, body });
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      if (req.method === "POST" && req.url === "/api/rotation/claim") {
+        state.claims.push(parsed);
+        if (state.next < leases.length) {
+          res.end(JSON.stringify(leases[state.next]));
+          state.next += 1;
+        } else {
+          res.writeHead(429, { "content-type": "application/json" });
+          res.end(JSON.stringify({ retryAfterMs: 1000 }));
+        }
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/rotation/report") { state.reports.push(parsed); res.end('{"ok":true}'); return; }
+      if (req.method === "POST" && req.url === "/api/rotation/heartbeat") { state.heartbeats.push(parsed); res.end('{"ok":true}'); return; }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return { state, server, url };
+}
+
+async function closeFakeControl(server) {
+  if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+}
+
+function makeAgentFixture(dir, url, hookCommand, extraEnv = {}) {
+  const stateDir = join(dir, "run");
+  const sessionDir = join(dir, "sessions");
+  const tokenDir = join(dir, "tokens");
+  const shimDir = join(dir, "bin");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(sessionDir, { recursive: true });
+  mkdirSync(tokenDir, { recursive: true });
+  mkdirSync(shimDir, { recursive: true });
+  writeFileSync(join(tokenDir, "alpha"), "unit-test-alpha-token\n");
+  writeFileSync(join(tokenDir, "bravo"), "unit-test-bravo-token\n");
+  chmodSync(join(tokenDir, "alpha"), 0o600);
+  chmodSync(join(tokenDir, "bravo"), 0o600);
+  // Force the agent's usleep to fail so the millisecond fallback is exercised.
+  writeFileSync(join(shimDir, "usleep"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(shimDir, "usleep"), 0o755);
+  const env = {
+    ...process.env,
+    PATH: `${shimDir}:${process.env.PATH}`,
+    GT_CONTROL_URL: url,
+    GT_STATE_DIR: stateDir,
+    GT_SESSION_DIR: sessionDir,
+    GT_TOKEN_DIR: tokenDir,
+    GT_LOCAL_FALLBACK: "0",
+    GT_SWITCH_CMD: hookCommand,
+    GT_HEALTH_CMD: "true",
+    GT_HEALTH_INTERVAL: "1",
+    GT_ROTATE_AFTER: "1",
+    GT_WARM_CHECKS: "1",
+    GT_OVERLAP_MS: "10",
+    GT_LEASE_TTL: "300",
+    GT_LABEL: "openwrt-router",
+    GT_RUN_ID: "hardening-test",
+    GT_LOG_FILE: join(dir, "agent.log"),
+    ...extraEnv,
+  };
+  return { env, stateDir, sessionDir, tokenDir };
+}
+
+function startAgent(env) {
+  const child = spawn("sh", [AGENT, "run"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+  child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+  return { child, logs: () => `${stdout}\n${stderr}` };
+}
+
+async function stopAgent(child) {
+  if (child.exitCode === null) {
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(4000)]);
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
+test("hardening+integration: agent stages real sessions, escapes an opaque leaseId and retires the previous lease as success", async () => {
+  const dir = tempDir();
+  const weirdLease = 'lease-"A"\\1';
+  const leases = [
+    { leaseId: weirdLease, expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "alpha", tokenEnv: "GT_ALPHA_TOKEN" } },
+    { leaseId: "lease-bravo-2", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "bravo", tokenEnv: "GT_BRAVO_TOKEN" } },
+  ];
+  const { state, server, url } = await startFakeControl(leases);
+  const hook = join(dir, "switch-hook.sh");
+  const hookLog = join(dir, "hook.log");
+  writeFileSync(hook, `#!/bin/sh\nprintf 'hook\\n' >> "${hookLog}"\n`);
+  chmodSync(hook, 0o755);
+  const fixture = makeAgentFixture(dir, url, hook);
+  const agent = startAgent(fixture.env);
+  try {
+    await waitFor(() => state.claims.length >= 2, 20_000, `agent did not claim two leases; logs:\n${agent.logs()}`);
+    await waitFor(() => state.reports.some((report) => report.outcome === "success"), 10_000, `agent did not report the previous lease as success; logs:\n${agent.logs()}`);
+    agent.child.kill("SIGTERM");
+    await waitFor(() => state.reports.some((report) => report.outcome === "aborted"), 8000, `agent did not report its lease as aborted on SIGTERM; logs:\n${agent.logs()}`);
+    await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
+
+    assert.deepEqual(state.invalid, [], "the agent must only send valid JSON");
+    assert.equal(state.claims[0].owner, "openwrt-router");
+    assert.equal(typeof state.claims[0].ttlSeconds, "number");
+    assert.equal(typeof state.claims[0].idempotencyKey, "string");
+    assert.ok(state.claims[0].idempotencyKey.length > 0);
+    assert.notEqual(state.claims[0].idempotencyKey, state.claims[1].idempotencyKey, "a completed claim must not reuse its idempotency key");
+
+    const success = state.reports.find((report) => report.outcome === "success");
+    assert.equal(success.leaseId, weirdLease, "the exact opaque leaseId must survive the JSON round trip");
+    assert.equal(success.owner, "openwrt-router");
+    assert.equal(success.error, "");
+    const aborted = state.reports.find((report) => report.outcome === "aborted");
+    assert.equal(aborted.leaseId, "lease-bravo-2");
+    assert.equal(aborted.outcome, "aborted", "a clean stop returns the lease without a penalty");
+
+    const sessionDir = fixture.sessionDir;
+    const current = readlinkSync(join(sessionDir, "current"));
+    assert.match(current, /\/sessions\/bravo-lease-bravo-2$/, "the staged path is sanitised and cannot escape the sessions directory");
+    assert.ok(!current.includes('"') && !current.includes("\\"));
+    const staged = readdirSync(join(sessionDir, "sessions")).filter((name) => name.startsWith("bravo-"));
+    assert.equal(staged.length, 1, "old sessions are cleaned up only after a successful hand-off");
+    const tokenPath = join(current, "token");
+    assert.equal(readFileSync(tokenPath, "utf8").trim(), "unit-test-bravo-token");
+    assert.equal(statSync(tokenPath).mode & 0o777, 0o600, "the staged token file must stay private");
+    assert.match(readFileSync(join(fixture.stateDir, "lease"), "utf8"), /^LEASE_ID=lease-bravo-2$/m);
+    assert.ok(existsSync(hookLog) && readFileSync(hookLog, "utf8").trim().split("\n").length >= 2, "the switch hook runs for each real stage");
+    assert.doesNotMatch(agent.logs(), /unit-test-(?:alpha|bravo)-token/, "the token must never be logged");
+  } finally {
+    await stopAgent(agent.child);
+    await closeFakeControl(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: a failing switch hook rolls the link back, reports failure and never releases the old lease as success", async () => {
+  const dir = tempDir();
+  const leases = [
+    { leaseId: "lease-alpha-1", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "alpha", tokenEnv: "GT_ALPHA_TOKEN" } },
+    { leaseId: "lease-bravo-2", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "bravo", tokenEnv: "GT_BRAVO_TOKEN" } },
+  ];
+  const { state, server, url } = await startFakeControl(leases);
+  const hook = join(dir, "flaky-hook.sh");
+  const counter = join(dir, "hook.count");
+  writeFileSync(hook, `#!/bin/sh\nn=0\n[ -f "${counter}" ] && n=$(cat "${counter}")\nn=$((n + 1))\nprintf '%s\\n' "$n" >"${counter}"\n[ "$n" -ne 2 ]\n`);
+  chmodSync(hook, 0o755);
+  const fixture = makeAgentFixture(dir, url, hook);
+  const agent = startAgent(fixture.env);
+  try {
+    await waitFor(() => state.claims.length >= 2, 20_000, `agent did not attempt the second claim; logs:\n${agent.logs()}`);
+    await waitFor(
+      () => state.reports.some((report) => report.leaseId === "lease-bravo-2" && report.outcome === "failure"),
+      12_000,
+      `the failed hand-off was not reported; reports=${JSON.stringify(state.reports)} logs:\n${agent.logs()}`,
+    );
+    const reportsBeforeStop = [...state.reports];
+    assert.ok(!reportsBeforeStop.some((report) => report.outcome === "success"), "a failed warm-up must not retire the old lease as success");
+    const failure = reportsBeforeStop.find((report) => report.leaseId === "lease-bravo-2");
+    assert.match(failure.error, /switch hook failed/);
+
+    const current = readlinkSync(join(fixture.sessionDir, "current"));
+    assert.match(current, /\/sessions\/alpha-lease-alpha-1$/, "the previous session must be back in place after rollback");
+    assert.match(readFileSync(join(fixture.stateDir, "lease"), "utf8"), /^LEASE_ID=lease-alpha-1$/m, "the old lease stays recorded");
+    const count = Number(readFileSync(counter, "utf8").trim());
+    assert.ok(count >= 3, `hook calls: ${count} (stage, failed stage, rollback)`);
+
+    agent.child.kill("SIGTERM");
+    await waitFor(() => state.reports.some((report) => report.outcome === "aborted" && report.leaseId === "lease-alpha-1"), 8000, `the retained lease was not returned on stop; logs:\n${agent.logs()}`);
+    await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
+    assert.deepEqual(state.invalid, []);
+    assert.doesNotMatch(agent.logs(), /unit-test-(?:alpha|bravo)-token/);
+  } finally {
+    await stopAgent(agent.child);
+    await closeFakeControl(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -2,6 +2,13 @@
 #
 # One account per run, strict round-robin, cursor persisted between runs.
 #
+# This workflow is a CONTROL-PLANE job only. It selects and verifies one
+# account credential per run and records the outcome. It does not host a
+# tunnel and must not be extended to carry general user traffic on
+# GitHub-hosted runners: repository policy (docs/POLICY_RISK.md and
+# contrib/github-tunnel-proxy/README.md) and the GitHub Actions terms restrict
+# hosted runners to work related to the project's own software.
+#
 # Required repository secret:
 #   GT_TOKENS_JSON = {"alpha":"<token>","bravo":"<token>","charlie":"<token>"}
 # Optional repository variable:
@@ -12,11 +19,15 @@
 # Without the secret the workflow is a no-op (it reports a notice and exits 0),
 # so the schedule cannot produce failing runs on a fork that has no pool yet.
 #
-# State: .gt-rotate/state.json (cursor, uses, cooldowns) is restored from and
-# saved to the Actions cache, so the rotation continues where the previous run
-# stopped - after the last account the first one is selected again. The token is
-# handed to the session step through step outputs only: the dispatcher masks it
-# with ::add-mask:: and never prints it.
+# State: .gt-rotate/state.json (cursor, uses, cooldowns, failure streaks) is
+# restored from and saved to the Actions cache, so the rotation continues where
+# the previous run stopped. The token is handed to the credential step through
+# step outputs only: the dispatcher masks it with ::add-mask:: and never echoes
+# it in plain text.
+#
+# dry_run=true uses `peek`: it shows what would be selected without writing the
+# state file, without consuming a use and without reporting a success/failure
+# outcome. A dry run is therefore never recorded as a real rotation.
 
 name: GitHub Tunnel rotation
 
@@ -28,7 +39,7 @@ on:
         required: false
         default: ''
       dry_run:
-        description: 'Only pick and report, do not open a tunnel session'
+        description: 'Preview the next account only: do not consume it or report an outcome'
         type: boolean
         default: false
   schedule:
@@ -38,7 +49,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gt-rotate-dispatch
+  group: gt-rotate-dispatch-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -76,49 +87,88 @@ jobs:
             echo 'configured=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Pick the next account (round-robin, persisted cursor)
-        id: pick
-        if: steps.pool.outputs.configured == 'true'
+      - name: Preview the next account (dry run, no state change)
+        id: preview
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run == true }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
           GT_FORCED_ACCOUNT: ${{ inputs.account }}
-        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+          GT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          set +e
+          node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs peek
+          rc=$?
+          set -e
+          if [ "$rc" -eq 4 ]; then
+            echo '::notice::No account is eligible for this preview; no state was changed.'
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
 
-      - name: Show the pool status
-        if: always() && steps.pool.outputs.configured == 'true'
+      - name: Pick the next account (round-robin, persisted cursor)
+        id: pick
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
-        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
+          GT_FORCED_ACCOUNT: ${{ inputs.account }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Exit 4 is "nothing eligible right now", not a CI failure. The
+          # dispatcher has already written eligible=false and retry_after_ms to
+          # GITHUB_OUTPUT. Exit 5 (selected account has no token) stays fatal.
+          set +e
+          node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+          rc=$?
+          set -e
+          if [ "$rc" -eq 4 ]; then
+            echo '::notice::No account is eligible right now; the cursor and cooldowns are unchanged.'
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
 
-      - name: Open the tunnel session with the selected account
+      - name: Verify the selected account credential
         id: session
-        if: steps.pick.outputs.eligible == 'true' && inputs.dry_run != true
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true && steps.pick.outputs.eligible == 'true' }}
         env:
           GH_TOKEN: ${{ steps.pick.outputs.token }}
           GT_ACCOUNT: ${{ steps.pick.outputs.label }}
         run: |
           set -euo pipefail
-          echo "session account: ${GT_ACCOUNT}"
-          # A real API call proves the selected token is alive before the tunnel
-          # is opened; the token itself is never printed.
+          echo "selected account: ${GT_ACCOUNT}"
+          # A real API call proves the selected token is alive. This is a
+          # credential check, not a tunnel session; no user traffic is hosted.
           login="$(gh api user --jq .login)"
           echo "authenticated as ${login}"
-          node --check contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs
-          echo "session_ok=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "credential_ok=true"
+            echo "login=${login}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Report the outcome to the rotation state
-        if: always() && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true'
+      - name: Report the real credential outcome
+        if: ${{ !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_RUN_ID: ${{ github.run_id }}
           ACCOUNT: ${{ steps.pick.outputs.label }}
-          OUTCOME: ${{ inputs.dry_run == true && 'success' || (steps.session.outputs.session_ok == 'true' && 'success' || 'failure') }}
-        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" 'workflow session'
+          OUTCOME: ${{ steps.session.outputs.credential_ok == 'true' && 'success' || 'failure' }}
+          ERROR: ${{ steps.session.outputs.credential_ok == 'true' && '' || 'credential verification did not complete' }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" "${ERROR}"
+
+      - name: Show the pool status
+        if: ${{ always() && steps.pool.outputs.configured == 'true' }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
 
       - name: Save the rotation cursor
-        if: always() && steps.pool.outputs.configured == 'true'
+        if: ${{ always() && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate

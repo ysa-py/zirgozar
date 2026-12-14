@@ -39,6 +39,7 @@ define Package/zirgozar/conffiles
 /etc/config/zirgozar
 /etc/config/zirgozar_server
 /etc/config/zirgozar_clients
+/etc/config/zirgozar_gt_rotate
 endef
 
 define Build/Compile

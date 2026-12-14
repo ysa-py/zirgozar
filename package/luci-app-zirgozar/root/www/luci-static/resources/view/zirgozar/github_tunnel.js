@@ -25,6 +25,18 @@
 
 var _ = i18n.tr;
 
+/* jshn booleans arrive as JSON true/false, while a few older fields are
+ * strings such as "1". Accept both shapes so the page never reports a running
+ * service as stopped merely because the representation changed. */
+function truthy(value) {
+	return value === true || value === 1 || value === '1' || value === 'true';
+}
+
+function errorText(reply, fallback) {
+	if (reply && reply.error) return String(reply.error);
+	return fallback || _('unknown error');
+}
+
 var callStatus = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate',
                                expect: { '': {} } });
 var callAct = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate_action',
@@ -136,8 +148,8 @@ return view.extend({
 		}
 
 		function paint() {
-			var running = live.running === 1 || live.running === '1';
-			var wd = live.watchdog === 1 || live.watchdog === '1';
+			var running = truthy(live.running);
+			var wd = truthy(live.watchdog);
 			pill.textContent = running ? _('running') : _('stopped');
 			pill.style.color = running ? '#16a34a' : '#dc2626';
 			activeEl.textContent = live.account || _('none');
@@ -162,45 +174,56 @@ return view.extend({
 			}).catch(function() { return null; });
 		}
 
+		/* Run one validated RPC action, report its real result and refresh the
+		 * status either way. A rejected transport call is an error too; the old
+		 * handlers had no catch() and could leave an unhandled rejection. */
+		function runAction(promise, onOk, fallback) {
+			return promise.then(function(r) {
+				if (r && truthy(r.ok)) {
+					onOk(r);
+				} else {
+					say(message, _('Refused: %s').format(errorText(r, fallback)), true);
+				}
+				return refresh();
+			}).catch(function(e) {
+				say(message, _('Refused: %s').format(e && e.message ? e.message : fallback), true);
+				return refresh();
+			});
+		}
+
 		live = status;
 		paint();
 
 		/* ---------------- cards ---------------- */
 		var buttons = E('div', { 'class': 'cbi-section-actions' }, [
 			pui.btn(_('Start'), 'primary', function() {
-				return act('start').then(function(r) {
-					say(message, (r && r.ok) ? _('Rotation service started.')
-						: _('The service did not start: it needs a token and an init script.'), !(r && r.ok));
-					return refresh();
-				});
+				return runAction(act('start'), function() {
+					say(message, _('Rotation service started.'), false);
+				}, _('The service did not start: it needs a token and an init script.'));
 			}, 'power'),
 			' ',
 			pui.btn(_('Restart'), 'soft-blue', function() {
-				return act('restart').then(function(r) {
-					say(message, (r && r.ok) ? _('Rotation service restarted.') : _('Restart failed.'), !(r && r.ok));
-					return refresh();
-				});
+				return runAction(act('restart'), function() {
+					say(message, _('Rotation service restarted.'), false);
+				}, _('Restart failed.'));
 			}, 'refresh'),
 			' ',
 			pui.btn(_('Switch account now'), 'soft-blue', function() {
-				return act('switch').then(function() {
+				return runAction(act('switch'), function() {
 					say(message, _('The agent was asked for a fast switch: the new account is warmed up before the live session is replaced.'), false);
-					return refresh();
-				});
+				}, _('unknown error'));
 			}, 'send'),
 			' ',
 			pui.btn(_('Stop'), 'soft-blue', function() {
-				return act('stop').then(function(r) {
-					say(message, (r && r.ok) ? _('Rotation service stopped.') : _('Stop failed.'), !(r && r.ok));
-					return refresh();
-				});
+				return runAction(act('stop'), function() {
+					say(message, _('Rotation service stopped.'), false);
+				}, _('Stop failed.'));
 			}, 'close'),
 			' ',
 			pui.btn(_('Forget learned state'), 'soft-blue', function() {
-				return act('reset').then(function() {
+				return runAction(act('reset'), function() {
 					say(message, _('Cooldowns, cursor and adaptive baseline were cleared. The tokens are untouched.'), false);
-					return refresh();
-				});
+				}, _('unknown error'));
 			}, 'trash')
 		]);
 
@@ -243,12 +266,15 @@ return view.extend({
 							return null;
 						}
 						return act('token-add', { label: label, token: token }).then(function(r) {
-							if (r && r.ok) {
+							if (r && truthy(r.ok)) {
 								tokenIn.value = '';
 								say(message, _('Token stored for %s.').format(label), false);
 							} else {
-								say(message, _('Refused: %s').format((r && r.error) || _('unknown error')), true);
+								say(message, _('Refused: %s').format(errorText(r)), true);
 							}
+							return refresh();
+						}).catch(function(e) {
+							say(message, _('Refused: %s').format(e && e.message ? e.message : _('unknown error')), true);
 							return refresh();
 						});
 					}, 'check')))
@@ -293,13 +319,16 @@ return view.extend({
 						if (failed) return null;
 						return act('set', { section: 'rotation', option: w.option, value: w.value })
 							.then(function(r) {
-								if (!r || !r.ok) failed = w.option + ': ' + ((r && r.error) || _('refused'));
+								if (!r || !truthy(r.ok)) failed = w.option + ': ' + errorText(r, _('refused'));
 							});
 					});
 				});
 				return chain.then(function() {
 					say(message, failed ? _('Not saved: %s').format(failed)
 						: _('Plan saved. Restart the service for it to take effect.'), !!failed);
+					return refresh();
+				}).catch(function(e) {
+					say(message, _('Not saved: %s').format(e && e.message ? e.message : _('unknown error')), true);
 					return refresh();
 				});
 			}, 'check'))
@@ -339,7 +368,7 @@ return view.extend({
 						if (failed) return null;
 						return act('set', { section: 'watchdog', option: w.option, value: w.value })
 							.then(function(r) {
-								if (!r || !r.ok) failed = w.option + ': ' + ((r && r.error) || _('refused'));
+								if (!r || !truthy(r.ok)) failed = w.option + ': ' + errorText(r, _('refused'));
 							});
 					});
 				});
@@ -347,13 +376,15 @@ return view.extend({
 					say(message, failed ? _('Not saved: %s').format(failed)
 						: _('Watchdog settings saved. Restart the service for them to take effect.'), !!failed);
 					return refresh();
+				}).catch(function(e) {
+					say(message, _('Not saved: %s').format(e && e.message ? e.message : _('unknown error')), true);
+					return refresh();
 				});
 			}, 'check'))
 		]));
 
 		var helpCard = pui.card(_('How the rotation behaves'), 'book', '#64748b', E('div', {}, [
 			E('p', {}, _('One account per session. The agent claims the next one in the ring while the current session still serves traffic, stages it, warms it up with real probes, and only then replaces the live session. If the warm-up fails, the previous link is restored and the new account is reported as failed.')),
-			E('p', {}, _('On GitHub the same rule runs in Actions: one account per run, the cursor moves after the last one back to the first, and the state is restored from the cache, so a fresh runner continues the rotation instead of always starting with the first account.')),
 			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
 		]));
 
