@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# One account per run, strict round-robin, cursor persisted between runs.
+#
+# This workflow is a CONTROL-PLANE job only. It selects and verifies one
+# account credential per run and records the outcome. It does not host a
+# tunnel and must not be extended to carry general user traffic on
+# GitHub-hosted runners: repository policy (docs/POLICY_RISK.md and
+# contrib/github-tunnel-proxy/README.md) and the GitHub Actions terms restrict
+# hosted runners to work related to the project's own software.
+#
+# Required repository secret:
+#   GT_TOKENS_JSON = {"alpha":"<token>","bravo":"<token>","charlie":"<token>"}
+# Optional repository variable:
+#   GT_ACCOUNTS = [{"label":"alpha","login":"acct-alpha","priority":30,
+#                   "minGapSeconds":300,"cooldownSeconds":900,
+#                   "maxPerHour":6,"maxPerDay":40,"jitterSeconds":90}]
+#
+# Without the secret the workflow is a no-op (it reports a notice and exits 0),
+# so the schedule cannot produce failing runs on a fork that has no pool yet.
+#
+# State: .gt-rotate/state.json (cursor, uses, cooldowns, failure streaks) is
+# restored from and saved to the Actions cache, so the rotation continues where
+# the previous run stopped. The token is handed to the credential step through
+# step outputs only: the dispatcher masks it with ::add-mask:: and never echoes
+# it in plain text.
+#
+# dry_run=true uses `peek`: it shows what would be selected without writing the
+# state file, without consuming a use and without reporting a success/failure
+# outcome. A dry run is therefore never recorded as a real rotation.
+
+# State scoping: GitHub Actions caches are branch-scoped, so the cursor lives in
+# the default branch's cache. A manual run from any other branch would rotate an
+# independent copy of the state and break the one-account-per-turn sequence, so
+# the pool step refuses it with a notice. Cache keys include the run attempt so a
+# re-run of the same run can persist the state it just advanced.
+name: GitHub Tunnel rotation
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: 'Force one account label instead of following the cursor'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Preview the next account only: do not consume it or report an outcome'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gt-rotate-dispatch-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  rotate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Restore the rotation cursor
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .gt-rotate
+          key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gt-rotate-state-
+
+      - name: Check that a token pool is configured
+        id: pool
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_REF_NAME: ${{ github.ref_name }}
+          GT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # The rotation state is a branch-scoped Actions cache. Running from
+          # another branch would give that branch its own cursor and cooldown
+          # bookkeeping, so the same account could be picked twice in a row when
+          # the two cursors drift apart. Refuse instead of silently forking state.
+          if [ -n "${GT_REF_NAME:-}" ] && [ -n "${GT_DEFAULT_BRANCH:-}" ] && [ "$GT_REF_NAME" != "$GT_DEFAULT_BRANCH" ]; then
+            echo "::notice::The rotation state lives in a branch-scoped Actions cache. Run this workflow from the default branch (${GT_DEFAULT_BRANCH}) so one cursor and one set of cooldowns are shared; refusing to rotate from ${GT_REF_NAME}."
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${GT_TOKENS_JSON:-}" ]; then
+            echo '::notice::GT_TOKENS_JSON is not configured; nothing to rotate'
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Preview the next account (dry run, no state change)
+        id: preview
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run == true }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_FORCED_ACCOUNT: ${{ inputs.account }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          set +e
+          node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs peek
+          rc=$?
+          set -e
+          if [ "$rc" -eq 4 ]; then
+            echo '::notice::No account is eligible for this preview; no state was changed.'
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Pick the next account (round-robin, persisted cursor)
+        id: pick
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_FORCED_ACCOUNT: ${{ inputs.account }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Exit 4 is "nothing eligible right now", not a CI failure. The
+          # dispatcher has already written eligible=false and retry_after_ms to
+          # GITHUB_OUTPUT. Exit 5 (selected account has no token) stays fatal.
+          set +e
+          node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+          rc=$?
+          set -e
+          if [ "$rc" -eq 4 ]; then
+            echo '::notice::No account is eligible right now; the cursor and cooldowns are unchanged.'
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Verify the selected account credential
+        id: session
+        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true && steps.pick.outputs.eligible == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.pick.outputs.token }}
+          GT_ACCOUNT: ${{ steps.pick.outputs.label }}
+        run: |
+          set -euo pipefail
+          echo "selected account: ${GT_ACCOUNT}"
+          # A real API call proves the selected token is alive. This is a
+          # credential check, not a tunnel session; no user traffic is hosted.
+          login="$(gh api user --jq .login)"
+          echo "authenticated as ${login}"
+          {
+            echo "credential_ok=true"
+            echo "login=${login}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Report the real credential outcome
+        if: ${{ !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_RUN_ID: ${{ github.run_id }}
+          ACCOUNT: ${{ steps.pick.outputs.label }}
+          OUTCOME: ${{ steps.session.outputs.credential_ok == 'true' && 'success' || 'failure' }}
+          ERROR: ${{ steps.session.outputs.credential_ok == 'true' && '' || 'credential verification did not complete' }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" "${ERROR}"
+
+      - name: Show the pool status
+        if: ${{ always() && steps.pool.outputs.configured == 'true' }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
+
+      - name: Save the rotation cursor
+        if: ${{ always() && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .gt-rotate
+          key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}

@@ -162,5 +162,13 @@
 			"type": "view",
 			"path": "zirgozar/users/bandwidth"
 		}
+	},
+	"admin/services/zirgozar/github_tunnel": {
+		"title": "GitHub Tunnel",
+		"order": 55,
+		"action": {
+			"type": "view",
+			"path": "zirgozar/github_tunnel"
+		}
 	}
 }

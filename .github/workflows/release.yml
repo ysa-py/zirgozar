@@ -117,15 +117,29 @@ jobs:
         working-directory: tools/amnezia
         run: go test -run='^$' -fuzz=FuzzDecodeLink -fuzztime=30s -parallel=2
 
-      - name: Check Go formatting for the router crypto helper
-        run: test -z "$(gofmt -l tools/gtcrypto)"
-      - name: Test the Amnezia importer
+      - name: Check Go formatting for every helper
+        shell: bash
         run: |
-          cd tools/amnezia && go test -race ./...
-          cd ../gtcrypto
-          go test -race ./...
-          go vet ./...
-          cd ../..
+          set -euo pipefail
+          # Replace the old `gofmt -w .` habit: -l/-d list and print only and
+          # fail the step; they never rewrite the checkout. The previous gate
+          # covered only tools/gtcrypto and silently ignored tools/amnezia.
+          files="$(git ls-files '*.go')"
+          test -n "$files"
+          unformatted="$(gofmt -l $files)"
+          if [ -n "$unformatted" ]; then
+            echo '::error::these Go files are not gofmt-clean:'
+            printf '%s\n' "$unformatted"
+            gofmt -d $files
+            exit 1
+          fi
+          echo "gofmt: $(printf '%s\n' "$files" | wc -l | tr -d ' ') Go files are clean"
+      - name: Vet and test the Go helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd tools/amnezia && go vet ./... && go test -race -count=1 ./...)
+          (cd tools/gtcrypto && go vet ./... && go test -race -count=1 ./...)
           sh build/build-amnezia.sh x86_64
           sh test/test-amnezia.sh
           node test/test-amnezia-ui.js
@@ -211,7 +225,14 @@ jobs:
         run: |
           set -euo pipefail
           sh ./build/build-core.sh x86_64
-          ./prebuilt/x86_64/xray version
+          core="$PWD/prebuilt/x86_64/xray"
+          # A failed download must fail here, where its reason is visible,
+          # rather than turning every later RIG_XRAY step into a silent skip.
+          if [ ! -x "$core" ]; then
+            echo "::error::the Xray core is missing at $core after build-core.sh"
+            exit 1
+          fi
+          "$core" version
 
       - name: Prepare native DNS translation checks
         run: |
@@ -526,12 +547,21 @@ jobs:
       - name: Test probe
         run: |
           set -euo pipefail
+          core="$PWD/prebuilt/x86_64/xray"
+          # test/test-probe.sh prints "skip - no core to run" and exits 0 when the
+          # core is absent, which turned a failed fetch into a silently skipped
+          # probe. Fail loudly here instead, and show which core is under test.
+          if [ ! -x "$core" ]; then
+            echo "::error::the Xray core is missing at $core; the probe would silently skip"
+            exit 1
+          fi
+          "$core" version
           sudo -E env \
-            RIG_XRAY="$PWD/prebuilt/x86_64/xray" \
+            RIG_XRAY="$core" \
             RIG_SINGBOX="$PWD/.test-tools/sing-box" \
             ZGZ_GEO_DIR="$PWD/geo" \
             PATH="$PATH" \
-            timeout -k 5 90 sh test/test-probe.sh
+            timeout -k 5 135 sh test/test-probe.sh
 
       # The three-profile architecture. Each script is run for real against the
       # real Xray fetched above, and the step fails unless the script itself

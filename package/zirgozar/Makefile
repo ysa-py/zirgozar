@@ -39,6 +39,7 @@ define Package/zirgozar/conffiles
 /etc/config/zirgozar
 /etc/config/zirgozar_server
 /etc/config/zirgozar_clients
+/etc/config/zirgozar_gt_rotate
 endef
 
 define Build/Compile
@@ -46,6 +47,13 @@ endef
 
 define Package/zirgozar/install
 	$(INSTALL_DIR) $(1)/usr/libexec/zirgozar
+	# Multi-account GitHub Tunnel rotation: the same scripts the standalone
+	# installer copies, so the package and contrib/ cannot drift apart.
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh $(1)/usr/libexec/zirgozar/gt-rotate-agent.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh $(1)/usr/libexec/zirgozar/gt-rotate-watchdog.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh $(1)/usr/libexec/zirgozar/gt-rotate-local-rr.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
+	$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
 
@@ -118,6 +126,8 @@ define Package/zirgozar/install
 		$(1)/www/luci-static/resources/view/zirgozar/appearance.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/server.js \
 		$(1)/www/luci-static/resources/view/zirgozar/server.js
+	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js \
+		$(1)/www/luci-static/resources/view/zirgozar/github_tunnel.js
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/zirgozar
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/zirgozar/clients.js \
