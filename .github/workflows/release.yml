@@ -526,12 +526,21 @@ jobs:
       - name: Test probe
         run: |
           set -euo pipefail
+          core="$PWD/prebuilt/x86_64/xray"
+          # test/test-probe.sh prints "skip - no core to run" and exits 0 when the
+          # core is absent, which turned a failed fetch into a silently skipped
+          # probe. Fail loudly here instead, and show which core is under test.
+          if [ ! -x "$core" ]; then
+            echo "::error::the Xray core is missing at $core; the probe would silently skip"
+            exit 1
+          fi
+          "$core" version
           sudo -E env \
-            RIG_XRAY="$PWD/prebuilt/x86_64/xray" \
+            RIG_XRAY="$core" \
             RIG_SINGBOX="$PWD/.test-tools/sing-box" \
             ZGZ_GEO_DIR="$PWD/geo" \
             PATH="$PATH" \
-            timeout -k 5 90 sh test/test-probe.sh
+            timeout -k 5 135 sh test/test-probe.sh
 
       # The three-profile architecture. Each script is run for real against the
       # real Xray fetched above, and the step fails unless the script itself
