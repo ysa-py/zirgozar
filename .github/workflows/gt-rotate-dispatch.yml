@@ -29,6 +29,11 @@
 # state file, without consuming a use and without reporting a success/failure
 # outcome. A dry run is therefore never recorded as a real rotation.
 
+# State scoping: GitHub Actions caches are branch-scoped, so the cursor lives in
+# the default branch's cache. A manual run from any other branch would rotate an
+# independent copy of the state and break the one-account-per-turn sequence, so
+# the pool step refuses it with a notice. Cache keys include the run attempt so a
+# re-run of the same run can persist the state it just advanced.
 name: GitHub Tunnel rotation
 
 on:
@@ -71,15 +76,26 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate
-          key: gt-rotate-state-${{ github.run_id }}
+          key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gt-rotate-state-
 
       - name: Check that a token pool is configured
         id: pool
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_REF_NAME: ${{ github.ref_name }}
+          GT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # The rotation state is a branch-scoped Actions cache. Running from
+          # another branch would give that branch its own cursor and cooldown
+          # bookkeeping, so the same account could be picked twice in a row when
+          # the two cursors drift apart. Refuse instead of silently forking state.
+          if [ -n "${GT_REF_NAME:-}" ] && [ -n "${GT_DEFAULT_BRANCH:-}" ] && [ "$GT_REF_NAME" != "$GT_DEFAULT_BRANCH" ]; then
+            echo "::notice::The rotation state lives in a branch-scoped Actions cache. Run this workflow from the default branch (${GT_DEFAULT_BRANCH}) so one cursor and one set of cooldowns are shared; refusing to rotate from ${GT_REF_NAME}."
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "${GT_TOKENS_JSON:-}" ]; then
             echo '::notice::GT_TOKENS_JSON is not configured; nothing to rotate'
             echo 'configured=false' >> "$GITHUB_OUTPUT"
@@ -172,4 +188,4 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate
-          key: gt-rotate-state-${{ github.run_id }}
+          key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}

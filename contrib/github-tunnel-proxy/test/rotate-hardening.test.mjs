@@ -593,6 +593,10 @@ test("hardening: the dispatch workflow uses peek for dry runs and never reports 
   assert.doesNotMatch(workflow, /inputs\.dry_run == true && 'success'/, "dry-run must not fabricate a success outcome");
   assert.doesNotMatch(workflow, /Open the tunnel session/, "the workflow is a credential check, not a hosted tunnel");
   assert.match(workflow, /does not host/);
+  assert.equal(workflow.split("key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}").length - 1, 2, "restore and save must use a per-attempt cache key so a re-run can persist the state it just advanced");
+  assert.match(workflow, /github\.event\.repository\.default_branch/, "the pool step must know which branch owns the branch-scoped cache");
+  assert.match(workflow, /branch-scoped Actions cache/);
+  assert.match(workflow, /refusing to rotate from/);
 	assert.doesNotMatch(workflow, /echo[^\n]*(?:\$\{?GT_TOKENS_JSON|steps\.pick\.outputs\.token)/, "the workflow must not echo the pool or the selected token");
 });
 
@@ -619,6 +623,7 @@ test("hardening: propagation dry-run is honest, never prints tokens and rejects 
 
 async function startFakeControl(leases) {
   const state = { claims: [], reports: [], heartbeats: [], invalid: [], next: 0 };
+  const leasesByKey = new Map();
   const server = http.createServer((req, res) => {
     let body = "";
     req.setEncoding("utf8");
@@ -636,9 +641,19 @@ async function startFakeControl(leases) {
       res.setHeader("content-type", "application/json");
       if (req.method === "POST" && req.url === "/api/rotation/claim") {
         state.claims.push(parsed);
+        // The real control plane honours idempotencyKey for the lease TTL. A
+        // response lost to a transient timeout must not make the next retry
+        // consume ANOTHER account, so the fake keeps the assignment per key.
+        const key = typeof parsed.idempotencyKey === "string" ? parsed.idempotencyKey : "";
+        if (key && leasesByKey.has(key)) {
+          res.end(JSON.stringify(leasesByKey.get(key)));
+          return;
+        }
         if (state.next < leases.length) {
-          res.end(JSON.stringify(leases[state.next]));
+          const lease = leases[state.next];
           state.next += 1;
+          if (key) leasesByKey.set(key, lease);
+          res.end(JSON.stringify(lease));
         } else {
           res.writeHead(429, { "content-type": "application/json" });
           res.end(JSON.stringify({ retryAfterMs: 1000 }));
@@ -706,7 +721,10 @@ function startAgent(env) {
   let stderr = "";
   child.stdout.on("data", (chunk) => { stdout += String(chunk); });
   child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-  return { child, logs: () => `${stdout}\n${stderr}` };
+  const readLogFile = () => {
+    try { return readFileSync(env.GT_LOG_FILE, "utf8"); } catch { return ""; }
+  };
+  return { child, logs: () => `${stdout}\n${stderr}\n--- agent log ---\n${readLogFile()}` };
 }
 
 async function stopAgent(child) {
@@ -833,6 +851,151 @@ test("hardening+integration: the agent rejects a lease id containing whitespace 
     assert.equal(existsSync(join(fixture.sessionDir, "current")), false, "no session may be staged for an invalid lease");
     assert.deepEqual(readdirSync(join(fixture.sessionDir, "sessions")), [], "the sessions directory must stay empty");
     assert.doesNotMatch(agent.logs() + readFileSync(fixture.env.GT_LOG_FILE, "utf8"), /unit-test-alpha-token/, "the token must never be logged");
+  } finally {
+    await stopAgent(agent.child);
+    await closeFakeControl(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening: propagation keys secrets by the explicit label and keeps push_files side effects in a subshell", () => {
+  const src = readFileSync(PROPAGATE, "utf8");
+  for (const needle of [
+    "push_files() { # push_files <owner> <repo> <token> <label>",
+    '_p_label="${4:-}"',
+    'JSON.stringify({ [k]: t[k] })',
+    'if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then',
+    "share one credential",
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader',
+  ]) {
+    assert.ok(src.includes(needle), `propagate-github-tunnel.sh is missing: ${needle}`);
+  }
+  assert.ok(!src.includes("token_label"), "the reverse value lookup (label resolved by token value) must be gone");
+
+  const agent = readFileSync(AGENT, "utf8");
+  const runStart = agent.indexOf("cmd_run() {");
+  assert.ok(runStart > 0, "cmd_run must exist");
+  const trapsAt = agent.indexOf("trap 'on_signal TERM' TERM", runStart);
+  const pidAt = agent.indexOf('"$PID_FILE.$$"', runStart);
+  assert.ok(trapsAt > runStart && pidAt > trapsAt, "signal traps must be installed before the pid file becomes visible");
+  const idleAt = agent.indexOf('sleep_ms "$((GT_HEALTH_INTERVAL * 1000))" &', runStart);
+  assert.ok(idleAt > 0, "the idle sleep must run in the background so a trapped SIGUSR1 interrupts wait(1)");
+  assert.ok(agent.includes('_idle_sleep_pid=$!\n\t\twait "$_idle_sleep_pid" 2>/dev/null'), "the idle sleep must be waited for so the loop can react to a trap");
+  for (const file of ["gt-rotate-agent.sh", "gt-rotate-local-rr.sh", "gt-rotate-watchdog.sh", "propagate-github-tunnel.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init"]) {
+    const text = readFileSync(join(ROTATE, file), "utf8");
+    assert.doesNotMatch(text, /^\s*(?:declare\s|typeset\s|shopt\s|set\s+-o\s+pipefail|local\s+-[aA])/m, `${file} contains a Bash-only construct`);
+  }
+});
+
+test("hardening+integration: propagation stores each repository secret under the explicit label, never a reverse lookup (fake gh/git)", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  const shared = "unit-test-shared-credential";
+  const charlie = "unit-test-charlie-credential";
+  const pool = { alpha: shared, bravo: shared, charlie };
+  const fakeGit = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
+    "exit 0",
+    "",
+  ].join("\n");
+  const fakeGh = [
+    "#!/bin/sh",
+    'cmd="$1"; shift',
+    'case "$cmd" in',
+    "  api)",
+    '    case "$1" in',
+    "      user)",
+    '        case "$GH_TOKEN" in',
+    "          *shared*) printf 'acct-alpha\\n' ;;",
+    "          *charlie*) printf 'acct-charlie\\n' ;;",
+    "          *) exit 1 ;;",
+    "        esac ;;",
+    "      *) exit 1 ;;",
+    "    esac ;;",
+    "  repo)",
+    '    case "$1" in',
+    "      view) exit 1 ;;",
+    "      create) exit 0 ;;",
+    "      *) exit 1 ;;",
+    "    esac ;;",
+    "  secret)",
+    '    [ "$1" = set ] || exit 1',
+    '    n="$(cat "$CAPTURE_DIR/secret.count" 2>/dev/null || printf 0)"',
+    "    n=$((n + 1))",
+    '    printf \'%s\' "$n" > "$CAPTURE_DIR/secret.count"',
+    '    cat > "$CAPTURE_DIR/secret.$n.json"',
+    "    exit 0 ;;",
+    "  *) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--repo", "gh-tunnel", "--source", ROOT], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GT_TOKENS_JSON: JSON.stringify(pool), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 0, `propagation failed.\nstdout: ${run.stdout}\nstderr: ${run.stderr}`);
+    assert.match(run.stderr, /labels alpha, bravo share one credential/, "duplicate credentials must be reported");
+    assert.match(run.stdout, /-> account acct-alpha/);
+    assert.match(run.stdout, /-> account acct-charlie/);
+    assert.equal((run.stdout.match(/-> account acct-alpha/g) ?? []).length, 2, "both labels of the shared credential are provisioned");
+
+    const count = Number(readFileSync(join(capture, "secret.count"), "utf8").trim());
+    assert.equal(count, 3, "one secret upload per label");
+    const uploaded = [1, 2, 3].map((n) => JSON.parse(readFileSync(join(capture, `secret.${n}.json`), "utf8")));
+    assert.deepEqual(uploaded, [{ alpha: shared }, { bravo: shared }, { charlie }], "each secret must be keyed by the label being provisioned");
+    const leaked = run.stdout + run.stderr;
+    assert.ok(!leaked.includes(shared) && !leaked.includes(charlie), "tokens must never be echoed");
+
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.ok(!gitLog.includes(shared) && !gitLog.includes(charlie), "no raw token may reach git's argv or log");
+    assert.match(gitLog, /remote add origin https:\/\/github\.com\/acct-alpha\/gh-tunnel\.git/);
+    assert.match(gitLog, /push --quiet -u origin HEAD:refs\/heads\/main/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: a fast-switch request interrupts the agent's idle sleep instead of waiting a full health interval", async () => {
+  const dir = tempDir();
+  const leases = [
+    { leaseId: "lease-alpha-1", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "alpha", tokenEnv: "GT_ALPHA_TOKEN" } },
+    { leaseId: "lease-bravo-2", expiresAt: Math.floor(Date.now() / 1000) + 300, account: { label: "bravo", tokenEnv: "GT_BRAVO_TOKEN" } },
+  ];
+  const { state, server, url } = await startFakeControl(leases);
+  const fixture = makeAgentFixture(dir, url, "true", { GT_HEALTH_INTERVAL: "30", GT_ROTATE_AFTER: "3600" });
+  const agent = startAgent(fixture.env);
+  try {
+    await waitFor(() => state.claims.length >= 1, 20_000, `agent did not claim the first lease; logs:\n${agent.logs()}`);
+    const leaseFile = join(fixture.stateDir, "lease");
+    const leaseIs = (id) => {
+      try { return readFileSync(leaseFile, "utf8").includes(`LEASE_ID=${id}`); } catch { return false; }
+    };
+    await waitFor(() => leaseIs("lease-alpha-1"), 12_000, `the first lease was not persisted; logs:\n${agent.logs()}`);
+    // The loop is about to enter a 30-second idle sleep after its heartbeat. Let
+    // it get there, so a fast switch is only possible if the sleep can be
+    // interrupted by the trapped SIGUSR1.
+    await delay(1500);
+    const switchStart = Date.now();
+    const request = spawnSync("sh", [AGENT, "request-switch"], { env: fixture.env, encoding: "utf8", timeout: 15_000 });
+    assert.equal(request.status, 0, `request-switch failed: ${request.stderr}`);
+    await waitFor(() => state.claims.length >= 2, 12_000, `the switch waited behind the 30s idle sleep; logs:\n${agent.logs()}`);
+    assert.ok(Date.now() - switchStart < 10_000, "a fast switch must not wait for the remaining probe interval");
+    await waitFor(() => leaseIs("lease-bravo-2"), 10_000, `the second lease was not persisted; logs:\n${agent.logs()}`);
+    assert.match(readlinkSync(join(fixture.sessionDir, "current")), /\/sessions\/bravo-lease-bravo-2$/);
+    await waitFor(() => state.reports.some((report) => report.leaseId === "lease-alpha-1" && report.outcome === "success"), 10_000, `the first lease was not retired as success; logs:\n${agent.logs()}`);
+    assert.deepEqual(state.invalid, []);
+    agent.child.kill("SIGTERM");
+    await waitFor(() => state.reports.some((report) => report.leaseId === "lease-bravo-2" && report.outcome === "aborted"), 8000, `the second lease was not returned on stop; logs:\n${agent.logs()}`);
+    await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
   } finally {
     await stopAgent(agent.child);
     await closeFakeControl(server);

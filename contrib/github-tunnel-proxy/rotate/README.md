@@ -223,6 +223,14 @@ exit 5 remains fatal. The "Verify the selected account credential" step is
 exactly that: `gh api user` plus a check that the output contained
 `credential_ok=true`.
 
+The rotation state lives in a branch-scoped Actions cache: a run restores the
+most recent `gt-rotate-state-*` cache and saves under a key that includes both
+the run id and the run attempt, so a re-run of the same run can persist the state
+it just advanced. A manual dispatch from a branch other than the default branch
+is refused with a notice before anything is rotated: it would keep an independent
+cursor in its own branch cache, which is exactly how the same account could end
+up picked twice in a row when the two cursors drift apart.
+
 To install the control-plane workflow in a repository owned by each account:
 
 ```sh
@@ -233,12 +241,19 @@ sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --repo gh-tunne
 
 New repositories are private by default (`--public` is an explicit opt-in) and
 the script pushes a real `origin`, which the previous revision forgot for newly
-created repositories. The default secret stores only the token of the account
-that owns the repository. `--share-pool` stores every token in every repository;
-that makes cross-account selection possible in each repository but any one
-repository compromise would expose the whole pool, so it is opt-in and warned
-about. Authentication uses an ephemeral `http.extraheader` for one git command;
-secrets go to `gh` through stdin, never through a temporary file or a remote URL.
+created repositories. Each repository secret is keyed by the explicit pool label
+that was verified for it (`{"<label>":"<token>"}`): the label is passed straight
+through to the secret writer and is never recovered by searching the pool for a
+token value, which would pick the wrong key when two labels share a credential.
+Such duplicate credentials are reported as a warning (two labels holding one
+token are one GitHub account). `push_files` runs in a subshell per account, so
+its `set -eu` and its temporary-work-tree cleanup trap cannot leak into the loop.
+`--share-pool` stores every token in every repository; that makes cross-account
+selection possible in each repository but any one repository compromise would
+expose the whole pool, so it is opt-in and warned about. Authentication uses an
+ephemeral `http.extraheader` for one git command; where git supports
+`GIT_CONFIG_COUNT` the header travels through the environment instead of argv.
+Secrets go to `gh` through stdin, never through a temporary file or a remote URL.
 
 ## Tests
 
@@ -250,12 +265,16 @@ multi-account rings versus allowed single-account repetition), prune, dry-run
 `peek`, missing tokens, forced overrides, corrupt state, concurrent locking and
 stale-lock recovery, the local fallback's journal/lock/exponential cooldown,
 the LuCI/ubus/ACL/menu packaging contract, the workflow's dry-run contract, and
-propagation dry-run. Two integration tests start the real agent against a local
-HTTP control plane: one drives a round-robin hand-off with a lease id containing
-quotes and a backslash (proving JSON escaping and path sanitisation), the other
-makes the switch hook fail once to prove rollback, failure reporting and that
-the old lease is never retired as success. `sh -n` and `node --check` cover the
-remaining helpers.
+propagation. The real agent is started against a local HTTP control plane that
+honours `idempotencyKey` like the production contract: the integration tests
+drive a round-robin hand-off with a lease id containing quotes and a backslash
+(JSON escaping and path sanitisation), a lease id containing whitespace (it must
+be refused before any state is touched), a switch hook that fails once (rollback,
+failure reporting, and the old lease is never retired as success), and a fast
+switch requested in the middle of a 30-second probe interval (the idle sleep is
+interruptible, so the switch does not wait for it). A fake `gh`/`git` pair proves
+each repository secret is keyed by the explicit label, never by a reverse token
+lookup. `sh -n` and `node --check` cover the remaining helpers.
 
 Go formatting/vet/tests for `tools/amnezia` and `tools/gtcrypto` are enforced by
 `.github/workflows/go-checks.yml` (and again in `release.yml`); see

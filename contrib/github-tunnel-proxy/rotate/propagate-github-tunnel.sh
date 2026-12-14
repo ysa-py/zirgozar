@@ -15,13 +15,18 @@
 # repository when missing, pushes .github/workflows/gt-rotate-dispatch.yml and
 # contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs, and stores
 # GT_TOKENS_JSON as a repository secret containing only that account's token.
+# The secret is keyed by the pool label that was verified for that repository:
+# the label is passed through explicitly and is never looked up by token value.
 # --share-pool stores the whole pool instead; that lets every selected account
 # be used in any of the repositories, but a compromise of one repository's
 # Actions secrets would then expose the whole pool. It is opt-in for a reason.
 #
 # SECURITY: tokens are never printed, never put into a remote URL and never
 # written to a temporary file. git authenticates with an ephemeral
-# http.extraheader scoped to one command, and gh reads the secret from stdin.
+# http.extraheader scoped to one command: passed through git's environment
+# config where the installed git supports GIT_CONFIG_COUNT (so no credential
+# material appears in argv), falling back to "-c" only on older git. gh reads
+# the secret from stdin.
 set -u
 
 SOURCE_DIR="$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd || true)"
@@ -168,31 +173,63 @@ LABELS="$(node -e '
 	exit 1
 }
 
+# Two labels holding the same credential are ONE GitHub account, not two. Say so
+# loudly: the repository of that account is provisioned once per label and each
+# repository secret is keyed by the label being provisioned, so the label that
+# was processed last wins there. Only labels leave this expression, never tokens.
+node -e '
+	const pool = JSON.parse(process.env.GT_TOKENS_JSON || "{}");
+	const seen = new Map();
+	for (const [label, token] of Object.entries(pool)) {
+		if (!seen.has(token)) seen.set(token, []);
+		seen.get(token).push(label);
+	}
+	for (const labels of seen.values()) {
+		if (labels.length > 1) console.error("warning: labels " + labels.join(", ") + " share one credential; the repository secret is keyed by the label being provisioned");
+	}
+' || true
+
 token_for() { # token_for <label>; value is printed to stdout only for capture
 	node -e 'const t = JSON.parse(process.env.GT_TOKENS_JSON || "{}"); process.stdout.write(String(t[process.argv[1]] || ""));' "$1"
 }
 
-token_label() { # token_label <token> <fallback>
-	node -e 'const t = JSON.parse(process.env.GT_TOKENS_JSON || "{}"); const tok = process.argv[1]; const hit = Object.keys(t).find((k) => t[k] === tok); process.stdout.write(hit || process.argv[2] || "default");' "$1" "${2:-}"
-}
-
-# push_files runs in a subshell with its own cleanup trap, so a failed clone,
-# push or secret upload cannot leak the temporary work tree and cannot abort the
-# loop before the remaining accounts are attempted.
-push_files() { # push_files <owner> <repo> <token>
+# push_files is called as "( push_files ... )" so its set -eu and its cleanup
+# trap are scoped to one account: a failed clone, push or secret upload cannot
+# leak the temporary work tree, cannot leave errexit behind in the main loop and
+# cannot abort the loop before the remaining accounts are attempted.
+#
+# The repository secret is keyed by the explicit label argument, never by a
+# reverse lookup of a token value in the pool (that picks the wrong key when two
+# labels share a credential).
+push_files() { # push_files <owner> <repo> <token> <label>
 	_p_owner="$1"
 	_p_repo="$2"
 	_p_token="$3"
+	_p_label="${4:-}"
 	set -eu
+	case "$_p_label" in
+		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) printf 'push_files: missing or invalid label\n' >&2; return 1 ;;
+	esac
 	_p_work="$(mktemp -d)"
 	_p_dir="$_p_work/repo"
 	trap 'rm -rf "$_p_work"' 0 1 2 15
 	_p_auth="$(printf 'x-access-token:%s' "$_p_token" | base64 | tr -d '\n')"
 	export GIT_TERMINAL_PROMPT=0
+	# Prefer git's environment config (GIT_CONFIG_COUNT, git >= 2.31) over "-c":
+	# "-c" would put the base64 token into git's argv and therefore into "ps".
+	_p_auth_env=0
+	if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gt.rotate.probe GIT_CONFIG_VALUE_0=ok git config --get gt.rotate.probe 2>/dev/null)" = "ok" ]; then
+		_p_auth_env=1
+	fi
 
 	if GH_TOKEN="$_p_token" gh repo view "$_p_owner/$_p_repo" >/dev/null 2>&1; then
-		git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-			clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
+		if [ "$_p_auth_env" = 1 ]; then
+			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+				git clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
+		else
+			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
+				clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
+		fi
 	else
 		GH_TOKEN="$_p_token" gh repo create "$_p_owner/$_p_repo" "$VISIBILITY" \
 			--description 'GitHub Tunnel multi-account rotation workspace' >/dev/null
@@ -218,15 +255,20 @@ push_files() { # push_files <owner> <repo> <token>
 		fi
 		git -c user.name='gt-rotate-bot' -c user.email='gt-rotate-bot@users.noreply.github.com' \
 			commit --quiet -m 'chore(gt-rotate): install multi-account rotation control-plane workflow'
-		git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-			push --quiet -u origin "HEAD:refs/heads/$BRANCH"
+		if [ "$_p_auth_env" = 1 ]; then
+			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+				git push --quiet -u origin "HEAD:refs/heads/$BRANCH"
+		else
+			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
+				push --quiet -u origin "HEAD:refs/heads/$BRANCH"
+		fi
 		printf '  + pushed the workflow to %s/%s (%s)\n' "$_p_owner" "$_p_repo" "$BRANCH"
 	)
 
 	if [ "$SHARE_POOL" = '1' ]; then
 		_p_secret="$GT_TOKENS_JSON"
 	else
-		_p_secret="$(node -e 'const t = JSON.parse(process.env.GT_TOKENS_JSON || "{}"); const k = process.argv[1]; process.stdout.write(JSON.stringify({ [k]: t[k] }));' "$(token_label "$_p_token" "$_p_owner")")"
+		_p_secret="$(node -e 'const t = JSON.parse(process.env.GT_TOKENS_JSON || "{}"); const k = process.argv[1]; if (typeof t[k] !== "string" || !t[k]) { console.error("GT_TOKENS_JSON has no token for label " + k); process.exit(2); } process.stdout.write(JSON.stringify({ [k]: t[k] }));' "$_p_label")" || return 1
 	fi
 	# stdin pipe: no temporary secret file is ever created.
 	printf '%s' "$_p_secret" | GH_TOKEN="$_p_token" gh secret set GT_TOKENS_JSON \
@@ -239,7 +281,9 @@ push_files() { # push_files <owner> <repo> <token>
 
 printf 'source: %s\nrepository: %s (%s), branch %s%s\n' \
 	"$SOURCE_DIR" "$REPO_NAME" "$VISIBILITY" "$BRANCH" "$([ "$DRY_RUN" = '1' ] && printf ' [dry-run]' || true)"
-[ "$SHARE_POOL" = '1' ] && printf 'warning: --share-pool is enabled; every target repository secret will contain all account tokens\n'
+if [ "$SHARE_POOL" = '1' ]; then
+	printf 'warning: --share-pool is enabled; every target repository secret will contain all account tokens\n'
+fi
 printf '\n'
 
 applied=0
@@ -272,7 +316,7 @@ for label in $LABELS; do
 			;;
 	esac
 	printf '. %s -> account %s\n' "$label" "$owner"
-	if push_files "$owner" "$REPO_NAME" "$token"; then
+	if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then
 		applied=$((applied + 1))
 	else
 		printf '! %s: provisioning failed\n' "$label" >&2

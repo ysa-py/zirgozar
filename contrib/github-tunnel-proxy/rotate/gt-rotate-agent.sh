@@ -853,20 +853,6 @@ cmd_run() {
 		exit 1
 	fi
 	LOCKED=1
-	_tmp="$PID_FILE.$$"
-	if ( umask 077; printf '%s\n' "$$" >"$_tmp" ) 2>/dev/null && mv -f "$_tmp" "$PID_FILE" 2>/dev/null; then
-		:
-	else
-		rm -f "$_tmp" 2>/dev/null
-		log "cannot write pid file ${PID_FILE}"
-		lock_release "$AGENT_LOCK"
-		LOCKED=0
-		exit 1
-	fi
-	# Startup beat: the watchdog must not see a stale file while the first claim
-	# and the lease restore below are still in flight.
-	beat
-
 	LEASE_ID=""
 	LEASE_ACCOUNT=""
 	LEASE_TOKEN_ENV=""
@@ -882,10 +868,31 @@ cmd_run() {
 	ROTATE_FAILS=0
 	ROTATE_RETRY_AT=0
 
+	# Install the signal traps BEFORE the pid file becomes visible. LuCI and the
+	# watchdog send SIGUSR1 to that pid; a signal arriving between the pid write
+	# and the trap setup would hit the default action (terminate) and drop the
+	# agent instead of asking it for a fast switch. Before this point the pid
+	# file does not exist, so a signal can at worst leave a stale lock that the
+	# next start reclaims, never an orphaned pid file.
 	trap 'on_signal TERM' TERM
 	trap 'on_signal INT' INT
 	trap 'on_signal HUP' HUP
 	trap 'FORCE_SWITCH=1' USR1
+
+	_tmp="$PID_FILE.$$"
+	if ( umask 077; printf '%s\n' "$$" >"$_tmp" ) 2>/dev/null && mv -f "$_tmp" "$PID_FILE" 2>/dev/null; then
+		:
+	else
+		rm -f "$_tmp" 2>/dev/null
+		log "cannot write pid file ${PID_FILE}"
+		lock_release "$AGENT_LOCK"
+		LOCKED=0
+		exit 1
+	fi
+	# Startup beat: the watchdog must not see a stale file while the first claim
+	# and the lease restore below are still in flight.
+	beat
+
 
 	# Restore a lease that survived a procd respawn: a restart must not burn a
 	# new account, and a lease that cannot be staged any more is released.
@@ -976,7 +983,16 @@ cmd_run() {
 		fi
 
 		heartbeat_lease
-		sleep_ms "$((GT_HEALTH_INTERVAL * 1000))"
+		# Run the idle sleep in the background and wait for it. A trap for SIGUSR1
+		# only runs after a foreground child exits, so a plain "sleep 20" would
+		# delay "Switch account now" and the watchdog's fast switch by the rest of
+		# the interval. wait(1) returns early when a trapped signal arrives, so the
+		# next loop iteration acts on FORCE_SWITCH at once.
+		sleep_ms "$((GT_HEALTH_INTERVAL * 1000))" &
+		_idle_sleep_pid=$!
+		wait "$_idle_sleep_pid" 2>/dev/null
+		kill "$_idle_sleep_pid" 2>/dev/null
+		wait "$_idle_sleep_pid" 2>/dev/null
 	done
 }
 
