@@ -69,12 +69,13 @@ chmod 0700 "$STATE_DIR" "$TOKEN_DIR"
 
 if [ ! -s "$STATE_DIR/accounts.list" ]; then
 	printf '%s\n' \
-		'# Offline fallback ring (used only when the control plane is unreachable).' \
+		'# Optional per-account tuning for the offline round-robin ring.' \
+		'# The ring itself is built from the token files in the token directory;' \
+		'# an entry here only overrides the limits for a label that has a token.' \
 		'# <label> <min_gap_s> <cooldown_s> <max_per_hour> <max_per_day> <jitter_s>' \
-		'gt-alpha 300 900 8 60 90' \
-		'gt-bravo 300 900 8 60 90' >"$STATE_DIR/accounts.list"
+		'# defaults: 300 900 8 60 90' >"$STATE_DIR/accounts.list"
 	chmod 0600 "$STATE_DIR/accounts.list"
-	log "wrote a sample $STATE_DIR/accounts.list - edit it to match your accounts"
+	log "wrote $STATE_DIR/accounts.list (comment only; tune limits per token label if needed)"
 fi
 
 log 'applying UCI defaults (existing values are never overwritten)'

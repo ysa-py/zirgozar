@@ -16,6 +16,9 @@
 #                   "minGapSeconds":300,"cooldownSeconds":900,
 #                   "maxPerHour":6,"maxPerDay":40,"jitterSeconds":90}]
 #
+# Optional repository variable (required for scheduled runs):
+#   GT_ROTATE_ENABLED = true    opt this repository into scheduled runs; set by
+#                               propagate-github-tunnel.sh --enable-rotation
 # Without the secret the workflow is a no-op (it reports a notice and exits 0),
 # so the schedule cannot produce failing runs on a fork that has no pool yet.
 #
@@ -28,6 +31,20 @@
 # dry_run=true uses `peek`: it shows what would be selected without writing the
 # state file, without consuming a use and without reporting a success/failure
 # outcome. A dry run is therefore never recorded as a real rotation.
+
+# Execution guard for new repositories and new account contexts
+# ------------------------------------------------------------
+# propagate-github-tunnel.sh pushes this workflow into the repository of every
+# account it provisions, and GitHub starts scheduled runs as soon as the file
+# exists there. Nothing therefore runs, checks out the repository or touches a
+# token unless the repository has explicitly opted in:
+#   * scheduled runs need the repository variable GT_ROTATE_ENABLED=true
+#     (propagate-github-tunnel.sh sets it only with --enable-rotation);
+#   * a manual dispatch may preview with dry_run=true without that variable;
+#   * a real manual run without that variable needs the input confirm=rotate.
+# A freshly provisioned repository without the opt-in only produces skipped
+# runs: the rotate job below is skipped as a whole, so no step (and no
+# actions/checkout) executes.
 
 # State scoping: GitHub Actions caches are branch-scoped, so the cursor lives in
 # the default branch's cache. A manual run from any other branch would rotate an
@@ -47,6 +64,10 @@ on:
         description: 'Preview the next account only: do not consume it or report an outcome'
         type: boolean
         default: false
+      confirm:
+        description: "Type 'rotate' to allow one real run in this repository when the repository variable GT_ROTATE_ENABLED is not 'true'"
+        required: false
+        default: ''
   schedule:
     - cron: '17 */6 * * *'
 
@@ -59,6 +80,13 @@ concurrency:
 
 jobs:
   rotate:
+    # Execution guard for newly provisioned repositories (see "Execution guard"
+    # at the top of this file). A scheduled run is a no-op unless the repository
+    # variable GT_ROTATE_ENABLED is 'true'; a manual run only previews unless it
+    # is confirmed with confirm=rotate (or the repository is already enabled).
+    # The job is skipped as a whole, so neither the checkout nor any token step
+    # runs in a repository that was not explicitly opted in.
+    if: ${{ vars.GT_ROTATE_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.dry_run == true || inputs.confirm == 'rotate')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

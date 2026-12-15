@@ -12,6 +12,13 @@
 #
 # Files:
 #   accounts.list   "<label> <min_gap_s> <cooldown_s> <max_per_hour> <max_per_day> <jitter_s>"
+#                   Per-account tuning only. When a token directory is configured
+#                   (GT_TOKEN_DIR, exported by the agent and passed by the LuCI
+#                   backend) the ring is built from the token files in it: labels
+#                   without a token file are ignored and a token label that is not
+#                   listed here gets the defaults 300 900 8 60 90. This is what
+#                   lets the offline fallback work on a router whose only account
+#                   configuration is a stored token.
 #   rotation.state  append-only journal: "u <label> <epoch>", "c <label>",
 #                   "f <label> <until-epoch>", "e <label> <failure-streak>",
 #                   "ok <label>" (clears an active cooldown)
@@ -32,6 +39,8 @@ ACCOUNTS_FILE="${GT_ACCOUNTS_FILE:-/etc/zirgozar/gt/accounts.list}"
 STATE_FILE="${GT_STATE_FILE:-/etc/zirgozar/gt/rotation.state}"
 LOCK_DIR="${STATE_FILE}.lock"
 NOW="${GT_LOCAL_NOW:-}"
+ACCOUNTS_FILE_ORIG="$ACCOUNTS_FILE"
+ACCOUNTS_TMP=""
 
 log() {
 	if command -v logger >/dev/null 2>&1; then
@@ -58,6 +67,57 @@ valid_label() {
 		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
 	esac
 	[ "${#1}" -le 63 ]
+}
+
+
+# use_effective_accounts - choose the list the offline ring is built from.
+# With a token directory the usable accounts are exactly the non-empty token
+# files in it; accounts.list only tunes their limits. Without a token directory
+# (manual CLI use) the static list is used unchanged. The merged list is a
+# private temporary file removed by cleanup_effective_accounts before exit.
+use_effective_accounts() {
+	ACCOUNTS_FILE="$ACCOUNTS_FILE_ORIG"
+	ACCOUNTS_TMP=""
+	if [ -z "${GT_TOKEN_DIR:-}" ] || [ ! -d "$GT_TOKEN_DIR" ]; then
+		return 0
+	fi
+	_eff="${TMPDIR:-/tmp}/gt-rr-accounts.$$"
+	rm -f "$_eff" 2>/dev/null
+	if ! ( umask 077; : >"$_eff" ) 2>/dev/null; then
+		return 0
+	fi
+	for _etf in "$GT_TOKEN_DIR"/*; do
+		[ -f "$_etf" ] || continue
+		_etl="${_etf##*/}"
+		valid_label "$_etl" || continue
+		[ -s "$_etf" ] || continue
+		_etl_line="$(LC_ALL=C awk -v want="$_etl" '
+			/^[ \t]*#/ { next }
+			{
+				line = $0
+				gsub(/^[ \t\r]+|[ \t\r]+$/, "", line)
+				if (line == "") next
+				split(line, f, /[ \t]+/)
+				if (f[1] == want) { print line; exit }
+			}' "$ACCOUNTS_FILE_ORIG" 2>/dev/null)"
+		if [ -n "$_etl_line" ]; then
+			printf '%s\n' "$_etl_line" >>"$_eff"
+		else
+			printf '%s 300 900 8 60 90\n' "$_etl" >>"$_eff"
+		fi
+	done
+	chmod 600 "$_eff" 2>/dev/null || true
+	ACCOUNTS_TMP="$_eff"
+	ACCOUNTS_FILE="$_eff"
+	return 0
+}
+
+cleanup_effective_accounts() {
+	if [ -n "${ACCOUNTS_TMP:-}" ]; then
+		rm -f "$ACCOUNTS_TMP" 2>/dev/null
+		ACCOUNTS_TMP=""
+	fi
+	return 0
 }
 
 ensure_state_file() {
@@ -247,7 +307,7 @@ last_streak() { # label -> last "e" record or 0
 
 cmd_next() {
 	if [ ! -r "$ACCOUNTS_FILE" ]; then
-		log "accounts file is missing: ${ACCOUNTS_FILE}"
+		log "accounts file is missing: ${ACCOUNTS_FILE_ORIG}"
 		return 1
 	fi
 	ensure_state_file || {
@@ -285,7 +345,7 @@ cmd_report() {
 		success|failure|aborted) ;;
 		*) log "usage: report <label> success|failure|aborted"; return 1 ;;
 	esac
-	[ -r "$ACCOUNTS_FILE" ] || { log "accounts file is missing: ${ACCOUNTS_FILE}"; return 1; }
+	[ -r "$ACCOUNTS_FILE" ] || { log "accounts file is missing: ${ACCOUNTS_FILE_ORIG}"; return 1; }
 	_cool="$(account_field "$_label" 3 900)" || { log "unknown account label: ${_label}"; return 1; }
 	[ "$_outcome" = "aborted" ] && return 0
 	ensure_state_file || { log "cannot create state file ${STATE_FILE}"; return 1; }
@@ -409,7 +469,7 @@ ring_status() {
 }
 
 cmd_status() {
-	printf 'accounts_file=%s\n' "$ACCOUNTS_FILE"
+	printf 'accounts_file=%s\n' "$ACCOUNTS_FILE_ORIG"
 	printf 'state_file=%s\n' "$STATE_FILE"
 	if [ -r "$ACCOUNTS_FILE" ]; then
 		printf 'accounts=%s\n' "$(LC_ALL=C awk '
@@ -448,6 +508,7 @@ cmd_reset() {
 	return 1
 }
 
+use_effective_accounts
 case "${1:-next}" in
 	next) cmd_next ;;
 	report)
@@ -458,6 +519,10 @@ case "${1:-next}" in
 	reset) cmd_reset ;;
 	*)
 		printf 'usage: %s [next|report <label> <success|failure|aborted>|status|reset]\n' "$PROG" >&2
+		cleanup_effective_accounts
 		exit 2
 		;;
 esac
+_rr_rc=$?
+cleanup_effective_accounts
+exit "$_rr_rc"

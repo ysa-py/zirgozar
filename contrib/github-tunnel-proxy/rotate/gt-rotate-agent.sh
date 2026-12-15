@@ -32,6 +32,10 @@ CLAIM_SEQ=0
 LOCAL_LEASE_SEQ=0
 PENDING_CLAIM_ID=""
 PENDING_CLAIM_AT=0
+LEASE_HEALTHY_ONCE=0
+LAST_ERROR=""
+CLAIM_KIND="none"
+CLAIM_REASON=""
 
 log() {
 	_msg="$(date '+%Y-%m-%d %H:%M:%S') ${PROG}[${RUN_ID}]: $*"
@@ -246,6 +250,7 @@ load_config() {
 	HEARTBEAT_FILE="$GT_STATE_DIR/heartbeat"
 	APPLIED_FILE="$GT_STATE_DIR/applied"
 	HEALTH_FILE="$GT_STATE_DIR/health.state"
+	RESULT_FILE="$GT_STATE_DIR/last-result"
 	AGENT_LOCK="$GT_STATE_DIR/agent.lock"
 	PENDING_REPORT_DIR="$GT_SESSION_DIR/pending-reports"
 	CURRENT_LINK="$GT_SESSION_DIR/current"
@@ -356,6 +361,7 @@ clear_lease() {
 	LEASE_TOKEN_ENV=""
 	LEASE_MODE=""
 	LEASE_CLAIMED="0"
+	LEASE_HEALTHY_ONCE=0
 	rm -f "$LEASE_FILE" 2>/dev/null
 }
 
@@ -401,18 +407,65 @@ record_health() {
 	return 0
 }
 
+# health_check - is the local tunnel reachable?
+#   1. a configured health_cmd decides on its own (bounded);
+#   2. otherwise a TCP probe of 127.0.0.1:<local_port> is tried with nc -z;
+#   3. when that fails or the installed nc has no -z, a running tunnel process
+#      (pidof <tunnel_match>) still counts as reachable. A single failed port
+#      probe is not proof that the tunnel is down: BusyBox nc builds without
+#      -z, proxies listening on another port and a tunnel that is still
+#      starting must not turn into a misleading "unreachable".
+# Only when the port is refused and no tunnel process runs is it down; a box
+# with neither nc nor pidof cannot disprove health and is treated as reachable.
+
+# record_attempt <mode> <result> <error> - persist the last claim/adoption
+# outcome in <state_dir>/last-result so cmd_status (a different process) can
+# explain why a running agent holds no lease. Atomic write, one sanitized line
+# per field; no token material ever passes through this function.
+record_attempt() {
+	[ -n "${RESULT_FILE:-}" ] || return 0
+	_ra_tmp="${RESULT_FILE}.tmp.$$"
+	if ( umask 077; {
+		printf 'mode=%s\n' "${1:-none}"
+		printf 'result=%s\n' "${2:-}"
+		printf 'error=%s\n' "$(printf '%s' "${3:-}" | tr '\n\r\t' '   ')"
+		printf 'epoch=%s\n' "$(now)"
+	} >"$_ra_tmp" ) 2>/dev/null; then
+		mv -f "$_ra_tmp" "$RESULT_FILE" 2>/dev/null || rm -f "$_ra_tmp" 2>/dev/null
+	else
+		rm -f "$_ra_tmp" 2>/dev/null
+	fi
+	return 0
+}
+
 health_check() {
 	if [ -n "${GT_HEALTH_CMD}" ]; then
 		bounded_run "$GT_HEALTH_TIMEOUT" sh -c "$GT_HEALTH_CMD"
 		return $?
 	fi
+	_hc_port_down=0
 	if command -v nc >/dev/null 2>&1; then
-		bounded_run "$GT_HEALTH_TIMEOUT" nc -z 127.0.0.1 "$GT_LOCAL_PORT"
-		return $?
+		_hc_err="$(nc -z -w 1 127.0.0.1 "$GT_LOCAL_PORT" 2>&1 >/dev/null)"
+		_hc_rc=$?
+		if [ "$_hc_rc" = 0 ]; then
+			return 0
+		fi
+		case "$_hc_err" in
+			*"nvalid option"*|*"nrecognized option"*|*"bad option"*|*"illegal option"*|*"nknown option"*|*"Usage"*|*"usage"*)
+				: ;;
+			*)
+				_hc_port_down=1
+				;;
+		esac
 	fi
-	if command -v pidof >/dev/null 2>&1; then
-		pidof "$GT_TUNNEL_MATCH" >/dev/null 2>&1
-		return $?
+	if command -v pidof >/dev/null 2>&1 && [ -n "${GT_TUNNEL_MATCH:-}" ]; then
+		if pidof "$GT_TUNNEL_MATCH" >/dev/null 2>&1; then
+			return 0
+		fi
+		return 1
+	fi
+	if [ "$_hc_port_down" = 1 ]; then
+		return 1
 	fi
 	return 0
 }
@@ -613,12 +666,21 @@ NEXT_MODE=""
 # A claim may time out after the server has already created the lease. Reusing
 # the same idempotency key for the lease TTL lets the server return that same
 # lease instead of burning a second account. Local fallback clears the key.
+# claim_next [allow-local-fallback]
+#
+# Tries the control plane first, then the persisted offline ring when allowed.
+# On success NEXT_* describes the lease; on failure CLAIM_KIND / CLAIM_REASON
+# describe what was tried and why it produced nothing (these end up in the
+# status reply so the LuCI page can tell a running agent's operator why there
+# is no lease).
 claim_next() { # claim_next <allow-local-fallback 0|1>
 	_allow_local="${1:-0}"
 	NEXT_LEASE_ID=""
 	NEXT_ACCOUNT=""
 	NEXT_TOKEN_ENV=""
 	NEXT_MODE=""
+	CLAIM_KIND="none"
+	CLAIM_REASON=""
 	JSON=""
 	_claim_now="$(now)"
 	if [ -z "$PENDING_CLAIM_ID" ] || [ $((_claim_now - PENDING_CLAIM_AT)) -ge "$GT_LEASE_TTL" ]; then
@@ -627,7 +689,10 @@ claim_next() { # claim_next <allow-local-fallback 0|1>
 		PENDING_CLAIM_AT="$_claim_now"
 	fi
 	_body="{\"owner\":$(json_string "$GT_LABEL"),\"ttlSeconds\":${GT_LEASE_TTL},\"idempotencyKey\":$(json_string "$PENDING_CLAIM_ID"),\"runId\":$(json_string "$RUN_ID")}"
-	if JSON="$(http_post /api/rotation/claim "$_body" 2>/dev/null)"; then
+	_ctl_err=""
+	JSON="$(http_post /api/rotation/claim "$_body" 2>/dev/null)"
+	_hprc=$?
+	if [ "$_hprc" = 0 ]; then
 		if [ -n "$JSON" ]; then
 			_c_lease="$(json_get leaseId)"
 			_c_account="$(json_get account.label)"
@@ -637,26 +702,57 @@ claim_next() { # claim_next <allow-local-fallback 0|1>
 				NEXT_ACCOUNT="$_c_account"
 				NEXT_TOKEN_ENV="$_c_env"
 				NEXT_MODE="control"
+				CLAIM_KIND="control"
 				PENDING_CLAIM_ID=""
 				PENDING_CLAIM_AT=0
 				return 0
 			fi
-			log 'control plane returned an invalid claim response (missing or unsafe leaseId/account.label)'
+			_ctl_err='control plane returned an invalid claim response'
+		else
+			_ctl_err='control plane returned an empty response'
 		fi
+	else
+		case "$_hprc" in
+			127) _ctl_err='no HTTP client on the router (install curl or uclient-fetch)' ;;
+			7|28) _ctl_err="control plane unreachable at ${GT_CONTROL_URL:-<unset>}" ;;
+			22) _ctl_err='control plane rejected the claim (HTTP error)' ;;
+			*) _ctl_err="control plane claim failed (HTTP client status ${_hprc})" ;;
+		esac
 	fi
-	if [ "$_allow_local" = "1" ] && [ "$GT_LOCAL_FALLBACK" = "1" ] && [ -x "$LOCAL_RR" ]; then
-		if _local="$(sh "$LOCAL_RR" next 2>/dev/null)" && valid_label "$_local"; then
-			LOCAL_LEASE_SEQ=$((LOCAL_LEASE_SEQ + 1))
-			NEXT_LEASE_ID="local-${_claim_now}-$$-${LOCAL_LEASE_SEQ}"
-			NEXT_ACCOUNT="$_local"
-			NEXT_TOKEN_ENV=""
-			NEXT_MODE="local"
-			PENDING_CLAIM_ID=""
-			PENDING_CLAIM_AT=0
-			log "control plane unreachable: local round-robin selected ${NEXT_ACCOUNT}"
-			return 0
-		fi
+	log "$_ctl_err"
+
+	if [ "$_allow_local" != "1" ]; then
+		CLAIM_REASON="${_ctl_err}; local fallback was not requested"
+		return 1
 	fi
+	if [ "$GT_LOCAL_FALLBACK" != "1" ]; then
+		CLAIM_REASON="${_ctl_err}; local fallback is disabled in the configuration"
+		return 1
+	fi
+	if [ ! -x "$LOCAL_RR" ]; then
+		CLAIM_REASON="${_ctl_err}; local round-robin helper is missing at ${LOCAL_RR}"
+		return 1
+	fi
+	_local="$(sh "$LOCAL_RR" next 2>/dev/null)"
+	_lrc=$?
+	if [ "$_lrc" = 0 ] && valid_label "$_local"; then
+		LOCAL_LEASE_SEQ=$((LOCAL_LEASE_SEQ + 1))
+		NEXT_LEASE_ID="local-${_claim_now}-$$-${LOCAL_LEASE_SEQ}"
+		NEXT_ACCOUNT="$_local"
+		NEXT_TOKEN_ENV=""
+		NEXT_MODE="local"
+		CLAIM_KIND="local"
+		PENDING_CLAIM_ID=""
+		PENDING_CLAIM_AT=0
+		log "control plane unavailable; offline round-robin selected ${NEXT_ACCOUNT}"
+		return 0
+	fi
+	CLAIM_KIND="local"
+	case "$_lrc" in
+		3) CLAIM_REASON="${_ctl_err}; offline ring: no eligible token account (cooldown, gap or cap)" ;;
+		*) CLAIM_REASON="${_ctl_err}; offline ring: no usable token account in ${GT_TOKEN_DIR:-the token directory}" ;;
+	esac
+	log "local round-robin fallback: ${CLAIM_REASON}"
 	return 1
 }
 
@@ -776,38 +872,66 @@ heartbeat_lease() {
 # failure the previous link is restored and re-verified, and the new lease is
 # reported as failed. A failure to persist state rolls back before the previous
 # lease is released.
+# apply_next_lease - adopt NEXT_*. Clears NEXT_* on every return path and sets
+# LAST_ERROR on failure. A first adoption (no live lease before it) is adopted
+# tentatively when the tunnel has not answered yet, so a cold start that takes
+# longer than the short overlap window is not mistaken for a failed account.
 apply_next_lease() {
 	_new_lease="$NEXT_LEASE_ID"
 	_new_account="$NEXT_ACCOUNT"
 	_new_env="$NEXT_TOKEN_ENV"
 	_new_mode="$NEXT_MODE"
+	LAST_ERROR=""
 	_prev_link="$(current_target)"
+	_had_session=0
+	[ -n "${LEASE_ID:-}" ] && _had_session=1
 
 	if ! stage_session "$_new_account" "$_new_env" "$_new_lease"; then
 		_cur="$(current_target)"
 		if [ "$_cur" != "$_prev_link" ]; then
 			restore_link "$_prev_link" || log "rollback after staging failure failed; previous lease retained"
 		fi
-		report_lease "$_new_lease" "$_new_account" "$_new_mode" failure 'token unavailable or switch hook failed on router' || true
-		return 1
-	fi
-	if ! wait_healthy; then
-		log "warm-up of ${_new_account} failed; rolling back to the previous session"
-		if ! restore_link "$_prev_link"; then
-			log "warm-up failed and rollback failed; previous lease ${LEASE_ID:-none} is retained"
-			report_lease "$_new_lease" "$_new_account" "$_new_mode" failure 'warm-up health check failed and rollback failed' || true
-			return 1
-		fi
-		report_lease "$_new_lease" "$_new_account" "$_new_mode" failure 'warm-up health check failed' || true
+		LAST_ERROR='staging failed: token unavailable, unsafe lease, or switch hook failed on the router'
+		log "$LAST_ERROR"
+		report_lease "$_new_lease" "$_new_account" "$_new_mode" failure "$LAST_ERROR" || true
+		record_attempt "${_new_mode:-none}" "not_adopted" "$LAST_ERROR"
+		NEXT_LEASE_ID=""; NEXT_ACCOUNT=""; NEXT_TOKEN_ENV=""; NEXT_MODE=""
 		return 1
 	fi
 
-	# The new session is live. Persist it before releasing the old lease, so a
-	# crash here can never leave the control plane thinking the old account is
-	# still the owner of this router while LEASE_FILE already names the new one.
+	_new_healthy=1
+	if ! wait_healthy; then
+		if [ "$_had_session" = 1 ]; then
+			log "warm-up of ${_new_account} failed; rolling back to the previous session"
+			if ! restore_link "$_prev_link"; then
+				LAST_ERROR='warm-up health check failed and rollback failed'
+				log "warm-up failed and rollback failed; previous lease ${LEASE_ID:-none} is retained"
+				report_lease "$_new_lease" "$_new_account" "$_new_mode" failure "$LAST_ERROR" || true
+				record_attempt "${_new_mode:-none}" "not_adopted" "$LAST_ERROR"
+				NEXT_LEASE_ID=""; NEXT_ACCOUNT=""; NEXT_TOKEN_ENV=""; NEXT_MODE=""
+				return 1
+			fi
+			LAST_ERROR='warm-up health check failed'
+			log "warm-up of ${_new_account} failed: ${LAST_ERROR}"
+			report_lease "$_new_lease" "$_new_account" "$_new_mode" failure "$LAST_ERROR" || true
+			record_attempt "${_new_mode:-none}" "not_adopted" "$LAST_ERROR"
+			NEXT_LEASE_ID=""; NEXT_ACCOUNT=""; NEXT_TOKEN_ENV=""; NEXT_MODE=""
+			return 1
+		fi
+		_new_healthy=0
+		log "first adoption of ${_new_account}: tunnel is still warming up; adopting the lease under health watch"
+	fi
+
+	# The new session is live (or tentatively adopted as the first one). Persist
+	# it before releasing the old lease, so a crash here can never leave the
+	# control plane thinking the old account is still the owner of this router
+	# while LEASE_FILE already names the new one.
 	_old_lease="${LEASE_ID:-}"
 	_old_account="${LEASE_ACCOUNT:-}"
 	_old_mode="${LEASE_MODE:-}"
+	_old_claimed="${LEASE_CLAIMED:-0}"
+	_old_token_env="${LEASE_TOKEN_ENV:-}"
+	_old_healthy="${LEASE_HEALTHY_ONCE:-0}"
 	LEASE_ID="$_new_lease"
 	LEASE_ACCOUNT="$_new_account"
 	LEASE_TOKEN_ENV="$_new_env"
@@ -818,25 +942,29 @@ apply_next_lease() {
 		LEASE_ID="$_old_lease"
 		LEASE_ACCOUNT="$_old_account"
 		LEASE_MODE="$_old_mode"
-		LEASE_TOKEN_ENV=""
-		LEASE_CLAIMED="0"
+		LEASE_CLAIMED="$_old_claimed"
+		LEASE_TOKEN_ENV="$_old_token_env"
 		restore_link "$_prev_link" || log "rollback after lease-persist failure failed"
-		report_lease "$_new_lease" "$_new_account" "$_new_mode" failure 'could not persist lease state' || true
+		LAST_ERROR='could not persist lease state'
+		report_lease "$_new_lease" "$_new_account" "$_new_mode" failure "$LAST_ERROR" || true
+		record_attempt "${_new_mode:-none}" "not_adopted" "$LAST_ERROR"
+		NEXT_LEASE_ID=""; NEXT_ACCOUNT=""; NEXT_TOKEN_ENV=""; NEXT_MODE=""
 		return 1
 	fi
+	LEASE_HEALTHY_ONCE="$_new_healthy"
 	mark_applied "$_new_lease" || log "could not record the applied lease id"
 
 	if [ -n "$_old_lease" ] && [ "$_old_lease" != "$_new_lease" ]; then
-		if ! report_lease "$_old_lease" "$_old_account" "$_old_mode" success ''; then
+		if [ "$_old_healthy" != 1 ]; then
+			report_lease "$_old_lease" "$_old_account" "$_old_mode" aborted 'replaced before the tunnel became healthy' || true
+		elif ! report_lease "$_old_lease" "$_old_account" "$_old_mode" success ''; then
 			log "previous lease ${_old_lease} release is queued; it will be retried"
 		fi
 	fi
 	cleanup_sessions
-	log "active account is now ${LEASE_ACCOUNT} (lease ${LEASE_ID}, mode ${LEASE_MODE})"
-	NEXT_LEASE_ID=""
-	NEXT_ACCOUNT=""
-	NEXT_TOKEN_ENV=""
-	NEXT_MODE=""
+	record_attempt "${_new_mode:-none}" "adopted" ""
+	log "active account is now ${LEASE_ACCOUNT} (lease ${LEASE_ID}, mode ${LEASE_MODE}, health ${_new_healthy})"
+	NEXT_LEASE_ID=""; NEXT_ACCOUNT=""; NEXT_TOKEN_ENV=""; NEXT_MODE=""
 	return 0
 }
 
@@ -887,6 +1015,10 @@ cmd_run() {
 	LEASE_TOKEN_ENV=""
 	LEASE_MODE=""
 	LEASE_CLAIMED="0"
+	LEASE_HEALTHY_ONCE=0
+	LAST_ERROR=""
+	CLAIM_KIND="none"
+	CLAIM_REASON=""
 	NEXT_LEASE_ID=""
 	NEXT_ACCOUNT=""
 	NEXT_TOKEN_ENV=""
@@ -962,13 +1094,24 @@ cmd_run() {
 			FORCE_SWITCH=1
 		fi
 
+
 		if [ -z "${LEASE_ID:-}" ]; then
-			if claim_next 1 && apply_next_lease; then
-				OFFLINE=0
-				FAILS=0
+			if claim_next 1; then
+				if apply_next_lease; then
+					OFFLINE=0
+					FAILS=0
+				else
+					OFFLINE=$((OFFLINE + 1))
+					log "lease hand-off failed on this router (attempt ${OFFLINE}): ${LAST_ERROR:-unknown}"
+					_sleep=$((OFFLINE * 2000))
+					[ "$_sleep" -gt 10000 ] && _sleep=10000
+					sleep_ms "$_sleep"
+					continue
+				fi
 			else
 				OFFLINE=$((OFFLINE + 1))
-				log "no account available right now (attempt ${OFFLINE}); the previous session keeps serving"
+				record_attempt "${CLAIM_KIND:-none}" "no_lease" "${CLAIM_REASON:-no eligible account}"
+				log "no account available right now (attempt ${OFFLINE}): ${CLAIM_REASON:-pool is empty}"
 				_sleep=$((OFFLINE * 2000))
 				[ "$_sleep" -gt 10000 ] && _sleep=10000
 				sleep_ms "$_sleep"
@@ -981,20 +1124,40 @@ cmd_run() {
 		record_health "$_hc"
 		if [ "$_hc" = 0 ]; then
 			FAILS=0
+			if [ "${LEASE_HEALTHY_ONCE:-0}" != 1 ]; then
+				LEASE_HEALTHY_ONCE=1
+				log "tunnel is healthy on ${LEASE_ACCOUNT} (lease ${LEASE_ID})"
+			fi
 		else
 			FAILS=$((FAILS + 1))
 			log "health check failed (${FAILS}/${GT_HEALTH_FAIL_LIMIT}) on ${LEASE_ACCOUNT}"
+			if [ "${LEASE_HEALTHY_ONCE:-0}" != 1 ]; then
+				# The tunnel has not been healthy once since this lease was adopted:
+				# a cold start may still be in flight or the local tunnel is down. That
+				# is not this account's fault, so the lease is kept, nothing is
+				# reported as an account failure and no rotation is attempted for it.
+				if [ "$FORCE_SWITCH" = "1" ]; then
+					log 'switch request held back: the tunnel has not been healthy on this lease yet'
+				fi
+				FORCE_SWITCH=0
+				heartbeat_lease
+				sleep_ms "$((GT_HEALTH_INTERVAL * 1000))"
+				continue
+			fi
 			if [ "$FAILS" -ge "$GT_HEALTH_FAIL_LIMIT" ] || [ "$FORCE_SWITCH" = "1" ]; then
-				# The control plane puts this account on an exponential cooldown,
-				# so the next claim immediately moves to a different account.
-				report_lease "$LEASE_ID" "$LEASE_ACCOUNT" "$LEASE_MODE" failure "health check failed ${FAILS} times" || true
+				# A tunnel that was healthy on this lease and stopped answering is
+				# charged to the account so the next claim moves to another one.
+				_hfail="health check failed ${FAILS} times"
+				LAST_ERROR="$_hfail"
+				log "releasing ${LEASE_ID} on ${LEASE_ACCOUNT}: ${_hfail}"
+				report_lease "$LEASE_ID" "$LEASE_ACCOUNT" "$LEASE_MODE" failure "$_hfail" || true
+				record_attempt "${LEASE_MODE:-none}" "released" "$_hfail"
 				clear_lease
 				FORCE_SWITCH=0
 				FAILS=0
 				continue
 			fi
 		fi
-
 		if [ "$FORCE_SWITCH" = "1" ] || { [ "$(lease_age)" -ge "$GT_ROTATE_AFTER" ] && [ "$(now)" -ge "$ROTATE_RETRY_AT" ]; }; then
 			if claim_next 1 && apply_next_lease; then
 				ROTATE_FAILS=0
@@ -1039,7 +1202,7 @@ cmd_claim() {
 		report_lease "$NEXT_LEASE_ID" "$NEXT_ACCOUNT" "$NEXT_MODE" aborted 'one-shot claim released' || true
 		return 0
 	fi
-	printf 'no account available\n' >&2
+	printf 'no account available: %s\n' "${CLAIM_REASON:-pool is empty}" >&2
 	return 1
 }
 
@@ -1086,6 +1249,32 @@ cmd_status() {
 		_hstate="unknown"
 	fi
 	printf 'health=%s\n' "$_hstate"
+	# Last claim/adoption outcome recorded by the running agent: lets the LuCI
+	# page explain a missing lease without guessing. Diagnostic only; the token
+	# never passes through this file.
+	_la_mode=""
+	_la_result=""
+	_la_error=""
+	_la_epoch=0
+	if [ -r "$RESULT_FILE" ]; then
+		while IFS= read -r _la_line; do
+			case "$_la_line" in
+				mode=*) _la_mode="${_la_line#mode=}" ;;
+				result=*) _la_result="${_la_line#result=}" ;;
+				error=*) _la_error="${_la_line#error=}" ;;
+				epoch=*) _la_epoch="${_la_line#epoch=}" ;;
+			esac
+		done <"$RESULT_FILE"
+	fi
+	case "$_la_epoch" in ''|*[!0-9]*) _la_epoch=0 ;; esac
+	if [ -n "$_la_mode" ] || [ -n "$_la_result" ]; then
+		_la_age=$(( $(now) - _la_epoch ))
+		[ "$_la_age" -lt 0 ] && _la_age=0
+		printf 'last_mode=%s\n' "$_la_mode"
+		printf 'last_result=%s\n' "$_la_result"
+		printf 'last_error=%s\n' "$_la_error"
+		printf 'last_age=%s\n' "$_la_age"
+	fi
 	if [ -d "$PENDING_REPORT_DIR" ]; then
 		_pc=0
 		for _pf in "$PENDING_REPORT_DIR"/report.*; do

@@ -2,14 +2,24 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # propagate-github-tunnel.sh - install the account-rotation workflow in a
-# repository owned by EVERY GitHub account of a token pool.
+# repository owned by the selected GitHub accounts of a token pool.
 #
-# Runs on a workstation (needs git, node and - unless --dry-run is used - gh).
-# Nothing is created, pushed or stored unless --dry-run is omitted explicitly.
+# Runs on a workstation (needs git, node and - unless only previewing - gh).
+# PREVIEW IS THE DEFAULT: nothing is created, cloned, pushed or stored unless
+# --apply is given explicitly. --only <labels> restricts provisioning to the
+# named pool accounts, so a token that is merely present in the pool is never
+# provisioned by accident.
 #
 #   export GT_TOKENS_JSON='{"alpha":"<token>","bravo":"<token>"}'
-#   sh propagate-github-tunnel.sh --dry-run
-#   sh propagate-github-tunnel.sh --repo gh-tunnel            # private by default
+#   sh propagate-github-tunnel.sh                               # preview only
+#   sh propagate-github-tunnel.sh --only alpha --apply          # one account
+#   sh propagate-github-tunnel.sh --apply --enable-rotation     # all, opted in
+#
+# The pushed workflow does not execute in a brand-new repository: scheduled runs
+# are skipped until the repository variable GT_ROTATE_ENABLED=true exists, and a
+# manual run without that variable only previews or needs confirm=rotate.
+# --enable-rotation sets that variable after a successful push; without it the
+# repositories stay inert for scheduled runs.
 #
 # Per account it verifies the token with `gh api user`, creates the private
 # repository when missing, pushes .github/workflows/gt-rotate-dispatch.yml and
@@ -33,7 +43,10 @@ SOURCE_DIR="$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd || true)"
 REPO_NAME="gh-tunnel"
 VISIBILITY="--private"
 SHARE_POOL=0
-DRY_RUN=0
+APPLY=0
+DRY_RUN=1
+ENABLE_ROTATION=0
+ONLY_LABELS=""
 BRANCH="main"
 
 usage() {
@@ -45,9 +58,15 @@ usage: propagate-github-tunnel.sh [options]
   --public             create the repository as public (explicit opt-in)
   --branch <name>      target branch (default: main)
   --source <dir>       project root that contains .github/ (default: detected)
+  --only <a,b>         provision only these pool labels (others are left untouched)
+  --apply              really provision: verify tokens, clone/create repositories,
+                       push the workflow and store the repository secret
+  --dry-run            preview only; change nothing (this is also the default)
+  --enable-rotation    after a successful push set the repository variable
+                       GT_ROTATE_ENABLED=true for each provisioned repository;
+                       without it scheduled runs stay skipped
   --share-pool         store the whole pool JSON in every repository secret
                        (warning: any one repository can then expose all tokens)
-  --dry-run            print what would happen, change nothing
   -h, --help           this help
 
 env: GT_TOKENS_JSON  {"<label>":"<token>", ...}   (required)
@@ -56,7 +75,8 @@ token permissions:
   classic PAT          scopes: repo, workflow
   fine-grained PAT     Administration RW (create/administer repositories),
                        Contents RW (push), Workflows RW (.github/workflows),
-                       Secrets RW (repository secrets); Metadata read is implied
+                       Secrets RW (repository secrets), Variables RW only when
+                       --enable-rotation is used; Metadata read is implied
   GitHub App token     the same repository permissions as fine-grained
 EOF
 }
@@ -98,9 +118,22 @@ while [ "$#" -gt 0 ]; do
 			SHARE_POOL=1
 			shift
 			;;
-		--dry-run)
-			DRY_RUN=1
+		--apply)
+			APPLY=1
 			shift
+			;;
+		--dry-run)
+			APPLY=0
+			shift
+			;;
+		--enable-rotation)
+			ENABLE_ROTATION=1
+			shift
+			;;
+		--only)
+			need_value "$@"
+			ONLY_LABELS="$2"
+			shift 2
 			;;
 		-h|--help)
 			usage
@@ -113,6 +146,10 @@ while [ "$#" -gt 0 ]; do
 			;;
 	esac
 done
+
+# --apply is the only way to leave preview mode; the same applies when both
+# flags are given and --dry-run comes last.
+DRY_RUN=$((1 - APPLY))
 
 fail_usage() {
 	printf '%s\n' "$*" >&2
@@ -179,6 +216,22 @@ LABELS="$(node -e '
 	printf 'GT_TOKENS_JSON has no accounts\n' >&2
 	exit 1
 }
+
+if [ -n "$ONLY_LABELS" ]; then
+	LABELS="$(GT_LABELS="$LABELS" GT_ONLY="$ONLY_LABELS" node -e '
+		const labels = (process.env.GT_LABELS || "").split("\n").filter(Boolean);
+		const wanted = (process.env.GT_ONLY || "").split(",").map((s) => s.trim()).filter(Boolean);
+		if (!wanted.length) { console.error("--only needs at least one label"); process.exit(2); }
+		const re = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+		for (const w of wanted) {
+			if (!re.test(w)) { console.error("invalid label in --only: " + JSON.stringify(w)); process.exit(2); }
+			if (!labels.includes(w)) console.error("warning: " + w + " is not in GT_TOKENS_JSON; ignored");
+		}
+		const chosen = labels.filter((l) => wanted.includes(l));
+		if (!chosen.length) { console.error("no --only label matches GT_TOKENS_JSON"); process.exit(2); }
+		process.stdout.write(chosen.join("\n"));
+	')" || exit 2
+fi
 
 # Two labels holding the same credential are ONE GitHub account, not two. Say so
 # loudly: the repository of that account is provisioned once per label and each
@@ -286,12 +339,30 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	else
 		printf '  * secret GT_TOKENS_JSON stored for %s/%s (one account: %s)\n' "$_p_owner" "$_p_repo" "$_p_label"
 	fi
+
+	# Execution opt-in for this repository. Without this variable the pushed
+	# workflow skips every scheduled run, so a freshly created repository cannot
+	# start rotating accounts on its own.
+	if [ "${ENABLE_ROTATION:-0}" = '1' ]; then
+		if GH_TOKEN="$_p_token" gh variable set GT_ROTATE_ENABLED --body true --repo "$_p_owner/$_p_repo" >/dev/null 2>&1; then
+			printf '  * rotation enabled for %s/%s (GT_ROTATE_ENABLED=true)\n' "$_p_owner" "$_p_repo"
+		else
+			printf '  ! %s/%s: could not set the repository variable GT_ROTATE_ENABLED (needs repo scope or Variables write); the repository stays disabled for scheduled runs\n' "$_p_owner" "$_p_repo" >&2
+			return 1
+		fi
+	else
+		printf '  - rotation stays disabled for %s/%s: scheduled runs are skipped until the repository variable GT_ROTATE_ENABLED=true is set (re-run with --enable-rotation)\n' "$_p_owner" "$_p_repo"
+	fi
+
 }
 
 printf 'source: %s\nrepository: %s (%s), branch %s%s\n' \
 	"$SOURCE_DIR" "$REPO_NAME" "$VISIBILITY" "$BRANCH" "$([ "$DRY_RUN" = '1' ] && printf ' [dry-run]' || true)"
 if [ "$SHARE_POOL" = '1' ]; then
 	printf 'warning: --share-pool is enabled; every target repository secret will contain all account tokens\n'
+fi
+if [ "$DRY_RUN" = '1' ] && [ "$ENABLE_ROTATION" = '1' ]; then
+	printf 'note: with --apply the provisioned repositories would also get the opt-in variable GT_ROTATE_ENABLED=true\n'
 fi
 printf '\n'
 
@@ -352,8 +423,9 @@ done
 printf '\nsummary: applied=%s skipped=%s failed=%s\n' "$applied" "$skipped" "$failed"
 if [ "$DRY_RUN" = '1' ]; then
 	printf 'dry-run complete: no repository, branch or secret was changed.\n'
+	printf 'preview only: re-run with --apply to provision; add --enable-rotation to opt the new repositories into scheduled runs.\n'
 else
-	printf 'Each repository runs one selected account per execution; the Actions workflow verifies credentials and does not host a tunnel.\n'
+	printf 'Provisioned repositories hold the control-plane workflow only; scheduled runs stay skipped until the repository variable GT_ROTATE_ENABLED=true is set. The workflow verifies credentials and does not host a tunnel.\n'
 fi
 [ "$failed" -eq 0 ] || exit 1
 [ "$skipped" -eq 0 ] || exit 1

@@ -605,6 +605,10 @@ test("hardening: the dispatch workflow uses peek for dry runs and never reports 
   assert.equal(workflow.split("key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}").length - 1, 2, "restore and save must use a per-attempt cache key so a re-run can persist the state it just advanced");
   assert.match(workflow, /github\.event\.repository\.default_branch/, "the pool step must know which branch owns the branch-scoped cache");
   assert.match(workflow, /branch-scoped Actions cache/);
+  assert.match(workflow, /vars\.GT_ROTATE_ENABLED == 'true'/, "scheduled runs must require the repository opt-in variable");
+  assert.match(workflow, /inputs\.confirm == 'rotate'/, "a real manual run in a repository that is not enabled needs confirm=rotate");
+  assert.match(workflow, /^    if: \$\{\{ vars\.GT_ROTATE_ENABLED == 'true' /m, "the execution guard must be a job-level condition so a skipping run checks out and executes nothing");
+  assert.match(workflow, /description: "Type 'rotate' to allow one real run/, "the confirm input must explain itself in the dispatch form");
   assert.match(workflow, /refusing to rotate from/);
 	assert.doesNotMatch(workflow, /echo[^\n]*(?:\$\{?GT_TOKENS_JSON|steps\.pick\.outputs\.token)/, "the workflow must not echo the pool or the selected token");
 });
@@ -880,6 +884,11 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     'classic token lacks required scope(s)',
     'Xx]-[Oo][Aa]uth-[Ss]copes',
     'token permissions:',
+    '--enable-rotation',
+    '--only',
+    'ENABLE_ROTATION',
+    'GT_ROTATE_ENABLED',
+    'rotation stays disabled',
   ]) {
     assert.ok(src.includes(needle), `propagate-github-tunnel.sh is missing: ${needle}`);
   }
@@ -950,7 +959,7 @@ test("hardening+integration: propagation stores each repository secret under the
   writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
   try {
-    const run = spawnSync("sh", [PROPAGATE, "--repo", "gh-tunnel", "--source", ROOT], {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--repo", "gh-tunnel", "--source", ROOT], {
       encoding: "utf8",
       timeout: 60_000,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GT_TOKENS_JSON: JSON.stringify(pool), CAPTURE_DIR: capture },
@@ -959,6 +968,7 @@ test("hardening+integration: propagation stores each repository secret under the
     assert.match(run.stderr, /labels alpha, bravo share one credential/, "duplicate credentials must be reported");
     assert.match(run.stdout, /-> account acct-alpha/);
     assert.match(run.stdout, /-> account acct-charlie/);
+    assert.match(run.stdout, /rotation stays disabled for acct-alpha\/gh-tunnel/, "without --enable-rotation a new repository must not be opted into scheduled runs");
     assert.equal((run.stdout.match(/-> account acct-alpha/g) ?? []).length, 2, "both labels of the shared credential are provisioned");
 
     const count = Number(readFileSync(join(capture, "secret.count"), "utf8").trim());
@@ -1112,7 +1122,7 @@ test("hardening+integration: a classic token without the workflow scope is skipp
   writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
   try {
-    const run = spawnSync("sh", [PROPAGATE, "--repo", "gh-tunnel", "--source", ROOT], {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--repo", "gh-tunnel", "--source", ROOT], {
       encoding: "utf8", timeout: 60_000,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GT_TOKENS_JSON: JSON.stringify({ dave: token }), CAPTURE_DIR: capture },
     });
@@ -1122,6 +1132,254 @@ test("hardening+integration: a classic token without the workflow scope is skipp
     assert.ok(!run.stdout.includes(token) && !run.stderr.includes(token), "the token must never be echoed");
     assert.equal(existsSync(join(capture, "git.log")), false, "no git command may run for a token that cannot push workflow files");
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function singleStoredTokenFixture(env) {
+  const tokenDir = env.GT_TOKEN_DIR;
+  const sessionDir = env.GT_SESSION_DIR;
+  rmSync(tokenDir, { recursive: true, force: true });
+  mkdirSync(tokenDir, { recursive: true });
+  writeFileSync(join(tokenDir, "shm37944"), "unit-test-shm37944-credential-0123456789", { mode: 0o600 });
+  // A tuning list whose labels have no token files: exactly the setup that used
+  // to leave a running agent with no lease even though a token was stored.
+  writeFileSync(join(sessionDir, "accounts.list"), "# tuning only\ngt-alpha 300 900 8 60 90\ngt-bravo 300 900 8 60 90\n", { mode: 0o600 });
+}
+
+test("hardening: the offline ring is built from token files, ignores stale tuning labels and cleans its temporary list", () => {
+  const dir = tempDir();
+  const tokens = join(dir, "tokens");
+  mkdirSync(tokens, { recursive: true });
+  writeFileSync(join(tokens, "shm37944"), "unit-test-shm37944-credential-0123456789", { mode: 0o600 });
+  writeFileSync(join(tokens, "tiny"), "", { mode: 0o600 });
+  const accounts = join(dir, "accounts.list");
+  writeFileSync(accounts, "shm37944 120 600 5 30 10\ngt-alpha 300 900 8 60 90\ngt-bravo 300 900 8 60 90\n");
+  const state = join(dir, "rotation.state");
+  const env = { ...process.env, GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state, GT_TOKEN_DIR: tokens, GT_LOCAL_NOW: "2000000000" };
+  try {
+    const next = spawnSync("sh", [LOCAL_RR, "next"], { encoding: "utf8", env, timeout: 30_000 });
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(next.stdout.trim(), "shm37944", "the only usable account is the stored token label, not a stale label from accounts.list");
+    const st = readFileSync(state, "utf8");
+    assert.match(st, /^u shm37944 2000000000$/m);
+    assert.match(st, /^c shm37944$/m);
+    assert.doesNotMatch(st, /gt-alpha|gt-bravo|tiny/);
+    const status = spawnSync("sh", [LOCAL_RR, "status"], { encoding: "utf8", env, timeout: 30_000 });
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stdout, /^accounts=1$/m);
+    assert.match(status.stdout, /^cursor=shm37944$/m);
+    assert.match(status.stdout, /^ring shm37944 state=gap retry=1[0-2]\d /m, "the tuning line for the token label is applied (120s gap + jitter below 10s)");
+    assert.doesNotMatch(status.stdout, /^ring gt-alpha/m, "a tuning entry without a token file is not an account");
+    assert.doesNotMatch(status.stdout, /tiny/, "an empty token file is not an account");
+    assert.equal(readdirSync(tmpdir()).filter((name) => name.startsWith("gt-rr-accounts.")).length, 0, "the temporary merged list is removed before exit");
+    // Without a token directory (manual CLI use) the static list keeps working unchanged.
+    const legacy = spawnSync("sh", [LOCAL_RR, "status"], { encoding: "utf8", env: { ...env, GT_TOKEN_DIR: "" }, timeout: 30_000 });
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.match(legacy.stdout, /^ring gt-alpha /m, "manual use of accounts.list keeps working");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: --only narrows provisioning to named labels and --enable-rotation is the only way to opt a new repository into scheduled runs (fake gh/git)", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  const tokenAlpha = "unit-test-alpha-credential";
+  const tokenDelta = "unit-test-delta-credential";
+  const pool = { alpha: tokenAlpha, delta: tokenDelta };
+  const fakeGit = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
+    "exit 0",
+    "",
+  ].join("\n");
+  const fakeGh = [
+    "#!/bin/sh",
+    'cmd="$1"; shift',
+    'case "$cmd" in',
+    "  api)",
+    '    case "$1" in',
+    '      user) case "$GH_TOKEN" in *alpha*) printf \'acct-alpha\\n\' ;; *delta*) printf \'acct-delta\\n\' ;; *) exit 1 ;; esac ;;',
+    "      -i) exit 0 ;;",
+    "      *) exit 1 ;;",
+    "    esac ;;",
+    "  repo)",
+    '    case "$1" in',
+    "      view) exit 1 ;;",
+    "      create) exit 0 ;;",
+    "      *) exit 1 ;;",
+    "    esac ;;",
+    "  secret)",
+    '    [ "$1" = set ] || exit 1',
+    '    cat > "$CAPTURE_DIR/secret.json"',
+    "    exit 0 ;;",
+    "  variable)",
+    '    [ "$1" = set ] || exit 1',
+    '    printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/variable.log"',
+    "    exit 0 ;;",
+    "  *) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GT_TOKENS_JSON: JSON.stringify(pool), CAPTURE_DIR: capture };
+  try {
+    // Default mode is preview: even --enable-rotation changes nothing without --apply.
+    const preview = spawnSync("sh", [PROPAGATE, "--repo", "gh-tunnel", "--source", ROOT, "--enable-rotation"], { encoding: "utf8", timeout: 60_000, env });
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /preview only: re-run with --apply/);
+    assert.equal(existsSync(join(capture, "secret.json")), false, "preview must not upload a secret");
+    assert.equal(existsSync(join(capture, "variable.log")), false, "preview must not set a variable");
+
+    // --only delta --apply: only delta is provisioned; no opt-in for scheduled runs.
+    const only = spawnSync("sh", [PROPAGATE, "--apply", "--only", "delta", "--repo", "gh-tunnel", "--source", ROOT], { encoding: "utf8", timeout: 60_000, env });
+    assert.equal(only.status, 0, `${only.stdout}\n${only.stderr}`);
+    assert.match(only.stdout, /-> account acct-delta/);
+    assert.doesNotMatch(only.stdout, /-> account acct-alpha/, "--only must leave the other pool accounts untouched");
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.match(gitLog, /remote add origin https:\/\/github\.com\/acct-delta\/gh-tunnel\.git/);
+    assert.doesNotMatch(gitLog, /acct-alpha/, "nothing may be cloned, created or pushed for a label excluded by --only");
+    assert.match(only.stdout, /rotation stays disabled for acct-delta\/gh-tunnel/);
+    assert.equal(existsSync(join(capture, "variable.log")), false, "without --enable-rotation no repository variable may be set");
+
+    // Explicit opt-in: the variable is set, for the selected label only.
+    const enabled = spawnSync("sh", [PROPAGATE, "--apply", "--enable-rotation", "--only", "delta", "--repo", "gh-tunnel", "--source", ROOT], { encoding: "utf8", timeout: 60_000, env });
+    assert.equal(enabled.status, 0, `${enabled.stdout}\n${enabled.stderr}`);
+    assert.match(enabled.stdout, /rotation enabled for acct-delta\/gh-tunnel/);
+    const variable = readFileSync(join(capture, "variable.log"), "utf8");
+    assert.match(variable, /^set GT_ROTATE_ENABLED --body true --repo acct-delta\/gh-tunnel$/m);
+    assert.doesNotMatch(variable, /acct-alpha/);
+    assert.ok(!(enabled.stdout + enabled.stderr + only.stdout + only.stderr).includes(tokenAlpha), "tokens must never be echoed");
+    assert.ok(!(enabled.stdout + enabled.stderr + only.stdout + only.stderr).includes(tokenDelta), "tokens must never be echoed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: a single stored token is enough for the offline ring; the agent adopts a local lease and status reports it", async () => {
+  const dir = tempDir();
+  const fixture = makeAgentFixture(dir, "http://127.0.0.1:9", "true", { GT_LOCAL_FALLBACK: "1", GT_LOCAL_RR: LOCAL_RR, GT_ROTATE_AFTER: "3600" });
+  singleStoredTokenFixture(fixture.env);
+  const agent = startAgent(fixture.env);
+  const stateDir = fixture.stateDir;
+  const sessionDir = join(stateDir, "..", "sessions");
+  const leaseFile = join(stateDir, "lease");
+  const leaseText = () => { try { return readFileSync(leaseFile, "utf8"); } catch { return ""; } };
+  try {
+    await waitFor(() => /^LEASE_ACCOUNT=shm37944$/m.test(leaseText()), 35_000, `the stored token never became a local lease; logs:\n${agent.logs()}`);
+    const lease = leaseText();
+    assert.match(lease, /^LEASE_MODE=local$/m);
+    assert.match(lease, /^LEASE_ID=local-/m, "a local lease id includes the epoch, pid and a sequence");
+    const rrState = join(sessionDir, "rotation.state");
+    const st = readFileSync(rrState, "utf8");
+    assert.match(st, /^c shm37944$/m, "the cursor is the account that was selected");
+    assert.match(st, /^u shm37944 \d+$/m);
+    assert.doesNotMatch(st, /^u gt-(alpha|bravo) /m, "stale tuning labels must never be selected");
+    assert.doesNotMatch(st, /^f shm37944 /m, "the account must not be on cooldown");
+    const current = readlinkSync(join(sessionDir, "current"));
+    assert.match(current, /\/sessions\/shm37944-local-/);
+    assert.equal(readFileSync(join(current, "token"), "utf8").trim(), "unit-test-shm37944-credential-0123456789");
+    assert.equal(statSync(join(current, "token")).mode & 0o777, 0o600);
+
+    const status = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: fixture.env, timeout: 20_000 });
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stdout, /^lease=local-[^ ]+ account=shm37944 mode=local age=\d+s$/m);
+    assert.match(status.stdout, /^health=ok$/m);
+    assert.match(status.stdout, /^last_mode=local$/m);
+    assert.match(status.stdout, /^last_result=adopted$/m);
+    assert.match(status.stdout, /^last_error=$/m, "a successful adoption has no error");
+    assert.match(status.stdout, /^last_age=\d+$/m);
+
+    const rrEnv = { ...fixture.env, GT_ACCOUNTS_FILE: join(sessionDir, "accounts.list"), GT_STATE_FILE: rrState };
+    const rrStatus = spawnSync("sh", [LOCAL_RR, "status"], { encoding: "utf8", env: rrEnv, timeout: 20_000 });
+    assert.equal(rrStatus.status, 0, rrStatus.stderr);
+    assert.match(rrStatus.stdout, /^accounts=1$/m);
+    assert.match(rrStatus.stdout, /^cursor=shm37944$/m);
+    assert.match(rrStatus.stdout, /^ring shm37944 state=/m, "the page's ring is built from the stored token");
+    assert.doesNotMatch(rrStatus.stdout, /^ring gt-alpha/m);
+
+    const all = agent.logs() + status.stdout + rrStatus.stdout;
+    assert.doesNotMatch(all, /unit-test-shm37944-credential/, "the token must never reach logs or status output");
+    assert.match(agent.logs(), /offline round-robin selected shm37944/);
+  } finally {
+    await stopAgent(agent.child);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: a first lease is adopted while the tunnel is still warming up, kept without an account penalty, and stays once it becomes healthy", async () => {
+  const dir = tempDir();
+  const flag = join(dir, "healthy");
+  const fixture = makeAgentFixture(dir, "http://127.0.0.1:9", "true", {
+    GT_LOCAL_FALLBACK: "1", GT_LOCAL_RR: LOCAL_RR, GT_ROTATE_AFTER: "3600",
+    GT_HEALTH_CMD: `test -f '${flag}'`, GT_HEALTH_INTERVAL: "1",
+  });
+  singleStoredTokenFixture(fixture.env);
+  const agent = startAgent(fixture.env);
+  const stateDir = fixture.stateDir;
+  const leaseFile = join(stateDir, "lease");
+  const rrState = join(fixture.env.GT_SESSION_DIR, "rotation.state");
+  const leaseText = () => { try { return readFileSync(leaseFile, "utf8"); } catch { return ""; } };
+  const healthText = () => { try { return readFileSync(join(stateDir, "health.state"), "utf8"); } catch { return ""; } };
+  try {
+    await waitFor(() => /^LEASE_ACCOUNT=shm37944$/m.test(leaseText()), 35_000, `the first lease was not adopted tentatively; logs:\n${agent.logs()}`);
+    assert.match(leaseText(), /^LEASE_MODE=local$/m);
+    // Give the loop several failing probes: the never-healthy lease must stay,
+    // with no failure recorded for the account (that would cool it down).
+    await delay(2300);
+    assert.match(leaseText(), /^LEASE_ACCOUNT=shm37944$/m, "a tunnel that is still down must not release the first lease");
+    assert.doesNotMatch(readFileSync(rrState, "utf8"), /^f shm37944 /m, "the account is not charged for a tunnel that has never been healthy");
+    const before = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: fixture.env, timeout: 20_000 });
+    assert.equal(before.status, 0, before.stderr);
+    assert.match(before.stdout, /^health=fail$/m, "the tunnel is honestly reported as not yet reachable");
+    assert.match(before.stdout, /^lease=local-[^ ]+ account=shm37944 mode=local/m);
+
+    writeFileSync(flag, "ok");
+    await waitFor(() => /^ok \d+$/m.test(healthText()), 15_000, `the tunnel never became healthy in the agent's view; logs:\n${agent.logs()}`);
+    await delay(300);
+    assert.match(readFileSync(leaseFile, "utf8"), /^LEASE_ACCOUNT=shm37944$/m, "the same lease is kept once the tunnel is healthy");
+    assert.doesNotMatch(readFileSync(rrState, "utf8"), /^f shm37944 /m);
+    const after = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: fixture.env, timeout: 20_000 });
+    assert.equal(after.status, 0, after.stderr);
+    assert.match(after.stdout, /^health=ok$/m);
+    assert.match(after.stdout, /^last_result=adopted$/m);
+    assert.match(agent.logs(), /first adoption of shm37944: tunnel is still warming up; adopting the lease under health watch/);
+    assert.match(agent.logs(), /tunnel is healthy on shm37944/);
+  } finally {
+    await stopAgent(agent.child);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hardening+integration: an account is charged only after its lease has been healthy; a tunnel failure then reports failure and clears the lease", async () => {
+  const dir = tempDir();
+  const flag = join(dir, "healthy");
+  writeFileSync(flag, "ok");
+  const fixture = makeAgentFixture(dir, "http://127.0.0.1:9", "true", {
+    GT_LOCAL_FALLBACK: "1", GT_LOCAL_RR: LOCAL_RR, GT_ROTATE_AFTER: "3600",
+    GT_HEALTH_CMD: `test -f '${flag}'`, GT_HEALTH_INTERVAL: "1", GT_HEALTH_FAIL_LIMIT: "1",
+  });
+  singleStoredTokenFixture(fixture.env);
+  const agent = startAgent(fixture.env);
+  const rrState = join(fixture.env.GT_SESSION_DIR, "rotation.state");
+  const leaseText = () => { try { return readFileSync(join(fixture.stateDir, "lease"), "utf8"); } catch { return ""; } };
+  try {
+    await waitFor(() => /^LEASE_ACCOUNT=shm37944$/m.test(leaseText()), 35_000, `no healthy initial lease; logs:\n${agent.logs()}`);
+    await waitFor(() => /^ok \d+$/m.test(readFileSync(join(fixture.stateDir, "health.state"), "utf8")), 10_000, `initial health did not become ok; logs:\n${agent.logs()}`);
+    rmSync(flag, { force: true });
+    await waitFor(() => /^f shm37944 \d+$/m.test(readFileSync(rrState, "utf8")), 15_000, `the tunnel failure after a healthy lease was not reported as an account failure; logs:\n${agent.logs()}`);
+    await waitFor(() => !/^LEASE_ACCOUNT=shm37944$/m.test(leaseText()), 10_000, `the lease was not released after reporting the failure; logs:\n${agent.logs()}`);
+    assert.match(readFileSync(rrState, "utf8"), /^e shm37944 \d+$/m, "the failure streak is recorded");
+    assert.match(agent.logs(), /active account is now shm37944 \(lease local-/);
+    assert.match(agent.logs(), /releasing local-[^ ]+ on shm37944: health check failed/);
+  } finally {
+    await stopAgent(agent.child);
     rmSync(dir, { recursive: true, force: true });
   }
 });

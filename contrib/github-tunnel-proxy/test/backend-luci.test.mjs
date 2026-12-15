@@ -180,6 +180,10 @@ case "\${1:-}" in
       echo "lease=none"
       echo "health=ok"
       echo "pending_reports=0"
+      echo "last_mode=local"
+      echo "last_result=no_lease"
+      echo "last_error=control plane unreachable at http://192.168.1.10:3000; offline ring: no eligible token account"
+      echo "last_age=7"
     }
     ;;
   request-switch) printf 'request-switch\\n' >> "$RIG_RUN/agent.log"; exit 0 ;;
@@ -351,6 +355,11 @@ test("luci backend end-to-end: token-add persists the account and the page sees 
     assert.equal(empty.json.local_rr_present, true);
     assert.equal(empty.json.running, false);
     assert.equal(empty.json.accounts && Object.keys(empty.json.accounts).length, 0);
+    assert.equal(empty.json.last_mode, "local", "the agent's last claim mode is passed through");
+    assert.equal(empty.json.last_result, "no_lease");
+    assert.match(empty.json.last_error, /control plane unreachable/);
+    assert.equal(empty.json.last_attempt_age, 7);
+    assert.equal(empty.json.next_account, "bravo", "next in the ring comes from the ring state, not the empty cursor");
 
     // 3. A start before any token is refused with a precise reason.
     const early = rig.action({ action: "start" });
@@ -626,5 +635,33 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), new RegExp(`^fail ${Math.floor(Date.now() / 1000)}`));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("luci backend end-to-end: next_account follows the ring order, skips the cursor for anti-repeat and falls back to the soonest eligible", () => {
+  const rig = backendRig();
+  const stub = join(rig.dir, "lib/zirgozar/gt-rotate-local-rr.sh");
+  const writeRings = (body) => writeFileSync(stub, `#!/bin/sh\ncase "\${1:-}" in\n  status)\n    echo "cursor=bravo"\n${body}    ;;\n  *) exit 0 ;;\nesac\n`, { mode: 0o755 });
+  try {
+    writeRings('    echo "ring alpha state=eligible retry=0 next=0 hour=0/8 day=0/60 cooldown=0 streak=0"\n    echo "ring bravo state=eligible retry=0 next=0 hour=0/8 day=0/60 cooldown=0 streak=0"\n    echo "ring charlie state=eligible retry=0 next=0 hour=0/8 day=0/60 cooldown=0 streak=0"\n');
+    const first = rig.run("gtrotate");
+    assert.equal(first.status, 0, first.stderr);
+    assert.ok(first.json, `gtrotate must print JSON: ${first.stdout}`);
+    assert.equal(first.json.cursor, "bravo");
+    assert.equal(first.json.next_account, "charlie", "after cursor bravo the next eligible account is charlie, not bravo itself");
+
+    writeRings('    echo "ring alpha state=hourly_cap retry=500 next=0 hour=8/8 day=10/60 cooldown=0 streak=0"\n    echo "ring bravo state=eligible retry=0 next=0 hour=0/8 day=0/60 cooldown=0 streak=0"\n    echo "ring charlie state=gap retry=60 next=0 hour=1/8 day=1/60 cooldown=0 streak=0"\n');
+    const second = rig.run("gtrotate");
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(second.json.next_account, "charlie", "the cursor bravo is skipped for anti-repeat and charlie becomes available soonest");
+    assert.equal(second.json.ring.charlie.state, "gap");
+    assert.equal(second.json.ring.alpha.state, "hourly_cap");
+
+    writeRings('    echo "ring shm37944 state=eligible retry=0 next=0 hour=0/8 day=0/60 cooldown=0 streak=0"\n');
+    const single = rig.run("gtrotate");
+    assert.equal(single.status, 0, single.stderr);
+    assert.equal(single.json.next_account, "shm37944", "a one-account ring may repeat the cursor account");
+  } finally {
+    rig.cleanup();
   }
 });

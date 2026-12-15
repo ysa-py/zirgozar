@@ -54,9 +54,19 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
    A failed release is written to `<session_dir>/pending-reports/` and retried, so
    an old lease cannot silently stay active beside the new one;
 6. a missing token, a failing file write, a non-zero switch hook or a failed
-   warm-up restores the previous link, runs the hook again, re-checks the old
-   session and reports the new lease as `failure`. The previous lease is never
-   released as success in that case.
+   warm-up of a later session restores the previous link, runs the hook again,
+   re-checks the old session and reports the new lease as `failure`. The previous
+   lease is never released as success in that case;
+7. the FIRST lease of a run has no healthy session to fall back to, and a cold
+   start can take longer than the short overlap window. When its warm-up has not
+   passed yet it is adopted tentatively (persisted, no failure reported) and kept
+   under health watch. Health failures on a lease that has never been healthy are
+   not charged to the account: the lease is kept, the offline ring is not cooled
+   down and no rotation is attempted for it. Once the tunnel has been healthy on
+   that lease, later health failures are reported as `failure` and the lease is
+   released so the next claim moves to another account. A local tunnel that is
+   down therefore shows the held lease, the honest "unreachable" state and the
+   page's Last attempt diagnostic instead of burning through accounts in cooldown.
 
 The agent owns an atomic `mkdir` lock (`<state_dir>/agent.lock`) with stale-lock
 recovery, so a procd respawn overlapping a dying predecessor cannot run two
@@ -106,10 +116,19 @@ works with the ACL that already exists for the rest of the application:
 * anti-ban telemetry from the local round-robin journal: each account row shows
   its current state (`eligible`, `cooldown`, `gap`, `hourly_cap`, `daily_cap` or
   `anti_repeat`) and, when cooling or gated, the minutes until the next allowed
-  slot. This needs `accounts.list` to use the same labels as the token files.
-  The same data is available as `ring.<label>` in the `gtrotate` ubus reply
-  (`state`, `retry_seconds`, `next`, `hour`, `day`, `cooldown_seconds`,
-  `streak`) and as `ring ...` lines from `gt-rotate-local-rr.sh status`.
+  slot. The ring is built from the token files in the token directory;
+  `accounts.list` only tunes limits for labels that have a token, and a tuning
+  label without a token file is ignored. The same data is available as
+  `ring.<label>` in the `gtrotate` ubus reply (`state`, `retry_seconds`, `next`,
+  `hour`, `day`, `cooldown_seconds`, `streak`) and as `ring ...` lines from
+  `gt-rotate-local-rr.sh status`. `next_account` is the account the ring would
+  use next (the cursor account is skipped for anti-repeat while more than one
+  exists; when none is eligible now the soonest-to-recover account is named), and
+  the **Last attempt** row prints the agent's last claim/adoption outcome
+  (`last_mode`, `last_result`, `last_attempt_age`) with its reason (`last_error`),
+  so a missing lease explains itself. `health` is the agent's cached probe result
+  (`reachable` / `unreachable` / `unknown`); with no lease the Tunnel row shows
+  `—` instead of an unreachable tunnel that was never started.
 
 The packaged service is not enabled at package-install time. Storing the first
 token while `rotation.enabled` is `1` enables the boot symlink and starts the
@@ -238,13 +257,32 @@ is refused with a notice before anything is rotated: it would keep an independen
 cursor in its own branch cache, which is exactly how the same account could end
 up picked twice in a row when the two cursors drift apart.
 
-To install the control-plane workflow in a repository owned by each account:
+The workflow is also guarded for newly provisioned repositories. GitHub starts
+scheduled runs as soon as the workflow file exists, so the `rotate` job is
+skipped as a whole unless the repository has opted in with the repository
+variable `GT_ROTATE_ENABLED=true` (set by `propagate-github-tunnel.sh
+--enable-rotation`). A manual dispatch may preview (`dry_run=true`) without that
+variable; a real manual run without it requires the dispatch input
+`confirm=rotate`. A repository without the opt-in produces only skipped runs:
+nothing is checked out, no token is read and no API call is made.
+
+To install the control-plane workflow in a repository owned by each selected account:
 
 ```sh
 export GT_TOKENS_JSON='{"alpha":"<token>","bravo":"<token>"}'
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --dry-run
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --repo gh-tunnel
+# Preview only (the default): nothing is cloned, created, pushed or stored.
+sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh
+sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --only alpha --apply
+# Opt the provisioned repositories into scheduled runs as well:
+sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --apply --enable-rotation
 ```
+
+The script is preview-only unless `--apply` is given; `--dry-run` is still
+accepted and means the same. `--only <label[,label]>` restricts provisioning to
+those pool labels, so adding a token to the pool never clones or creates anything
+for that account until it is named explicitly (or the whole pool is applied
+without `--only`). New repositories are opted into scheduled rotation only with
+`--enable-rotation`.
 
 New repositories are private by default (`--public` is an explicit opt-in) and
 the script pushes a real `origin`, which the previous revision forgot for newly
@@ -305,7 +343,13 @@ interruptible, so the switch does not wait for it). A fake `gh`/`git` pair prove
 each repository secret is keyed by the explicit label, never by a reverse token
 lookup, a classic token lacking `workflow` is skipped before any repository
 call, and the local fallback's `status` reports the per-account anti-ban ring
-state. `sh -n` and `node --check` cover the remaining helpers.
+state. Newer tests cover the execution guard (job-level opt-in condition and the
+confirm input), propagation's preview default plus `--only` and
+`--enable-rotation`, the token-driven offline ring (stale tuning labels ignored,
+private temporary list removed), a single stored token becoming a local lease
+with matching status and last-attempt diagnostics, a first lease held during
+warm-up without an account penalty, and an account only being charged after its
+lease was healthy. `sh -n` and `node --check` cover the remaining helpers.
 
 Go formatting/vet/tests for `tools/amnezia` and `tools/gtcrypto` are enforced by
 `.github/workflows/go-checks.yml` (and again in `release.yml`); see
