@@ -450,13 +450,13 @@ return view.extend({
 		 * while the previous request is still in flight, so a slow answer cannot
 		 * pile requests up on a small router. */
 		if (typeof poll.remove === 'function' && livePoller) {
-			try { poll.remove(livePoller); } catch (e) { /* already gone */ }
+			try { poll.remove(livePoller); } catch { /* already gone */ }
 		}
 		var tick = function() {
 			if (rootEl && rootEl.isConnected) seenConnected = true;
 			if (seenConnected && (!rootEl || !rootEl.isConnected)) {
 				if (typeof poll.remove === 'function') {
-					try { poll.remove(tick); } catch (e) { /* already gone */ }
+					try { poll.remove(tick); } catch { /* already gone */ }
 				}
 				if (livePoller === tick) livePoller = null;
 				return Promise.resolve();
