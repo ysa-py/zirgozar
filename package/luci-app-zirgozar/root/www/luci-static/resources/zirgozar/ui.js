@@ -756,6 +756,7 @@ var PAGES = [
 	[ 'server',    'server',   'Server-Side' ],
 	[ 'acl',      'lock',     'Access Control' ],
 	[ 'users',    'users',    'User Management' ],
+	[ 'github_tunnel', 'send', 'GitHub Tunnel' ],
 	[ 'log',      'book',     'Runtime Logs' ]
 ];
 
