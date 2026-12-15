@@ -51,6 +51,13 @@ usage: propagate-github-tunnel.sh [options]
   -h, --help           this help
 
 env: GT_TOKENS_JSON  {"<label>":"<token>", ...}   (required)
+
+token permissions:
+  classic PAT          scopes: repo, workflow
+  fine-grained PAT     Administration RW (create/administer repositories),
+                       Contents RW (push), Workflows RW (.github/workflows),
+                       Secrets RW (repository secrets); Metadata read is implied
+  GitHub App token     the same repository permissions as fine-grained
 EOF
 }
 
@@ -273,9 +280,11 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	# stdin pipe: no temporary secret file is ever created.
 	printf '%s' "$_p_secret" | GH_TOKEN="$_p_token" gh secret set GT_TOKENS_JSON \
 		--repo "$_p_owner/$_p_repo" >/dev/null
-	printf '  * secret GT_TOKENS_JSON stored for %s/%s (one account)\n' "$_p_owner" "$_p_repo"
 	if [ "$SHARE_POOL" = '1' ]; then
+		printf '  * secret GT_TOKENS_JSON stored for %s/%s (the whole pool)\n' "$_p_owner" "$_p_repo"
 		printf '  ! share-pool: this repository now holds every token in the pool\n'
+	else
+		printf '  * secret GT_TOKENS_JSON stored for %s/%s (one account: %s)\n' "$_p_owner" "$_p_repo" "$_p_label"
 	fi
 }
 
@@ -315,6 +324,22 @@ for label in $LABELS; do
 			continue
 			;;
 	esac
+	# Classic PATs advertise their scopes in a response header; fine-grained and
+	# GitHub App tokens do not send it (GitHub enforces those at the call). For
+	# a classic token, fail here with the exact missing scope instead of a
+	# generic "provisioning failed": repo is needed to create/push and
+	# workflow to add files under .github/workflows/.
+	scopes="$(GH_TOKEN="$token" gh api -i user 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Oo][Aa]uth-[Ss]copes:[[:space:]]*//p' | head -n 1 | tr -d ' ')"
+	if [ -n "$scopes" ]; then
+		missing_scopes=""
+		case ",$scopes," in *",repo,"*) ;; *) missing_scopes="$missing_scopes repo" ;; esac
+		case ",$scopes," in *",workflow,"*) ;; *) missing_scopes="$missing_scopes workflow" ;; esac
+		if [ -n "$missing_scopes" ]; then
+			printf '! %s: classic token lacks required scope(s):%s; skipped (needs repo and workflow)\n' "$label" "$missing_scopes" >&2
+			skipped=$((skipped + 1))
+			continue
+		fi
+	fi
 	printf '. %s -> account %s\n' "$label" "$owner"
 	if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then
 		applied=$((applied + 1))

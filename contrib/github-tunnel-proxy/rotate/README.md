@@ -103,6 +103,13 @@ works with the ACL that already exists for the rest of the application:
 * the adaptive watchdog bounds and the live EWMA readout;
 * start / stop / restart, **Switch account now** (fast switch), and **Forget
   learned state** (cooldowns, cursor, adaptive baseline - tokens untouched).
+* anti-ban telemetry from the local round-robin journal: each account row shows
+  its current state (`eligible`, `cooldown`, `gap`, `hourly_cap`, `daily_cap` or
+  `anti_repeat`) and, when cooling or gated, the minutes until the next allowed
+  slot. This needs `accounts.list` to use the same labels as the token files.
+  The same data is available as `ring.<label>` in the `gtrotate` ubus reply
+  (`state`, `retry_seconds`, `next`, `hour`, `day`, `cooldown_seconds`,
+  `streak`) and as `ring ...` lines from `gt-rotate-local-rr.sh status`.
 
 The packaged service is not enabled at package-install time. Storing the first
 token while `rotation.enabled` is `1` enables the boot symlink and starts the
@@ -255,6 +262,28 @@ ephemeral `http.extraheader` for one git command; where git supports
 `GIT_CONFIG_COUNT` the header travels through the environment instead of argv.
 Secrets go to `gh` through stdin, never through a temporary file or a remote URL.
 
+
+## GitHub token permissions for provisioning
+
+`propagate-github-tunnel.sh` uses the GitHub REST API and pushes commits, so
+each token in `GT_TOKENS_JSON` needs, on the account that owns it:
+
+| Token type | Required permissions |
+| --- | --- |
+| Classic PAT | scopes `repo` (create repositories, push code, write repository secrets) and `workflow` (add or update files under `.github/workflows/`) |
+| Fine-grained PAT | repository permissions **Administration: read/write** (create and administer repositories), **Contents: read/write** (push), **Workflows: read/write** (push workflow files), **Secrets: read/write** (repository secrets); **Metadata: read** is implied |
+| GitHub App installation token | the same repository permissions as the fine-grained row, granted to the app on the target account or organization |
+
+Classic tokens publish their scopes in the `X-OAuth-Scopes` response header; the
+script reads that header in a preflight and skips a token missing `repo` or
+`workflow` with an explicit reason before it creates or pushes anything.
+Fine-grained and GitHub App tokens do not send that header; GitHub enforces
+their permissions when the repository, push or secret call is made, and the
+failure is reported per account. Tokens do not need any organisation or SSO
+grant unless the target repositories belong to an organization. A token with
+only read access can still be used by `gh-account-rotator.mjs` to verify an
+identity, but it cannot be provisioned by this script.
+
 ## Tests
 
 `contrib/github-tunnel-proxy/test/rotate.test.mjs` and
@@ -274,7 +303,9 @@ failure reporting, and the old lease is never retired as success), and a fast
 switch requested in the middle of a 30-second probe interval (the idle sleep is
 interruptible, so the switch does not wait for it). A fake `gh`/`git` pair proves
 each repository secret is keyed by the explicit label, never by a reverse token
-lookup. `sh -n` and `node --check` cover the remaining helpers.
+lookup, a classic token lacking `workflow` is skipped before any repository
+call, and the local fallback's `status` reports the per-account anti-ban ring
+state. `sh -n` and `node --check` cover the remaining helpers.
 
 Go formatting/vet/tests for `tools/amnezia` and `tools/gtcrypto` are enforced by
 `.github/workflows/go-checks.yml` (and again in `release.yml`); see

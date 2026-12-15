@@ -1682,6 +1682,67 @@ method_gtrotate() {
 	json_add_int "adaptive_fails" "${_afails:-0}"
 	json_add_int "pending_reports" "$_pending"
 
+	# Anti-ban ring telemetry, one entry per label in the local round-robin
+	# journal (accounts.list). Every value comes from the status text the local
+	# helper already prints and is re-validated here; labels not in the ring are
+	# simply absent. Read with a here-document so the loop stays in this shell
+	# and can feed jshn directly.
+	json_add_object "ring"
+	while IFS= read -r _rline; do
+		case "$_rline" in
+			'ring '*) ;;
+			*) continue ;;
+		esac
+		_rfields="${_rline#ring }"
+		_rlabel="${_rfields%% *}"
+		[ "$_rlabel" != "$_rfields" ] || continue
+		gt_valid_label "$_rlabel" || continue
+		_rstate="unknown"
+		_rretry=0
+		_rnext=0
+		_rhour="0/0"
+		_rday="0/0"
+		_rcooldown=0
+		_rstreak=0
+		for _rtok in ${_rfields#* }; do
+			case "$_rtok" in
+				state=eligible|state=cooldown|state=anti_repeat|state=gap|state=hourly_cap|state=daily_cap)
+					_rstate="${_rtok#state=}"
+					;;
+				retry=*|next=*|cooldown=*|streak=*)
+					_rval="${_rtok#*=}"
+					case "$_rval" in ''|*[!0-9]*) _rval=0 ;; esac
+					case "$_rtok" in
+						retry=*) _rretry="$_rval" ;;
+						next=*) _rnext="$_rval" ;;
+						cooldown=*) _rcooldown="$_rval" ;;
+						streak=*) _rstreak="$_rval" ;;
+					esac
+					;;
+				hour=*)
+					_rval="${_rtok#hour=}"
+					case "$_rval" in [0-9]*/[0-9]*) _rhour="$_rval" ;; esac
+					;;
+				day=*)
+					_rval="${_rtok#day=}"
+					case "$_rval" in [0-9]*/[0-9]*) _rday="$_rval" ;; esac
+					;;
+			esac
+		done
+		json_add_object "$_rlabel"
+		json_add_string "state" "$_rstate"
+		json_add_int "retry_seconds" "$_rretry"
+		json_add_int "next" "$_rnext"
+		json_add_string "hour" "$_rhour"
+		json_add_string "day" "$_rday"
+		json_add_int "cooldown_seconds" "$_rcooldown"
+		json_add_int "streak" "$_rstreak"
+		json_close_object
+	done <<EOF
+$_rr
+EOF
+	json_close_object
+
 	# One entry per account label. The token file only tells us a credential is
 	# there (and how long it is); its contents stay on the router and are never
 	# read into this response or written to the log.
@@ -1776,6 +1837,10 @@ gt_apply_setting() { # <section> <option> <value>; prints a normalized value or 
 					printf '%s' "$_v"
 					;;
 				token_dir|session_dir|state_dir)
+					gt_path_ok "$_v" || return 1
+					printf '%s' "$_v"
+					;;
+				local_rr)
 					gt_path_ok "$_v" || return 1
 					printf '%s' "$_v"
 					;;

@@ -814,6 +814,10 @@ apply_next_lease() {
 	fi
 	cleanup_sessions
 	log "active account is now ${LEASE_ACCOUNT} (lease ${LEASE_ID}, mode ${LEASE_MODE})"
+	NEXT_LEASE_ID=""
+	NEXT_ACCOUNT=""
+	NEXT_TOKEN_ENV=""
+	NEXT_MODE=""
 	return 0
 }
 
@@ -823,6 +827,12 @@ on_signal() {
 	fi
 	SIGNAL_BUSY=1
 	_sig="${1:-TERM}"
+	# The idle sleep runs in the background so SIGUSR1 can interrupt wait(1);
+	# stop it now so no helper outlives the agent.
+	if [ -n "${_idle_sleep_pid:-}" ]; then
+		kill "$_idle_sleep_pid" 2>/dev/null
+		_idle_sleep_pid=""
+	fi
 	log "signal ${_sig}: returning lease without penalty"
 	if [ -n "${LEASE_ID:-}" ]; then
 		report_lease "$LEASE_ID" "$LEASE_ACCOUNT" "$LEASE_MODE" aborted 'agent stopped' || true
@@ -867,6 +877,7 @@ cmd_run() {
 	OFFLINE=0
 	ROTATE_FAILS=0
 	ROTATE_RETRY_AT=0
+	_idle_sleep_pid=""
 
 	# Install the signal traps BEFORE the pid file becomes visible. LuCI and the
 	# watchdog send SIGUSR1 to that pid; a signal arriving between the pid write

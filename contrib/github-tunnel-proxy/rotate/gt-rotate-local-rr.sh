@@ -322,6 +322,92 @@ cmd_report() {
 	return 0
 }
 
+# ring_status <now> [state-file] - one line per account so the LuCI page and
+# telemetry can show the anti-ban state without replaying the selection:
+#   ring <label> state=<state> retry=<seconds> next=<epoch> hour=<n>/<max>
+#        day=<n>/<max> cooldown=<seconds> streak=<n>
+# State precedence is the same as pick_next: cooldown first, then the cursor
+# (anti_repeat), then the gap, hourly cap and daily cap. `next` is the earliest
+# epoch at which the time-based constraints allow a use; it does not override
+# anti_repeat (which depends on another account being used first).
+ring_status() {
+	_rs_state="${2:-$STATE_FILE}"
+	[ -r "$_rs_state" ] || _rs_state=/dev/null
+	LC_ALL=C awk -v now="$1" '
+		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function max(a, b) { return a > b ? a : b }
+		BEGIN { n = 0; cnt = 0; cursor = "" }
+		FILENAME == ARGV[1] {
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			split(line, f, /[ \t]+/)
+			if (f[1] == "" || (f[1] in idx)) next
+			n++
+			name[n] = f[1]
+			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
+			maxh[n] = (f[4] == "" ? 8 : f[4] + 0)
+			maxd[n] = (f[5] == "" ? 60 : f[5] + 0)
+			jit[n] = (f[6] == "" ? 90 : f[6] + 0)
+			idx[f[1]] = n
+			next
+		}
+		{
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			split(line, sf, /[ \t]+/)
+			if (sf[1] == "u" && sf[2] != "") { cnt++; use_label[cnt] = sf[2]; use_at[cnt] = sf[3] + 0 }
+			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
+			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
+			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				nm = name[i]
+				last = 0; ch = 0; cd = 0; hist = 0; hmin = 0; dmin = 0
+				for (j = 1; j <= cnt; j++) {
+					if (use_label[j] != nm) continue
+					t = use_at[j]
+					hist++
+					if (t > last) last = t
+					if (t > now - 3600) {
+						ch++
+						if (hmin == 0 || t < hmin) hmin = t
+					}
+					if (t > now - 86400) {
+						cd++
+						if (dmin == 0 || t < dmin) dmin = t
+					}
+				}
+				cool_left = 0
+				if ((nm in until) && (until[nm] > now)) cool_left = until[nm] - now
+				state = "eligible"; want = 0
+				if (cool_left > 0) { state = "cooldown"; want = max(want, until[nm]) }
+				if (state == "eligible" && n > 1 && cursor != "" && nm == cursor) state = "anti_repeat"
+				if (last > 0) {
+					jv = 0
+					if (jit[i] > 0) jv = (i * 31 + hist * 7) % jit[i]
+					bound = last + gap[i] + jv
+					if (now < bound) {
+						if (state == "eligible") state = "gap"
+						want = max(want, bound)
+					}
+				}
+				if (maxh[i] > 0 && ch >= maxh[i]) {
+					if (state == "eligible") state = "hourly_cap"
+					if (hmin > 0) want = max(want, hmin + 3600)
+				}
+				if (maxd[i] > 0 && cd >= maxd[i]) {
+					if (state == "eligible") state = "daily_cap"
+					if (dmin > 0) want = max(want, dmin + 86400)
+				}
+				retry = (want > now ? want - now : 0)
+				printf "ring %s state=%s retry=%d next=%d hour=%d/%d day=%d/%d cooldown=%d streak=%d\n", nm, state, retry, (state == "eligible" ? 0 : want), ch, maxh[i], cd, maxd[i], cool_left, streak[nm] + 0
+			}
+		}
+	' "$ACCOUNTS_FILE" "$_rs_state"
+}
+
 cmd_status() {
 	printf 'accounts_file=%s\n' "$ACCOUNTS_FILE"
 	printf 'state_file=%s\n' "$STATE_FILE"
@@ -338,6 +424,9 @@ cmd_status() {
 			"$(LC_ALL=C awk -v now="$_now" '$1 == "u" && $3 + 0 > now - 86400 { c++ } END { print c + 0 }' "$STATE_FILE" 2>/dev/null)"
 		printf 'cooldowns=%s\n' \
 			"$(LC_ALL=C awk -v now="$_now" '$1 == "f" && $3 + 0 > now { c++ } END { print c + 0 }' "$STATE_FILE" 2>/dev/null)"
+	fi
+	if [ -r "$ACCOUNTS_FILE" ]; then
+		ring_status "$(now)"
 	fi
 }
 
