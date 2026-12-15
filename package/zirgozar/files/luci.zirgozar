@@ -1511,12 +1511,79 @@ gt_opt() { # gt_opt <section> <option> <default>
 	printf '%s' "$_v"
 }
 
+gt_trim() { # <text>; prints the text without leading/trailing blanks
+	_tv="$1"
+	while :; do
+		case "$_tv" in
+			' '*|'	'*) _tv="${_tv#?}" ;;
+			*) break ;;
+		esac
+	done
+	while :; do
+		case "$_tv" in
+			*' '|*'	'|*"$(printf '\r')") _tv="${_tv%?}" ;;
+			*) break ;;
+		esac
+	done
+	printf '%s' "$_tv"
+}
+
+gt_pid_alive() {
+	case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
+	kill -0 "$1" 2>/dev/null
+}
+
+# gt_pid_is <pid> <pattern> - the pid is alive and (when /proc is available)
+# its command line still contains the expected helper name, so a recycled pid
+# in a stale pid file is not taken for the rotation agent.
+gt_pid_is() {
+	gt_pid_alive "${1:-}" || return 1
+	[ -r "/proc/$1/cmdline" ] || return 0
+	tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q -F -- "$2"
+}
+
+# gt_running <pattern> -> 1 (running) or 0. The agent writes its pid to
+# <state_dir>/agent.pid; that file is the most reliable signal on images
+# without pgrep (a pgrep-only check reports a running service as stopped
+# there). pgrep, when available, remains the fallback for helpers that keep no
+# pid file (the watchdog).
 gt_running() { # gt_running <pattern> -> 1 (running) or 0
-	if pgrep -f "$1" >/dev/null 2>&1; then
+	if [ "$1" = "gt-rotate-agent.sh" ]; then
+		_rpid="$(cat "$(gt_opt rotation state_dir /var/run/zirgozar-gt)/agent.pid" 2>/dev/null || true)"
+		if gt_pid_is "$_rpid" "gt-rotate-agent.sh"; then
+			printf '1'
+			return 0
+		fi
+	fi
+	if command -v pgrep >/dev/null 2>&1 && pgrep -f "$1" >/dev/null 2>&1; then
 		printf '1'
 	else
 		printf '0'
 	fi
+}
+
+# gt_capture <seconds> <command...> - run a helper with a hard time limit and
+# print its stdout. The LuCI status call must answer quickly even when a helper
+# (or a user supplied health_cmd) would block: the helper runs in the
+# background, a watchdog kills it after <seconds>, and output is collected
+# through a file so a surviving descendant cannot hold the request open.
+gt_capture() {
+	_cp_secs="$1"
+	shift
+	_cp_dir="${TMPDIR:-/tmp}"
+	[ -d "$_cp_dir" ] || _cp_dir=/tmp
+	_cp_file="$_cp_dir/zgz-gt-cap.$$"
+	rm -f "$_cp_file" 2>/dev/null
+	"$@" >"$_cp_file" 2>/dev/null &
+	_cp_pid=$!
+	( sleep "$_cp_secs"; kill "$_cp_pid" 2>/dev/null ) >/dev/null 2>&1 &
+	_cp_watch=$!
+	wait "$_cp_pid" 2>/dev/null
+	kill "$_cp_watch" 2>/dev/null
+	wait "$_cp_watch" 2>/dev/null
+	cat "$_cp_file" 2>/dev/null
+	rm -f "$_cp_file" 2>/dev/null
+	return 0
 }
 
 gt_is_on() {
@@ -1617,8 +1684,11 @@ gt_lease_field() { # gt_lease_field <agent status> <key>
 }
 
 method_gtrotate() {
-	_lease="$(sh "$GT_AGENT" status 2>/dev/null)" || _lease=""
-	_rr="$(sh "$GT_LOCAL_RR" status 2>/dev/null)" || _rr=""
+	# Bounded: a slow or wedged helper must not hold the whole page on
+	# "Loading view..." every time it polls. The agent status uses its cached
+	# health result, so this normally returns at once.
+	_lease="$(gt_capture 5 sh "$GT_AGENT" status)" || _lease=""
+	_rr="$(gt_capture 5 sh "$GT_LOCAL_RR" status)" || _rr=""
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
 	_session_dir="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
@@ -1639,6 +1709,10 @@ method_gtrotate() {
 	json_add_boolean "running" "$(gt_running gt-rotate-agent.sh)"
 	json_add_boolean "watchdog" "$(gt_running gt-rotate-watchdog.sh)"
 	json_add_boolean "has_tokens" "$_has_tokens"
+	json_add_boolean "init_present" "$([ -x "$GT_INIT" ] && echo 1 || echo 0)"
+	json_add_boolean "agent_present" "$([ -x "$GT_AGENT" ] && echo 1 || echo 0)"
+	json_add_boolean "local_rr_present" "$([ -x "$GT_LOCAL_RR" ] && echo 1 || echo 0)"
+	json_add_string "init_script" "$GT_INIT"
 	json_add_string "health" "$(printf '%s\n' "$_lease" | sed -n 's/^health=//p' | tail -1)"
 	json_add_string "control_url" "$(gt_opt rotation control_url '')"
 	json_add_string "label" "$(gt_opt rotation label openwrt-router)"
@@ -1768,140 +1842,266 @@ EOF
 # One validated UCI write. The option allowlist is per-section and the value is
 # checked for type and range before it reaches uci; a string option is never
 # allowed to contain a newline, so it cannot inject a second UCI command.
-gt_apply_setting() { # <section> <option> <value>; prints a normalized value or returns 1
-	_s="$1"
-	_o="$2"
-	_v="$3"
-	gt_single_line "$_v" || return 1
-	[ "${#_v}" -le 4096 ] || return 1
-	case "$_s" in
-		rotation)
-			case "$_o" in
-				enabled|local_fallback)
-					gt_normalize_bool "$_v"
-					;;
-				control_url)
-					case "$_v" in
-						http://?*|https://?*) ;;
-						*) return 1 ;;
-					esac
-					[ "${#_v}" -le 512 ] || return 1
-					case "$_v" in *' '*|*'"'*|*"'"*|*'<'*|*'>'*) return 1 ;; esac
-					printf '%s' "$_v"
-					;;
-				agent_key)
-					[ "${#_v}" -le 4096 ] || return 1
-					printf '%s' "$_v"
-					;;
-				label)
-					gt_valid_label "$_v" || return 1
-					printf '%s' "$_v"
-					;;
-				lease_ttl)
-					gt_valid_uint "$_v" 30 86400 || return 1
-					printf '%s' "$_v"
-					;;
-				rotate_after)
-					gt_valid_uint "$_v" 1 2592000 || return 1
-					printf '%s' "$_v"
-					;;
-				overlap_ms)
-					gt_valid_uint "$_v" 0 60000 || return 1
-					printf '%s' "$_v"
-					;;
-				warm_checks)
-					gt_valid_uint "$_v" 1 20 || return 1
-					printf '%s' "$_v"
-					;;
-				health_interval)
-					gt_valid_uint "$_v" 1 3600 || return 1
-					printf '%s' "$_v"
-					;;
-				health_fail_limit)
-					gt_valid_uint "$_v" 1 20 || return 1
-					printf '%s' "$_v"
-					;;
-				health_cmd|switch_cmd)
-					[ "${#_v}" -le 1024 ] || return 1
-					printf '%s' "$_v"
-					;;
-				local_port)
-					gt_valid_uint "$_v" 1 65535 || return 1
-					printf '%s' "$_v"
-					;;
-				tunnel_match)
-					case "$_v" in
-						''|-*|*[!A-Za-z0-9_.-]*) return 1 ;;
-					esac
-					[ "${#_v}" -le 64 ] || return 1
-					printf '%s' "$_v"
-					;;
-				token_dir|session_dir|state_dir)
-					gt_path_ok "$_v" || return 1
-					printf '%s' "$_v"
-					;;
-				local_rr)
-					gt_path_ok "$_v" || return 1
-					printf '%s' "$_v"
-					;;
-				*) return 1 ;;
-			esac
-			;;
-		watchdog)
-			case "$_o" in
-				enabled|adaptive)
-					gt_normalize_bool "$_v"
-					;;
-				interval)
-					gt_valid_uint "$_v" 1 3600 || return 1
-					printf '%s' "$_v"
-					;;
-				interval_min|interval_max)
-					gt_valid_uint "$_v" 1 3600 || return 1
-					printf '%s' "$_v"
-					;;
-				high_latency_cs)
-					gt_valid_uint "$_v" 1 600000 || return 1
-					printf '%s' "$_v"
-					;;
-				stale_after)
-					gt_valid_uint "$_v" 5 86400 || return 1
-					printf '%s' "$_v"
-					;;
-				fail_limit)
-					gt_valid_uint "$_v" 1 20 || return 1
-					printf '%s' "$_v"
-					;;
-				grace)
-					gt_valid_uint "$_v" 0 300 || return 1
-					printf '%s' "$_v"
-					;;
-				service)
-					case "$_v" in
-						''|-*|*[!A-Za-z0-9_.-]*) return 1 ;;
-					esac
-					[ "${#_v}" -le 64 ] || return 1
-					printf '%s' "$_v"
-					;;
-				*) return 1 ;;
-			esac
-			;;
-		*) return 1 ;;
-	esac
-}
-
-gt_wait_running() { # wait briefly for procd to start the agent
+# gt_wait_running - procd starts the agent asynchronously, so a start action
+# cannot report success (or failure) in the same instant the init script
+# returns. Wait up to about two and a half seconds for the pid-file check to
+# see the agent; where fractional sleep is unavailable the wait is kept short.
+# This helper was called by start/restart but never defined, which made both
+# actions fail with a misleading "started but the agent is not running".
+gt_wait_running() {
 	_i=0
-	while [ "$_i" -lt 10 ]; do
+	while [ "$_i" -lt 12 ]; do
 		[ "$(gt_running gt-rotate-agent.sh)" = 1 ] && return 0
 		_i=$((_i + 1))
-		sleep 0.2 2>/dev/null || sleep 1
+		if ! sleep 0.2 2>/dev/null; then
+			sleep 1
+			[ "$_i" -ge 3 ] && break
+		fi
 	done
 	[ "$(gt_running gt-rotate-agent.sh)" = 1 ]
 }
 
+# gt_valid_control_url <url> - http(s) URL with optional :port and path.
+# Deliberately strict about what reaches UCI (no spaces, quotes, backslashes,
+# angle brackets or userinfo) and tolerant about what a real control-plane URL
+# may look like: hostname, IPv4, [IPv6], a port between 1 and 65535, a path,
+# a query string and a trailing slash are all accepted.
+gt_valid_control_url() {
+	_cu="$1"
+	case "$_cu" in
+		http://*|https://*) ;;
+		*) return 1 ;;
+	esac
+	# Character set: URL characters only. A bracketed IPv6 literal is replaced
+	# by a placeholder group of letters first, so '[' and ']' need not appear
+	# in the tr set (tr treats them specially on some implementations).
+	_cu_set="$(printf '%s' "$_cu" | sed 's|\[[0-9A-Fa-f:.]*\]|HOSTPLACEHOLDER|g')"
+	_cu_bad="$(printf '%s' "$_cu_set" | LC_ALL=C tr -d 'A-Za-z0-9._~:/?#@!$&()*+,;=%-')"
+	[ -z "$_cu_bad" ] || return 1
+	_cu_rest="${_cu#*://}"
+	[ -n "$_cu_rest" ] || return 1
+	_cu_auth="${_cu_rest%%[/?#]*}"
+	[ -n "$_cu_auth" ] || return 1
+	case "$_cu_auth" in *@*) return 1 ;; esac
+	case "$_cu_auth" in
+		\[*\]:*)
+			_cu_port="${_cu_auth##*\]:}"
+			_cu_host="${_cu_auth%]:*}]"
+			;;
+		\[*\])
+			_cu_port=""
+			_cu_host="$_cu_auth"
+			;;
+		*:*:*)
+			# An IPv6 literal has to be bracketed; bare colons are ambiguous.
+			return 1
+			;;
+		*:*)
+			_cu_port="${_cu_auth##*:}"
+			_cu_host="${_cu_auth%:*}"
+			;;
+		*)
+			_cu_port=""
+			_cu_host="$_cu_auth"
+			;;
+	esac
+	[ -n "$_cu_host" ] || return 1
+	if [ -n "$_cu_port" ]; then
+		case "$_cu_port" in ''|*[!0-9]*) return 1 ;; esac
+		[ "$_cu_port" -ge 1 ] && [ "$_cu_port" -le 65535 ] || return 1
+	fi
+	case "$_cu_host" in
+		\[*\])
+			_cu_v6="${_cu_host#\[}"
+			_cu_v6="${_cu_v6%\]}"
+			case "$_cu_v6" in ''|*[!0-9A-Fa-f:.]*) return 1 ;; esac
+			;;
+		*:*)
+			return 1
+			;;
+		*)
+			case "$_cu_host" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+			case "$_cu_host" in .*|*.|*..*|-*|*-) return 1 ;; esac
+			;;
+	esac
+	return 0
+}
+
+# gt_check_setting <section> <option> <value>
+# Validates and normalizes one UCI write. Sets GT_NORM (the value to store)
+# and GT_WHY (a precise, single-line reason on refusal) and never touches UCI
+# itself. Leading/trailing blanks are trimmed first, so a value pasted with a
+# trailing space is not refused; an empty control_url is allowed and means
+# "no control plane, local fallback only".
+gt_check_setting() {
+	GT_NORM=""
+	GT_WHY=""
+	_cs="$1"
+	_co="$2"
+	_cv="$(gt_trim "$3")"
+	gt_single_line "$_cv" || { GT_WHY="the value must be a single line"; return 1; }
+	[ "${#_cv}" -le 4096 ] || { GT_WHY="the value is too long"; return 1; }
+	case "$_cs" in
+		rotation)
+			case "$_co" in
+				enabled|local_fallback)
+					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					;;
+				control_url)
+					if [ -z "$_cv" ]; then
+						GT_NORM=""
+						return 0
+					fi
+					[ "${#_cv}" -le 512 ] || { GT_WHY="control_url is longer than 512 characters"; return 1; }
+					gt_valid_control_url "$_cv" || {
+						GT_WHY="control_url must be an http:// or https:// URL such as http://192.168.1.10:3000 (host or bracketed IPv6, optional port 1-65535 and path; no spaces, quotes or user:pass@)"
+						return 1
+					}
+					GT_NORM="$_cv"
+					;;
+				agent_key)
+					[ "${#_cv}" -le 4096 ] || { GT_WHY="agent_key is longer than 4096 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				label)
+					gt_valid_label "$_cv" || { GT_WHY="label may only hold letters, digits, dots, - and _ (max 63, starting with a letter or digit)"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				lease_ttl)
+					gt_valid_uint "$_cv" 30 86400 || { GT_WHY="lease_ttl must be a whole number of seconds between 30 and 86400"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				rotate_after)
+					gt_valid_uint "$_cv" 1 2592000 || { GT_WHY="rotate_after must be a whole number of seconds between 1 and 2592000"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				overlap_ms)
+					gt_valid_uint "$_cv" 0 60000 || { GT_WHY="overlap_ms must be a whole number between 0 and 60000"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				warm_checks)
+					gt_valid_uint "$_cv" 1 20 || { GT_WHY="warm_checks must be a whole number between 1 and 20"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				health_interval)
+					gt_valid_uint "$_cv" 1 3600 || { GT_WHY="health_interval must be a whole number of seconds between 1 and 3600"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				health_fail_limit)
+					gt_valid_uint "$_cv" 1 20 || { GT_WHY="health_fail_limit must be a whole number between 1 and 20"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				health_cmd|switch_cmd)
+					[ "${#_cv}" -le 1024 ] || { GT_WHY="$_co is longer than 1024 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				local_port)
+					gt_valid_uint "$_cv" 1 65535 || { GT_WHY="local_port must be a whole number between 1 and 65535"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				tunnel_match)
+					case "$_cv" in
+						''|-*|*[!A-Za-z0-9_.-]*) GT_WHY="tunnel_match may only hold letters, digits, dots, - and _"; return 1 ;;
+					esac
+					[ "${#_cv}" -le 64 ] || { GT_WHY="tunnel_match is longer than 64 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				token_dir|session_dir|state_dir|local_rr)
+					gt_path_ok "$_cv" || { GT_WHY="$_co must be an absolute path without .. or spaces"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				*)
+					GT_WHY="$_co is not an editable option in the rotation section"
+					return 1
+					;;
+			esac
+			;;
+		watchdog)
+			case "$_co" in
+				enabled|adaptive)
+					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					;;
+				interval)
+					gt_valid_uint "$_cv" 1 3600 || { GT_WHY="interval must be a whole number of seconds between 1 and 3600"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				interval_min)
+					gt_valid_uint "$_cv" 1 3600 || { GT_WHY="interval_min must be a whole number of seconds between 1 and 3600"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				interval_max)
+					gt_valid_uint "$_cv" 1 3600 || { GT_WHY="interval_max must be a whole number of seconds between 1 and 3600"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				high_latency_cs)
+					gt_valid_uint "$_cv" 1 600000 || { GT_WHY="high_latency_cs must be a whole number between 1 and 600000"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				stale_after)
+					gt_valid_uint "$_cv" 5 86400 || { GT_WHY="stale_after must be a whole number of seconds between 5 and 86400"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				fail_limit)
+					gt_valid_uint "$_cv" 1 20 || { GT_WHY="fail_limit must be a whole number between 1 and 20"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				grace)
+					gt_valid_uint "$_cv" 0 300 || { GT_WHY="grace must be a whole number of seconds between 0 and 300"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				service)
+					case "$_cv" in
+						''|-*|*[!A-Za-z0-9_.-]*) GT_WHY="service may only hold letters, digits, dots, - and _"; return 1 ;;
+					esac
+					[ "${#_cv}" -le 64 ] || { GT_WHY="service is longer than 64 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				*)
+					GT_WHY="$_co is not an editable option in the watchdog section"
+					return 1
+					;;
+			esac
+			;;
+		*)
+			GT_WHY="$_cs is not an editable configuration section"
+			return 1
+			;;
+	esac
+
+	# Cross-field rule for the adaptive engine: the configured tuple must always
+	# satisfy interval_min <= interval <= interval_max. Checked against the
+	# stored values with the proposed one applied, so it also protects UCI
+	# calls made outside this page.
+	case "$_cs.$_co" in
+		watchdog.interval|watchdog.interval_min|watchdog.interval_max)
+			_cw_i="$(gt_opt watchdog interval 20)"
+			_cw_n="$(gt_opt watchdog interval_min 10)"
+			_cw_x="$(gt_opt watchdog interval_max 60)"
+			case "$_co" in
+				interval) _cw_i="$GT_NORM" ;;
+				interval_min) _cw_n="$GT_NORM" ;;
+				interval_max) _cw_x="$GT_NORM" ;;
+			esac
+			case "$_cw_i" in ''|*[!0-9]*) _cw_i=20 ;; esac
+			case "$_cw_n" in ''|*[!0-9]*) _cw_n=10 ;; esac
+			case "$_cw_x" in ''|*[!0-9]*) _cw_x=60 ;; esac
+			if [ "$_cw_n" -gt "$_cw_i" ] || [ "$_cw_i" -gt "$_cw_x" ]; then
+				GT_WHY="watchdog intervals must satisfy interval_min <= interval <= interval_max (got min=${_cw_n}, interval=${_cw_i}, max=${_cw_x})"
+				GT_NORM=""
+				return 1
+			fi
+			;;
+	esac
+	return 0
+}
+
 method_gtrotate_action() {
-	read -r input || input=''
+	# A reader at EOF without a trailing newline still fills $input even though
+	# read(2) returns nonzero. Resetting the variable on that status (the old
+	# `read -r input || input=''`) threw every request away when the caller did
+	# not end it with a newline. Keep the data, exactly like method_action.
+	input=''
+	IFS= read -r input || true
 	[ -n "$input" ] || input='{}'
 	# Assigned by json_get_var below; shellcheck cannot see that.
 	action=''
@@ -1983,6 +2183,8 @@ method_gtrotate_action() {
 			gt_reply action reset
 			;;
 		token-add)
+			label="$(gt_trim "$label")"
+			token="$(gt_trim "$token")"
 			gt_valid_label "$label" || { fail 'the label may only hold letters, digits, dots, - and _ and must start with a letter or digit'; return 0; }
 			gt_single_line "$token" || { fail 'the token must be a single line'; return 0; }
 			case "$token" in ''|*[!A-Za-z0-9_.-]*) fail 'the token contains unsupported characters'; return 0 ;; esac
@@ -2033,10 +2235,11 @@ method_gtrotate_action() {
 		set)
 			_section="${section:-}"
 			_option="${option:-}"
-			if ! _normalized="$(gt_apply_setting "$_section" "$_option" "$value")"; then
-				fail 'the value is not valid for this option'
+			if ! gt_check_setting "$_section" "$_option" "$value"; then
+				fail "${GT_WHY:-the value is not valid for this option}"
 				return 0
 			fi
+			_normalized="$GT_NORM"
 			if ! uci -q set "$GT_CONFIG.$_section.$_option=$_normalized" 2>/dev/null || ! uci -q commit "$GT_CONFIG" 2>/dev/null; then
 				fail 'the UCI configuration could not be saved'
 				return 0
@@ -2084,7 +2287,18 @@ case "$1" in
 		json_add_string "action" "lookup"
 		json_add_string "value" ""
 		json_close_object
+		json_add_object "nodeorigins"
+			json_add_string "tags" ""
+		json_close_object
 		json_add_object "gtrotate"; json_close_object
+		json_add_object "gtrotate_action"
+			json_add_string "action" ""
+			json_add_string "label" ""
+			json_add_string "token" ""
+			json_add_string "section" ""
+			json_add_string "option" ""
+			json_add_string "value" ""
+		json_close_object
 		json_add_object "action"
 			json_add_string "name" ""
 			json_add_string "arg" ""

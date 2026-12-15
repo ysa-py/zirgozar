@@ -245,6 +245,7 @@ load_config() {
 	PID_FILE="$GT_STATE_DIR/agent.pid"
 	HEARTBEAT_FILE="$GT_STATE_DIR/heartbeat"
 	APPLIED_FILE="$GT_STATE_DIR/applied"
+	HEALTH_FILE="$GT_STATE_DIR/health.state"
 	AGENT_LOCK="$GT_STATE_DIR/agent.lock"
 	PENDING_REPORT_DIR="$GT_SESSION_DIR/pending-reports"
 	CURRENT_LINK="$GT_SESSION_DIR/current"
@@ -384,6 +385,22 @@ lease_age() {
 
 # ------------------------------------------------------------ tunnel control
 
+# record_health <0-ok|1-fail> - remember the last real probe result in
+# <state_dir>/health.state ("ok|fail <epoch>"). cmd_status reads that instead of
+# running a probe: a health command with a timeout must never block the LuCI
+# page on every poll. cmd_health (the watchdog's probe) still runs for real.
+record_health() {
+	[ -n "${HEALTH_FILE:-}" ] || return 0
+	_rh_state="fail"
+	[ "${1:-1}" = 0 ] && _rh_state="ok"
+	_rh_tmp="${HEALTH_FILE}.tmp.$$"
+	if ( umask 077; printf '%s %s\n' "$_rh_state" "$(now)" >"$_rh_tmp" ) 2>/dev/null && mv -f "$_rh_tmp" "$HEALTH_FILE" 2>/dev/null; then
+		return 0
+	fi
+	rm -f "$_rh_tmp" 2>/dev/null
+	return 0
+}
+
 health_check() {
 	if [ -n "${GT_HEALTH_CMD}" ]; then
 		bounded_run "$GT_HEALTH_TIMEOUT" sh -c "$GT_HEALTH_CMD"
@@ -464,10 +481,12 @@ wait_healthy() {
 	while [ "$_i" -le "$_tries" ]; do
 		sleep_ms "${GT_OVERLAP_MS:-500}"
 		if health_check; then
+			record_health 0
 			return 0
 		fi
 		_i=$((_i + 1))
 	done
+	record_health 1
 	return 1
 }
 
@@ -957,7 +976,10 @@ cmd_run() {
 			fi
 		fi
 
-		if health_check; then
+		health_check
+		_hc=$?
+		record_health "$_hc"
+		if [ "$_hc" = 0 ]; then
 			FAILS=0
 		else
 			FAILS=$((FAILS + 1))
@@ -1023,7 +1045,12 @@ cmd_claim() {
 
 cmd_health() {
 	load_config
-	health_check
+	if health_check; then
+		record_health 0
+		return 0
+	fi
+	record_health 1
+	return 1
 }
 
 cmd_status() {
@@ -1041,11 +1068,24 @@ cmd_status() {
 	else
 		printf 'lease=none\n'
 	fi
-	if health_check; then
-		printf 'health=ok\n'
-	else
-		printf 'health=fail\n'
+	# Cheap by design: the last real probe (run loop, warm-up, restore or the
+	# watchdog) is cached in health.state. A cached result older than
+	# three probe intervals plus a grace margin is reported as "unknown"
+	# rather than reused. GT_STATUS_PROBE=1 forces a fresh probe.
+	if [ "${GT_STATUS_PROBE:-0}" = 1 ]; then
+		if health_check; then record_health 0; else record_health 1; fi
 	fi
+	_hs=""
+	[ -r "$HEALTH_FILE" ] && _hs="$(cat "$HEALTH_FILE" 2>/dev/null)"
+	_hstate="${_hs%% *}"
+	_hat="${_hs##* }"
+	case "$_hstate" in ok|fail) ;; *) _hstate="unknown" ;; esac
+	case "$_hat" in ''|*[!0-9]*) _hstate="unknown"; _hat=0 ;; esac
+	_hmax=$(( GT_HEALTH_INTERVAL * 3 + 15 ))
+	if [ "$_hstate" != unknown ] && [ $(( $(now) - _hat )) -gt "$_hmax" ]; then
+		_hstate="unknown"
+	fi
+	printf 'health=%s\n' "$_hstate"
 	if [ -d "$PENDING_REPORT_DIR" ]; then
 		_pc=0
 		for _pf in "$PENDING_REPORT_DIR"/report.*; do

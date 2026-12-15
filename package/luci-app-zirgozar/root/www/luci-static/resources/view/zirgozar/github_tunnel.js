@@ -25,6 +25,10 @@
 
 var _ = i18n.tr;
 
+/* The poll handle of the live page, kept so a re-render replaces its own poller
+ * instead of stacking another one on LuCI's page-lifetime queue. */
+var livePoller = null;
+
 /* jshn booleans arrive as JSON true/false, while a few older fields are
  * strings such as "1". Accept both shapes so the page never reports a running
  * service as stopped merely because the representation changed. */
@@ -103,6 +107,11 @@ return view.extend({
 		var lang = uci.get('zirgozar', 'config', 'lang');
 		if (lang && typeof i18n.setLang === 'function') i18n.setLang(lang);
 
+		/* The element this render returns and whether it has been in the document
+		 * yet. Once it has been and is no longer connected, the user has left the
+		 * page and its poller must remove itself. */
+		var rootEl = null, seenConnected = false, pollBusy = false;
+
 		var live = {};
 		var message = E('div', { 'class': 'cbi-value-description', 'role': 'status' }, '');
 
@@ -146,7 +155,7 @@ return view.extend({
 					}
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, E('strong', {}, label)),
-					E('td', { 'class': 'td left' }, ringEl ? [ badge, ' ', ringEl ] : badge),
+					E('td', { 'class': 'td left' }, E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ])),
 					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
 						return act('token-remove', { label: label }).then(function(r) {
 							say(message, (r && r.ok) ? _('Removed %s.').format(label)
@@ -169,9 +178,12 @@ return view.extend({
 			leaseEl.textContent = live.lease_id
 				? live.lease_id + (live.age ? ' · ' + live.age : '') + (live.mode ? ' · ' + live.mode : '')
 				: _('no lease');
-			healthEl.textContent = (live.health === 'ok' ? _('reachable') : _('unreachable'))
+			/* ok / fail come from the agent's cached probe; anything else means
+			   there is no fresh result yet (or the agent is not running). */
+			var healthLabel = live.health === 'ok' ? _('reachable') : live.health === 'fail' ? _('unreachable') : '—';
+			healthEl.textContent = healthLabel
 				+ (wd ? ' · ' + _('watchdog active') : ' · ' + _('watchdog stopped'));
-			healthEl.style.color = live.health === 'ok' ? '#16a34a' : '#dc2626';
+			healthEl.style.color = live.health === 'ok' ? '#16a34a' : live.health === 'fail' ? '#dc2626' : '#64748b';
 			cursorEl.textContent = live.cursor || _('not set yet');
 			adaptiveEl.textContent = _('latency %s cs, consecutive failures %s, probe every %s s, fail limit %s')
 				.format(Number(live.adaptive_ewma_cs || 0), Number(live.adaptive_fails || 0),
@@ -281,7 +293,7 @@ return view.extend({
 						return act('token-add', { label: label, token: token }).then(function(r) {
 							if (r && truthy(r.ok)) {
 								tokenIn.value = '';
-								say(message, _('Token stored for %s.').format(label), false);
+								say(message, _('Token stored for %s.').format(label) + (truthy(r.started) ? ' ' + _('Rotation service started.') : ''), false);
 							} else {
 								say(message, _('Refused: %s').format(errorText(r)), true);
 							}
@@ -368,20 +380,51 @@ return view.extend({
 				_('The watchdog probes the real tunnel, averages the answer time and moves the probe interval and the fail threshold between the two bounds: a slow or failing link is watched closely, a stable one is left alone. Six hard restarts per window at most, so a dead uplink can never become a restart storm.')),
 			E('table', { 'class': 'table' }, E('tbody', {}, wdRows)),
 			E('div', { 'class': 'cbi-section-actions' }, pui.btn(_('Save the watchdog'), 'primary', function() {
-				var writes = wdFields.map(function(f) {
+				var oldVals = {}, wanted = {}, labels = {};
+				wdFields.forEach(function(f) {
 					var key = f[0].replace(/^wd_/, '');
-					return { option: key, value: txt('gt-' + f[0]) };
+					oldVals[key] = String(live[f[0]] == null ? '' : live[f[0]]);
+					wanted[key] = txt('gt-' + f[0]);
+					labels[key] = f[1];
 				});
-				writes.push({ option: 'adaptive', value: on('gt-wd_adaptive') });
-				writes.push({ option: 'enabled', value: on('gt-wd_enabled') });
+				/* Local validation first: a refused value must not leave half of the
+				   tuple written. Whole numbers only, then interval_min <= interval <=
+				   interval_max (the backend enforces the same rule). */
+				var numericKeys = ['interval', 'interval_min', 'interval_max', 'high_latency_cs', 'stale_after', 'fail_limit', 'grace'];
+				var bad = null;
+				numericKeys.forEach(function(key) {
+					if (!bad && !/^\d+$/.test(wanted[key])) bad = labels[key] + ': a whole number is required';
+				});
+				if (!bad && (Number(wanted.interval_min) > Number(wanted.interval) || Number(wanted.interval) > Number(wanted.interval_max))) {
+					bad = 'interval_min <= interval <= interval_max (got ' + wanted.interval_min + ', ' + wanted.interval + ', ' + wanted.interval_max + ')';
+				}
+				if (bad) {
+					say(message, _('Not saved: %s').format(bad), true);
+					return null;
+				}
+				/* Write order keeps the stored tuple valid after every single call:
+				   widen (raise max, lower min) -> base -> narrow (raise min, lower max). */
+				var changes = [];
+				function addChange(option, value) {
+					if (String(oldVals[option]) !== String(value)) changes.push({ option: option, value: String(value), label: labels[option] || option });
+				}
+				if (Number(wanted.interval_max) > Number(oldVals.interval_max)) addChange('interval_max', wanted.interval_max);
+				if (Number(wanted.interval_min) < Number(oldVals.interval_min)) addChange('interval_min', wanted.interval_min);
+				addChange('interval', wanted.interval);
+				if (Number(wanted.interval_min) > Number(oldVals.interval_min)) addChange('interval_min', wanted.interval_min);
+				if (Number(wanted.interval_max) < Number(oldVals.interval_max)) addChange('interval_max', wanted.interval_max);
+				['high_latency_cs', 'stale_after', 'fail_limit', 'grace'].forEach(function(key) { addChange(key, wanted[key]); });
+				var newAdaptive = on('gt-wd_adaptive'), newEnabled = on('gt-wd_enabled');
+				if (String(live.wd_adaptive) !== newAdaptive) changes.push({ option: 'adaptive', value: newAdaptive, label: 'adaptive' });
+				if (String(live.wd_enabled) !== newEnabled) changes.push({ option: 'enabled', value: newEnabled, label: 'enabled' });
 				var failed = null;
 				var chain = Promise.resolve();
-				writes.forEach(function(w) {
+				changes.forEach(function(w) {
 					chain = chain.then(function() {
 						if (failed) return null;
 						return act('set', { section: 'watchdog', option: w.option, value: w.value })
 							.then(function(r) {
-								if (!r || !truthy(r.ok)) failed = w.option + ': ' + errorText(r, _('refused'));
+								if (!r || !truthy(r.ok)) failed = w.label + ': ' + errorText(r, _('refused'));
 							});
 					});
 				});
@@ -401,9 +444,32 @@ return view.extend({
 			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
 		]));
 
-		poll.add(function() { return refresh(); }, 5);
+		/* One poller per live page. A re-render removes the previous one, and the
+		 * poller removes itself once the rendered element has left the document
+		 * (the app's router also clears page polls on navigation). It never runs
+		 * while the previous request is still in flight, so a slow answer cannot
+		 * pile requests up on a small router. */
+		if (typeof poll.remove === 'function' && livePoller) {
+			try { poll.remove(livePoller); } catch { /* already gone */ }
+		}
+		var tick = function() {
+			if (rootEl && rootEl.isConnected) seenConnected = true;
+			if (seenConnected && (!rootEl || !rootEl.isConnected)) {
+				if (typeof poll.remove === 'function') {
+					try { poll.remove(tick); } catch { /* already gone */ }
+				}
+				if (livePoller === tick) livePoller = null;
+				return Promise.resolve();
+			}
+			if (pollBusy) return Promise.resolve();
+			pollBusy = true;
+			return refresh().then(function() { pollBusy = false; }, function() { pollBusy = false; });
+		};
+		livePoller = tick;
+		poll.add(tick, 10);
 
-		return pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+		rootEl = pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+		return rootEl;
 	},
 
 	handleSaveApply: null,

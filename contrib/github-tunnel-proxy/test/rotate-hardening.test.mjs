@@ -546,7 +546,7 @@ test("hardening: local fallback cooldown is exponential and reset by success; re
 
 test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => {
   const acl = JSON.parse(readFileSync(ACL, "utf8"))["luci-app-zirgozar"];
-  assert.ok(acl.read.ubus["luci.zirgozar"].includes("gtrotate"), "ACL read must grant gtrrotate");
+  assert.ok(acl.read.ubus["luci.zirgozar"].includes("gtrotate"), "ACL read must grant gtrotate");
   assert.ok(acl.write.ubus["luci.zirgozar"].includes("gtrotate_action"), "ACL write must grant gtrrotate_action");
 
   const menu = JSON.parse(readFileSync(MENU, "utf8"));
@@ -560,7 +560,9 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
   for (const action of ["start", "stop", "restart", "switch", "reset", "token-add", "token-remove", "set"]) {
     assert.ok(backend.includes(`\t\t${action})`) || backend.includes(`\t\t\t\t${action})`) || backend.includes(`${action})`), `backend action missing: ${action}`);
   }
-  assert.ok(backend.includes("gt_apply_setting"), "UCI set values must go through the per-section validator");
+  assert.ok(backend.includes("gt_check_setting"), "UCI set values must go through the per-section validator");
+  assert.ok(!backend.includes("gt_apply_setting"), "the old validator name must be gone");
+  assert.match(backend, /^gt_wait_running\(\) \{/m, "start/restart must have their wait helper");
   assert.ok(backend.includes("gt_valid_label"), "token labels must be validated");
   assert.doesNotMatch(backend, /printf '\{\\"ok\\":%s[^}]*\$_act/, "backend must not build JSON by raw printf interpolation");
 
