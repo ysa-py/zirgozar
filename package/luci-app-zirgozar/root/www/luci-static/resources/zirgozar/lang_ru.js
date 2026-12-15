@@ -2205,6 +2205,7 @@ return baseclass.extend({ strings: {
 	"Multi-account rotation": "Мультиаккаунтная ротация",
 	"New label": "Новая метка",
 	"Next in the ring": "Следующий в кольце",
+	"Last attempt": "Последняя попытка",
 	"No account yet. Add a GitHub token below: the rotation has nothing to rotate until one is stored.": "Аккаунтов пока нет. Добавьте ниже токен GitHub: без сохранённого токена ротации нечего вращать.",
 	"Not saved: %s": "Не сохранено: %s",
 	"Offline round-robin fallback": "Офлайн-резерв по кругу",

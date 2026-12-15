@@ -122,6 +122,7 @@ return view.extend({
 		var cursorEl = E('span', {}, '');
 		var adaptiveEl = E('span', {}, '');
 		var tokenDirEl = E('span', {}, '');
+		var diagEl = E('span', { 'style': 'direction:ltr;display:inline-block;font-family:monospace;font-size:11px;text-align:left' }, '');
 		var accountsEl = E('tbody', {}, []);
 
 		/* ---------------- accounts ---------------- */
@@ -178,17 +179,38 @@ return view.extend({
 			leaseEl.textContent = live.lease_id
 				? live.lease_id + (live.age ? ' · ' + live.age : '') + (live.mode ? ' · ' + live.mode : '')
 				: _('no lease');
+
 			/* ok / fail come from the agent's cached probe; anything else means
-			   there is no fresh result yet (or the agent is not running). */
+				there is no fresh result yet (or the agent is not running). With no
+				lease there is no session to judge, so the tunnel is not shown as
+				"unreachable" merely because nothing has been started yet. */
+			var hasLease = !!live.lease_id;
 			var healthLabel = live.health === 'ok' ? _('reachable') : live.health === 'fail' ? _('unreachable') : '—';
-			healthEl.textContent = healthLabel
+			healthEl.textContent = (hasLease ? healthLabel : '—')
 				+ (wd ? ' · ' + _('watchdog active') : ' · ' + _('watchdog stopped'));
-			healthEl.style.color = live.health === 'ok' ? '#16a34a' : live.health === 'fail' ? '#dc2626' : '#64748b';
-			cursorEl.textContent = live.cursor || _('not set yet');
+			healthEl.style.color = hasLease && live.health === 'ok' ? '#16a34a'
+				: hasLease && live.health === 'fail' ? '#dc2626' : '#64748b';
+			/* "Next in the ring" is the account the local ring would use next,
+				computed by the backend from the per-account ring state. It used to
+				show the cursor, which is empty until the first use and therefore read
+				"not set yet" on a fully configured page. */
+			cursorEl.textContent = live.next_account || _('not set yet');
 			adaptiveEl.textContent = _('latency %s cs, consecutive failures %s, probe every %s s, fail limit %s')
 				.format(Number(live.adaptive_ewma_cs || 0), Number(live.adaptive_fails || 0),
-				        live.wd_interval || '20', live.wd_fail_limit || '2');
+								live.wd_interval || '20', live.wd_fail_limit || '2');
 			tokenDirEl.textContent = live.token_dir || '/etc/zirgozar/gt-tokens';
+			/* Last claim/adoption attempt as recorded by the agent: technical values
+				are shown as-is. This is where a missing lease explains itself (control
+				plane unreachable, no eligible token account, switch hook or warm-up
+				failure). */
+			var diag = [];
+			if (live.last_mode) diag.push(String(live.last_mode));
+			if (live.last_result) diag.push(String(live.last_result));
+			if (Number(live.last_attempt_age) > 0) diag.push(Number(live.last_attempt_age) + 's');
+			var diagText = diag.join(' · ');
+			if (live.last_error) diagText += (diagText ? ' — ' : '') + String(live.last_error);
+			diagEl.textContent = diagText || '—';
+
 			renderAccounts();
 		}
 
@@ -260,6 +282,7 @@ return view.extend({
 				line(_('Tunnel'), healthEl),
 				line(_('Next in the ring'), cursorEl),
 				line(_('Adaptive watchdog'), adaptiveEl),
+				line(_('Last attempt'), diagEl),
 				line(_('Token directory'), tokenDirEl)
 			])),
 			buttons,

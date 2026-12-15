@@ -2205,6 +2205,7 @@ return baseclass.extend({ strings: {
 	"Multi-account rotation": "多账户轮换",
 	"New label": "新标签",
 	"Next in the ring": "环中的下一个",
+	"Last attempt": "上次尝试",
 	"No account yet. Add a GitHub token below: the rotation has nothing to rotate until one is stored.": "还没有账户。请在下方添加 GitHub 令牌：在存储令牌之前，轮换没有可轮换的对象。",
 	"Not saved: %s": "未保存：%s",
 	"Offline round-robin fallback": "离线轮询回退",

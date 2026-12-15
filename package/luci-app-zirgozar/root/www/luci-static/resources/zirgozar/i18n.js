@@ -1233,6 +1233,7 @@ var FA = {
 	'Multi-account rotation': 'چرخش چنداکانتی',
 	'New label': 'برچسب تازه',
 	'Next in the ring': 'نفر بعدی در حلقه',
+	'Last attempt': 'آخرین تلاش',
 	'No account yet. Add a GitHub token below: the rotation has nothing to rotate until one is stored.': 'هنوز اکانتی نیست. پایین یک توکن گیت‌هاب بیفزایید: تا توکنی ذخیره نشود، چرخش چیزی برای چرخاندن ندارد.',
 	'Not saved: %s': 'ذخیره نشد: %s',
 	'Offline round-robin fallback': 'چرخش نوبتی برون‌خط (پشتیبان)',
