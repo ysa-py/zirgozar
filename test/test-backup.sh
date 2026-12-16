@@ -119,6 +119,113 @@ echo zirgozar-backup > "$W/zirgozar-backup"
 sh "$ROUTER" restore >/dev/null 2>&1
 check "$?" 1 'an archive with a link in it is refused'
 
+# Archive names are treated as hostile input. Pin absolute paths, parent
+# traversal and hard-link entries so the allowlist remains effective even
+# when the tar implementation normalizes paths differently.
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f:
+    config_bytes = f.read()
+def write_archive(name):
+    with tarfile.open(archive, 'w') as tf:
+        for member_name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                                  ('etc/config/zirgozar', config_bytes),
+                                  (name, b'bad')]:
+            member = tarfile.TarInfo(member_name)
+            member.size = len(data)
+            tf.addfile(member, io.BytesIO(data))
+write_archive('/etc/passwd')
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with an absolute member path is refused'
+check "$(sed -n "s/.*option node '\\(.*\\)'/\\1/p" "$ZGZ_UCI_DIR/zirgozar")" n1 'absolute member path did not change settings'
+
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f:
+    config_bytes = f.read()
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                       ('etc/config/zirgozar', config_bytes), ('../etc/passwd', b'bad')]:
+        member = tarfile.TarInfo(name); member.size = len(data); tf.addfile(member, io.BytesIO(data))
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with a parent-traversal member is refused'
+check "$(sed -n "s/.*option node '\\(.*\\)'/\\1/p" "$ZGZ_UCI_DIR/zirgozar")" n1 'parent-traversal member did not change settings'
+
+# BusyBox tar strips leading ../ while listing. Its normalized name is an
+# allowlisted config path, so the listing diagnostic must also cause refusal.
+python3 - "$ZGZ_RESTORE_IN" <<'PY'
+import io, sys, tarfile
+archive = sys.argv[1]
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\ndate test\nversion test\n'),
+                       ('../etc/config/zirgozar', b"config zirgozar 'config'\n\toption node 'evil'\n")]:
+        member = tarfile.TarInfo(name); member.size = len(data); tf.addfile(member, io.BytesIO(data))
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive whose normalized traversal name matches an allowlisted path is refused'
+check "$(sed -n "s/.*option node '\\(.*\\)'/\\1/p" "$ZGZ_UCI_DIR/zirgozar")" n1 'normalized traversal did not change settings'
+
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f: config_bytes = f.read()
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                       ('etc/config/zirgozar', config_bytes)]:
+        member=tarfile.TarInfo(name); member.size=len(data); tf.addfile(member, io.BytesIO(data))
+    link=tarfile.TarInfo('etc/config/zirgozar_server'); link.type=tarfile.LNKTYPE; link.linkname='../etc/passwd'; tf.addfile(link)
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with a hard-link member is refused'
+
+# Whitespace must not let a hostile prefix disappear behind tar -tv's $NF.
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f: config_bytes = f.read()
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                       ('etc/config/zirgozar', config_bytes),
+                       ('../outside/etc/config/zirgozar hidden etc/config/zirgozar', b'bad')]:
+        member=tarfile.TarInfo(name); member.size=len(data); tf.addfile(member, io.BytesIO(data))
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with a space-hidden traversal path is refused'
+check "$(sed -n "s/.*option node '\\(.*\\)'/\\1/p" "$ZGZ_UCI_DIR/zirgozar")" n1 'space-hidden traversal did not change settings'
+
+# FIFOs and device nodes are not backup data, even when placed at an allowed
+# configuration path. Reject by the tar entry type before extraction.
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f: config_bytes = f.read()
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                       ('etc/config/zirgozar', config_bytes)]:
+        member=tarfile.TarInfo(name); member.size=len(data); tf.addfile(member, io.BytesIO(data))
+    fifo=tarfile.TarInfo('etc/config/zirgozar_server'); fifo.type=tarfile.FIFOTYPE; tf.addfile(fifo)
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with a FIFO member is refused'
+
+python3 - "$ZGZ_RESTORE_IN" "$ZGZ_UCI_DIR/zirgozar" <<'PY'
+import io, sys, tarfile
+archive, config = sys.argv[1:]
+with open(config, 'rb') as f: config_bytes = f.read()
+with tarfile.open(archive, 'w') as tf:
+    for name, data in [('zirgozar-backup', b'zirgozar-backup\\ndate test\\nversion test\\n'),
+                       ('etc/config/zirgozar', config_bytes)]:
+        member=tarfile.TarInfo(name); member.size=len(data); tf.addfile(member, io.BytesIO(data))
+    device=tarfile.TarInfo('etc/config/zirgozar_server'); device.type=tarfile.CHRTYPE
+    device.devmajor=1; device.devminor=3; tf.addfile(device)
+PY
+sh "$ROUTER" restore >/dev/null 2>&1
+check "$?" 1 'an archive with a character device member is refused'
+
 rm -rf "$W"; mkdir -p "$W/etc/config" "$W/geo"
 printf "config zirgozar 'config'
 	option node 'evil'

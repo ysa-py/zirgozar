@@ -172,10 +172,22 @@ clear_message() {
 }
 
 say_status() {
+	# OpenWrt runs BusyBox ash, where local is supported.
+	# shellcheck disable=SC3043
+	local _status_token_tmp
 	if [ "$1" = ready ]; then
 		cp -f "$ZGZ_BEST_META" "$ZGZ_RUN/active.meta" 2>/dev/null || true
-		printf '%s-%s\n' "$$" "$(date +%s)" > "$ZGZ_RUN/active.token.tmp"
-		mv -f "$ZGZ_RUN/active.token.tmp" "$ZGZ_RUN/active.token"
+		_status_token_tmp="$(mktemp "$ZGZ_RUN/active.token.XXXXXX")" || _status_token_tmp=''
+		if [ -n "$_status_token_tmp" ] &&
+		   ( umask 077; printf '%s-%s\n' "$$" "$(date +%s)" > "$_status_token_tmp" ) &&
+		   mv -f "$_status_token_tmp" "$ZGZ_RUN/active.token"; then
+			:
+		else
+			[ -z "$_status_token_tmp" ] || rm -f "$_status_token_tmp"
+			# Without a fresh identity none of the cached results can be safely
+			# attributed to the connection that is now marked ready.
+			rm -f "$ZGZ_RUN/active.token" "$ZGZ_RUN/exit" "$ZGZ_RUN/connectivity"
+		fi
 	else
 		rm -f "$ZGZ_RUN/active.token" "$ZGZ_RUN/exit" "$ZGZ_RUN/connectivity"
 	fi

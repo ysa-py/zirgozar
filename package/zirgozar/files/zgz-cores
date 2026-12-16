@@ -1263,9 +1263,15 @@ cmd_latest() (
 						exit 1
 					)"; then
 						# A failed refresh must not appear as an up-to-date result.
-						awk -F '\t' -v name="$_only" 'name != "" ? $1 != name : ($1 != "openvpn" && $1 != "haproxy")' \
-							"$LATEST_CACHE" > "$LATEST_CACHE.failed.$$" 2>/dev/null || true
-						mv -f "$LATEST_CACHE.failed.$$" "$LATEST_CACHE"
+						_failed_cache_tmp="$(mktemp "$LATEST_CACHE.failed.XXXXXX")" || _failed_cache_tmp=''
+						if [ -n "$_failed_cache_tmp" ]; then
+							if awk -F '\t' -v name="$_only" 'name != "" ? $1 != name : ($1 != "openvpn" && $1 != "haproxy")' \
+								"$LATEST_CACHE" > "$_failed_cache_tmp" 2>/dev/null && chmod 644 "$_failed_cache_tmp"; then
+								mv -f "$_failed_cache_tmp" "$LATEST_CACHE" || rm -f "$_failed_cache_tmp"
+							else
+								rm -f "$_failed_cache_tmp"
+							fi
+						fi
 						printf '%s check-error %s\n' "${_only:-openvpn}" "$_check_detail" > "$CORE_RESULT"
 						[ -z "$_only" ] || return 1
 						_package_index_failed=1
@@ -1558,7 +1564,14 @@ case "$SELF_REPO" in
 esac
 SELF_RESULT="$ZGZ_RUN/self-update"
 CORE_RESULT="${ZGZ_CORE_RESULT:-$ZGZ_RUN/core-result}"
-SELF_DIR=/tmp/zirgozar-update
+SELF_DIR=''
+
+self_cleanup() {
+	if [ -n "${SELF_DIR:-}" ]; then
+		rm -rf "$SELF_DIR"
+		SELF_DIR=''
+	fi
+}
 
 self_fail() {
 	rm -f "$ZGZ_RUN/self-update-phase"
@@ -1567,12 +1580,12 @@ self_fail() {
 	if [ -s "$ZGZ_RUN/no-room" ]; then
 		printf 'error room %s\n' "$(cat "$ZGZ_RUN/no-room")" > "$SELF_RESULT"
 		warn "update: $1 (not enough room)"
-		rm -rf "$SELF_DIR"
+		self_cleanup
 		return 1
 	fi
 	printf 'error %s\n' "$1" > "$SELF_RESULT"
 	warn "update: $1"
-	rm -rf "$SELF_DIR"
+	self_cleanup
 	return 1
 }
 
@@ -1699,8 +1712,11 @@ $_b/$_n"
 	[ -n "$_main" ] || { log "update: no package for $_arch in the latest release"; self_fail "The latest release has no package for this router."; return 1; }
 	[ -n "$_sums" ] || { self_fail "The latest release is incomplete."; return 1; }
 
-	rm -rf "$SELF_DIR"
-	mkdir -p "$SELF_DIR"
+	SELF_DIR="$(mktemp -d /tmp/zirgozar-update.XXXXXX)" || {
+		SELF_DIR=''
+		self_fail "Could not create a private update directory."
+		return 1
+	}
 	# Far smaller than download_checked's floor for a real file, so fetched
 	# plainly.
 	gh_curl -o "$SELF_DIR/SHA256SUMS" "$_sums" ||
@@ -1801,7 +1817,7 @@ $_b/$_n"
 	else
 		self_seed_package "$_luci" luci
 	fi
-	rm -rf "$SELF_DIR"
+	self_cleanup
 	_now="$(zgz_version)"
 	printf 'ok %s\n' "$_now" > "$SELF_RESULT"
 	rm -f "$ZGZ_RUN/self-update-phase"

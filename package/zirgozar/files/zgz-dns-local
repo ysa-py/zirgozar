@@ -56,17 +56,23 @@ EOF
 }
 
 cmd_prepare() {
-	local geo bin tmp="$ZGZ_ETC/ir-domains.list.$$"
+	# OpenWrt runs BusyBox ash, where local is supported.
+	# shellcheck disable=SC3043
+	local geo bin tmp
 	[ "$(cfg_bool route_ir 0)" = 1 ] && [ "$(cfg_bool route_ir_pre 1)" = 1 ] || return 0
 	[ "$(cfg dns_mode dnsmasq)" = dnsmasq ] && [ "$(firewall_backend)" = nft ] || return 0
 	geo="$(geo_dir)" || return 0
 	if [ ! -s "$ZGZ_ETC/ir-domains.list" ] || [ "$geo/geosite.dat" -nt "$ZGZ_ETC/ir-domains.list" ]; then
 		bin="$(find_geoview)" || { warn 'Independent Iranian DNS needs Geoview; retaining core DNS'; return 0; }
+		tmp="$(mktemp "$ZGZ_ETC/ir-domains.list.XXXXXX")" || return 1
 		if ! "$bin" -type geosite -action extract -input "$geo/geosite.dat" -list ir -lowmem=true > "$tmp"; then
 			rm -f "$tmp"; warn 'Could not extract Iranian DNS zones; keeping the previous list'; return 0
 		fi
 		[ "$(wc -l < "$tmp")" -gt 10 ] && ! grep -qEv '^[A-Za-z0-9][A-Za-z0-9.-]*$' "$tmp" || { rm -f "$tmp"; return 1; }
-		chmod 644 "$tmp"; mv -f "$tmp" "$ZGZ_ETC/ir-domains.list"
+		if ! chmod 644 "$tmp" || ! mv -f "$tmp" "$ZGZ_ETC/ir-domains.list"; then
+			rm -f "$tmp"
+			return 1
+		fi
 	fi
 	ir_dns_target >/dev/null 2>&1 || return 0
 	# A dedicated account makes the upstream exception specific to this
@@ -159,7 +165,9 @@ cmd_local_config() {
 }
 
 cmd_config() {
-	local port core dev splitfile
+	# OpenWrt runs BusyBox ash, where local is supported.
+	# shellcheck disable=SC3043
+	local port core dev splitfile tmp
 	port="$(cfg dnsmasq_port 1054)"; core="$(cfg dns_port 1053)"
 	case "$port:$core" in *[!0-9:]*|:*|*:) return 1 ;; esac
 	[ "$port" -gt 1023 ] && [ "$port" -le 65535 ] &&
@@ -172,8 +180,11 @@ cmd_config() {
 	# is verified, so that lookups are refused at once instead of waiting for a
 	# core that will never answer, and fills it again when a route returns.
 	# (Re)writing it here always starts the resolver open.
-	printf 'server=127.0.0.1#%s\n' "$core" > "$ZGZ_RUN/resolver.servers.new" || return 1
-	chmod 644 "$ZGZ_RUN/resolver.servers.new" && mv -f "$ZGZ_RUN/resolver.servers.new" "$ZGZ_RUN/resolver.servers" || return 1
+	tmp="$(mktemp "$ZGZ_RUN/resolver.servers.XXXXXX")" || return 1
+	if ! printf 'server=127.0.0.1#%s\n' "$core" > "$tmp" || ! chmod 644 "$tmp" || ! mv -f "$tmp" "$ZGZ_RUN/resolver.servers"; then
+		rm -f "$tmp"
+		return 1
+	fi
 	printf 'servers-file=%s/resolver.servers\naddn-hosts=%s/resolver.hosts\n' "$ZGZ_RUN" "$ZGZ_RUN"
 	if _ir_target="$(ir_dns_target)" && [ -n "$(ir_dns_uid)" ]; then
 		IFS=' ' read -r _ _ir_addr _ir_port <<EOF
@@ -183,18 +194,25 @@ EOF
 		# dnsmasq does not replay nftset inserts when serving cached answers.
 		# Keep its cache shorter than the firewall's learned-address lifetime.
 		printf 'max-cache-ttl=300\nmax-ttl=300\n'
-		ir_servers "$_ir_addr#$_ir_port" > "$ZGZ_RUN/ir-dns.servers.new" || return 1
-		chmod 644 "$ZGZ_RUN/ir-dns.servers.new"
-		splitfile="$ZGZ_RUN/ir-dns.$(sha256sum "$ZGZ_RUN/ir-dns.servers.new" | cut -d' ' -f1).conf"
-		mv -f "$ZGZ_RUN/ir-dns.servers.new" "$splitfile"
+		tmp="$(mktemp "$ZGZ_RUN/ir-dns.servers.XXXXXX")" || return 1
+		if ! ir_servers "$_ir_addr#$_ir_port" > "$tmp" || ! chmod 644 "$tmp"; then
+			rm -f "$tmp"
+			return 1
+		fi
+		splitfile="$ZGZ_RUN/ir-dns.$(sha256sum "$tmp" | cut -d' ' -f1).conf"
+		mv -f "$tmp" "$splitfile" || { rm -f "$tmp"; return 1; }
 		printf 'conf-file=%s\n' "$splitfile"
 	fi
 	emit_local_config
 }
 
 hosts_refresh() {
-	local conf="${1:-$ZGZ_RUN/resolver.conf}" file now domain sources tmp="$ZGZ_RUN/resolver.hosts.$$"
+	# OpenWrt runs BusyBox ash, where local is supported.
+	# shellcheck disable=SC3043
+	local conf="${1:-$ZGZ_RUN/resolver.conf}" file now domain sources tmp tmp_sorted
 	[ -r "$conf" ] || return 1
+	tmp="$(mktemp "$ZGZ_RUN/resolver.hosts.XXXXXX")" || return 1
+	tmp_sorted="$(mktemp "$ZGZ_RUN/resolver.sorted.XXXXXX")" || { rm -f "$tmp"; return 1; }
 	now="$(date +%s)"
 	# The watcher may start with a configuration rendered by a previous version.
 	sources="$(awk '
@@ -202,8 +220,8 @@ hosts_refresh() {
 		/^# leasefile=/ { legacy[++n] = substr($0, 13) }
 		/^domain=[^,]+$/ && domain == "" { domain = substr($0, 8) }
 		END { if (!scoped) for (i = 1; i <= n; i++) printf "%s\t%s\n", legacy[i], domain }
-	' "$conf")" || return 1
-	: > "$tmp.new"
+	' "$conf")" || { rm -f "$tmp" "$tmp_sorted"; return 1; }
+	: > "$tmp" || { rm -f "$tmp" "$tmp_sorted"; return 1; }
 	while IFS="$(printf '\t')" read -r file domain; do
 		[ -r "$file" ] || continue
 		awk -v now="$now" -v domain="$domain" '
@@ -211,19 +229,21 @@ hosts_refresh() {
 			$3 ~ /^[0-9a-fA-F:.]+$/ && $4 ~ /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/ {
 				if (domain != "" && index($4,".") == 0) print $3, $4, $4 "." domain
 				else print $3, $4
-			}' "$file" >> "$tmp.new" || return 1
+			}' "$file" >> "$tmp" || { rm -f "$tmp" "$tmp_sorted"; return 1; }
 	done <<EOF
 $sources
 EOF
-	sort -u "$tmp.new" > "$tmp.sorted" || return 1
-	rm -f "$tmp.new"
+	sort -u "$tmp" > "$tmp_sorted" || { rm -f "$tmp" "$tmp_sorted"; return 1; }
+	rm -f "$tmp"
 	HOSTS_CHANGED=0
-	if ! cmp -s "$tmp.sorted" "$ZGZ_RUN/resolver.hosts"; then
-		chmod 644 "$tmp.sorted"
-		mv -f "$tmp.sorted" "$ZGZ_RUN/resolver.hosts" || return 1
+	if ! cmp -s "$tmp_sorted" "$ZGZ_RUN/resolver.hosts"; then
+		if ! chmod 644 "$tmp_sorted" || ! mv -f "$tmp_sorted" "$ZGZ_RUN/resolver.hosts"; then
+			rm -f "$tmp_sorted"
+			return 1
+		fi
 		HOSTS_CHANGED=1
 	else
-		rm -f "$tmp.sorted"
+		rm -f "$tmp_sorted"
 	fi
 }
 

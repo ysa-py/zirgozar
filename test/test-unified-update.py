@@ -11,12 +11,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'package/zirgozar/files/zgz-cores').read_text()
 net = 'gh_reason() {' + source.split('gh_reason() {', 1)[1].split('\nlatest_tag() {', 1)[0] + '\n'
-functions = net + 'self_fail() {' + source.split('self_fail() {', 1)[1].split('\ncmd_remove() {', 1)[0]
+functions = net + 'self_cleanup() {' + source.split('self_cleanup() {', 1)[1].split('\ncmd_remove() {', 1)[0]
+assert 'SELF_DIR=/tmp/zirgozar-update' not in source, 'fixed /tmp updater directory must not return'
+assert 'mktemp -d /tmp/zirgozar-update.XXXXXX' in source, 'updater must use a private randomized directory'
 
 with tempfile.TemporaryDirectory(prefix='zgz-unified-update-') as directory:
     base = Path(directory)
     for manager in ('apk', 'opkg'):
-        for layout in ('unified', 'legacy', 'missing-ui', 'bad-layout', 'bad-package', 'install-error', 'hook-warning'):
+        for layout in ('unified', 'legacy', 'missing-ui', 'bad-layout', 'bad-package', 'install-error', 'hook-warning', 'temp-failure'):
             work = base / f'{manager}-{layout}'
             release = work / 'release'
             release.mkdir(parents=True)
@@ -33,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-update-') as directory:
             (release / main).write_bytes(b'unified application including UI')
             if layout != 'missing-ui':
                 (release / ui).write_bytes(b'compatibility' if layout != 'legacy' else b'legacy UI')
-            if layout in ('unified', 'bad-layout', 'bad-package', 'install-error', 'hook-warning'):
+            if layout in ('unified', 'bad-layout', 'bad-package', 'install-error', 'hook-warning', 'temp-failure'):
                 (release / 'PACKAGE_LAYOUT').write_text('unified-v1\n')
             sums = ''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n'
                            for p in release.iterdir())
@@ -44,6 +46,18 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-update-') as directory:
                 (release / main).write_bytes(b'corrupt package')
             script = work / 'run.sh'
             prelude = '''set -eu
+_mktemp_count=0
+mktemp() {
+  if [ "$#" = 2 ] && [ "$1" = -d ] && [ "$2" = /tmp/zirgozar-update.XXXXXX ]; then
+    [ "$SCENARIO" != temp-failure ] || return 1
+    _mktemp_count=$((_mktemp_count + 1))
+    _made="$WORK/download.$_mktemp_count"
+    mkdir -m 700 "$_made"
+    printf '%s\\n' "$_made"
+  else
+    command mktemp "$@"
+  fi
+}
 cfg() { printf '%s' "$2"; }
 sleep() { :; }
 log() { :; }
@@ -92,9 +106,12 @@ transaction() {
             result = subprocess.run(['sh', str(script)], env=env, capture_output=True, text=True, timeout=30)
             success = layout in ('unified', 'legacy', 'hook-warning')
             assert (result.returncode == 0) == success, (manager, layout, result.stdout, result.stderr)
+            if layout == 'temp-failure':
+                assert (run / 'result').read_text() == 'error Could not create a private update directory.\n'
             transaction = work / 'transaction'
             assert transaction.exists() == (success or layout == 'install-error'), (manager, layout)
             assert not (run / 'self-update-phase').exists(), 'Completed or failed update must clear its phase'
+            assert not list(work.glob('download.*')), 'private updater scratch directory must be cleaned'
             if success:
                 assert (work / 'install-phase').read_text().strip() == 'installing'
                 assert set((work / 'cache-phase').read_text().split()) == {'finalizing'}

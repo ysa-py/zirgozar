@@ -555,25 +555,39 @@ cmd_restore() {
 	fi
 	_z=""
 	if gzip -t "$_in" 2>/dev/null; then _z=z; fi
-	_list="$(tar -tv${_z}f "$_in" 2>/dev/null)" || _list=""
-	if [ -z "$_list" ]; then
+	# Keep tar diagnostics in the captured output. BusyBox tar removes leading
+	# ../ components while listing, so a raw traversal such as
+	# ../etc/config/zirgozar can otherwise look like an allowlisted name. Any
+	# diagnostic is treated as invalid input before extraction.
+	_list="$(tar -tv${_z}f "$_in" 2>&1)" || _list=""
+	_members="$(tar -t${_z}f "$_in" 2>&1)" || _members=""
+	if [ -z "$_list" ] || [ -z "$_members" ]; then
 		rm -f "$_in"
 		echo "This is not a Zirgozar backup file."
 		return 1
 	fi
-	# Plain files and folders only, at the paths a backup has.
-	_bad="$(printf '%s\n' "$_list" | awk '
-		{ t = substr($1, 1, 1); n = $NF; sub(/^\.\//, "", n); sub(/\/$/, "", n) }
-		t != "-" && t != "d" { print; next }
-		n ~ /\.\./ { print; next }
-		n == "" || n == "'"$BACKUP_MARK"'" || n == "etc" || n == "etc/config" || n == "etc/zirgozar" || n == "etc/zirgozar/warp" { next }
-		n == "etc/config/zirgozar" || n == "etc/config/zirgozar_server" { next }
-		n ~ /^etc\/zirgozar\/warp(\/[A-Za-z0-9_.-]+)+$/ { next }
-		n == "etc/zirgozar/aether" || n ~ /^etc\/zirgozar\/aether\/[A-Za-z0-9_]+$/ { next }
-		n ~ /^etc\/zirgozar\/aether\/[A-Za-z0-9_]+\/identity[A-Za-z0-9_.-]*\.toml$/ { next }
-		n == "geo" || n ~ /^geo\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/ { next }
-		{ print }')"
-	if [ -n "$_bad" ]; then
+	# Validate tar's single-name listing separately from verbose metadata.
+	# This is not a raw-header parser: using $NF from tar -tv is unsafe because
+	# a name with spaces can hide an earlier ../ or unexpected prefix while
+	# leaving an allowed-looking last word. Listing diagnostics were captured
+	# above so tar cannot silently normalize a traversal into an allowed path.
+	_bad="$(printf '%s\n' "$_members" | awk -v mark="$BACKUP_MARK" '
+		{
+			n = $0
+			if (n == "." || n ~ /^\.\/+$/) next
+			while (substr(n, 1, 2) == "./") n = substr(n, 3)
+			while (length(n) > 1 && substr(n, length(n), 1) == "/") n = substr(n, 1, length(n) - 1)
+			if (n == "" || n ~ /[[:space:][:cntrl:]]/ || n ~ /\.\./) { print; next }
+			if (n == mark || n == "etc" || n == "etc/config" || n == "etc/zirgozar" || n == "etc/zirgozar/warp") next
+			if (n == "etc/config/zirgozar" || n == "etc/config/zirgozar_server") next
+			if (n ~ /^etc\/zirgozar\/warp(\/[A-Za-z0-9_.-]+)+$/) next
+			if (n == "etc/zirgozar/aether" || n ~ /^etc\/zirgozar\/aether\/[A-Za-z0-9_]+$/) next
+			if (n ~ /^etc\/zirgozar\/aether\/[A-Za-z0-9_]+\/identity[A-Za-z0-9_.-]*\.toml$/) next
+			if (n == "geo" || n ~ /^geo\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/) next
+			print
+		}')"
+	_bad_types="$(printf '%s\n' "$_list" | awk 'NF { t = substr($1, 1, 1); if (t != "-" && t != "d") print }')"
+	if [ -n "$_bad" ] || [ -n "$_bad_types" ]; then
 		rm -f "$_in"
 		echo "This is not a Zirgozar backup file."
 		return 1

@@ -18,6 +18,13 @@
 
 ROOT="$RIG_SRC"
 
+echo "== the checked-in compatibility inventory has no unexplained losses"
+if python3 "$ROOT/tools/check-compat-inventory.py"; then
+	ok "baseline compatibility inventory passes"
+else
+	bad "baseline compatibility inventory reports an unexplained loss"
+fi
+
 echo "== every shell script parses"
 for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
          "$ROOT"/package/zirgozar/files/zirgozar-killswitch.init "$ROOT"/package/zirgozar/files/zirgozar-killswitch.hotplug \

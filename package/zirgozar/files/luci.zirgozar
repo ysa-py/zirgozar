@@ -1572,8 +1572,7 @@ gt_capture() {
 	shift
 	_cp_dir="${TMPDIR:-/tmp}"
 	[ -d "$_cp_dir" ] || _cp_dir=/tmp
-	_cp_file="$_cp_dir/zgz-gt-cap.$$"
-	rm -f "$_cp_file" 2>/dev/null
+	_cp_file="$(mktemp "$_cp_dir/zgz-gt-cap.XXXXXX")" || return 1
 	"$@" >"$_cp_file" 2>/dev/null &
 	_cp_pid=$!
 	( sleep "$_cp_secs"; kill "$_cp_pid" 2>/dev/null ) >/dev/null 2>&1 &
@@ -2241,8 +2240,7 @@ method_gtrotate_action() {
 			gt_path_ok "$_tok" || { fail 'token_dir must be an absolute path without .. or spaces'; return 0; }
 			[ -L "$_tok" ] && { fail 'the token directory must not be a symlink'; return 0; }
 			mkdir -p "$_tok" 2>/dev/null && chmod 700 "$_tok" 2>/dev/null || { fail 'cannot prepare the token directory'; return 0; }
-			_tmp="$_tok/.${label}.tmp.$$"
-			rm -f "$_tmp" 2>/dev/null
+			_tmp="$(mktemp "$_tok/.${label}.tmp.XXXXXX")" || { fail 'cannot prepare the token file'; return 0; }
 			if ( umask 077; printf '%s' "$token" >"$_tmp" ) 2>/dev/null && chmod 600 "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_tok/$label" 2>/dev/null; then
 				chmod 600 "$_tok/$label" 2>/dev/null || true
 			else

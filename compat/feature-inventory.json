@@ -1,0 +1,5993 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-16",
+  "purpose": "Compatibility baseline extracted from the exact pre-change commit; CI may add interfaces but must not silently remove or change the recorded defaults.",
+  "base_commit": "dbe4b51b052d44e7571cf0cecf862f0f5d6af60a",
+  "base_branch": "master",
+  "working_branch": "arena/4a7a403c-zirgozar",
+  "repository": "https://github.com/ysa-py/zirgozar",
+  "package_version": "5.9.19-r2",
+  "license": "AGPL-3.0-or-later",
+  "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+  "tracked_source_inventory": {
+    "tracked_file_count": 595,
+    "submodule_count": 0,
+    "extension_counts": {
+      ".cjs": 1,
+      ".config": 4,
+      ".css": 1,
+      ".go": 5,
+      ".hotplug": 1,
+      ".ico": 5,
+      ".init": 7,
+      ".js": 69,
+      ".json": 6,
+      ".md": 230,
+      ".mjs": 28,
+      ".mod": 2,
+      ".patch": 1,
+      ".pem": 21,
+      ".png": 4,
+      ".py": 36,
+      ".sh": 101,
+      ".svg": 3,
+      ".toml": 1,
+      ".txt": 3,
+      ".woff2": 2,
+      ".yml": 12,
+      ".zirgozar": 1,
+      ".zirgozar_clients": 1,
+      "[no extension]": 50
+    },
+    "files": [
+      {
+        "path": ".bestpractices.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 19389,
+        "extension": ".json"
+      },
+      {
+        "path": ".github/badges/downloads.svg",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 482,
+        "extension": ".svg"
+      },
+      {
+        "path": ".github/dependabot.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 272,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/release-notes/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 615,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v2.4.20.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2081,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3009,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2015,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3060,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3712,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4905,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1169,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19-r9.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2343,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.19.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4586,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1320,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r10.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1489,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2744,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1430,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1657,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1657,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1721,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1721,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1493,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.20-r9.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1135,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.21-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2496,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.21-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2028,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.21-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1755,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.21-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3045,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.22-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1328,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.22-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1550,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.22-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1850,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2285,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2115,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1501,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2530,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1811,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1409,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.23-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1047,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2119,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r10.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1571,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r11.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1528,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r12.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1268,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r13.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3827,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1244,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1576,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3447,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1673,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1864,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1967,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2131,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.24-r9.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2476,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.25-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5792,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.25-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2800,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.25-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2146,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.25-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 563,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.26-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2009,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.27-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1436,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.28-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 982,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.28-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1131,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1212,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1007,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1078,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 769,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 44,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 93,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 426,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.29-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 426,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 664,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 592,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 61,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 61,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 61,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.7.30-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 685,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.1-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 874,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.10-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1724,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.10-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1553,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.10-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 906,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.11-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1129,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.11-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1208,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.11-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1906,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.11-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1435,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2111,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1907,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 337,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 812,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 873,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 873,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.12-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1034,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.13-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 414,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.13-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 358,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.13-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 202,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.13-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 257,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.13-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 236,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.19-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 413,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.19-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 391,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.2-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 963,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.2-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 675,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2128,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3825,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2149,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1311,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1609,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1747,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1731,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.20-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1679,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.22-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1940,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.23-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1748,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.23-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2596,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.23-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2721,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.24-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2210,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.24-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2691,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.25-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1577,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.25-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1434,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.25-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2246,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.25-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 815,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.26-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1907,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.28-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 549,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.3-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3184,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.3-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1229,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 932,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 393,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1056,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 428,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1305,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.4-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 34,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.5-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 38,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.5-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 128,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.5-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 101,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.5-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 551,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.5-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 302,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2379,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1936,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1644,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1558,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1553,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1526,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.8.7-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1291,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.1-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1485,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.10-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 611,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.11-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1077,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r10.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 324,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r10.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 455,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r2.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r2.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r3.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r3.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r4.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r4.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r5.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r5.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r6.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 751,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r6.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1220,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r7.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 637,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r7.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 912,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r8.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 754,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r8.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1115,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r9.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 403,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.12-r9.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 705,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.15-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 323,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.15-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 711,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.16-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 667,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.16-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 978,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 316,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 580,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r2.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 345,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r2.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 508,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r3.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 422,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r3.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 684,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r4.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 422,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r4.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 684,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r5.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 245,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.17-r5.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 394,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.18-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 176,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.18-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 286,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.18-r2.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 215,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.18-r2.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 339,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.19-r1.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 677,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.19-r1.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1053,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.19-r2.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 499,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.19-r2.fa.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 851,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.2-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 657,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.3-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 584,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 544,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 655,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 727,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r4.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 959,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r5.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 902,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 783,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r7.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 467,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.4-r8.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 537,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.5-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1011,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.6-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1225,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.6-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 833,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.6-r3.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 671,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.7-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1174,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.7-r2.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 676,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/release-notes/v5.9.8-r1.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 811,
+        "extension": ".md"
+      },
+      {
+        "path": ".github/scripts/assemble_release.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2384,
+        "extension": ".sh"
+      },
+      {
+        "path": ".github/scripts/ci_audit.py",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 6646,
+        "extension": ".py"
+      },
+      {
+        "path": ".github/scripts/ci_control.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 8538,
+        "extension": ".sh"
+      },
+      {
+        "path": ".github/scripts/download_badge.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3128,
+        "extension": ".py"
+      },
+      {
+        "path": ".github/scripts/live_subscription_check.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 4990,
+        "extension": ".sh"
+      },
+      {
+        "path": ".github/scripts/upstream_pr.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 3897,
+        "extension": ".sh"
+      },
+      {
+        "path": ".github/scripts/upstream_sync.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 8245,
+        "extension": ".sh"
+      },
+      {
+        "path": ".github/upstream-sync-protected.txt",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 573,
+        "extension": ".txt"
+      },
+      {
+        "path": ".github/workflows/codeql.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 906,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/coverage.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2340,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/download-badge.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1209,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/fuzz.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 976,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/go-checks.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1897,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/gt-rotate-dispatch.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10474,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/release.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 51765,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/scorecard.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1165,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/security.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13512,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/test-github-tunnel-runner.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 843,
+        "extension": ".yml"
+      },
+      {
+        "path": ".github/workflows/upstream-sync.yml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3346,
+        "extension": ".yml"
+      },
+      {
+        "path": ".gitignore",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 494,
+        "extension": ""
+      },
+      {
+        "path": ".gitleaks.toml",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 24845,
+        "extension": ".toml"
+      },
+      {
+        "path": ".gitleaksignore",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2711,
+        "extension": ""
+      },
+      {
+        "path": "AUDIT.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12658,
+        "extension": ".md"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1835,
+        "extension": ".md"
+      },
+      {
+        "path": "CONTRIBUTING.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2927,
+        "extension": ".md"
+      },
+      {
+        "path": "LICENSE",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 34523,
+        "extension": ""
+      },
+      {
+        "path": "README.en.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 87068,
+        "extension": ".md"
+      },
+      {
+        "path": "README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 139674,
+        "extension": ".md"
+      },
+      {
+        "path": "README.ru.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 74541,
+        "extension": ".md"
+      },
+      {
+        "path": "README.zh.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 48114,
+        "extension": ".md"
+      },
+      {
+        "path": "SECURITY.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3617,
+        "extension": ".md"
+      },
+      {
+        "path": "UPSTREAM_SYNC.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5354,
+        "extension": ".md"
+      },
+      {
+        "path": "build/build-amnezia.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1334,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/build-apk.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 5786,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/build-arm-softfloat.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4546,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/build-core.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 5141,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/build-ipk.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 4074,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/build-warp-softfloat.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1841,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/check-language-warnings.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7841,
+        "extension": ".py"
+      },
+      {
+        "path": "build/check-native-languages.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3757,
+        "extension": ".py"
+      },
+      {
+        "path": "build/check-shell-warnings.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7889,
+        "extension": ".py"
+      },
+      {
+        "path": "build/ci-install-apt.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1379,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/eslint-ci.config.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3821,
+        "extension": ".mjs"
+      },
+      {
+        "path": "build/fetch-psiphon-entries.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3194,
+        "extension": ".py"
+      },
+      {
+        "path": "build/keys/zirgozar.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 800,
+        "extension": ".pem"
+      },
+      {
+        "path": "build/live-smoke.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 6941,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/package-chunks.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3630,
+        "extension": ".py"
+      },
+      {
+        "path": "build/packages.inc.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 22164,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/release-notes.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1625,
+        "extension": ".sh"
+      },
+      {
+        "path": "build/reviewed-js-warnings.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 35482,
+        "extension": ".json"
+      },
+      {
+        "path": "build/rpcd-reload/001-close-inherited-descriptors.patch",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1037,
+        "extension": ".patch"
+      },
+      {
+        "path": "build/rpcd-reload/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1878,
+        "extension": ".md"
+      },
+      {
+        "path": "build/xray-version.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1119,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10373,
+        "extension": ".md"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/command-auth.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 14862,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/command-server.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5970,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/exits.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 40355,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/github-retry.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2302,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/gt-agent.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 36829,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/http-bounds.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1372,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/open-seal.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7002,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/relays.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11818,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/seal.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1521,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/security.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11826,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/strict-json.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3751,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/supervisor-health.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1124,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/agent/xray-config.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4092,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/package.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 746,
+        "extension": ".json"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 22400,
+        "extension": ".md"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 33421,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 43978,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 16735,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 13851,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/install-gt-rotate.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 5205,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 17244,
+        "extension": ".sh"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3205,
+        "extension": ".init"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3477,
+        "extension": ".config"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/backend-luci.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 32477,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/command-auth.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12845,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/command-server.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10706,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/github-retry.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2030,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/http-bounds.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1488,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/policy.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9410,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/relays.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2235,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/rotate-hardening.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 73633,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/rotate.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 16074,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/security.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6518,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/strict-json.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 996,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/supervisor-health.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1454,
+        "extension": ".mjs"
+      },
+      {
+        "path": "contrib/github-tunnel-proxy/test/tunnel.test.mjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13665,
+        "extension": ".mjs"
+      },
+      {
+        "path": "docs/BUG_LEDGER.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 26819,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/CI_CD.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8725,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/DECISIONS.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12128,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/DEPENDENCY_MATRIX.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6042,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/GITHUB_TUNNEL_SETUP.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10999,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/MANUAL_STEPS.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1434,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/POLICY_RISK.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9988,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/PROGRESS.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 34728,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/SAFETY.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7303,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/aether.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12207,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/github-tunnel-proxy-audit.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 14290,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/pr1-reconciliation.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 53823,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/profiles.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 39312,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/security/cryptography.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 15928,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/security/fuzzing.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1222,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/security/verification.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 26215,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/testing-coverage.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4616,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/throughput-benchmark.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5659,
+        "extension": ".md"
+      },
+      {
+        "path": "docs/tunnel-ipv6.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1447,
+        "extension": ".md"
+      },
+      {
+        "path": "package/luci-app-zirgozar/Makefile",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1161,
+        "extension": ""
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3167,
+        "extension": ".json"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1061,
+        "extension": ".json"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8127,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/appearance.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 17625,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/geoview.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4311,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 22575,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/log.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5143,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/node.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 124591,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/nodes.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 58673,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/other.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 21393,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 17524,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/server.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5680,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 55655,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/shunt_rule.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12457,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/subscribe.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 26937,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/traffic.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 29318,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/update.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 34070,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/bandwidth.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7888,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/dashboard.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11598,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/details.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13139,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/firewall.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2685,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/wifi.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6491,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/aetherscan.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4037,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/clients.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2356,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/connectionchecks.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2380,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/OFL.txt",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4391,
+        "extension": ".txt"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/TwemojiCountryFlags-LICENSE.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2670,
+        "extension": ".md"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/TwemojiCountryFlags.woff2",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 78292,
+        "extension": ".woff2"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/Vazirmatn.woff2",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 111152,
+        "extension": ".woff2"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/i18n.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 311395,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_ru.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 321537,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_zh.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 218625,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logfa.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 46938,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logo-light.png",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 25192,
+        "extension": ".png"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logo.png",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 26702,
+        "extension": ".png"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/navigation.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8255,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/nodelink.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 20759,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/presets.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 22458,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/qr.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9154,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/SOURCES.txt",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 628,
+        "extension": ".txt"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/arvancloud.svg",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3957,
+        "extension": ".svg"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/cloudflare.ico",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 908,
+        "extension": ".ico"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/digikala.png",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2335,
+        "extension": ".png"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/intel.ico",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4286,
+        "extension": ".ico"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/nvidia.ico",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 25214,
+        "extension": ".ico"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/snapp.svg",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2811,
+        "extension": ".svg"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/soft98.ico",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4414,
+        "extension": ".ico"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/steam.ico",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 38554,
+        "extension": ".ico"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/telewebion.png",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3668,
+        "extension": ".png"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/status.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 35718,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/theme.css",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 116436,
+        "extension": ".css"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/toml.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 22503,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/transport.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5574,
+        "extension": ".js"
+      },
+      {
+        "path": "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 56748,
+        "extension": ".js"
+      },
+      {
+        "path": "package/zirgozar/Makefile",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 18833,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/client-manager/LICENSE",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10792,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/client-manager/NOTICE",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 302,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4101,
+        "extension": ".md"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/e5.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 997,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/e6.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1001,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/e7.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1001,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/e8.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1001,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/e9.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 997,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-ye1.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 944,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-ye2.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 944,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-ye3.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 944,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-yr1.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1744,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-yr2.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1744,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/int-yr3.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1744,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/r10.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1801,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/r11.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1801,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/r12.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1801,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/r13.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1801,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/r14.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1801,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/root-x2-by-x1.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1598,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/root-ye-by-x2.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 981,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/ikev2-intermediates/root-yr-by-x1.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2126,
+        "extension": ".pem"
+      },
+      {
+        "path": "package/zirgozar/files/luci.zirgozar",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 95243,
+        "extension": ".zirgozar"
+      },
+      {
+        "path": "package/zirgozar/files/luci.zirgozar_clients",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 26580,
+        "extension": ".zirgozar_clients"
+      },
+      {
+        "path": "package/zirgozar/files/rebind-domains",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 218,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-acl-tunnel",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2842,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-aether",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 27177,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-aether-scan",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8238,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-aether-scan-result",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1664,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-balancing",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 9550,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-bridge",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 21230,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-clients-firewall",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 114,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-common.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 120809,
+        "extension": ".sh"
+      },
+      {
+        "path": "package/zirgozar/files/zgz-connect",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 8335,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-cores",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 83052,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-delta",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3545,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-delta-plan",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2326,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-deps",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11145,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-dns",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 28976,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-dns-local",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 10743,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-doh-bootstrap",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2680,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-finalmask-check",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3521,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-geo",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12220,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-gt-auth",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4949,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-ikev2",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 15845,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-ikev2config",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 9203,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-l2tp",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8822,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-l2tpconfig",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6407,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-lb",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5813,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-led",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 7970,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-mkconfig",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 76182,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-nodes",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 60886,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-openvpn",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4652,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-parse",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 161395,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-pppvpn",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12594,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-probe",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 31678,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-profile",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 61421,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-refresh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 7203,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-router",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 28092,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-rpc",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3450,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-rules",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 68097,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-sbconfig",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 47845,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-sbstats",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2523,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-server",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 7097,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-stats",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 14853,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-test",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 27872,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-warp",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13788,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zgz-xray-profile",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2195,
+        "extension": ""
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-clients.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 218,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-dns.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 1039,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-killswitch.hotplug",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 722,
+        "extension": ".hotplug"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-killswitch.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 978,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-led.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 684,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar-server.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2341,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar.config",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 28962,
+        "extension": ".config"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar.init",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 40555,
+        "extension": ".init"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar_clients.config",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 27,
+        "extension": ".config"
+      },
+      {
+        "path": "package/zirgozar/files/zirgozar_server.config",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 245,
+        "extension": ".config"
+      },
+      {
+        "path": "test/benchmark-throughput.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 15825,
+        "extension": ".py"
+      },
+      {
+        "path": "test/coverage-luci.cjs",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1747,
+        "extension": ".cjs"
+      },
+      {
+        "path": "test/coverage-luci.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3576,
+        "extension": ".py"
+      },
+      {
+        "path": "test/coverage-parser.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4305,
+        "extension": ".py"
+      },
+      {
+        "path": "test/fixtures/aether-command.json",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1371,
+        "extension": ".json"
+      },
+      {
+        "path": "test/functions-stub.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1128,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/live/leaks.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8793,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/live/rpc-health.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2528,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/profile-weight-measure.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3832,
+        "extension": ".py"
+      },
+      {
+        "path": "test/rig.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4085,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/run.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4424,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-acl-l2tp.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 9270,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-acl.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8929,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-aether-scan.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2083,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-aether-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7209,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-aether-v240.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3333,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-aether.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3087,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-aether.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 17248,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-amnezia-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2975,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-amnezia.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3175,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-backup.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6722,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-balancing-live.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2883,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-balancing-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3262,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-balancing-worker.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4215,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-balancing.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7881,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-bpf.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4344,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-build-xray-version.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3992,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-checksites.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8419,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-ci-audit.py",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 3758,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-ci-control.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6470,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-config-modes.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1344,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-config-modes.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3411,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-config.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 76917,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-connectivity.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4082,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-core-check.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12187,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-country-routing.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 4799,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-crypto-hardening.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1664,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-delta.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9733,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-deps-install.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7386,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-direct-rules-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1826,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-direct-rules.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1486,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-dns-bootstrap.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1893,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-dns-firewall.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5940,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-dns-form.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3678,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-dns-live.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8428,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-dns.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 24161,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-dnsmasq-install.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2266,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-download-badge.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2325,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-ech-live.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2924,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-encrypted-dns-live.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 15517,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-encrypted-dns.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11902,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-exit-cache.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2002,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-finalmask-check.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4726,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-game-routing.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1917,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-gt-auth-ucode.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4199,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-haproxy-console.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8170,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-health.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7495,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-home-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3349,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-i18n.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5069,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-ikev2-ca.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6804,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-ikev2-form.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1792,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-ikev2-intermediates.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2365,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-ikev2.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7564,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-info-cache.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1763,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-inuse.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4178,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-ipv6-transport.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4384,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-killswitch-iptables.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8153,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-l2tp-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2165,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-l2tp.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3555,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-language-warnings.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4573,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-led.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 3850,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-legacy-consent.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4168,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-lx-config.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 15344,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-lx-options.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2772,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-lx-releases.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2135,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-native-bootstrap.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1610,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-navigation.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4949,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-node-labels.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2429,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-node-load.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2345,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-node-picker.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5843,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-node-save.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1835,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-nodes-reload.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7232,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-nodes-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8937,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-openconnect.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5724,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-openvpn-live.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2899,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-openvpn-test.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3687,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-package-install.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 4970,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-package-publish.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2539,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-package.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 26499,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-parser-fuzz.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4322,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-patterniha.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11051,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-presets.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9430,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-probe-coreless.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3556,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-probe.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 7682,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-dns.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10344,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-dnsgate.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 18496,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-events.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5032,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-health.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10875,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-ipv6.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8734,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-lock.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2949,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-monitor.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 16003,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-nodes.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2033,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-numbers.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2514,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-pipes.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6137,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-ports.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 7334,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-routes.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4233,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-settings.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9532,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-start.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6017,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profile-weighted.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4917,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-profiles-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12047,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-profiles.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 20853,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-release-key-tool.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2356,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-rig-isolation.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 494,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-routing-settings.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2396,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-routing-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6951,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-rpcd-reload.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5010,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-rules.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 21586,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-schedule.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2939,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-server-wireguard.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 8950,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-sources.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11167,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-start-cancel.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2642,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-stats.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 11357,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-status-freshness.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1987,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-status-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 14163,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-subs-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5706,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-toml.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3518,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-transport-live.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5835,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-transport-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4925,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-transport.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6366,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-tunnel-connect.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2888,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-tunnel-endpoints.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 2748,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-ui.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 16989,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-unified-packages.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 10651,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-unified-update.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 6182,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-update-check.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 14462,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-update-http.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 12057,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-update-reach.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 4294,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-versions.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 9126,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-wan-isp.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1929,
+        "extension": ".sh"
+      },
+      {
+        "path": "test/test-warning-policy.py",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3015,
+        "extension": ".py"
+      },
+      {
+        "path": "test/test-wifi-mac-validation.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1103,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-xdrive.js",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13371,
+        "extension": ".js"
+      },
+      {
+        "path": "test/test-xray-merge-mask.sh",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3829,
+        "extension": ".sh"
+      },
+      {
+        "path": "tools/amnezia/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 3236,
+        "extension": ".md"
+      },
+      {
+        "path": "tools/amnezia/fuzz_test.go",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1125,
+        "extension": ".go"
+      },
+      {
+        "path": "tools/amnezia/gateway-public.pem",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 799,
+        "extension": ".pem"
+      },
+      {
+        "path": "tools/amnezia/go.mod",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 33,
+        "extension": ".mod"
+      },
+      {
+        "path": "tools/amnezia/main.go",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 19563,
+        "extension": ".go"
+      },
+      {
+        "path": "tools/amnezia/main_test.go",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 13160,
+        "extension": ".go"
+      },
+      {
+        "path": "tools/gtcrypto/README.md",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 1966,
+        "extension": ".md"
+      },
+      {
+        "path": "tools/gtcrypto/go.mod",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 34,
+        "extension": ".mod"
+      },
+      {
+        "path": "tools/gtcrypto/main.go",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 18191,
+        "extension": ".go"
+      },
+      {
+        "path": "tools/gtcrypto/main_test.go",
+        "mode": "100644",
+        "type": "blob",
+        "size_bytes": 5846,
+        "extension": ".go"
+      },
+      {
+        "path": "tools/make-release-key.sh",
+        "mode": "100755",
+        "type": "blob",
+        "size_bytes": 2793,
+        "extension": ".sh"
+      }
+    ],
+    "note": "Paths/modes/sizes are from git ls-tree at base_commit. No file content, private key, or credential material is embedded."
+  },
+  "package_file_count": 134,
+  "package_files": [
+    "package/luci-app-zirgozar/Makefile",
+    "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json",
+    "package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/appearance.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/geoview.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/log.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/node.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/nodes.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/other.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/server.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/shunt_rule.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/subscribe.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/traffic.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/update.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/bandwidth.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/dashboard.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/details.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/firewall.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/wifi.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/aetherscan.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/clients.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/connectionchecks.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/OFL.txt",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/TwemojiCountryFlags-LICENSE.md",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/TwemojiCountryFlags.woff2",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/Vazirmatn.woff2",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/i18n.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_ru.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_zh.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logfa.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logo-light.png",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logo.png",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/navigation.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/nodelink.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/presets.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/qr.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/SOURCES.txt",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/arvancloud.svg",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/cloudflare.ico",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/digikala.png",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/intel.ico",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/nvidia.ico",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/snapp.svg",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/soft98.ico",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/steam.ico",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/site-icons/telewebion.png",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/status.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/theme.css",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/toml.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/transport.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/ui.js",
+    "package/zirgozar/Makefile",
+    "package/zirgozar/files/client-manager/LICENSE",
+    "package/zirgozar/files/client-manager/NOTICE",
+    "package/zirgozar/files/ikev2-intermediates/README.md",
+    "package/zirgozar/files/ikev2-intermediates/e5.pem",
+    "package/zirgozar/files/ikev2-intermediates/e6.pem",
+    "package/zirgozar/files/ikev2-intermediates/e7.pem",
+    "package/zirgozar/files/ikev2-intermediates/e8.pem",
+    "package/zirgozar/files/ikev2-intermediates/e9.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-ye1.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-ye2.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-ye3.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-yr1.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-yr2.pem",
+    "package/zirgozar/files/ikev2-intermediates/int-yr3.pem",
+    "package/zirgozar/files/ikev2-intermediates/r10.pem",
+    "package/zirgozar/files/ikev2-intermediates/r11.pem",
+    "package/zirgozar/files/ikev2-intermediates/r12.pem",
+    "package/zirgozar/files/ikev2-intermediates/r13.pem",
+    "package/zirgozar/files/ikev2-intermediates/r14.pem",
+    "package/zirgozar/files/ikev2-intermediates/root-x2-by-x1.pem",
+    "package/zirgozar/files/ikev2-intermediates/root-ye-by-x2.pem",
+    "package/zirgozar/files/ikev2-intermediates/root-yr-by-x1.pem",
+    "package/zirgozar/files/luci.zirgozar",
+    "package/zirgozar/files/luci.zirgozar_clients",
+    "package/zirgozar/files/rebind-domains",
+    "package/zirgozar/files/zgz-acl-tunnel",
+    "package/zirgozar/files/zgz-aether",
+    "package/zirgozar/files/zgz-aether-scan",
+    "package/zirgozar/files/zgz-aether-scan-result",
+    "package/zirgozar/files/zgz-balancing",
+    "package/zirgozar/files/zgz-bridge",
+    "package/zirgozar/files/zgz-clients-firewall",
+    "package/zirgozar/files/zgz-common.sh",
+    "package/zirgozar/files/zgz-connect",
+    "package/zirgozar/files/zgz-cores",
+    "package/zirgozar/files/zgz-delta",
+    "package/zirgozar/files/zgz-delta-plan",
+    "package/zirgozar/files/zgz-deps",
+    "package/zirgozar/files/zgz-dns",
+    "package/zirgozar/files/zgz-dns-local",
+    "package/zirgozar/files/zgz-doh-bootstrap",
+    "package/zirgozar/files/zgz-finalmask-check",
+    "package/zirgozar/files/zgz-geo",
+    "package/zirgozar/files/zgz-gt-auth",
+    "package/zirgozar/files/zgz-ikev2",
+    "package/zirgozar/files/zgz-ikev2config",
+    "package/zirgozar/files/zgz-l2tp",
+    "package/zirgozar/files/zgz-l2tpconfig",
+    "package/zirgozar/files/zgz-lb",
+    "package/zirgozar/files/zgz-led",
+    "package/zirgozar/files/zgz-mkconfig",
+    "package/zirgozar/files/zgz-nodes",
+    "package/zirgozar/files/zgz-openvpn",
+    "package/zirgozar/files/zgz-parse",
+    "package/zirgozar/files/zgz-pppvpn",
+    "package/zirgozar/files/zgz-probe",
+    "package/zirgozar/files/zgz-profile",
+    "package/zirgozar/files/zgz-refresh",
+    "package/zirgozar/files/zgz-router",
+    "package/zirgozar/files/zgz-rpc",
+    "package/zirgozar/files/zgz-rules",
+    "package/zirgozar/files/zgz-sbconfig",
+    "package/zirgozar/files/zgz-sbstats",
+    "package/zirgozar/files/zgz-server",
+    "package/zirgozar/files/zgz-stats",
+    "package/zirgozar/files/zgz-test",
+    "package/zirgozar/files/zgz-warp",
+    "package/zirgozar/files/zgz-xray-profile",
+    "package/zirgozar/files/zirgozar-clients.init",
+    "package/zirgozar/files/zirgozar-dns.init",
+    "package/zirgozar/files/zirgozar-killswitch.hotplug",
+    "package/zirgozar/files/zirgozar-killswitch.init",
+    "package/zirgozar/files/zirgozar-led.init",
+    "package/zirgozar/files/zirgozar-server.init",
+    "package/zirgozar/files/zirgozar.config",
+    "package/zirgozar/files/zirgozar.init",
+    "package/zirgozar/files/zirgozar_clients.config",
+    "package/zirgozar/files/zirgozar_server.config"
+  ],
+  "uci": {
+    "config_line_count": 664,
+    "section_count": 2,
+    "sections": [
+      {
+        "type": "zirgozar",
+        "name": "config"
+      },
+      {
+        "type": "subscription",
+        "name": "patterniha"
+      }
+    ],
+    "entry_count": 197,
+    "entries": [
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "amnezia_proxy",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "led_enabled",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "led_outage_enabled",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "led_rules",
+        "default": "none"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "enabled",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lang",
+        "default": "en"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "factory_reset",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_ir",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_ru",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_cn",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_games",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "list",
+        "key": "game_domain",
+        "default": "geosite:category-games"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_ir_pre",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geoip_url",
+        "default": "https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/release/geoip.dat"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geosite_url",
+        "default": "https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/release/geosite.dat"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geo_dir",
+        "default": "/etc/zirgozar/geo"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geo_update_week_mode",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geo_update_time_mode",
+        "default": "0:00"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geo_update_interval_mode",
+        "default": "2"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geoip_update",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "geosite_update",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "block_ads",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "block_porn",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "block_torrent",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "tproxy_port",
+        "default": "1082"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_port",
+        "default": "1053"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "api_port",
+        "default": "10853"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "bridge_port",
+        "default": "10808"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "aether_upstream_port",
+        "default": "10809"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "aether_aux_port",
+        "default": "10810"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "aether_psiphon_port",
+        "default": "10811"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "aether_main_port",
+        "default": "10812"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "redir_port",
+        "default": "1085"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "aether_profile",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_c_mode",
+        "default": "dual-chain"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_mode",
+        "default": "auto"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_pin",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_c_chain_tor",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_c_chain_psiphon",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_c_tor_enabled",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_c_psiphon_enabled",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_psiphon_mode",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_port_min",
+        "default": "10820"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_port_max",
+        "default": "10899"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_max_workers",
+        "default": "2"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_health_interval",
+        "default": "30"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_probe_url",
+        "default": "https://www.gstatic.com/generate_204"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_probe_url2",
+        "default": "https://cp.cloudflare.com/generate_204"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_probe_timeout",
+        "default": "8"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_observe_interval",
+        "default": "1m"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_fail_threshold",
+        "default": "3"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_recover_threshold",
+        "default": "2"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_quarantine_secs",
+        "default": "300"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_max_latency_ms",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_min_samples",
+        "default": "5"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_stall_secs",
+        "default": "120"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_restart_max",
+        "default": "5"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_restart_cooldown",
+        "default": "1800"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_primary",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_egress_check",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_egress_secs",
+        "default": "900"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_score_latency_ref",
+        "default": "400"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_dns_failfast",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "profile_ipv6_direct",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_egress_url",
+        "default": "https://api.ipify.org"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_dns_verify_url",
+        "default": "https://cloudflare-dns.com/dns-query"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "route_dns_verify_name",
+        "default": "example.com"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "update_repo",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "update_proxy",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "update_allow_downgrade",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "firewall_backend",
+        "default": "auto"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lan_zone",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_mode",
+        "default": "dnsmasq"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_direct_front",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dnsmasq_port",
+        "default": "1054"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_hijack",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "direct_dns_protocol",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "direct_dns_native_udp",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "direct_dns",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "direct_dns_query_strategy",
+        "default": "UseIP"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_protocol",
+        "default": "tcp"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns",
+        "default": "1.1.1.1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_doh",
+        "default": "https://1.1.1.1/dns-query"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_tls",
+        "default": "1.1.1.1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_tls_port",
+        "default": "853"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_tls_server_name",
+        "default": "cloudflare-dns.com"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_guard_ports",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "encrypted_dns_policy",
+        "default": "proxy"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_moved",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "quic_moved",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "tcp_moved",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "defaults_moved",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_detour",
+        "default": "remote"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_query_strategy",
+        "default": "UseIPv4"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_dns_client_ip",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "remote_fakedns",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_skip_hosts_when_fake",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "node_dns",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "dns_hosts",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "ipv6",
+        "default": "off"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "accept_icmpv6",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "block_quic",
+        "default": "auto"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "acl_enable",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "sources",
+        "default": "own"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "auto_detection_time",
+        "default": "tcping"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "show_node_info",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "filter_keyword_mode",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "default_node",
+        "default": "_proxy"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "default_preproxy",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "shunt_group",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "shunt_fakedns",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "default_fakedns",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "domainStrategy",
+        "default": "IPOnDemand"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "domainMatcher",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "node",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "localhost_proxy",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "client_proxy",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "kill_switch",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "node_socks_port",
+        "default": "1070"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "node_socks_bind_local",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "node_http_port",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "socks_enabled",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "start_daemon",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "health_interval",
+        "default": "3"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "health_switch_slow",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "health_slow_ms",
+        "default": "1500"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "start_delay",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "tcp_no_redir_ports",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "udp_no_redir_ports",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "tcp_redir_ports",
+        "default": "1:65535"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "udp_redir_ports",
+        "default": "1:65535"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "tcp_proxy_way",
+        "default": "redirect"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "accept_icmp",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "sniffing_override_dest",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "buffer_size",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "prefilter",
+        "default": "tcp"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "sift_timeout",
+        "default": "2"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "sift_parallel",
+        "default": "30"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "batch_size",
+        "default": "30"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "good_ms",
+        "default": "1000"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "max_batches",
+        "default": "5"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "test_timeout",
+        "default": "6"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "test_url",
+        "default": "http://www.gstatic.com/generate_204"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fresh_seconds",
+        "default": "3600"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "max_nodes",
+        "default": "300"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "stats_enabled",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "stats_flush_minutes",
+        "default": "5"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_dir",
+        "default": "/usr/libexec/zirgozar"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_xray",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_engine",
+        "default": "xray"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "hysteria_hop_interval",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_singbox",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_singbox_lx",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_geoview",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_warpplus",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_vwarp",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_aether",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_mihomo",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "core_sslocal",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "balancing_enable",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "health_check_inter",
+        "default": "60"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "console_port",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "console_user",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "console_password_hash",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "log_node",
+        "default": "1"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "loglevel",
+        "default": "warning"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "preproxy_enabled",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "preproxy_node",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fragment",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "freedom_close",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "freedom_firewall",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "singbox_lx_options",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_detour_mode",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_detour_strip",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_decoy_mode",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_decoy_outbound",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_decoy_detour",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_decoy_send",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_mtu_mode",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_mtu_except",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_masque_idle",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "lx_trusttunnel_idle",
+        "default": ""
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fragment_packets",
+        "default": "tlshello"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fragment_lengths",
+        "default": "3-5,6-8,10-20"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fragment_delays",
+        "default": "10-20"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "fragment_maxSplit",
+        "default": "3-6"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "noise",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "mux",
+        "default": "0"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "mux_concurrency",
+        "default": "8"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "xudp_concurrency",
+        "default": "16"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "xudp_proxy_udp443",
+        "default": "reject"
+      },
+      {
+        "section_type": "zirgozar",
+        "section_name": "config",
+        "kind": "option",
+        "key": "https_probe",
+        "default": "https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/release/geoip-lite.dat"
+      },
+      {
+        "section_type": "subscription",
+        "section_name": "patterniha",
+        "kind": "option",
+        "key": "name",
+        "default": "Patterniha-F"
+      },
+      {
+        "section_type": "subscription",
+        "section_name": "patterniha",
+        "kind": "option",
+        "key": "url",
+        "default": "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt"
+      },
+      {
+        "section_type": "subscription",
+        "section_name": "patterniha",
+        "kind": "option",
+        "key": "enabled",
+        "default": "1"
+      },
+      {
+        "section_type": "subscription",
+        "section_name": "patterniha",
+        "kind": "option",
+        "key": "update_week_mode",
+        "default": "refresh"
+      },
+      {
+        "section_type": "subscription",
+        "section_name": "patterniha",
+        "kind": "option",
+        "key": "update_minute_offset",
+        "default": "0"
+      }
+    ]
+  },
+  "executables": [
+    "zgz-acl-tunnel",
+    "zgz-aether",
+    "zgz-aether-scan",
+    "zgz-aether-scan-result",
+    "zgz-balancing",
+    "zgz-bridge",
+    "zgz-clients-firewall",
+    "zgz-common.sh",
+    "zgz-connect",
+    "zgz-cores",
+    "zgz-delta",
+    "zgz-delta-plan",
+    "zgz-deps",
+    "zgz-dns",
+    "zgz-dns-local",
+    "zgz-doh-bootstrap",
+    "zgz-finalmask-check",
+    "zgz-geo",
+    "zgz-gt-auth",
+    "zgz-ikev2",
+    "zgz-ikev2config",
+    "zgz-l2tp",
+    "zgz-l2tpconfig",
+    "zgz-lb",
+    "zgz-led",
+    "zgz-mkconfig",
+    "zgz-nodes",
+    "zgz-openvpn",
+    "zgz-parse",
+    "zgz-pppvpn",
+    "zgz-probe",
+    "zgz-profile",
+    "zgz-refresh",
+    "zgz-router",
+    "zgz-rpc",
+    "zgz-rules",
+    "zgz-sbconfig",
+    "zgz-sbstats",
+    "zgz-server",
+    "zgz-stats",
+    "zgz-test",
+    "zgz-warp",
+    "zgz-xray-profile"
+  ],
+  "executable_count": 43,
+  "init_and_hotplug_scripts": [
+    "zirgozar-clients.init",
+    "zirgozar-dns.init",
+    "zirgozar-killswitch.hotplug",
+    "zirgozar-killswitch.init",
+    "zirgozar-led.init",
+    "zirgozar-server.init",
+    "zirgozar.init"
+  ],
+  "luci_views": [
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/appearance.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/geoview.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/log.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/node.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/nodes.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/other.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/server.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/shunt_rule.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/subscribe.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/traffic.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/update.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/bandwidth.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/dashboard.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/details.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/firewall.js",
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/wifi.js"
+  ],
+  "luci_view_count": 20,
+  "luci_menu_paths": [
+    "admin/services/zirgozar",
+    "admin/services/zirgozar/acl",
+    "admin/services/zirgozar/appearance",
+    "admin/services/zirgozar/geoview",
+    "admin/services/zirgozar/github_tunnel",
+    "admin/services/zirgozar/log",
+    "admin/services/zirgozar/node",
+    "admin/services/zirgozar/nodes",
+    "admin/services/zirgozar/other",
+    "admin/services/zirgozar/overview",
+    "admin/services/zirgozar/profiles",
+    "admin/services/zirgozar/server",
+    "admin/services/zirgozar/settings",
+    "admin/services/zirgozar/shunt_rule",
+    "admin/services/zirgozar/subscribe",
+    "admin/services/zirgozar/traffic",
+    "admin/services/zirgozar/update",
+    "admin/services/zirgozar/users",
+    "admin/services/zirgozar/users/bandwidth",
+    "admin/services/zirgozar/users/details",
+    "admin/services/zirgozar/users/firewall",
+    "admin/services/zirgozar/users/wifi"
+  ],
+  "rpc_acl_methods": {
+    "read:luci.zirgozar": [
+      "balancingnodes",
+      "check",
+      "geo",
+      "geoview",
+      "gtrotate",
+      "health",
+      "inuse",
+      "lan",
+      "led",
+      "log",
+      "nodeconfig",
+      "nodeorigins",
+      "nodes",
+      "probelimits",
+      "profile",
+      "routing_cores",
+      "server",
+      "state",
+      "subnodes",
+      "subs",
+      "system",
+      "tests",
+      "traffic",
+      "warp"
+    ],
+    "read:luci-rpc": [
+      "getHostHints"
+    ],
+    "read:luci.zirgozar_clients": [
+      "getBandwidth",
+      "getClientDetail",
+      "getClients",
+      "getFirewallRules",
+      "getSpeedLimits",
+      "getStatus",
+      "getWifiInterfaces"
+    ],
+    "write:luci.zirgozar": [
+      "action",
+      "gtrotate_action"
+    ],
+    "write:luci.zirgozar_clients": [
+      "deleteFirewallRule",
+      "deleteSpeedLimit",
+      "setFirewallRule",
+      "setMacFilter",
+      "setSpeedLimit"
+    ]
+  },
+  "protocol_uri_schemes": [
+    "aether://",
+    "anytls://",
+    "http://",
+    "hy2://",
+    "hysteria2+realm+http://",
+    "hysteria2+realm://",
+    "hysteria2://",
+    "hysteria://",
+    "ikev2://",
+    "l2tp+ipsec://",
+    "l2tp://",
+    "masque://",
+    "mieru://",
+    "mierus://",
+    "naive+https://",
+    "naive+quic://",
+    "openconnect://",
+    "pptp://",
+    "realm+http://",
+    "realm://",
+    "shadowquic://",
+    "snell://",
+    "socks5://",
+    "socks://",
+    "sq://",
+    "ss://",
+    "ssh://",
+    "ssr://",
+    "sstp://",
+    "tailscale://",
+    "trojan://",
+    "tt://",
+    "tuic://",
+    "vless://",
+    "vmess://",
+    "warp://",
+    "wg://",
+    "wireguard://"
+  ],
+  "subscription_format_families": [
+    {
+      "name": "share-link URI parsers",
+      "evidence": "package/zirgozar/files/zgz-parse; exact spellings in protocol_uri_schemes"
+    },
+    {
+      "name": "plain text link lists and base64-wrapped lists",
+      "evidence": "package/zirgozar/files/zgz-parse and test/test-sources.sh"
+    },
+    {
+      "name": "Xray and sing-box JSON profiles",
+      "evidence": "package/zirgozar/files/zgz-parse; test/test-config.sh"
+    },
+    {
+      "name": "Clash/OpenClash YAML profiles",
+      "evidence": "package/zirgozar/files/zgz-parse; test/test-config.sh"
+    },
+    {
+      "name": "OpenVPN .ovpn and WireGuard/AmneziaWG .conf imports",
+      "evidence": "package/zirgozar/files/zgz-nodes; test/test-sources.sh; test/test-openvpn-test.sh"
+    }
+  ],
+  "core_and_management_families": [
+    {
+      "name": "Xray and Patterniha integration",
+      "evidence": "package/zirgozar/files/zgz-cores; package/zirgozar/files/zgz-parse; test/test-patterniha.sh"
+    },
+    {
+      "name": "sing-box / sing-box-LX",
+      "evidence": "package/zirgozar/files/zgz-cores; test/test-lx-releases.py; test/test-lx-options.sh"
+    },
+    {
+      "name": "Mihomo",
+      "evidence": "package/zirgozar/files/zgz-cores"
+    },
+    {
+      "name": "WARP+ / WARP helper paths",
+      "evidence": "package/zirgozar/files/zgz-cores; package/zirgozar/files/zgz-warp*"
+    },
+    {
+      "name": "Aether",
+      "evidence": "package/zirgozar/files/zgz-aether*; test/test-aether.sh"
+    },
+    {
+      "name": "HAProxy, ss-rust, OpenVPN, OpenConnect, IKEv2/L2TP/PPTP/SSTP, AmneziaWG/WireGuard, Tailscale",
+      "evidence": "package/zirgozar/files/zgz-*.init and adapters; see test suites named for protocol-specific paths"
+    }
+  ],
+  "known_additions_after_base": [
+    {
+      "interface": "zirgozar.config.subscription_allow_private_url",
+      "default": "0",
+      "purpose": "explicit reversible compatibility opt-in for intentionally configured private subscription feeds"
+    }
+  ],
+  "limitations": "The baseline is a source-level interface inventory, not proof of runtime support on every OpenWrt version, architecture, ISP, or core build. It does not prove a protocol is installable or works on hardware."
+}

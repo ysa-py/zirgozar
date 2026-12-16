@@ -43,4 +43,14 @@ check "$(sed -n 's/^ip=//p' "$ZGZ_RUN/exit")" 192.0.2.10 'failed refresh preserv
 echo next-connection > "$ZGZ_RUN/active.token"
 "$ZGZ_LIB/zgz-test" exit
 check "$(sed -n 's/^cc=//p' "$ZGZ_RUN/exit")" '' 'new connection cannot inherit an old country after a failed lookup'
+printf 'stale-token\n' > "$ZGZ_RUN/active.token"
+printf 'identity=old\ncc=DE\nip=192.0.2.10\n' > "$ZGZ_RUN/exit"
+mktemp() { return 1; }
+say_status ready
+unset -f mktemp
+if [ ! -e "$ZGZ_RUN/active.token" ] && [ ! -e "$ZGZ_RUN/exit" ] && [ ! -e "$ZGZ_RUN/connectivity" ]; then
+	ok 'failed identity creation clears stale connection caches'
+else
+	bad 'failed identity creation left stale connection caches'
+fi
 rig_report

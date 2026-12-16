@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -298,6 +298,10 @@ test("luci backend: rpcd list declares every callable method, including gtrotate
   const src = readFileSync(BACKEND, "utf8");
   assert.match(src, /^gt_wait_running\(\) \{/m, "the helper start/restart wait with must be defined");
   assert.match(src, /^gt_capture\(\) \{/m, "the bounded status helper must be defined");
+  assert.match(src, /_cp_file="\$\(mktemp "\$_cp_dir\/zgz-gt-cap\.XXXXXX"\)"/,
+    "captured status output uses an unpredictable private temporary file");
+  assert.doesNotMatch(src, /_cp_file="\$_cp_dir\/zgz-gt-cap\.\$\$"/,
+    "the bounded status helper must not return to a predictable PID-based /tmp path");
   const callBlock = src.slice(src.indexOf("call)\n"), src.indexOf("\n\t\t;;", src.indexOf("call)\n")));
   const callMethods = [...callBlock.matchAll(/^\t{3}([a-z_]+)\)/gm)].map((m) => m[1]);
   assert.ok(callMethods.includes("gtrotate"), "gtrotate is dispatched");
@@ -360,6 +364,8 @@ test("luci backend end-to-end: token-add persists the account and the page sees 
     assert.match(empty.json.last_error, /control plane unreachable/);
     assert.equal(empty.json.last_attempt_age, 7);
     assert.equal(empty.json.next_account, "bravo", "next in the ring comes from the ring state, not the empty cursor");
+    assert.deepEqual(readdirSync(rig.dir).filter((name) => name.startsWith("zgz-gt-cap.")), [],
+      "bounded status captures remove their mktemp files after collection");
 
     // 3. A start before any token is refused with a precise reason.
     const early = rig.action({ action: "start" });

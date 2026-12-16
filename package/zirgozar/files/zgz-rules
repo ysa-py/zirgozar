@@ -1137,10 +1137,15 @@ ks_ir_refresh() {
 			[ -s "$file" ] || warn "Geoview is not installed; firewall bypass for $country is unavailable - install Geoview on the App Update page"
 			continue
 		}
-		tmp="$file.new.$$"
+		tmp="$(mktemp "$file.new.XXXXXX")" || { warn "Could not prepare a temporary list for $country; keeping the previous list"; continue; }
 		if "$bin" -type geoip -action extract -input "$geo/geoip.dat" -list "$country" -lowmem=true > "$tmp" 2>/dev/null &&
 		   [ "$(grep -c . "$tmp" 2>/dev/null || echo 0)" -gt 10 ] &&
 		   ! grep -qEv '^[0-9A-Fa-f:.]+(/[0-9]+)?$' "$tmp"; then
+			if ! chmod 644 "$tmp"; then
+				rm -f "$tmp"
+				warn "Could not prepare the extracted list for $country; keeping the previous list"
+				continue
+			fi
 			write_if_changed "$tmp" "$file" || true
 			touch "$file" 2>/dev/null || true
 		else

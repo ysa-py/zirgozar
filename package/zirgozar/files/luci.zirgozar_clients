@@ -476,8 +476,10 @@ if [ "$1" = "call" ]; then
 				done
 			fi
 
-			# Gather IPv6 addresses
-			TMP_IP6="/tmp/cm_ip6_$$.txt"
+			# Gather IPv6 addresses. TMP_IP6 was already set to $TMP/ip6
+			# above, inside the mktemp directory this call owns; a
+			# predictable name in the shared temp dir here would let
+			# another local process pre-create or symlink that path.
 			rm -f "$TMP_IP6"
 			if command -v ip >/dev/null 2>&1; then
 				ip -6 neighbor show 2>/dev/null | awk -v lan="$(client_lan)" '
