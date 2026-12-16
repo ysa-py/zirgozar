@@ -154,16 +154,36 @@ return view.extend({
 							'style': 'margin-right:6px;font-family:monospace;font-size:11px;opacity:.85'
 						}, String(ring.state) + (retry > 0 ? ' · ' + Math.ceil(retry / 60) + 'm' : ''));
 					}
+				var pv = (live.provision && typeof live.provision === 'object') ? live.provision[label] : null;
+				var provEl = null;
+				if (pv && pv.status) {
+					var pvColor = pv.status === 'ok' ? '#16a34a' : pv.status === 'error' ? '#dc2626' : '#f59e0b';
+					var pvText = 'provision: ' + String(pv.status);
+					if (pv.login) pvText += ' · ' + String(pv.login);
+					if (pv.error) pvText += ' · ' + String(pv.error);
+					provEl = E('span', { 'style': 'display:block;margin-top:2px;font-size:11px;color:' + pvColor },
+						pv.repo_url ? E('a', { href: String(pv.repo_url), target: '_blank', rel: 'noopener noreferrer' }, pvText) : pvText);
+				}
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, E('strong', {}, label)),
-					E('td', { 'class': 'td left' }, E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ])),
-					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
-						return act('token-remove', { label: label }).then(function(r) {
-							say(message, (r && r.ok) ? _('Removed %s.').format(label)
+					E('td', { 'class': 'td left' }, E('div', {}, [ E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ]), provEl ])),
+					E('td', { 'class': 'td right' }, [
+						pui.btn(_('Provision now'), 'soft-blue mk-small', function() {
+							return act('provision-now', { label: label }).then(function(r) {
+								say(message, (r && r.ok) ? _('Provisioning queued for %s.').format(label)
+							                         : _('Could not queue provisioning: %s').format(errorText(r)), !(r && r.ok));
+								return refresh();
+							});
+						}, 'send'),
+						' ',
+						pui.btn(_('Remove'), 'soft-blue mk-small', function() {
+							return act('token-remove', { label: label }).then(function(r) {
+								say(message, (r && r.ok) ? _('Removed %s.').format(label)
 							                         : _('Could not remove %s.').format(label), !(r && r.ok));
-							return refresh();
-						});
-					}, 'trash'))
+								return refresh();
+							});
+						}, 'trash')
+					])
 				]));
 			});
 			while (accountsEl.firstChild) accountsEl.firstChild.remove();
@@ -329,6 +349,51 @@ return view.extend({
 			]))
 		]));
 
+		/* Automatic repository provisioning: explicit opt-in, then every stored
+		 * token queues the router-side worker. The full project is never cloned. */
+		var provFields = [
+			[ 'provision_repo', _('Target repository name'), live.provision_repo || 'gh-tunnel' ],
+			[ 'provision_branch', _('Target branch'), live.provision_branch || 'main' ]
+		];
+		var provRows = provFields.map(function(f) {
+			return line(f[1], input('gt-' + f[0], f[2], 'text'));
+		});
+		provRows.push(line(_('Automatic provisioning (off by default)'), flag('gt-auto_provision', String(live.auto_provision) === '1')));
+		provRows.push(line(_('Create the repository as private'), flag('gt-provision_private', String(live.provision_private) === '1')));
+		provRows.push(line(_('Enable scheduled rotation (GT_ROTATE_ENABLED)'), flag('gt-provision_enable_rotation', String(live.provision_enable_rotation) === '1')));
+		var provCard = pui.card(_('Automatic repository provisioning'), 'cloud', '#0ea5e9', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' },
+				_('When enabled, storing a token identifies the GitHub account from the token, creates or reuses its private repository, deploys only the rotation workflow files and sets the repository secret. Existing repositories and unrelated files are kept.')),
+			E('table', { 'class': 'table' }, E('tbody', {}, provRows)),
+			E('div', { 'class': 'cbi-section-actions' }, pui.btn(_('Save provisioning'), 'primary', function() {
+				var writes = [
+					{ option: 'auto_provision', value: on('gt-auto_provision') },
+					{ option: 'provision_repo', value: txt('gt-provision_repo') },
+					{ option: 'provision_branch', value: txt('gt-provision_branch') },
+					{ option: 'provision_private', value: on('gt-provision_private') },
+					{ option: 'provision_enable_rotation', value: on('gt-provision_enable_rotation') }
+				];
+				var failed = null;
+				var chain = Promise.resolve();
+				writes.forEach(function(w) {
+					chain = chain.then(function() {
+						if (failed) return null;
+						return act('set', { section: 'rotation', option: w.option, value: w.value })
+							.then(function(r) {
+								if (!r || !truthy(r.ok)) failed = w.option + ': ' + errorText(r, _('refused'));
+							});
+					});
+				});
+				return chain.then(function() {
+					say(message, failed ? _('Not saved: %s').format(failed) : _('Provisioning settings saved.'), !!failed);
+					return refresh();
+				}).catch(function(e) {
+					say(message, _('Not saved: %s').format(e && e.message ? e.message : _('unknown error')), true);
+					return refresh();
+				});
+			}, 'check'))
+		]));
+
 		/* Anti-ban plan: the UCI options the agent reads on every loop. */
 		var fields = [
 			[ 'control_url', _('Control plane URL'), live.control_url ],
@@ -491,7 +556,7 @@ return view.extend({
 		livePoller = tick;
 		poll.add(tick, 10);
 
-		rootEl = pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+		rootEl = pui.page([ stateCard, accountsCard, provCard, planCard, watchdogCard, helpCard ]);
 		return rootEl;
 	},
 

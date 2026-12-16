@@ -139,6 +139,42 @@ verify that a token exists and that the agent is actually running before they
 return `ok`. Storing or removing a token is an atomic temp-file/rename with mode
 `0600`; token contents are never returned by `gtrotate`.
 
+## Automatic repository provisioning
+
+`rotation.auto_provision` is off by default. Once the administrator enables it
+in **GitHub Tunnel -> Automatic repository provisioning**, storing a token through
+LuCI queues a background worker (`gt-provision.sh`, installed at
+`/usr/libexec/zirgozar/gt-provision.sh`). `token-add` returns immediately with
+`queued=1`; the worker:
+
+1. identifies the real token owner with `GET /user` (never a guessed label);
+2. checks `GET /repos/<owner>/<repo>` and either reuses the repository or
+   creates a private one with `POST /user/repos` (deduplicated by account: two
+   labels for the same account share one repository);
+3. deploys **only** `.github/workflows/gt-rotate-dispatch.yml` and
+   `contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs` through the
+   Contents API. The full Zirgozar tree is never cloned or forked, matching
+   files are not rewritten, and unrelated files in an existing repository are
+   left untouched;
+4. sets the repository variable `GT_ROTATE_ENABLED=true` only when
+   `rotation.provision_enable_rotation` is 1;
+5. stores the one-label `GT_TOKENS_JSON` Actions secret through the `gh` CLI
+   when it is installed. The router has no libsodium binding, so without `gh`
+   the job ends as `partial` with the exact reason `secret_not_set` instead of
+   reporting a false success;
+6. verifies the workflow is recognised on the target branch and writes
+   `<state_dir>/provision/<label>.state` (`status`, `login`, `repo_url`,
+   `created`, `secret`, `variable`, `workflow`, `error`, `updated`). The LuCI
+   page shows that state, a **Provision now** retry button per account, and the
+   `gtrotate` reply exposes it as `provision.<label>`.
+
+The GitHub token is sent to `curl` through `-K -` (stdin config) and passed to
+`gh` through `GT_TOKEN`, never on argv, never in a URL and never in the state
+file or logs. GitHub returns `401`/`403`/rate-limit/permission errors as
+classified reasons (`auth_failed`, `permission_denied`, `rate_limited`, ...).
+The job lock per label prevents duplicate workers, and the queue survives a
+reboot because a queued job is removed only after the worker finishes.
+
 ## Watchdog contract
 
 `gt-rotate-watchdog.sh` runs as the second procd instance and treats the tunnel

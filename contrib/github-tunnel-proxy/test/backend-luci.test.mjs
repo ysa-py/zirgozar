@@ -634,11 +634,22 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     assert.match(status().stdout, /^health=fail$/m);
 
     // The explicit probe mode still runs the health command and records it.
+    // The probe is spawned inside this process, so bind the recorded timestamp
+    // between a before and an after reading of the clock instead of requiring
+    // it to equal a later Date.now(): that equality raced across the second
+    // boundary and failed roughly once per second when the probe crossed it.
+    const beforeProbe = Math.floor(Date.now() / 1000);
     const probed = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: { ...env, GT_STATUS_PROBE: "1" }, timeout: 20_000 });
+    const afterProbe = Math.floor(Date.now() / 1000);
     assert.equal(probed.status, 0, probed.stderr);
     assert.match(probed.stdout, /^health=fail$/m, probed.stdout);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), /^fail \d+$/m);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), new RegExp(`^fail ${Math.floor(Date.now() / 1000)}`));
+    const recorded = readFileSync(join(stateDir, "health.state"), "utf8");
+    assert.match(recorded, /^fail \d+$/m);
+    const stampMatch = /^fail (\d+)$/m.exec(recorded);
+    assert.ok(stampMatch, `health state must hold a fail timestamp: ${recorded}`);
+    const stamp = Number(stampMatch[1]);
+    assert.ok(stamp >= beforeProbe && stamp <= afterProbe,
+      `probe timestamp ${stamp} must lie between ${beforeProbe} and ${afterProbe}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -667,6 +678,94 @@ test("luci backend end-to-end: next_account follows the ring order, skips the cu
     const single = rig.run("gtrotate");
     assert.equal(single.status, 0, single.stderr);
     assert.equal(single.json.next_account, "shm37944", "a one-account ring may repeat the cursor account");
+  } finally {
+    rig.cleanup();
+  }
+});
+
+function waitForFile(path, ms) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) return true;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  return existsSync(path);
+}
+
+function installProvisionStub(rig) {
+  const log = join(rig.dir, "provision.log");
+  rig.env.RIG_PROV_LOG = log;
+  const script = join(rig.dir, "lib/zirgozar/gt-provision.sh");
+  writeFileSync(script, `#!/bin/sh
+printf '%s|%s|%s|%s|%s\\n' "$1" "$GT_TOKEN_DIR" "$GT_PROVISION_REPO" "$GT_PROVISION_BRANCH" "$GT_PROVISION_ENABLE_ROTATION" >> "$RIG_PROV_LOG"
+# Slow on purpose: token-add must return before this finishes.
+sleep 2
+for f in "$GT_PROVISION_DIR"/queue/*; do
+  [ -f "$f" ] || continue
+  l="$(printf '%s' "$f" | sed 's|.*/||')"
+  printf 'status=ok\\nlogin=acct-alpha\\nrepo=gh-tunnel\\nrepo_url=https://github.com/acct-alpha/gh-tunnel\\ncreated=1\\nsecret=set\\nvariable=skipped\\nworkflow=present\\nerror=\\nupdated=7\\n' > "$GT_PROVISION_DIR/$l.state"
+done
+`, { mode: 0o755 });
+  return { log, script };
+}
+
+test("luci backend end-to-end: automatic provisioning is opt-in, queues a detached worker and reports real state", () => {
+  const rig = backendRig();
+  installProvisionStub(rig);
+  try {
+    // 1. Off by default: token-add stores the token and never queues anything.
+    const off = rig.action({ action: "token-add", label: "alpha", token: PEER_TOKEN });
+    assert.equal(off.json && off.json.ok, true, JSON.stringify(off.json));
+    assert.equal(off.json.queued, false, "auto provisioning is off by default; nothing may be queued");
+    assert.equal(existsSync(join(rig.runDir, "provision", "queue", "alpha")), false);
+    assert.equal(existsSync(join(rig.dir, "provision.log")), false);
+    const statusOff = rig.run("gtrotate");
+    assert.equal(statusOff.json.auto_provision, "0");
+
+    // 2. Invalid provisioning settings are refused and never reach UCI.
+    const badRepo = rig.action({ action: "set", section: "rotation", option: "provision_repo", value: "bad repo" });
+    assert.equal(badRepo.json && badRepo.json.ok, false);
+    assert.match(badRepo.json.error, /provision_repo/);
+    const badBranch = rig.action({ action: "set", section: "rotation", option: "provision_branch", value: "../evil" });
+    assert.equal(badBranch.json && badBranch.json.ok, false);
+
+    // 3. Enable it through the validated set action.
+    const enable = rig.action({ action: "set", section: "rotation", option: "auto_provision", value: "1" });
+    assert.equal(enable.json && enable.json.ok, true, JSON.stringify(enable.json));
+
+    // 4. Adding an account now queues provisioning, but rpcd returns at once
+    //    even though the worker sleeps for two seconds.
+    const started = Date.now();
+    const added = rig.action({ action: "token-add", label: "alpha", token: PEER_TOKEN });
+    const elapsed = Date.now() - started;
+    assert.equal(added.json && added.json.ok, true, JSON.stringify(added.json));
+    assert.equal(added.json.queued, true, "a stored token must queue provisioning when auto_provision=1");
+    assert.ok(elapsed < 1800, `token-add must not wait for the worker (took ${elapsed} ms)`);
+    assert.equal(existsSync(join(rig.runDir, "provision", "queue", "alpha")), true);
+    assert.ok(waitForFile(join(rig.dir, "provision.log"), 5000), "the detached worker must run");
+    assert.ok(waitForFile(join(rig.runDir, "provision", "alpha.state"), 5000), "the worker state file appears");
+
+    // 5. The page sees the worker state and the enabled setting.
+    const live = rig.run("gtrotate");
+    assert.equal(live.json.auto_provision, "1");
+    assert.equal(live.json.provision.alpha.status, "ok");
+    assert.equal(live.json.provision.alpha.login, "acct-alpha");
+    assert.equal(live.json.provision.alpha.repo_url, "https://github.com/acct-alpha/gh-tunnel");
+    assert.equal(live.json.provision.alpha.error, "");
+    const log = readFileSync(join(rig.dir, "provision.log"), "utf8");
+    assert.match(log, /^worker\|/, "the worker receives the worker subcommand");
+    assert.ok(log.includes(rig.tokens), "the token directory is passed to the worker");
+    assert.ok(!log.includes(PEER_TOKEN), "the worker log must never contain the token");
+
+    // 6. Explicit retry (provision-now) works even after auto_provision is off,
+    //    and refuses a label that has no stored token.
+    rig.uci("zirgozar_gt_rotate.rotation.auto_provision", "0");
+    const missing = rig.action({ action: "provision-now", label: "bravo" });
+    assert.equal(missing.json && missing.json.ok, false);
+    assert.match(missing.json.error, /no token/);
+    const again = rig.action({ action: "provision-now", label: "alpha" });
+    assert.equal(again.json && again.json.ok, true, JSON.stringify(again.json));
+    assert.equal(again.json.queued, true);
   } finally {
     rig.cleanup();
   }

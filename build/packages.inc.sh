@@ -127,6 +127,10 @@ stage_zgz() {
 	install -m 0755 "$rot/gt-rotate-agent.sh" "$i/usr/libexec/zirgozar/gt-rotate-agent.sh"
 	install -m 0755 "$rot/gt-rotate-watchdog.sh" "$i/usr/libexec/zirgozar/gt-rotate-watchdog.sh"
 	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
+	install -m 0755 "$rot/gt-provision.sh" "$i/usr/libexec/zirgozar/gt-provision.sh"
+	install -d "$i/usr/share/zirgozar/gt-rotate"
+	install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/gt-rotate/gt-rotate-dispatch.yml"
+	install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/gt-rotate/gh-account-rotator.mjs"
 	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
 	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
 

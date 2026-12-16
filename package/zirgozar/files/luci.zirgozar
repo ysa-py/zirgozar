@@ -1502,6 +1502,7 @@ fail() {
 GT_ROTATE_DIR="$ZGZ_LIB/zirgozar"
 GT_AGENT="$GT_ROTATE_DIR/gt-rotate-agent.sh"
 GT_LOCAL_RR="$GT_ROTATE_DIR/gt-rotate-local-rr.sh"
+GT_PROVISION="$GT_ROTATE_DIR/gt-provision.sh"
 GT_INIT=/etc/init.d/zirgozar-gt-rotate
 GT_CONFIG=zirgozar_gt_rotate
 
@@ -1663,7 +1664,7 @@ gt_reply() {
 		_rv="$2"
 		shift 2
 		case "$_rk" in
-			running|watchdog|installed|key_set|has_tokens|started|stopped|removed|requested)
+			running|watchdog|installed|key_set|has_tokens|started|stopped|removed|requested|queued|auto_provision)
 				if gt_is_on "$_rv"; then json_add_boolean "$_rk" 1; else json_add_boolean "$_rk" 0; fi
 				;;
 			bytes|adaptive_ewma_cs|adaptive_fails|pending_reports)
@@ -1727,6 +1728,11 @@ method_gtrotate() {
 	json_add_string "warm_checks" "$(gt_opt rotation warm_checks 2)"
 	json_add_string "overlap_ms" "$(gt_opt rotation overlap_ms 500)"
 	json_add_string "local_fallback" "$(gt_opt rotation local_fallback 1)"
+	json_add_string "auto_provision" "$(gt_opt rotation auto_provision 0)"
+	json_add_string "provision_repo" "$(gt_opt rotation provision_repo gh-tunnel)"
+	json_add_string "provision_branch" "$(gt_opt rotation provision_branch main)"
+	json_add_string "provision_private" "$(gt_opt rotation provision_private 1)"
+	json_add_string "provision_enable_rotation" "$(gt_opt rotation provision_enable_rotation 0)"
 	json_add_string "token_dir" "$_tok"
 	json_add_boolean "key_set" "$([ -n "$(gt_opt rotation agent_key '')" ] && echo 1 || echo 0)"
 	json_add_string "wd_enabled" "$(gt_opt watchdog enabled 1)"
@@ -1803,6 +1809,47 @@ method_gtrotate() {
 	json_add_int "adaptive_ewma_cs" "${_ewma:-0}"
 	json_add_int "adaptive_fails" "${_afails:-0}"
 	json_add_int "pending_reports" "$_pending"
+
+	# Automatic provisioning state: one entry per label whose worker has run or
+	# been queued. Every value comes from the state file written by
+	# gt-provision.sh and is trimmed to one line; no token material is stored
+	# there. Read with a here-document so the loop stays in this shell.
+	json_add_object "provision"
+	_pdir="$_state_dir/provision"
+	for _psf in "$_pdir"/*.state; do
+		[ -f "$_psf" ] || continue
+		_plabel="${_psf##*/}"
+		_plabel="${_plabel%.state}"
+		gt_valid_label "$_plabel" || continue
+		_pstatus=""; _plogin=""; _prepo=""; _purl=""; _perror=""; _pupdate=""; _psecret=""; _pworkflow=""; _pcreated=""; _pvar=""
+		while IFS= read -r _pkv; do
+			case "$_pkv" in
+				status=*) _pstatus="${_pkv#status=}" ;;
+				login=*) _plogin="${_pkv#login=}" ;;
+				repo=*) _prepo="${_pkv#repo=}" ;;
+				repo_url=*) _purl="${_pkv#repo_url=}" ;;
+				error=*) _perror="${_pkv#error=}" ;;
+				updated=*) _pupdate="${_pkv#updated=}" ;;
+				secret=*) _psecret="${_pkv#secret=}" ;;
+				workflow=*) _pworkflow="${_pkv#workflow=}" ;;
+				created=*) _pcreated="${_pkv#created=}" ;;
+				variable=*) _pvar="${_pkv#variable=}" ;;
+			esac
+		done < "$_psf"
+		json_add_object "$_plabel"
+		json_add_string "status" "$(gt_trim "$_pstatus")"
+		json_add_string "login" "$(gt_trim "$_plogin")"
+		json_add_string "repo" "$(gt_trim "$_prepo")"
+		json_add_string "repo_url" "$(gt_trim "$_purl")"
+		json_add_string "created" "$(gt_trim "$_pcreated")"
+		json_add_string "secret" "$(gt_trim "$_psecret")"
+		json_add_string "variable" "$(gt_trim "$_pvar")"
+		json_add_string "workflow" "$(gt_trim "$_pworkflow")"
+		json_add_string "error" "$(gt_trim "$_perror")"
+		json_add_string "updated" "$(gt_trim "$_pupdate")"
+		json_close_object
+	done
+	json_close_object
 
 	# Anti-ban ring telemetry, one entry per label in the local round-robin
 	# journal (accounts.list). Every value comes from the status text the local
@@ -1896,6 +1943,33 @@ EOF
 # see the agent; where fractional sleep is unavailable the wait is kept short.
 # This helper was called by start/restart but never defined, which made both
 # actions fail with a misleading "started but the agent is not running".
+# gt_provision_enqueue <label> <token_dir> <state_dir> - queue one automatic
+# provisioning job and start the detached worker. The worker gets all of its
+# settings through the environment (including a token directory path, never a
+# token), and all of its standard streams go to /dev/null so a surviving child
+# can never hold the rpcd request open.
+gt_provision_enqueue() {
+	_pe_label="$1"
+	_pe_tok="$2"
+	_pe_state="$3"
+	_pe_pdir="$_pe_state/provision"
+	mkdir -p "$_pe_pdir/queue" 2>/dev/null || return 1
+	chmod 700 "$_pe_pdir" 2>/dev/null || true
+	: > "$_pe_pdir/queue/$_pe_label" 2>/dev/null || return 1
+	(
+		GT_TOKEN_DIR="$_pe_tok" \
+		GT_STATE_DIR="$_pe_state" \
+		GT_PROVISION_DIR="$_pe_pdir" \
+		GT_PROVISION_SRC="$(gt_opt rotation provision_src /usr/share/zirgozar/gt-rotate)" \
+		GT_PROVISION_REPO="$(gt_opt rotation provision_repo gh-tunnel)" \
+		GT_PROVISION_BRANCH="$(gt_opt rotation provision_branch main)" \
+		GT_PROVISION_PRIVATE="$(gt_opt rotation provision_private 1)" \
+		GT_PROVISION_ENABLE_ROTATION="$(gt_opt rotation provision_enable_rotation 0)" \
+			"$GT_PROVISION" worker
+	) >/dev/null 2>&1 </dev/null &
+	return 0
+}
+
 gt_wait_running() {
 	_i=0
 	while [ "$_i" -lt 12 ]; do
@@ -1992,8 +2066,22 @@ gt_check_setting() {
 	case "$_cs" in
 		rotation)
 			case "$_co" in
-				enabled|local_fallback)
+				enabled|local_fallback|auto_provision|provision_private|provision_enable_rotation)
 					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					;;
+				provision_repo)
+					case "$_cv" in
+						''|-*|*[!A-Za-z0-9_.-]*) GT_WHY="provision_repo may only hold letters, digits, dots, - and _"; return 1 ;;
+					esac
+					[ "${#_cv}" -le 100 ] || { GT_WHY="provision_repo is longer than 100 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				provision_branch)
+					case "$_cv" in
+						''|-*|*[!A-Za-z0-9_./-]*|*..*) GT_WHY="provision_branch contains unsupported characters"; return 1 ;;
+					esac
+					[ "${#_cv}" -le 100 ] || { GT_WHY="provision_branch is longer than 100 characters"; return 1; }
+					GT_NORM="$_cv"
 					;;
 				control_url)
 					if [ -z "$_cv" ]; then
@@ -2259,7 +2347,27 @@ method_gtrotate_action() {
 				gt_wait_running || true
 				_started="$(gt_running gt-rotate-agent.sh)"
 			fi
-			gt_reply action token-add label "$label" started "$_started"
+			# Automatic provisioning: once the administrator has enabled it, a
+			# valid stored token queues the remote repository setup in a
+			# detached bounded worker. rpcd returns at once; the worker handles
+			# the GitHub API, writes its state file and never prints the token.
+			_queued=0
+			if [ "$(gt_opt rotation auto_provision 0)" = 1 ] && [ -x "$GT_PROVISION" ]; then
+				if gt_provision_enqueue "$label" "$_tok" "$_state_dir"; then
+					_queued=1
+				fi
+			fi
+			gt_reply action token-add label "$label" started "$_started" queued "$_queued"
+			;;
+		provision-now)
+			gt_valid_label "$label" || { fail 'bad label'; return 0; }
+			[ -s "$_tok/$label" ] || { fail 'no token is stored for this label'; return 0; }
+			[ -x "$GT_PROVISION" ] || { fail 'the provisioning helper is not installed'; return 0; }
+			if gt_provision_enqueue "$label" "$_tok" "$_state_dir"; then
+				gt_reply action provision-now label "$label" queued 1
+			else
+				fail 'cannot queue the provisioning job'
+			fi
 			;;
 		token-remove)
 			gt_valid_label "$label" || { fail 'bad label'; return 0; }
