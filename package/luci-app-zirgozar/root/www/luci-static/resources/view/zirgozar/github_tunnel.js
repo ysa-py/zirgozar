@@ -160,6 +160,7 @@ return view.extend({
 					var pvColor = pv.status === 'ok' ? '#16a34a' : pv.status === 'error' ? '#dc2626' : '#f59e0b';
 					var pvText = 'provision: ' + String(pv.status);
 					if (pv.login) pvText += ' · ' + String(pv.login);
+					if (pv.verification) pvText += ' · run: ' + String(pv.verification);
 					if (pv.error) pvText += ' · ' + String(pv.error);
 					provEl = E('span', { 'style': 'display:block;margin-top:2px;font-size:11px;color:' + pvColor },
 						pv.repo_url ? E('a', { href: String(pv.repo_url), target: '_blank', rel: 'noopener noreferrer' }, pvText) : pvText);

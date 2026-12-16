@@ -82,6 +82,8 @@ case "$method $path" in
         fi ;;
       */actions/workflows/gt-rotate-dispatch.yml\?*|*/actions/workflows/gt-rotate-dispatch.yml)
         if [ -f "$STATE/files/.github_workflows_gt-rotate-dispatch.yml" ]; then respond 200 '{"id":1,"state":"active"}'; else respond 404 '{"message":"Not Found"}'; fi ;;
+      */actions/workflows/gt-rotate-dispatch.yml/runs*)
+        if [ -f "$STATE/runs.json" ]; then respond 200 "$(cat "$STATE/runs.json")"; else respond 200 '{"total_count":1,"workflow_runs":[{"id":777,"status":"completed","conclusion":"success","html_url":"https://github.com/acct-alpha/gh-tunnel/actions/runs/777"}]}'; fi ;;
       */*)
         respond 404 '{"message":"Not Found"}' ;;
       *)
@@ -96,6 +98,9 @@ case "$method $path" in
     if [ -f "$STATE/put-$p" ]; then respond 200 '{"content":{}}'; else touch "$STATE/put-$p"; respond 201 '{"content":{}}'; fi ;;
   "POST /repos/acct-alpha/"*/actions/variables)
     if [ -f "$STATE/var" ]; then respond 409 '{"message":"already exists"}'; else touch "$STATE/var"; respond 201 '{}'; fi ;;
+  "POST /repos/acct-alpha/"*/actions/workflows/gt-rotate-dispatch.yml/dispatches)
+    printf '%s' "$body_text" > "$STATE/dispatch.body"
+    if [ -f "$STATE/dispatch-forbidden" ]; then respond 403 '{"message":"Resource not accessible by personal access token"}'; else respond 204 ''; fi ;;
   "PATCH /repos/acct-alpha/"*/actions/variables/GT_ROTATE_ENABLED)
     touch "$STATE/var"; respond 204 '' ;;
   *)
@@ -137,6 +142,9 @@ function setup(opts = {}) {
     GT_PROVISION_BRANCH: opts.branch || "main",
     GT_PROVISION_PRIVATE: opts.private == null ? "1" : String(opts.private),
     GT_PROVISION_ENABLE_ROTATION: opts.enableRotation == null ? "0" : String(opts.enableRotation),
+    GT_PROVISION_VERIFY: opts.verify == null ? "1" : String(opts.verify),
+    GT_PROVISION_VERIFY_TRIES: opts.verifyTries == null ? "1" : String(opts.verifyTries),
+    GT_PROVISION_VERIFY_SLEEP: "0",
     GT_API: "http://fake.api",
   };
   const run = (...args) => spawnSync("sh", [SCRIPT, ...args], { encoding: "utf8", env, timeout: 20_000 });
@@ -168,7 +176,13 @@ test("provision: creates a private repository, deploys only the two control-plan
     assert.equal(s.secret, "set");
     assert.equal(s.variable, "set");
     assert.equal(s.workflow, "present");
+    assert.equal(s.verification, "success");
+    assert.equal(s.run_id, "777");
+    assert.equal(s.run_url, "https://github.com/acct-alpha/gh-tunnel/actions/runs/777");
     assert.equal(s.error, "");
+    const dispatch = JSON.parse(readFileSync(join(t.ghdir, "dispatch.body"), "utf8"));
+    assert.equal(dispatch.ref, "main");
+    assert.equal(dispatch.inputs.dry_run, true, "verification must only preview, never rotate");
 
     // Repository creation: private, expected name.
     const createBody = JSON.parse(readFileSync(join(t.ghdir, "create.body"), "utf8"));
@@ -309,6 +323,65 @@ test("provision: worker drains the queue, skips an already running label and rem
     assert.equal(t.run("status", "alpha").stdout.includes("status=ok"), true);
   } finally {
     t.cleanup();
+  }
+});
+
+test("provision: workflow verification failure, pending runs, dispatch permission errors and disabled verification are reported separately", () => {
+  const failed = setup();
+  try {
+    writeFileSync(join(failed.ghdir, "runs.json"), JSON.stringify({
+      total_count: 1,
+      workflow_runs: [{ id: 888, status: "completed", conclusion: "failure", html_url: "https://github.com/acct-alpha/gh-tunnel/actions/runs/888" }],
+    }));
+    failed.run("run", "alpha");
+    const s = failed.stateOf();
+    assert.equal(s.status, "partial", "a failed verification run is not reported as ok");
+    assert.equal(s.verification, "failure");
+    assert.equal(s.run_id, "888");
+    assert.match(s.error, /verification_failed/);
+    // Repository setup itself is still recorded and intact.
+    assert.equal(s.files, "ok");
+    assert.equal(s.secret, "set");
+  } finally {
+    failed.cleanup();
+  }
+
+  const pending = setup({ verifyTries: 2 });
+  try {
+    writeFileSync(join(pending.ghdir, "runs.json"), JSON.stringify({
+      total_count: 1,
+      workflow_runs: [{ id: 999, status: "in_progress", conclusion: null, html_url: "https://github.com/acct-alpha/gh-tunnel/actions/runs/999" }],
+    }));
+    pending.run("run", "alpha");
+    const s = pending.stateOf();
+    assert.equal(s.status, "partial");
+    assert.equal(s.verification, "in_progress");
+    assert.match(s.error, /verification_pending/);
+  } finally {
+    pending.cleanup();
+  }
+
+  const forbidden = setup();
+  try {
+    writeFileSync(join(forbidden.ghdir, "dispatch-forbidden"), "");
+    forbidden.run("run", "alpha");
+    const s = forbidden.stateOf();
+    assert.equal(s.status, "partial");
+    assert.match(s.verification, /^dispatch_failed: permission_denied/);
+    assert.match(s.error, /verification_failed/);
+  } finally {
+    forbidden.cleanup();
+  }
+
+  const disabled = setup({ verify: 0 });
+  try {
+    disabled.run("run", "alpha");
+    const s = disabled.stateOf();
+    assert.equal(s.status, "ok");
+    assert.equal(s.verification, "not_run");
+    assert.equal(existsSync(join(disabled.ghdir, "dispatch.body")), false, "disabled verification must not dispatch anything");
+  } finally {
+    disabled.cleanup();
   }
 });
 

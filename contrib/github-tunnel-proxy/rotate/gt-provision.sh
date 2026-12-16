@@ -42,6 +42,11 @@ GT_API="${GT_API:-https://api.github.com}"
 CURL_BIN="${GT_CURL:-curl}"
 GH_BIN="${GT_GH:-gh}"
 API_TIMEOUT="${GT_API_TIMEOUT:-20}"
+# Safe verification run after setup: a dry_run workflow_dispatch, polled a
+# bounded number of times. 0 skips it and records verification=not_run.
+GT_PROVISION_VERIFY="${GT_PROVISION_VERIFY:-1}"
+GT_PROVISION_VERIFY_TRIES="${GT_PROVISION_VERIFY_TRIES:-20}"
+GT_PROVISION_VERIFY_SLEEP="${GT_PROVISION_VERIFY_SLEEP:-3}"
 
 LOCK_DIR=""
 TMP_DIR=""
@@ -57,6 +62,9 @@ R_FILES=""
 R_SECRET="not_set"
 R_VAR="skipped"
 R_WF="missing"
+R_VERIFY="not_run"
+R_RUN_ID=""
+R_RUN_URL=""
 
 clean() { # single-line, bounded
 	printf '%s' "$1" | tr -d '\r\n' | cut -c1-200
@@ -110,6 +118,9 @@ write_state() { # <status> <error>; the R_* globals are the shared fields
 		printf 'secret=%s\n' "$R_SECRET"
 		printf 'variable=%s\n' "$R_VAR"
 		printf 'workflow=%s\n' "$R_WF"
+		printf 'verification=%s\n' "$(clean "$R_VERIFY")"
+		printf 'run_id=%s\n' "$(clean "$R_RUN_ID")"
+		printf 'run_url=%s\n' "$(clean "$R_RUN_URL")"
 	} >"$_tm" 2>/dev/null || { rm -f "$_tm"; return 1; }
 	mv -f "$_tm" "$_dir/$LABEL.state" 2>/dev/null || { rm -f "$_tm"; return 1; }
 }
@@ -209,6 +220,9 @@ run_label() {
 	R_SECRET="not_set"
 	R_VAR="skipped"
 	R_WF="missing"
+	R_VERIFY="not_run"
+	R_RUN_ID=""
+	R_RUN_URL=""
 	# A second worker for the same label must leave the running job alone.
 	acquire_lock || return 0
 	trap cleanup EXIT INT TERM HUP
@@ -340,7 +354,53 @@ run_label() {
 	if [ "$R_WF" != 'present' ]; then
 		finish 'partial' 'workflow_not_recognized: GitHub did not list gt-rotate-dispatch.yml on the target branch yet'
 	fi
-	finish 'ok' ''
+
+	# 7. Safe verification run: a dry_run dispatch only previews the next
+	#    account (no use consumed, no outcome recorded). The repository, the
+	#    secret, the workflow and the run result are reported as separate
+	#    states; a successful repository setup is not a successful run.
+	case "$GT_PROVISION_VERIFY" in
+		1|true|yes|on)
+			printf '{"ref":"%s","inputs":{"dry_run":true}}\n' "$R_BRANCH" >"$TMP_DIR/dispatch.json"
+			_code="$(api POST "/repos/$R_LOGIN/$R_REPO/actions/workflows/gt-rotate-dispatch.yml/dispatches" "$TMP_DIR/dispatch.out" "$TMP_DIR/dispatch.json")"
+			case "$_code" in
+				200|201|204)
+					_vi=0
+					while [ "$_vi" -lt "$GT_PROVISION_VERIFY_TRIES" ]; do
+						_code="$(api GET "/repos/$R_LOGIN/$R_REPO/actions/workflows/gt-rotate-dispatch.yml/runs?event=workflow_dispatch&branch=$R_BRANCH&per_page=1" "$TMP_DIR/runs.json")"
+						if [ "$_code" = 200 ]; then
+							R_RUN_ID="$(json_num "$TMP_DIR/runs.json" id)"
+							_conc="$(json_str "$TMP_DIR/runs.json" conclusion)"
+							_sw="$(json_str "$TMP_DIR/runs.json" status)"
+							_u="$(json_str "$TMP_DIR/runs.json" html_url)"
+							if [ -z "$_u" ] || [ -n "$(printf '%s' "$_u" | tr -d 'A-Za-z0-9._:/?=&%-')" ]; then _u=""; fi
+							R_RUN_URL="$_u"
+							if [ -n "$_conc" ]; then
+								R_VERIFY="$_conc"
+								break
+							fi
+							R_VERIFY="${_sw:-pending}"
+						fi
+						_vi=$((_vi + 1))
+						if [ "$_vi" -lt "$GT_PROVISION_VERIFY_TRIES" ]; then
+							sleep "$GT_PROVISION_VERIFY_SLEEP" 2>/dev/null || sleep 1
+						fi
+					done
+					;;
+				*)
+					R_VERIFY="dispatch_failed: $(classify "$_code" "$TMP_DIR/dispatch.out")"
+					;;
+			esac
+			;;
+	esac
+	case "$R_VERIFY" in
+		success) finish 'ok' '' ;;
+		not_run) finish 'ok' '' ;;
+		dispatch_failed:*|failure|cancelled|timed_out|action_required|startup_failure)
+			finish 'partial' "verification_failed: the safe dry-run workflow ended as ${R_VERIFY}" ;;
+		*)
+			finish 'partial' "verification_pending: the dry-run workflow was dispatched and is ${R_VERIFY}; the repository setup itself succeeded" ;;
+	esac
 }
 
 cmd_worker() {

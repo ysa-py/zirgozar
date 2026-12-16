@@ -162,10 +162,17 @@ LuCI queues a background worker (`gt-provision.sh`, installed at
    when it is installed. The router has no libsodium binding, so without `gh`
    the job ends as `partial` with the exact reason `secret_not_set` instead of
    reporting a false success;
-6. verifies the workflow is recognised on the target branch and writes
-   `<state_dir>/provision/<label>.state` (`status`, `login`, `repo_url`,
-   `created`, `secret`, `variable`, `workflow`, `error`, `updated`). The LuCI
-   page shows that state, a **Provision now** retry button per account, and the
+6. verifies the workflow is recognised on the target branch, then (when
+   `rotation.provision_verify` is 1, the default) dispatches it with
+   `dry_run=true` - a preview that consumes no account use - and polls the run a
+   bounded number of times, recording `verification` (`success`, `failure`,
+   `pending`/status, `dispatch_failed: ...` or `not_run`), `run_id` and
+   `run_url` separately from the repository setup;
+7. writes `<state_dir>/provision/<label>.state` (`status`, `login`, `repo_url`,
+   `created`, `secret`, `variable`, `workflow`, `verification`, `run_id`,
+   `run_url`, `error`, `updated`). A failed or still-pending verification run
+   leaves `status=partial` with an explicit reason, never `ok`. The LuCI page
+   shows that state, a **Provision now** retry button per account, and the
    `gtrotate` reply exposes it as `provision.<label>`.
 
 The GitHub token is sent to `curl` through `-K -` (stdin config) and passed to

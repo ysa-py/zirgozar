@@ -1821,7 +1821,7 @@ method_gtrotate() {
 		_plabel="${_psf##*/}"
 		_plabel="${_plabel%.state}"
 		gt_valid_label "$_plabel" || continue
-		_pstatus=""; _plogin=""; _prepo=""; _purl=""; _perror=""; _pupdate=""; _psecret=""; _pworkflow=""; _pcreated=""; _pvar=""
+		_pstatus=""; _plogin=""; _prepo=""; _purl=""; _perror=""; _pupdate=""; _psecret=""; _pworkflow=""; _pcreated=""; _pvar=""; _pverify=""; _prunid=""; _prunurl=""
 		while IFS= read -r _pkv; do
 			case "$_pkv" in
 				status=*) _pstatus="${_pkv#status=}" ;;
@@ -1834,6 +1834,9 @@ method_gtrotate() {
 				workflow=*) _pworkflow="${_pkv#workflow=}" ;;
 				created=*) _pcreated="${_pkv#created=}" ;;
 				variable=*) _pvar="${_pkv#variable=}" ;;
+				verification=*) _pverify="${_pkv#verification=}" ;;
+				run_id=*) _prunid="${_pkv#run_id=}" ;;
+				run_url=*) _prunurl="${_pkv#run_url=}" ;;
 			esac
 		done < "$_psf"
 		json_add_object "$_plabel"
@@ -1845,6 +1848,9 @@ method_gtrotate() {
 		json_add_string "secret" "$(gt_trim "$_psecret")"
 		json_add_string "variable" "$(gt_trim "$_pvar")"
 		json_add_string "workflow" "$(gt_trim "$_pworkflow")"
+		json_add_string "verification" "$(gt_trim "$_pverify")"
+		json_add_string "run_id" "$(gt_trim "$_prunid")"
+		json_add_string "run_url" "$(gt_trim "$_prunurl")"
 		json_add_string "error" "$(gt_trim "$_perror")"
 		json_add_string "updated" "$(gt_trim "$_pupdate")"
 		json_close_object
@@ -1965,6 +1971,7 @@ gt_provision_enqueue() {
 		GT_PROVISION_BRANCH="$(gt_opt rotation provision_branch main)" \
 		GT_PROVISION_PRIVATE="$(gt_opt rotation provision_private 1)" \
 		GT_PROVISION_ENABLE_ROTATION="$(gt_opt rotation provision_enable_rotation 0)" \
+		GT_PROVISION_VERIFY="$(gt_opt rotation provision_verify 1)" \
 			"$GT_PROVISION" worker
 	) >/dev/null 2>&1 </dev/null &
 	return 0
@@ -2066,7 +2073,7 @@ gt_check_setting() {
 	case "$_cs" in
 		rotation)
 			case "$_co" in
-				enabled|local_fallback|auto_provision|provision_private|provision_enable_rotation)
+				enabled|local_fallback|auto_provision|provision_private|provision_enable_rotation|provision_verify)
 					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
 					;;
 				provision_repo)
