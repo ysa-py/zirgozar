@@ -52,6 +52,10 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 - fix(build): `build/make-sbom.py` now recognises table-form dependencies
   (`[dependencies.NAME]`) instead of describing such a crate as std-only, and
   reads the package version only from `[package]`.
+- test(gt-auth): the Ucode HMAC signer test now rejects an expiry of +120s
+  instead of exactly +60s. The signer's one-second clock can tick between
+  the Python clock read and the signer check, turning +60s into a valid 59s
+  window; that clock race made CI fail intermittently at step 29.
 - test(profiles): the live-worker manifest assertions now poll with a bounded
   timeout instead of fixed sleeps, so a loaded host does not fail the test
   before the worker publishes its manifest row.

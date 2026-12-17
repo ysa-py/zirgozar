@@ -26,8 +26,6 @@ def main() -> int:
     key_text = b64url(key)
     request_id = "vector-request-id-0001"
     body = b'{"cc":"US","provider":"vpngate"}'
-    now_seconds = int(time.time())
-    expiry = (now_seconds + 30) * 1000
 
     with tempfile.TemporaryDirectory(prefix="zgz-gt-auth-") as tmp:
         root = Path(tmp)
@@ -35,6 +33,12 @@ def main() -> int:
         keyfile = root / "command.key"
         keyfile.write_text(key_text, encoding="ascii")
         keyfile.chmod(0o600)
+
+        # Read the clock just before the signer calls. ucode's time() has
+        # one-second resolution, so the +60s boundary can become a valid 59s
+        # window if a second ticks between this read and the signer check.
+        now_seconds = int(time.time())
+        expiry = (now_seconds + 30) * 1000
 
         def invoke(route="/x", ident=request_id, expires=expiry, payload=body, key_path=keyfile):
             return subprocess.run(
@@ -57,7 +61,9 @@ def main() -> int:
             {"route": "/admin"},
             {"ident": "bad-id"},
             {"expires": now_seconds * 1000},
-            {"expires": (now_seconds + 60) * 1000},
+            # Use a clearly out-of-window value, not the +60s boundary:
+            # one clock tick would make +60s a valid 59s remaining window.
+            {"expires": (now_seconds + 120) * 1000},
             {"payload": b"x" * 4097},
             {"payload": b"x" * (4 * 1024 * 1024)},
         ]:
