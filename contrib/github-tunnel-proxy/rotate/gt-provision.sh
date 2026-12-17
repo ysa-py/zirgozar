@@ -16,6 +16,10 @@ set -u
 
 CONFIG=zirgozar_gt_rotate
 STATE_DIR_DEFAULT=/var/run/zirgozar-gt
+# Persistent provision state (queued/running jobs and OAuth device files) must
+# survive a reboot. /var/run is tmpfs on OpenWrt, so the default lives on
+# writable flash; runtime locks stay under runtime_dir() in /var/run.
+PROV_STATE_DIR_DEFAULT=/etc/zirgozar/gt-provision
 TOKEN_DIR_DEFAULT=/etc/zirgozar/gt-tokens
 BIN_DEFAULT=/usr/libexec/zirgozar/zgz-gt-provision
 SRC_DEFAULT=/usr/share/zirgozar/gt-provision
@@ -42,9 +46,42 @@ valid_label() {
 }
 
 state_dir() { opt state_dir "$STATE_DIR_DEFAULT"; }
+# provision_state_dir: explicit provision_state_dir wins; an explicitly
+# customised state_dir is honoured for backward compatibility; the shipped
+# runtime default (/var/run) maps to the persistent default instead.
+provision_state_dir() {
+	_pd="$(opt provision_state_dir '')"
+	if [ -n "$_pd" ]; then printf '%s' "$_pd"; return 0; fi
+	_sd="$(state_dir)"
+	if [ "$_sd" = "$STATE_DIR_DEFAULT" ]; then printf '%s' "$PROV_STATE_DIR_DEFAULT"; else printf '%s' "$_sd"; fi
+}
+# runtime_dir holds locks and pid files only; it can be recreated after boot.
+runtime_dir() { state_dir; }
 token_dir() { opt token_dir "$TOKEN_DIR_DEFAULT"; }
 prov_bin() { printf '%s' "${GT_PROVISION_BIN:-$BIN_DEFAULT}"; }
 prov_src() { printf '%s' "${GT_PROVISION_SRC:-$SRC_DEFAULT}"; }
+
+# lock_pid_recycled <pid> <lockdir>: true when the live pid started AFTER the
+# lock directory was created. That cannot happen for a real lock owner, but it
+# is exactly what a recycled pid looks like after a reboot, so a stale lock
+# with a reused pid does not block recovery forever.
+lock_pid_recycled() {
+	[ -r "/proc/$1/stat" ] || return 1
+	_now="$(date +%s 2>/dev/null)" || return 1
+	_ticks=$(sed -n 's/.*) [A-Za-z] \([0-9]*\) .*/\1/p' "/proc/$1/stat" 2>/dev/null | head -1)
+	_btime=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
+	case "$_now" in ''|*[!0-9]*) return 1 ;; esac
+	case "$_ticks" in ''|*[!0-9]*) return 1 ;; esac
+	case "$_btime" in ''|*[!0-9]*) return 1 ;; esac
+	_lock_epoch="$(stat -c %Y "$2" 2>/dev/null || echo 0)"
+	case "$_lock_epoch" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$_lock_epoch" -gt 0 ] || return 1
+	_boot_epoch=$((_now - _btime))
+	# Linux USER_HZ is 100 on these targets; a few seconds of tolerance keeps
+	# the comparison safe against clock granularity.
+	_proc_epoch=$((_boot_epoch + _ticks / 100))
+	[ "$_proc_epoch" -gt $((_lock_epoch + 3)) ]
+}
 
 lock_busy() { # lock_busy <lockdir>
 	[ -d "$1" ] || return 1
@@ -52,7 +89,8 @@ lock_busy() { # lock_busy <lockdir>
 	case "$_pid" in
 		''|*[!0-9]*) return 1 ;;
 	esac
-	kill -0 "$_pid" 2>/dev/null
+	kill -0 "$_pid" 2>/dev/null || return 1
+	! lock_pid_recycled "$_pid" "$1"
 }
 
 lock_acquire() { # lock_acquire <lockdir>
@@ -63,8 +101,13 @@ lock_acquire() { # lock_acquire <lockdir>
 	if lock_busy "$1"; then
 		return 1
 	fi
-	# Stale lock (owner is gone): remove it once and retry.
-	rm -rf "$1" 2>/dev/null || true
+	# Stale lock (owner is gone or the pid was recycled): rename it to a unique
+	# path first so a lock another worker just acquired is never deleted.
+	if mv "$1" "$1.stale.$$" 2>/dev/null; then
+		rm -rf "$1.stale.$$" 2>/dev/null || true
+	else
+		rm -rf "$1" 2>/dev/null || true
+	fi
 	if mkdir "$1" 2>/dev/null; then
 		printf '%s\n' "$$" >"$1/pid"
 		return 0
@@ -114,10 +157,12 @@ provision_flags() { # provision_flags: prints the shared helper flags, one per l
 run_worker() {
 	_label="$1"
 	valid_label "$_label" || { log "refused invalid label"; exit 2; }
-	_dir="$(state_dir)"
+	_dir="$(provision_state_dir)"
 	_tok="$(token_dir)"
-	mkdir -p "$_dir" 2>/dev/null || true
-	_lock="$_dir/provision-$_label.lock"
+	_lock_dir="$(runtime_dir)"
+	mkdir -p "$_dir" "$_lock_dir" 2>/dev/null || true
+	chmod 700 "$_dir" "$_lock_dir" 2>/dev/null || true
+	_lock="$_lock_dir/provision-$_label.lock"
 	lock_acquire "$_lock" || { log "provisioning already running for a label"; exit 0; }
 	trap 'lock_release "$_lock"' EXIT INT TERM
 	_bin="$(prov_bin)"
@@ -142,10 +187,12 @@ run_worker() {
 run_device_worker() {
 	_label="$1"
 	valid_label "$_label" || exit 2
-	_dir="$(state_dir)"
+	_dir="$(provision_state_dir)"
 	_tok="$(token_dir)"
-	mkdir -p "$_dir" 2>/dev/null || true
-	_lock="$_dir/device-$_label.lock"
+	_lock_dir="$(runtime_dir)"
+	mkdir -p "$_dir" "$_lock_dir" 2>/dev/null || true
+	chmod 700 "$_dir" "$_lock_dir" 2>/dev/null || true
+	_lock="$_lock_dir/device-$_label.lock"
 	lock_acquire "$_lock" || { log "authorization already running for a label"; exit 0; }
 	trap 'lock_release "$_lock"' EXIT INT TERM
 	_bin="$(prov_bin)"
@@ -162,10 +209,20 @@ run_device_worker() {
 	fi
 	# shellcheck disable=SC2046
 	set -- $(provision_flags)
-	# shellcheck disable=SC2086
-	"$_bin" device-start -label "$_label" -client-id "$_client_id" \
-		-state-dir "$_dir" -token-dir "$_tok" \
-		-github-base "$GITHUB_BASE" -api-base "$API_BASE" "$@" >/dev/null 2>&1 || exit 1
+	# Resume a pending device authorization whose code has not expired instead
+	# of minting a new code on every service restart or reboot.
+	_sec="$_dir/oauth-$_label.secret.json"
+	_now="$(date +%s 2>/dev/null || echo 0)"
+	_exp=""
+	if [ -f "$_sec" ] && [ ! -L "$_sec" ]; then
+		_exp="$(sed -n 's/.*"expires_at":\([0-9][0-9]*\).*/\1/p' "$_sec" 2>/dev/null | head -1)"
+	fi
+	if [ -z "$_exp" ] || [ "$_exp" -le "$_now" ]; then
+		# shellcheck disable=SC2086
+		"$_bin" device-start -label "$_label" -client-id "$_client_id" \
+			-state-dir "$_dir" -token-dir "$_tok" \
+			-github-base "$GITHUB_BASE" -api-base "$API_BASE" "$@" >/dev/null 2>&1 || exit 1
+	fi
 	"$_bin" device-poll -label "$_label" -state-dir "$_dir" >/dev/null 2>&1
 	exit $?
 }
@@ -179,8 +236,9 @@ detach_worker() {
 }
 
 resume_jobs() {
-	_dir="$(state_dir)"
-	[ -d "$_dir" ] || exit 0
+	_dir="$(provision_state_dir)"
+	_lock_dir="$(runtime_dir)"
+	mkdir -p "$_dir" "$_lock_dir" 2>/dev/null || true
 	for _f in "$_dir"/provision-*.json; do
 		[ -f "$_f" ] || continue
 		_base="${_f##*/}"
@@ -189,7 +247,7 @@ resume_jobs() {
 		valid_label "$_label" || continue
 		case "$_label" in *.lock) continue ;; esac
 		grep -q '"status":"\(queued\|running\)"' "$_f" 2>/dev/null || continue
-		lock_busy "$_dir/provision-$_label.lock" && continue
+		lock_busy "$_lock_dir/provision-$_label.lock" && continue
 		detach_worker worker "$_label"
 	done
 	for _f in "$_dir"/oauth-*.secret.json; do
@@ -198,7 +256,7 @@ resume_jobs() {
 		_label="${_base#oauth-}"
 		_label="${_label%.secret.json}"
 		valid_label "$_label" || continue
-		lock_busy "$_dir/device-$_label.lock" && continue
+		lock_busy "$_lock_dir/device-$_label.lock" && continue
 		detach_worker device-worker "$_label"
 	done
 	exit 0

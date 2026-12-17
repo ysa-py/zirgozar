@@ -92,3 +92,25 @@ Last verified local commit before this change set: `d685df5`.
 | Real upstream geo `usign` signature test | The default upstream `FDeghy/Iran-v2ray-rules` `release` directory (checked 2026-12-17 via GitHub API) publishes `.sha256sum` files but no `.sig` files, so `geo_sign_key` signature verification can only be tested with a signed mirror/stub; usign itself was tested with the real `openwrt/usign` binary | Configure `geo_sign_key` + `geoip_sig_url`/`geosite_sig_url` only when a real signed mirror exists |
 | `dreamboxone/zirgozar`, `Dushnilin/tachyon`, `Dushnilin/tachyon-core` provenance/license verification | Verified 2026-12-17 via GitHub API (see ADR-001): `ysa-py/zirgozar` is an AGPL-3.0 fork of `dreamboxone/zirgozar`; `tachyon` is GPL-2.0; `tachyon-core` is a proprietary all-rights-reserved binary license | Clean-room only; `tachyon-core` must never be reused or bundled; any `tachyon` reuse needs a new ADR |
 | Release workflow dry-run with the new `zgz-brain` build step and SBOM | Not run locally (workflow run in CI pending); attestation covers `release/*` after SBOM is written | Run the release workflow in test-only mode and confirm `sbom.spdx.json` is attested |
+
+
+## Follow-up verification — 2026-12-17 (commit based on 864bb66)
+
+- Base/PR head at start of session: `864bb66d0a087c68c7629e32442c797995be4066`
+  (PR #21 head matched the local branch; `git fetch origin pull/21/head`).
+- `zgz-brain`: `cargo fmt --check` pass, `cargo clippy --locked --all-targets
+  --offline -- -D warnings` pass, `cargo test --locked --offline` pass
+  (124 library tests + 12 CLI tests). New: `apply` module (LKG/rollback/safe
+  mode), daemon selection + gated apply, AmneziaWG I2/I3/I4 inventory,
+  persistent state default.
+- `tools/gtprovision`: `gofmt -l .` clean, `go vet ./...` pass,
+  `go test -race -count=1 ./...` pass; new tests for every false-success path,
+  duplicate identity, expired token, token pair storage and invalid_grant.
+- `contrib/github-tunnel-proxy`: `npm run check` pass, `npm test` pass
+  (all 13 test files incl. backend-luci 12/12 and 103 other tests).
+- Shell: `sh -n` pass on changed LuCI backend, `gt-provision.sh` and init
+  script; `sh test/run.sh` run on host.
+- Not run in this session: OpenWrt/QEMU, physical router, live GitHub OAuth or
+  provisioning, live ISP probes, `cargo audit`/`cargo deny`, `actionlint`,
+  `gitleaks`, `shellcheck` (tools not installed). See `docs/BUG_LEDGER.md`
+  open items O-101..O-106.

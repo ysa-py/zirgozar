@@ -46,6 +46,18 @@ pub struct BrainConfig {
     pub ctx_asn: Option<u32>,
     pub ctx_access: AccessType,
     pub state_dir: String,
+    /// Real staged-apply integration (disabled by default). When enabled the
+    /// daemon may apply a tuned desync preset through an external adapter and
+    /// verify health before committing it. The LKG file and rollback command
+    /// restore the previous configuration when verification fails.
+    pub apply_enabled: bool,
+    pub apply_config_path: String,
+    pub apply_lkg_path: String,
+    pub apply_validate_cmd: String,
+    pub apply_apply_cmd: String,
+    pub apply_health_cmd: String,
+    pub apply_rollback_cmd: String,
+    pub apply_timeout_ms: u64,
     /// Non-fatal notes collected while parsing.
     pub warnings: Vec<String>,
 }
@@ -72,7 +84,15 @@ impl Default for BrainConfig {
             probe_dns_trusted_server: None,
             ctx_asn: None,
             ctx_access: AccessType::Unknown,
-            state_dir: "/var/run/zirgozar-brain".to_string(),
+            state_dir: "/etc/zirgozar/brain-state".to_string(),
+            apply_enabled: false,
+            apply_config_path: String::new(),
+            apply_lkg_path: String::new(),
+            apply_validate_cmd: String::new(),
+            apply_apply_cmd: String::new(),
+            apply_health_cmd: String::new(),
+            apply_rollback_cmd: String::new(),
+            apply_timeout_ms: 5000,
             warnings: Vec::new(),
         }
     }
@@ -87,6 +107,18 @@ impl BrainConfig {
             ..BanditConfig::default()
         }
         .sanitized()
+    }
+
+    pub fn apply_config(&self) -> crate::apply::ApplyConfig {
+        crate::apply::ApplyConfig {
+            config_path: self.apply_config_path.clone(),
+            lkg_path: self.apply_lkg_path.clone(),
+            validate_cmd: self.apply_validate_cmd.clone(),
+            apply_cmd: self.apply_apply_cmd.clone(),
+            health_cmd: self.apply_health_cmd.clone(),
+            rollback_cmd: self.apply_rollback_cmd.clone(),
+            timeout_ms: self.apply_timeout_ms.clamp(200, 30_000),
+        }
     }
 
     pub fn safety_config(&self) -> SafetyConfig {
@@ -280,6 +312,41 @@ impl BrainConfig {
                             } else {
                                 cfg.warnings
                                     .push("brain.state_dir: ignored non-absolute path".into());
+                            }
+                        }
+                        "apply_enabled" => {
+                            cfg.apply_enabled =
+                                parse_bool(&value, cfg.apply_enabled, key, &mut cfg.warnings)
+                        }
+                        "apply_timeout_ms" => {
+                            cfg.apply_timeout_ms = parse_u64_range(
+                                &value,
+                                cfg.apply_timeout_ms,
+                                200,
+                                30_000,
+                                key,
+                                &mut cfg.warnings,
+                            )
+                        }
+                        "apply_config_path" | "apply_lkg_path" | "apply_validate_cmd"
+                        | "apply_apply_cmd" | "apply_health_cmd" | "apply_rollback_cmd" => {
+                            if value.is_empty()
+                                || (value.starts_with('/')
+                                    && !value.contains("..")
+                                    && !value.contains(char::is_whitespace))
+                            {
+                                match key {
+                                    "apply_config_path" => cfg.apply_config_path = value,
+                                    "apply_lkg_path" => cfg.apply_lkg_path = value,
+                                    "apply_validate_cmd" => cfg.apply_validate_cmd = value,
+                                    "apply_apply_cmd" => cfg.apply_apply_cmd = value,
+                                    "apply_health_cmd" => cfg.apply_health_cmd = value,
+                                    "apply_rollback_cmd" => cfg.apply_rollback_cmd = value,
+                                    _ => {}
+                                }
+                            } else {
+                                cfg.warnings
+                                    .push(format!("brain.{key}: ignored invalid absolute path"));
                             }
                         }
                         // Legacy aliases kept for forward/backward compatibility.
@@ -481,7 +548,7 @@ config brain 'brain'
         assert_eq!(c.probe_interval, 300);
         assert_eq!(c.circuit_k, 3);
         assert!(!c.enabled);
-        assert_eq!(c.state_dir, "/var/run/zirgozar-brain");
+        assert_eq!(c.state_dir, "/etc/zirgozar/brain-state");
         assert!(c.warnings.len() >= 5);
     }
 

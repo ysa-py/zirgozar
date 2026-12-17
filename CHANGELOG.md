@@ -19,6 +19,34 @@ Zirgozar publishes human-readable Persian and English release notes for users in
 
 See the [complete release archive](https://github.com/dreamboxone/zirgozar/releases) for older versions and upgrade guidance. Security reporting: [SECURITY.md](SECURITY.md).
 
+
+
+### Unreleased follow-up — provisioning verification and brain apply loop (2026-12-17)
+
+- fix(gtprovision): provisioning no longer reports success when the workflow is
+  missing or disabled, or when the dry-run verification run failed, was
+  cancelled, skipped, timed out or never finished. An explicit state field
+  records every phase (`QUEUED` … `VERIFICATION_PASSED`, `PROVISIONED_UNVERIFIED`,
+  and distinct failure states); verification disabled reports
+  `PROVISIONED_UNVERIFIED`, timeout keeps the run ID, and duplicate numeric
+  GitHub identities are refused.
+- fix(gtprovision): expired stored tokens are detected (`token_expired`,
+  `REAUTHORIZATION_REQUIRED`); device-flow refresh token and expiry metadata
+  are stored atomically under a per-label lock with mode 0600; `invalid_grant`
+  is terminal.
+- fix(github-tunnel-provision): provisioning job/OAuth state defaults to
+  persistent `/etc/zirgozar/gt-provision` instead of tmpfs `/var/run`; locks
+  stay in `/var/run/zirgozar-gt`, stale locks with a recycled PID are treated
+  as stale, and a still-valid pending device authorization is resumed instead
+  of minting a new code.
+- feat(zgz-brain): daemon cycle now selects an arm and can run a real staged
+  apply (`brain.apply_enabled=1`, off by default) with LKG backup, independent
+  health verification, verified rollback and safe mode on failed rollback.
+  Protected management paths are refused; commands run without a shell and with
+  bounded timeouts. New CLI command `apply`.
+- feat(zgz-brain): AmneziaWG I2/I3/I4 presets added to the arm inventory; brain
+  state default changed to persistent `/etc/zirgozar/brain-state`.
+
 ## Unreleased — adaptive engine (zgz-brain)
 
 - fix(stats/common): `write_if_changed` and the traffic state/flush writes in

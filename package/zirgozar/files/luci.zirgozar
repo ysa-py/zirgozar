@@ -1654,13 +1654,44 @@ gt_has_tokens() { # gt_has_tokens <dir>
 	return 1
 }
 
+# gt_prov_state_dir - persistent directory for provisioning jobs and OAuth
+# device state. /var/run is tmpfs on OpenWrt, so the shipped default maps to
+# /etc/zirgozar/gt-provision; an explicitly customised state_dir is honoured.
+gt_prov_state_dir() {
+	_pd="$(gt_opt rotation provision_state_dir '')"
+	if [ -n "$_pd" ]; then printf '%s' "$_pd"; return 0; fi
+	_sd="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	if [ "$_sd" = "/var/run/zirgozar-gt" ]; then
+		printf '%s' "/etc/zirgozar/gt-provision"
+	else
+		printf '%s' "$_sd"
+	fi
+}
+
 # gt_lock_busy <lockdir> - the provisioning worker uses an atomic mkdir lock
-# with the owner pid inside; a dead owner means the lock is stale.
+# with the owner pid inside; a dead owner means the lock is stale. A live pid
+# that started AFTER the lock was created is a recycled pid (for example after
+# a reboot) and must not keep a stale lock busy forever.
 gt_lock_busy() {
 	[ -d "$1" ] || return 1
 	_lpid="$(cat "$1/pid" 2>/dev/null || true)"
 	case "$_lpid" in ''|*[!0-9]*) return 1 ;; esac
-	kill -0 "$_lpid" 2>/dev/null
+	kill -0 "$_lpid" 2>/dev/null || return 1
+	[ -r "/proc/$_lpid/stat" ] || return 0
+	_lt="$(sed -n 's/.*) [A-Za-z] \([0-9]*\) .*/\1/p' "/proc/$_lpid/stat" 2>/dev/null | head -1)"
+	_lup="$(awk '{print int($1)}' /proc/uptime 2>/dev/null)"
+	_lle="$(stat -c %Y "$1" 2>/dev/null || echo 0)"
+	case "$_lt" in ''|*[!0-9]*) return 0 ;; esac
+	case "$_lup" in ''|*[!0-9]*) return 0 ;; esac
+	case "$_lle" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$_lle" -gt 0 ] || return 0
+	_lbs="$(date +%s 2>/dev/null || echo 0)"
+	case "$_lbs" in ''|*[!0-9]*) return 0 ;; esac
+	_lpe=$((_lbs - _lup + _lt / 100))
+	if [ "$_lpe" -gt $((_lle + 3)) ]; then
+		return 1
+	fi
+	return 0
 }
 
 # gt_write_queued_state <state_dir> <label> - a queued provisioning record the
@@ -1846,6 +1877,7 @@ method_gtrotate() {
 	# health result, so this normally returns at once.
 
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	_prov_dir="$(gt_prov_state_dir)"
 	_session_dir="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
 	# The local ring is evaluated against the same token directory and session
@@ -2045,12 +2077,12 @@ EOF
 			json_add_string "label" "$_l"
 			json_add_int "bytes" "$_sz"
 			json_add_boolean "ready" "$([ "$_sz" -ge 20 ] && echo 1 || echo 0)"
-			gt_add_provision_object "$_state_dir" "$_l"
+			gt_add_provision_object "$_prov_dir" "$_l"
 			json_close_object
 		done
 	fi
 	json_close_object
-	gt_add_oauth_objects "$_state_dir"
+	gt_add_oauth_objects "$_prov_dir"
 	json_dump
 }
 
@@ -2247,7 +2279,7 @@ gt_check_setting() {
 					[ "${#_cv}" -le 64 ] || { GT_WHY="tunnel_match is longer than 64 characters"; return 1; }
 					GT_NORM="$_cv"
 					;;
-				token_dir|session_dir|state_dir|local_rr)
+				token_dir|session_dir|state_dir|provision_state_dir|local_rr)
 					gt_path_ok "$_cv" || { GT_WHY="$_co must be an absolute path without .. or spaces"; return 1; }
 					GT_NORM="$_cv"
 					;;
@@ -2365,6 +2397,7 @@ method_gtrotate_action() {
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
 	_sess="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	_prov_dir="$(gt_prov_state_dir)"
 
 	case "$_act" in
 		start)
@@ -2460,7 +2493,7 @@ method_gtrotate_action() {
 			if [ "$(gt_opt rotation auto_provision 0)" = 1 ] && [ -x "$GT_PROVISION" ]; then
 				if gt_lock_busy "$_state_dir/provision-$label.lock"; then
 					_prov="busy"
-				elif gt_write_queued_state "$_state_dir" "$label"; then
+				elif gt_write_queued_state "$_prov_dir" "$label"; then
 					detach sh "$GT_PROVISION" worker "$label"
 					_prov="queued"
 				else
@@ -2478,7 +2511,7 @@ method_gtrotate_action() {
 				fail 'provisioning is already running for this label'
 				return 0
 			fi
-			gt_write_queued_state "$_state_dir" "$label" || { fail 'cannot write the provisioning queue state'; return 0; }
+			gt_write_queued_state "$_prov_dir" "$label" || { fail 'cannot write the provisioning queue state'; return 0; }
 			detach sh "$GT_PROVISION" worker "$label"
 			gt_reply action provision label "$label" provision queued
 			;;
@@ -2492,7 +2525,7 @@ method_gtrotate_action() {
 				fail 'authorization is already running for this label'
 				return 0
 			fi
-			mkdir -p "$_state_dir" 2>/dev/null || { fail 'cannot prepare the state directory'; return 0; }
+			mkdir -p "$_prov_dir" 2>/dev/null && chmod 700 "$_prov_dir" 2>/dev/null || { fail 'cannot prepare the state directory'; return 0; }
 			detach sh "$GT_PROVISION" device-worker "$label"
 			gt_reply action oauth-start label "$label" authorization started
 			;;
@@ -2513,7 +2546,7 @@ method_gtrotate_action() {
 				_stopped=1
 			fi
 			if [ "$_removed" = 1 ]; then
-				rm -f "$_state_dir/provision-$label.json" "$_state_dir/oauth-$label.json" "$_state_dir/oauth-$label.secret.json" 2>/dev/null || true
+				rm -f "$_prov_dir/provision-$label.json" "$_prov_dir/oauth-$label.json" "$_prov_dir/oauth-$label.secret.json" 2>/dev/null || true
 			fi
 			gt_reply action token-remove label "$label" removed "$_removed" stopped "$_stopped"
 			;;

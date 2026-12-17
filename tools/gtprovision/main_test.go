@@ -81,6 +81,7 @@ type fakeGitHub struct {
 	runID           int64
 	runConclusion   string
 	runStatus       string
+	runBranch       string
 	dispatchInputs  map[string]string
 	dispatchRef     string
 	secretKeyReads  int
@@ -295,10 +296,14 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && path == "/repos/"+f.login+"/"+f.repoName+"/actions/workflows/"+itoa(f.workflowID)+"/runs":
 		runs := []map[string]any{}
 		if f.dispatched {
+			branch := f.runBranch
+			if branch == "" {
+				branch = f.repoBranch
+			}
 			runs = append(runs, map[string]any{
 				"id": f.runID, "status": f.runStatus, "conclusion": f.runConclusion,
 				"created_at":  time.Now().UTC().Format(time.RFC3339),
-				"head_branch": f.repoBranch, "event": "workflow_dispatch",
+				"head_branch": branch, "event": "workflow_dispatch",
 			})
 		}
 		writeGH(w, 200, map[string]any{"workflow_runs": runs})
@@ -674,5 +679,241 @@ func TestDeviceFlowStartPollAndProvision(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "oauth-alpha.secret.json")); !os.IsNotExist(err) {
 		t.Fatal("device secret file must be removed after authorization")
+	}
+}
+
+func setupProvision(t *testing.T, mutate func(*fakeGitHub), verify bool, timeout time.Duration) (*fakeGitHub, *State, error, string) {
+	t.Helper()
+	fake := newFakeGitHub(t)
+	if mutate != nil {
+		mutate(fake)
+	}
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	tokenFile := filepath.Join(dir, "tokens", "alpha")
+	if err := os.MkdirAll(filepath.Dir(tokenFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tokenFile, []byte(fake.token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workflow, rotator := writeTempSource(t, dir)
+	stateDir := filepath.Join(dir, "run")
+	st, err := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: stateDir, APIBase: server.URL,
+		VerifyRun: verify, VerifyTimeout: timeout,
+	})
+	return fake, st, err, stateDir
+}
+
+func TestProvisionWithoutVerificationIsMarkedUnverified(t *testing.T) {
+	_, st, err, stateDir := setupProvision(t, nil, false, 0)
+	if err != nil {
+		t.Fatalf("provision failed: %v (%s)", err, st.Error)
+	}
+	if st.Status != "unverified" || st.State != StateUnverified {
+		t.Fatalf("expected PROVISIONED_UNVERIFIED, got status=%q state=%q", st.Status, st.State)
+	}
+	if st.VerificationConclusion != "" {
+		t.Fatalf("unverified provisioning must not record a conclusion: %+v", st)
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, "provision-alpha.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"state":"PROVISIONED_UNVERIFIED"`) {
+		t.Fatalf("state file does not carry the explicit state: %s", raw)
+	}
+}
+
+func TestProvisionNonSuccessConclusionsNeverReportSuccess(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     string
+		conclusion string
+	}{
+		{"failure", "completed", "failure"},
+		{"cancelled", "completed", "cancelled"},
+		{"skipped", "completed", "skipped"},
+		{"timed_out", "completed", "timed_out"},
+		{"neutral", "completed", "neutral"},
+		{"action_required", "completed", "action_required"},
+		{"missing_conclusion", "completed", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, st, err, _ := setupProvision(t, func(f *fakeGitHub) {
+				f.runStatus = tc.status
+				f.runConclusion = tc.conclusion
+			}, true, 3*time.Second)
+			if err == nil {
+				t.Fatalf("non-success conclusion %q must fail provisioning: %+v", tc.conclusion, st)
+			}
+			if st.Status == "ok" || st.State == StateVerificationPassed || st.State == StateWorkflowActive {
+				t.Fatalf("false success for conclusion %q: %+v", tc.conclusion, st)
+			}
+			if st.State != StateVerificationFailed || st.ErrorCode != "verification_failed" {
+				t.Fatalf("expected VERIFICATION_FAILED, got %+v", st)
+			}
+		})
+	}
+}
+
+func TestProvisionVerificationTimeoutPreservesRunID(t *testing.T) {
+	_, st, err, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.runStatus = "in_progress"
+		f.runConclusion = ""
+	}, true, 300*time.Millisecond)
+	if err == nil {
+		t.Fatal("an unfinished verification run must not report success")
+	}
+	if st.Status == "ok" || st.State != StateVerificationTimed || st.ErrorCode != "verification_timed_out" {
+		t.Fatalf("expected VERIFICATION_TIMED_OUT, got %+v", st)
+	}
+	if st.VerificationRunID != 9001 {
+		t.Fatalf("timed-out verification must preserve the run id, got %d", st.VerificationRunID)
+	}
+}
+
+func TestProvisionRequiresListedActiveWorkflow(t *testing.T) {
+	_, st, err, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.workflowHidden = true
+	}, true, 2*time.Second)
+	if err == nil || st.State != StateWorkflowNotFound || st.ErrorCode != "workflow_not_found" || st.Status == "ok" {
+		t.Fatalf("missing workflow must fail with WORKFLOW_NOT_FOUND: %+v (%v)", st, err)
+	}
+	_, st2, err2, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.workflowState = "disabled_manually"
+	}, true, 2*time.Second)
+	if err2 == nil || st2.State != StateWorkflowDisabled || st2.ErrorCode != "workflow_disabled" || st2.Status == "ok" {
+		t.Fatalf("disabled workflow must fail with WORKFLOW_DISABLED: %+v (%v)", st2, err2)
+	}
+}
+
+func TestProvisionRejectsRunFromWrongBranch(t *testing.T) {
+	_, st, err, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.runBranch = "other-branch"
+	}, true, 400*time.Millisecond)
+	if err == nil || st.State != StateVerificationTimed || st.VerificationConclusion != "" {
+		t.Fatalf("a run on another branch must not verify the workflow: %+v (%v)", st, err)
+	}
+}
+
+func TestProvisionRefusesDuplicateNumericIdentity(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := `{"version":1,"label":"other","status":"ok","state":"VERIFICATION_PASSED","user_id":424242,"updated_at":1}`
+	if err := os.WriteFile(filepath.Join(stateDir, "provision-other.json"), []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeGitHub(t)
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer server.Close()
+	tokenFile := filepath.Join(dir, "tokens", "alpha")
+	_ = os.MkdirAll(filepath.Dir(tokenFile), 0o700)
+	_ = os.WriteFile(tokenFile, []byte(fake.token), 0o600)
+	workflow, rotator := writeTempSource(t, dir)
+	st, err := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: stateDir, APIBase: server.URL,
+		VerifyRun: false,
+	})
+	if err == nil || st.ErrorCode != "duplicate_account" || st.State != StateRepositoryFailed {
+		t.Fatalf("duplicate numeric identity must be refused: %+v (%v)", st, err)
+	}
+	if st.DuplicateAccountLabel != "other" {
+		t.Fatalf("duplicate label was not reported: %+v", st)
+	}
+	if fake.repoExists {
+		t.Fatal("a duplicate identity must not create another repository")
+	}
+}
+
+func TestProvisionExpiredStoredTokenRequiresReauthorization(t *testing.T) {
+	dir := t.TempDir()
+	tokenFile := filepath.Join(dir, "tokens", "alpha")
+	_ = os.MkdirAll(filepath.Dir(tokenFile), 0o700)
+	_ = os.WriteFile(tokenFile, []byte("unit-test-alpha-credential-0123456789"), 0o600)
+	_ = os.WriteFile(tokenFile+".expires", []byte("1\n"), 0o600)
+	workflow, rotator := writeTempSource(t, dir)
+	st, err := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: filepath.Join(dir, "run"),
+		APIBase: "http://127.0.0.1:1", VerifyRun: false,
+	})
+	if err == nil || st.ErrorCode != "token_expired" || st.State != StateReauthorization {
+		t.Fatalf("expired token must require reauthorization: %+v (%v)", st, err)
+	}
+	// A future expiry still works (it only fails later at the network step).
+	_ = os.WriteFile(tokenFile+".expires", []byte("9999999999\n"), 0o600)
+	st2, _ := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: filepath.Join(dir, "run2"),
+		APIBase: "http://127.0.0.1:1", VerifyRun: false,
+	})
+	if st2.ErrorCode == "token_expired" {
+		t.Fatalf("a non-expired token must not be rejected as expired: %+v", st2)
+	}
+}
+
+func TestStoreOAuthTokenPairStoresSecretsPrivatelyAndRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	tokenDir := filepath.Join(dir, "tokens")
+	if err := storeOAuthTokenPair(tokenDir, "alpha", "unit-test-alpha-credential-0123456789", "unit-test-refresh-0123456789", 1999999999); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"alpha":         "unit-test-alpha-credential-0123456789",
+		"alpha.refresh": "unit-test-refresh-0123456789",
+		"alpha.expires": "1999999999\n",
+	} {
+		p := filepath.Join(tokenDir, name)
+		raw, err := os.ReadFile(p)
+		if err != nil || string(raw) != want {
+			t.Fatalf("%s: got %q, %v", name, raw, err)
+		}
+		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode is %o, want 0600", name, fi.Mode().Perm())
+		}
+	}
+	link := filepath.Join(tokenDir, "beta.refresh")
+	if err := os.Symlink(filepath.Join(tokenDir, "alpha"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeOAuthTokenPair(tokenDir, "beta", "unit-test-beta-credential-0123456789", "unit-test-refresh-0123456789", 0); err == nil {
+		t.Fatal("symlinked token destination must be refused")
+	}
+}
+
+func TestDevicePollInvalidGrantIsTerminal(t *testing.T) {
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeGH(w, 200, map[string]string{"error": "invalid_grant", "error_description": "device code is no longer valid"})
+	}))
+	defer device.Close()
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := oauthSecret{
+		Version: 1, Label: "alpha", ClientID: "Iv1.testclientid",
+		DeviceCode: "device-code-secret-0123456789",
+		TokenURL:   device.URL, APIBase: device.URL, TokenDir: filepath.Join(dir, "tokens"),
+		StateDir: stateDir, Interval: 0, ExpiresAt: time.Now().Unix() + 600,
+	}
+	if err := writeJSONAtomic(oauthSecretPath(stateDir, "alpha"), &secret, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := runDevicePoll(devicePollOptions{StateDir: stateDir, Label: "alpha", MaxWait: 5 * time.Second})
+	if err == nil || st.ErrorCode != "invalid_grant" || st.Status != "expired" {
+		t.Fatalf("invalid_grant must be terminal: %+v (%v)", st, err)
+	}
+	if _, statErr := os.Stat(oauthSecretPath(stateDir, "alpha")); !os.IsNotExist(statErr) {
+		t.Fatal("the pending device secret must be removed after invalid_grant")
 	}
 }

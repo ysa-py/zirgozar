@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use zgz_brain::apply::{self, ApplyStatus};
 use zgz_brain::config::BrainConfig;
 use zgz_brain::context::Context;
 use zgz_brain::daemon;
@@ -148,6 +149,7 @@ fn print_help() {
            status            Show regime, arms, probe evidence and safety state\n  \
            explain           Explain the current state and last action\n  \
            probe             Run one bounded probe round against configured targets\n  \
+           apply             Apply one tuned preset through the gated LKG adapter\n  \
            reset             Reset learned state (classifier, bandit, tuner)\n  \
            export            Export a redacted JSON snapshot of current state\n  \
            safe-mode         Enter global safe mode (stops adaptive changes)\n  \
@@ -258,6 +260,49 @@ fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     } else {
         Ok(ExitCode::SUCCESS)
     }
+}
+
+fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let (mut engine, restored) = load_engine(cfg)?;
+    let acfg = cfg.apply_config();
+    let status = if !cfg.enabled || engine.safe_mode() {
+        ApplyStatus::SafetyBlocked(zgz_brain::safety::SafetyError::SafeMode)
+    } else {
+        let mut backend = apply::FileBackend;
+        apply::apply_tuned(
+            &mut engine.tuner,
+            &mut engine.safety,
+            &mut backend,
+            &acfg,
+            engine.rounds,
+            now_secs(),
+        )
+    };
+    let committed = matches!(status, ApplyStatus::Committed { .. });
+    let mut store = StateStore::new(state_path(cfg));
+    let save_error = store.save_if_changed(&engine.to_json()).err();
+    if opts.json {
+        let mut j = Value::obj();
+        j.set("enabled", Value::Bool(cfg.enabled));
+        j.set("apply_enabled", Value::Bool(cfg.apply_enabled));
+        j.set("snapshot_restored", Value::Bool(restored));
+        j.set("result", Value::Str(status.as_str().to_string()));
+        j.set("committed", Value::Bool(committed));
+        j.set("safe_mode", Value::Bool(engine.safe_mode()));
+        j.set(
+            "save_error",
+            save_error
+                .map(|e| Value::Str(e.to_string()))
+                .unwrap_or(Value::Null),
+        );
+        println!("{}", privacy::redact_json(&j).to_json_string());
+    } else {
+        println!("apply result: {}", status.as_str());
+        if engine.safe_mode() {
+            println!("safe mode is active; no adaptive change was made");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_daemon(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
@@ -547,6 +592,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "apply" => run_apply(&opts, &cfg),
         "daemon" => run_daemon(&opts, &cfg),
         "doctor" => run_doctor(&opts, &cfg),
         "snapshot" => run_snapshot(&opts, &cfg),

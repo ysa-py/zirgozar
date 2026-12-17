@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,9 +15,13 @@ import (
 // State is the public provisioning status written for LuCI. It never holds a
 // token, a device code, a refresh token or a repository secret value.
 type State struct {
-	Version                int    `json:"version"`
-	Label                  string `json:"label"`
-	Status                 string `json:"status"`
+	Version int    `json:"version"`
+	Label   string `json:"label"`
+	Status  string `json:"status"`
+	// State is the explicit provisioning state machine value (for example
+	// QUEUED, VERIFICATION_PASSED, PROVISIONED_UNVERIFIED or a failure state).
+	// Status stays backward-compatible: ok, unverified, failed or running.
+	State                  string `json:"state,omitempty"`
 	Step                   string `json:"step"`
 	Login                  string `json:"login,omitempty"`
 	UserID                 int64  `json:"user_id,omitempty"`
@@ -50,6 +55,7 @@ type OAuthStatus struct {
 	VerificationURI string `json:"verification_uri,omitempty"`
 	ExpiresIn       int64  `json:"expires_in,omitempty"`
 	Interval        int64  `json:"interval,omitempty"`
+	TokenExpiresAt  int64  `json:"token_expires_at,omitempty"`
 	Login           string `json:"login,omitempty"`
 	RepoURL         string `json:"repo_url,omitempty"`
 	ErrorCode       string `json:"error_code,omitempty"`
@@ -180,6 +186,12 @@ func saveOAuthStatus(path string, st *OAuthStatus) error {
 	return writeJSONAtomic(path, st, 0o644)
 }
 
+// errTokenExpired marks a stored token whose recorded expiry has passed. The
+// account owner must authorize the account again; the router cannot refresh
+// an expiring GitHub App token without the app client secret, and it never
+// stores that secret.
+var errTokenExpired = errors.New("the stored GitHub token expired; reauthorization required")
+
 func readTokenFile(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -193,6 +205,14 @@ func readTokenFile(path string) (string, error) {
 	}
 	if info.Size() > 4096 {
 		return "", fmt.Errorf("token file is larger than 4096 bytes")
+	}
+	// Optional expiry metadata stored beside the token after an expiring
+	// token grant. A missing file means a non-expiring OAuth App token.
+	if expRaw, expErr := os.ReadFile(path + ".expires"); expErr == nil {
+		var expiresAt int64
+		if _, scanErr := fmt.Sscanf(strings.TrimSpace(string(expRaw)), "%d", &expiresAt); scanErr == nil && expiresAt > 0 && time.Now().Unix() >= expiresAt {
+			return "", errTokenExpired
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -31,3 +31,24 @@ Review date: 2026-12-13. This matrix describes the source currently in PR #10 an
 5. The runner's own source comments report that `trycloudflare.com` was blocked on one earlier Iranian mobile-line measurement. That is historical, not a current nationwide conclusion. No live target ISP test was supplied.
 6. If all configured probes fail, a single router can report only a widespread-connectivity-failure suspicion, not prove a national shutdown.
 7. No path is READY until a router-side end-to-end data-plane test exists. That test does not exist in this PR.
+
+
+## GitHub API operation → permission matrix (verified against the endpoints used by `tools/gtprovision` and the control-plane files)
+
+| Operation | Endpoint | Token scope / permission | Notes |
+|---|---|---|---|
+| Account identity | `GET /user` | any valid token (`read:user` / metadata) | Numeric `id` is the immutable identity |
+| Repository read | `GET /repos/{owner}/{repo}`, `GET /repos/{owner}/{repo}/branches/{branch}` | `repo` (private repo read) | Reuses only the authenticated owner's repo |
+| Repository creation | `POST /user/repos` | `repo` (`public_repo` is not enough for private) | Always `private: true`, `auto_init: true` |
+| Managed file create/update | `GET/PUT /repos/{owner}/{repo}/contents/{path}` | `repo`; workflow files under `.github/workflows/` also need `workflow` | 403 mentioning workflow maps to `missing_permission_workflows` |
+| Actions secret public key | `GET /repos/{owner}/{repo}/actions/secrets/public-key` | `repo` (Actions secrets write) | Encrypted with libsodium sealed box (`crypto_box_seal` layout) |
+| Actions secret write/read metadata | `PUT/GET /repos/{owner}/{repo}/actions/secrets/GT_TOKENS_JSON` | `repo` (Actions secrets write/read) | Value is never read back (GitHub API does not return it) |
+| Actions variable write/read | `POST/PATCH/GET /repos/{owner}/{repo}/actions/variables` | `repo` (Actions variables) | Optional `GT_ROTATE_ENABLED`; value read back for verification |
+| Workflow listing | `GET /repos/{owner}/{repo}/actions/workflows` | `repo` (Actions read) | Must list the expected path and `state=active` |
+| Workflow dispatch | `POST /repos/{owner}/{repo}/actions/workflows/{id}/dispatches` | `repo` (Actions write) | `dry_run=true` only |
+| Workflow run inspection | `GET /repos/{owner}/{repo}/actions/workflows/{id}/runs` | `repo` (Actions read) | Completed + conclusion `success` + expected branch required |
+
+OAuth device flow (`tools/gtprovision/device.go`) uses `repo workflow` scopes.
+GitHub OAuth App tokens do not expire and have no refresh token; GitHub App
+expiring user tokens require the app client secret to refresh, which is not
+stored on the router, so expiry results in `REAUTHORIZATION_REQUIRED`.

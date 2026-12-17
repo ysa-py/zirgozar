@@ -73,3 +73,19 @@ missing item. New UCI keys default to disabled/off, and no existing key, route,
 view, translation or package behaviour was removed or renamed. Later additive
 keys `geo_sign_key`, `geoip_sig_url` and `geosite_sig_url` (all empty by
 default) were added to the inventory; existing items remain unchanged.
+
+
+## Follow-up audit — 2026-12-17
+
+Findings GT-167..GT-177 and open items O-101..O-106 are recorded in
+`docs/BUG_LEDGER.md`. Summary of verification levels:
+
+- Verified by local execution: Go provisioning tests (mock GitHub),
+  Rust zgz-brain tests, Node runner/LuCI backend tests, shell syntax and host
+  `test/run.sh`.
+- Verified by source inspection: stale-lock recycled-PID logic, retained
+  compatibility of existing UCI/CLI/API surfaces.
+- Blocked / not checked: real GitHub provisioning and workflow run, OpenWrt
+  QEMU or physical device, live ISP/DPI measurement, per-core adapters for
+  Xray/Sing-Box/Mihomo/WARP/AmneziaWG/WireGuard, multi-path connectivity
+  manager, security scanners not installed locally.

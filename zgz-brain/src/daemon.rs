@@ -6,6 +6,9 @@
 //! regime probes are suppressed to one controlled recovery pass per cooldown.
 //! Every probe round is followed by a single atomic state save.
 
+use crate::apply::{self, ApplyStatus};
+use crate::arm::ArmId;
+use crate::bandit::SelectContext;
 use crate::config::BrainConfig;
 use crate::engine::Engine;
 use crate::json::Value;
@@ -74,7 +77,43 @@ pub fn run_cycle(
         None => return result(false, "no probe targets configured; no traffic sent", false),
         Some(ev) => ev,
     };
-    engine.observe_evidence(ev.clone());
+    let prediction = engine.observe_evidence(ev.clone());
+    // Selection is part of the real cycle: choose an arm using the safety
+    // policy, and only when an installed adapter is explicitly configured and
+    // the selected arm is the desync preset with a real apply/vet path, run the
+    // staged apply. A probe round by itself is never treated as an arm outcome.
+    let mut apply_note = String::new();
+    if !engine.safe_mode() {
+        if let Some(sel) = engine.select_arm(now, SelectContext::default()) {
+            if sel.arm == ArmId::DesyncPreset && cfg.apply_enabled {
+                let acfg = cfg.apply_config();
+                if acfg.is_configured() && acfg.is_valid() {
+                    let mut backend = apply::FileBackend;
+                    let status = apply::apply_tuned(
+                        &mut engine.tuner,
+                        &mut engine.safety,
+                        &mut backend,
+                        &acfg,
+                        engine.rounds,
+                        now,
+                    );
+                    match &status {
+                        ApplyStatus::Committed { .. } => {
+                            engine.record_outcome(ArmId::DesyncPreset, 1.0, true, now);
+                        }
+                        ApplyStatus::RolledBack { .. } | ApplyStatus::ApplyFailed => {
+                            engine.record_outcome(ArmId::DesyncPreset, 0.0, false, now);
+                        }
+                        _ => {}
+                    }
+                    apply_note = format!("; apply={}", status.as_str());
+                } else {
+                    apply_note = "; apply=not_configured".into();
+                }
+            }
+        }
+    }
+    engine.advance_round();
     let save_error = match store.save_if_changed(&engine.to_json()) {
         Ok(_) => None,
         Err(e) => Some(match e {
@@ -85,7 +124,12 @@ pub fn run_cycle(
     CycleResult {
         probed: true,
         save_error,
-        reason: format!("probe round observed ({})", ev.summary),
+        reason: format!(
+            "probe round observed ({}) regime={}{}",
+            ev.summary,
+            prediction.regime.as_str(),
+            apply_note
+        ),
         stop: false,
     }
 }
@@ -185,6 +229,53 @@ mod tests {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             other => panic!("safe-mode cycle sent traffic: {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_mode_never_applies_even_when_apply_is_configured() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let dir = temp_dir("safeapply");
+        let cfg_path = dir.join("desync.conf");
+        std::fs::write(&cfg_path, "original\n").unwrap();
+        let cfg = BrainConfig {
+            enabled: true,
+            safe_mode: true,
+            state_dir: dir.to_string_lossy().to_string(),
+            probe_tcp_targets: vec![addr.to_string()],
+            apply_enabled: true,
+            apply_config_path: cfg_path.to_string_lossy().to_string(),
+            apply_apply_cmd: "/bin/true".into(),
+            apply_health_cmd: "/bin/true".into(),
+            ..BrainConfig::default()
+        };
+        let mut e = Engine::with_default_arms(cfg.clone(), Context::unknown());
+        let mut store = StateStore::new(dir.join("state.json"));
+        let r = run_cycle(&cfg, &mut e, &mut store, 1000);
+        assert!(!r.probed);
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), "original\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cycle_records_arm_selection_and_advances_round() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let dir = temp_dir("select");
+        let cfg = BrainConfig {
+            enabled: true,
+            state_dir: dir.to_string_lossy().to_string(),
+            probe_tcp_targets: vec![addr.to_string()],
+            ..BrainConfig::default()
+        };
+        let mut e = Engine::with_default_arms(cfg.clone(), Context::unknown());
+        let mut store = StateStore::new(dir.join("state.json"));
+        let r = run_cycle(&cfg, &mut e, &mut store, 1000);
+        assert!(r.probed, "{r:?}");
+        assert!(e.last_selection.is_some(), "cycle must select an arm");
+        assert_eq!(e.rounds, 1);
+        assert!(!cfg.apply_enabled, "apply stays disabled by default");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

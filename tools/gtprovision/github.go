@@ -207,7 +207,7 @@ func apiFailure(step string, status int, body []byte) *apiError {
 	switch {
 	case status == http.StatusUnauthorized:
 		base.Code = "invalid_token"
-		base.Message = "GitHub rejected the token (invalid, expired or revoked)"
+		base.Message = "GitHub rejected the token (invalid, expired or revoked); reauthorization required"
 	case status == http.StatusForbidden && (strings.Contains(lower, "rate limit") || strings.Contains(lower, "secondary rate")):
 		base.Code = "github_rate_limited"
 		base.Message = "GitHub API rate limit reached: " + msg

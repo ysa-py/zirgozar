@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -256,7 +257,16 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 		if tokenResp.AccessToken != "" && plausibleToken(tokenResp.AccessToken) {
 			status.Error = ""
 			status.ErrorCode = ""
-			if err := storeOAuthToken(secret.TokenDir, opts.Label, tokenResp.AccessToken); err != nil {
+			var expiresAt int64
+			if tokenResp.ExpiresIn > 0 {
+				expiresAt = time.Now().Unix() + tokenResp.ExpiresIn
+				status.TokenExpiresAt = expiresAt
+			}
+			refresh := ""
+			if tokenResp.RefreshToken != "" && plausibleToken(tokenResp.RefreshToken) {
+				refresh = tokenResp.RefreshToken
+			}
+			if err := storeOAuthTokenPair(secret.TokenDir, opts.Label, tokenResp.AccessToken, refresh, expiresAt); err != nil {
 				status.Status = "failed"
 				status.ErrorCode = "token_store_failed"
 				status.Error = "the access token could not be stored securely"
@@ -293,9 +303,11 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 					_ = saveOAuthStatus(publicPath, status)
 					return status, provErr
 				}
-				status.Status = "ok"
+				status.Status = st.Status
 				status.Login = st.Login
 				status.RepoURL = st.RepoURL
+				status.ErrorCode = st.ErrorCode
+				status.Error = st.Error
 				_ = saveOAuthStatus(publicPath, status)
 				return status, nil
 			}
@@ -331,6 +343,13 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 			_ = saveOAuthStatus(publicPath, status)
 			_ = os.Remove(secretPath)
 			return status, fmt.Errorf("access denied")
+		case "invalid_grant":
+			status.Status = "expired"
+			status.ErrorCode = "invalid_grant"
+			status.Error = "the device authorization is no longer valid; start again"
+			_ = saveOAuthStatus(publicPath, status)
+			_ = os.Remove(secretPath)
+			return status, fmt.Errorf("invalid grant")
 		case "device_flow_disabled":
 			status.Status = "failed"
 			status.ErrorCode = "device_flow_disabled"
@@ -372,19 +391,71 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 	}
 }
 
-func storeOAuthToken(tokenDir, label, token string) error {
+func prepareTokenDir(tokenDir string) error {
 	if err := os.MkdirAll(tokenDir, 0o700); err != nil {
 		return err
 	}
 	if fi, err := os.Lstat(tokenDir); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("token directory is not a real directory")
 	}
-	if err := os.Chmod(tokenDir, 0o700); err != nil {
+	return os.Chmod(tokenDir, 0o700)
+}
+
+func regularOrMissing(path string) error {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("token destination is not a regular file")
+	}
+	return nil
+}
+
+func storeOAuthToken(tokenDir, label, token string) error {
+	if err := prepareTokenDir(tokenDir); err != nil {
 		return err
 	}
 	dest := filepath.Join(tokenDir, label)
-	if fi, err := os.Lstat(dest); err == nil && !fi.Mode().IsRegular() {
-		return fmt.Errorf("token destination is not a regular file")
+	if err := regularOrMissing(dest); err != nil {
+		return err
+	}
+	return writeFileAtomic(dest, []byte(token), 0o600)
+}
+
+// storeOAuthTokenPair stores an access token and, when GitHub issued one, the
+// refresh token and expiry metadata. All writes happen under a per-label file
+// lock so concurrent polls/refreshes cannot leave a half-replaced pair. The
+// previous access token stays in place until the replacement is durable.
+func storeOAuthTokenPair(tokenDir, label, token, refresh string, expiresAt int64) error {
+	if err := prepareTokenDir(tokenDir); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(tokenDir, "."+label+".lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	dest := filepath.Join(tokenDir, label)
+	refreshDest := dest + ".refresh"
+	expiresDest := dest + ".expires"
+	for _, p := range []string{dest, refreshDest, expiresDest} {
+		if err := regularOrMissing(p); err != nil {
+			return err
+		}
+	}
+	if refresh != "" {
+		if err := writeFileAtomic(refreshDest, []byte(refresh), 0o600); err != nil {
+			return err
+		}
+	}
+	if expiresAt > 0 {
+		if err := writeFileAtomic(expiresDest, []byte(fmt.Sprintf("%d\n", expiresAt)), 0o600); err != nil {
+			return err
+		}
+	} else {
+		_ = os.Remove(expiresDest)
 	}
 	return writeFileAtomic(dest, []byte(token), 0o600)
 }

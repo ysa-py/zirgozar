@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -61,8 +62,74 @@ func statePath(opts provisionOptions) string {
 	return filepath.Join(opts.StateDir, "provision-"+opts.Label+".json")
 }
 
+// State machine values. A workflow is never reported as verified unless GitHub
+// confirmed an active workflow and a completed verification run with the
+// conclusion "success" on the expected branch.
+const (
+	StateQueued              = "QUEUED"
+	StateAuthenticating      = "AUTHENTICATING"
+	StateIdentityVerified    = "IDENTITY_VERIFIED"
+	StateRepositoryReady     = "REPOSITORY_READY"
+	StateFilesDeployed       = "FILES_DEPLOYED"
+	StateSecretVerified      = "SECRET_VERIFIED"
+	StateVariablesVerified   = "VARIABLES_VERIFIED"
+	StateWorkflowActive      = "WORKFLOW_ACTIVE"
+	StateVerificationRunning = "VERIFICATION_RUNNING"
+	StateVerificationPassed  = "VERIFICATION_PASSED"
+	StateUnverified          = "PROVISIONED_UNVERIFIED"
+
+	StateAuthFailed         = "AUTH_FAILED"
+	StateReauthorization    = "REAUTHORIZATION_REQUIRED"
+	StatePermissionFailed   = "PERMISSION_FAILED"
+	StateNetworkFailed      = "NETWORK_FAILED"
+	StateRateLimited        = "RATE_LIMITED"
+	StateRepositoryFailed   = "REPOSITORY_FAILED"
+	StateFileDeployFailed   = "FILE_DEPLOYMENT_FAILED"
+	StateSecretFailed       = "SECRET_FAILED"
+	StateVariableFailed     = "VARIABLE_FAILED"
+	StateWorkflowNotFound   = "WORKFLOW_NOT_FOUND"
+	StateWorkflowDisabled   = "WORKFLOW_DISABLED"
+	StateVerificationFailed = "VERIFICATION_FAILED"
+	StateVerificationTimed  = "VERIFICATION_TIMED_OUT"
+	StateRecoveryRequired   = "RECOVERY_REQUIRED"
+)
+
+func failureStateFor(code string) string {
+	switch {
+	case code == "invalid_token" || code == "invalid_identity" || code == "scope_missing":
+		return StateAuthFailed
+	case code == "token_expired" || code == "reauthorization_required":
+		return StateReauthorization
+	case strings.HasPrefix(code, "missing_permission"):
+		return StatePermissionFailed
+	case strings.HasPrefix(code, "network_"):
+		return StateNetworkFailed
+	case code == "github_rate_limited":
+		return StateRateLimited
+	case code == "workflow_not_found":
+		return StateWorkflowNotFound
+	case code == "workflow_disabled":
+		return StateWorkflowDisabled
+	case code == "verification_failed":
+		return StateVerificationFailed
+	case code == "verification_timed_out":
+		return StateVerificationTimed
+	case code == "variable_not_verified" || strings.HasPrefix(code, "variable"):
+		return StateVariableFailed
+	case strings.HasPrefix(code, "deploy_") || code == "contents":
+		return StateFileDeployFailed
+	case code == "secret" || code == "seal_failed" || strings.HasPrefix(code, "secret_"):
+		return StateSecretFailed
+	case code == "repository" || code == "branch_not_found" || code == "duplicate_account":
+		return StateRepositoryFailed
+	default:
+		return StateRecoveryRequired
+	}
+}
+
 func failState(st *State, path, step, code, message string) *State {
 	st.Status = "failed"
+	st.State = failureStateFor(code)
 	st.Step = step
 	st.ErrorCode = code
 	st.Error = message
@@ -80,7 +147,7 @@ func escapePath(p string) string {
 
 func runProvision(opts provisionOptions) (*State, error) {
 	path := statePath(opts)
-	st := &State{Label: opts.Label, Status: "running", Step: "start",
+	st := &State{Label: opts.Label, Status: "running", State: StateQueued, Step: "start",
 		Repo: opts.Repo, Branch: opts.Branch}
 	if !validLabel(opts.Label) {
 		return failState(st, path, "start", "invalid_label", "the account label is not valid"), fmt.Errorf("invalid label")
@@ -99,6 +166,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 	token, err := readTokenFile(opts.TokenFile)
 	if err != nil {
 		msg := oneLine(redact(err.Error(), ""))
+		if errors.Is(err, errTokenExpired) {
+			return failState(st, path, "token", "token_expired", msg), err
+		}
 		return failState(st, path, "token", "token_file_invalid", msg), err
 	}
 
@@ -111,6 +181,7 @@ func runProvision(opts provisionOptions) (*State, error) {
 
 	// 1. Identity: confirm which account owns the token.
 	st.Step = "identity"
+	st.State = StateAuthenticating
 	_ = saveState(path, st)
 	status, body, _, err := api.do("GET", "/user", nil, true)
 	if err != nil {
@@ -130,8 +201,14 @@ func runProvision(opts provisionOptions) (*State, error) {
 	}
 	st.Login = user.Login
 	st.UserID = user.ID
+	st.State = StateIdentityVerified
 	st.DuplicateAccountLabel = findDuplicateAccount(opts.StateDir, opts.Label, user.ID)
 	_ = saveState(path, st)
+	if st.DuplicateAccountLabel != "" {
+		return failState(st, path, "identity", "duplicate_account",
+				fmt.Sprintf("GitHub account %s (id %d) is already provisioned under label %q; reuse or remove that label instead of creating a duplicate", user.Login, user.ID, st.DuplicateAccountLabel)),
+			fmt.Errorf("duplicate GitHub account identity")
+	}
 
 	owner := user.Login
 	ownerEsc := url.PathEscape(owner)
@@ -234,6 +311,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 		}
 	}
 
+	st.State = StateRepositoryReady
+	_ = saveState(path, st)
+
 	// 3. Deploy only the minimal control-plane files through the Contents API.
 	st.Step = "contents"
 	_ = saveState(path, st)
@@ -252,6 +332,7 @@ func runProvision(opts provisionOptions) (*State, error) {
 		}
 	}
 	st.WorkflowDeployed = true
+	st.State = StateFilesDeployed
 	_ = saveState(path, st)
 
 	// 4. Repository secret: one account per repository, sealed for GitHub.
@@ -309,6 +390,7 @@ func runProvision(opts provisionOptions) (*State, error) {
 		return failState(st, path, "secret", ae.Code, ae.Message), ae
 	}
 	st.SecretConfigured = true
+	st.State = StateSecretVerified
 	_ = saveState(path, st)
 
 	// 5. Scheduled-execution opt-in variable, only when explicitly requested.
@@ -320,41 +402,86 @@ func runProvision(opts provisionOptions) (*State, error) {
 			return failState(st, path, "variable", code, msg), err
 		}
 		st.VariableConfigured = true
+		st.State = StateVariablesVerified
 		_ = saveState(path, st)
 	}
 
-	// 6. Confirm that GitHub lists the workflow for this repository.
+	// 6. Confirm that GitHub lists the workflow AND reports it as active.
+	// A missing or disabled workflow is a hard failure, never a warning.
 	st.Step = "workflow"
 	_ = saveState(path, st)
-	workflowID, visible := findWorkflow(api, ownerEsc, repoEsc, ".github/workflows/gt-rotate-dispatch.yml")
-	if visible {
-		st.WorkflowVisible = true
-	} else {
-		st.Warning = "GitHub has not listed the workflow yet; retry later to verify its status"
+	workflowID, workflowState, err := findWorkflow(api, ownerEsc, repoEsc, ".github/workflows/gt-rotate-dispatch.yml")
+	if err != nil {
+		code, msg := apiErrorCode(err)
+		return failState(st, path, "workflow", code, msg), err
 	}
+	if workflowID == 0 {
+		return failState(st, path, "workflow", "workflow_not_found",
+				"GitHub did not list the deployed workflow .github/workflows/gt-rotate-dispatch.yml for this repository"),
+			fmt.Errorf("workflow not found")
+	}
+	if workflowState != "active" && workflowState != "" {
+		st.WorkflowVisible = true
+		return failState(st, path, "workflow", "workflow_disabled",
+				fmt.Sprintf("the workflow .github/workflows/gt-rotate-dispatch.yml is %s, not active", workflowState)),
+			fmt.Errorf("workflow not active")
+	}
+	st.WorkflowVisible = true
+	st.State = StateWorkflowActive
 	_ = saveState(path, st)
 
 	// 7. Safe verification run: dry_run only, never a real rotation.
-	if opts.VerifyRun && workflowID > 0 {
-		st.Step = "verification"
+	if !opts.VerifyRun {
+		st.Status = "unverified"
+		st.State = StateUnverified
+		st.Step = "done"
+		st.Warning = "verification run was not requested; the workflow is deployed but its execution was not verified"
+		st.ErrorCode = ""
+		st.Error = ""
 		_ = saveState(path, st)
-		runID, conclusion, warning, err := verifyWorkflow(api, ownerEsc, repoEsc, workflowID, branch, opts.VerifyTimeout)
-		if err != nil {
-			code, msg := apiErrorCode(err)
-			return failState(st, path, "verification", code, msg), err
-		}
-		st.VerificationRunID = runID
-		st.VerificationConclusion = conclusion
-		if warning != "" {
-			st.Warning = warning
-		}
-		_ = saveState(path, st)
+		return st, nil
 	}
-
+	st.Step = "verification"
+	st.State = StateVerificationRunning
+	_ = saveState(path, st)
+	runID, conclusion, timedOut, err := verifyWorkflow(api, ownerEsc, repoEsc, workflowID, branch, opts.VerifyTimeout)
+	if err != nil {
+		code, msg := apiErrorCode(err)
+		return failState(st, path, "verification", code, msg), err
+	}
+	st.VerificationRunID = runID
+	st.VerificationConclusion = conclusion
+	if timedOut {
+		if runID > 0 {
+			st.Error = fmt.Sprintf("verification run %d did not finish before the timeout; inspect or resume that run instead of dispatching a new one", runID)
+		} else {
+			st.Error = "the verification run was dispatched but no matching run was listed before the timeout; inspect the repository Actions page"
+		}
+		st.Status = "failed"
+		st.State = StateVerificationTimed
+		st.Step = "verification"
+		st.ErrorCode = "verification_timed_out"
+		_ = saveState(path, st)
+		return st, fmt.Errorf("verification timed out")
+	}
+	if conclusion != "success" {
+		if conclusion == "" {
+			conclusion = "missing"
+		}
+		st.Status = "failed"
+		st.State = StateVerificationFailed
+		st.Step = "verification"
+		st.ErrorCode = "verification_failed"
+		st.Error = fmt.Sprintf("verification run %d finished with conclusion %q, not success", runID, conclusion)
+		_ = saveState(path, st)
+		return st, fmt.Errorf("verification failed with conclusion %q", conclusion)
+	}
 	st.Status = "ok"
+	st.State = StateVerificationPassed
 	st.Step = "done"
 	st.ErrorCode = ""
 	st.Error = ""
+	st.Warning = ""
 	_ = saveState(path, st)
 	return st, nil
 }
@@ -494,32 +621,51 @@ func ensureVariable(api *apiClient, ownerEsc, repoEsc, name, value string) error
 	return nil
 }
 
-func findWorkflow(api *apiClient, ownerEsc, repoEsc, path string) (int64, bool) {
+// findWorkflow returns the workflow ID, its GitHub state and an error. It only
+// returns (0, "", nil) after every attempt listed the workflows without finding
+// the expected path. API or transport failures are returned as errors.
+func findWorkflow(api *apiClient, ownerEsc, repoEsc, path string) (int64, string, error) {
+	var lastErr error
 	for attempt := 0; attempt < 5; attempt++ {
 		status, body, _, err := api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/workflows", nil, true)
-		if err != nil || status != 200 {
-			return 0, false
-		}
-		var listed struct {
-			Workflows []struct {
-				ID    int64  `json:"id"`
-				Path  string `json:"path"`
-				State string `json:"state"`
-			} `json:"workflows"`
-		}
-		if json.Unmarshal(body, &listed) == nil {
-			for _, wf := range listed.Workflows {
-				if wf.Path == path {
-					return wf.ID, wf.State == "active" || wf.State == ""
+		if err != nil {
+			lastErr = err
+		} else if status != 200 {
+			lastErr = apiFailure("workflow", status, body)
+		} else {
+			lastErr = nil
+			var listed struct {
+				Workflows []struct {
+					ID    int64  `json:"id"`
+					Path  string `json:"path"`
+					State string `json:"state"`
+				} `json:"workflows"`
+			}
+			if json.Unmarshal(body, &listed) != nil {
+				lastErr = &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected workflow list"}
+			} else {
+				for _, wf := range listed.Workflows {
+					if wf.Path == path {
+						return wf.ID, wf.State, nil
+					}
 				}
 			}
 		}
-		time.Sleep(time.Second)
+		if attempt < 4 {
+			time.Sleep(time.Second)
+		}
 	}
-	return 0, false
+	if lastErr != nil {
+		return 0, "", lastErr
+	}
+	return 0, "", nil
 }
 
-func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, branch string, timeout time.Duration) (int64, string, string, error) {
+// verifyWorkflow dispatches a dry-run workflow and waits for that exact run to
+// complete. It returns the run ID (also when it times out, so the caller can
+// preserve it), the conclusion, and whether the wait timed out. Only a
+// completed run with conclusion "success" on the expected branch is accepted.
+func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, branch string, timeout time.Duration) (int64, string, bool, error) {
 	if timeout <= 0 {
 		timeout = 90 * time.Second
 	}
@@ -530,10 +676,10 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 		"inputs": map[string]string{"dry_run": "true"},
 	}, false)
 	if err != nil {
-		return 0, "", "", err
+		return 0, "", false, err
 	}
 	if status != 204 {
-		return 0, "", "", apiFailure("verification", status, body)
+		return 0, "", false, apiFailure("verification", status, body)
 	}
 	deadline := time.Now().Add(timeout)
 	interval := 3 * time.Second
@@ -544,13 +690,14 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 		}
 	}
 	runsPath := fmt.Sprintf("/repos/%s/%s/actions/workflows/%d/runs?event=workflow_dispatch&per_page=10", ownerEsc, repoEsc, workflowID)
+	var lastRunID int64
 	for {
 		status, body, _, err = api.do("GET", runsPath, nil, true)
 		if err != nil {
-			return 0, "", "", err
+			return 0, "", false, err
 		}
 		if status != 200 {
-			return 0, "", "", apiFailure("verification", status, body)
+			return 0, "", false, apiFailure("verification", status, body)
 		}
 		var runs struct {
 			WorkflowRuns []struct {
@@ -567,20 +714,23 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 				if parseErr == nil && created.Before(started) {
 					continue
 				}
-				if run.HeadBranch != "" && run.HeadBranch != branch {
+				// The run must belong to the expected branch; an empty branch
+				// or a different branch is never accepted as our verification.
+				if run.HeadBranch != branch {
 					continue
 				}
-				if run.Conclusion != "" {
-					return run.ID, run.Conclusion, "", nil
-				}
-				if time.Now().After(deadline) {
-					return run.ID, "", "the verification run has not finished yet; check the repository Actions page", nil
+				lastRunID = run.ID
+				if run.Status == "completed" {
+					if run.Conclusion == "" {
+						return run.ID, "missing", false, nil
+					}
+					return run.ID, run.Conclusion, false, nil
 				}
 				break
 			}
 		}
 		if time.Now().After(deadline) {
-			return 0, "", "the verification run was dispatched but no run was listed in time; check the repository Actions page", nil
+			return lastRunID, "", true, nil
 		}
 		time.Sleep(interval)
 	}

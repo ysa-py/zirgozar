@@ -16,13 +16,16 @@ pub enum ArmId {
     AmneziaWgH3,
     AmneziaWgH4,
     AmneziaWgI1,
+    AmneziaWgI2,
+    AmneziaWgI3,
+    AmneziaWgI4,
     AmneziaWgI5,
     WarpMasque,
     DesyncPreset,
 }
 
 impl ArmId {
-    pub const ALL: [ArmId; 13] = [
+    pub const ALL: [ArmId; 16] = [
         ArmId::RealityVision,
         ArmId::Xhttp,
         ArmId::Hysteria2Salamander,
@@ -33,6 +36,9 @@ impl ArmId {
         ArmId::AmneziaWgH3,
         ArmId::AmneziaWgH4,
         ArmId::AmneziaWgI1,
+        ArmId::AmneziaWgI2,
+        ArmId::AmneziaWgI3,
+        ArmId::AmneziaWgI4,
         ArmId::AmneziaWgI5,
         ArmId::WarpMasque,
         ArmId::DesyncPreset,
@@ -50,6 +56,9 @@ impl ArmId {
             ArmId::AmneziaWgH3 => "amneziawg_h3",
             ArmId::AmneziaWgH4 => "amneziawg_h4",
             ArmId::AmneziaWgI1 => "amneziawg_i1",
+            ArmId::AmneziaWgI2 => "amneziawg_i2",
+            ArmId::AmneziaWgI3 => "amneziawg_i3",
+            ArmId::AmneziaWgI4 => "amneziawg_i4",
             ArmId::AmneziaWgI5 => "amneziawg_i5",
             ArmId::WarpMasque => "warp_masque",
             ArmId::DesyncPreset => "desync_preset",
@@ -98,6 +107,9 @@ impl ArmInfo {
             | ArmId::AmneziaWgH3
             | ArmId::AmneziaWgH4
             | ArmId::AmneziaWgI1
+            | ArmId::AmneziaWgI2
+            | ArmId::AmneziaWgI3
+            | ArmId::AmneziaWgI4
             | ArmId::AmneziaWgI5 => "amneziawg",
             ArmId::WarpMasque => "warp",
             ArmId::DesyncPreset => "",

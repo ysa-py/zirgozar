@@ -10,6 +10,7 @@
 //! Everything here is additive and disableable (`brain.enabled=0`). No existing
 //! Zirgozar code depends on this crate.
 
+pub mod apply;
 pub mod arm;
 pub mod bandit;
 pub mod change_point;
