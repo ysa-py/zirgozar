@@ -20,6 +20,7 @@ WATCHDOG=/usr/libexec/zirgozar/gt-rotate-watchdog.sh
 RUN_DIR=/var/run/zirgozar-gt
 SESSION_DIR=/etc/zirgozar/gt
 TOKEN_DIR=/etc/zirgozar/gt-tokens
+PROVISION=/usr/libexec/zirgozar/gt-provision.sh
 
 prepare_dirs() {
 	mkdir -p "$RUN_DIR" "$SESSION_DIR/sessions" "$TOKEN_DIR"
@@ -52,6 +53,12 @@ start_service() {
 	fi
 
 	prepare_dirs
+
+	# Resume provisioning or pending device-flow jobs queued before a reboot.
+	# Detached with closed stdio so procd supervision is not affected.
+	if [ -x "$PROVISION" ]; then
+		( "$PROVISION" resume >/dev/null 2>&1 </dev/null & ) &
+	fi
 
 	config_get token_dir rotation token_dir '/etc/zirgozar/gt-tokens'
 	if ! rotation_has_token "$token_dir"; then

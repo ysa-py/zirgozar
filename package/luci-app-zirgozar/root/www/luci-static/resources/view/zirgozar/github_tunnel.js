@@ -124,6 +124,7 @@ return view.extend({
 		var tokenDirEl = E('span', {}, '');
 		var diagEl = E('span', { 'style': 'direction:ltr;display:inline-block;font-family:monospace;font-size:11px;text-align:left' }, '');
 		var accountsEl = E('tbody', {}, []);
+		var oauthEl = E('tbody', {}, []);
 
 		/* ---------------- accounts ---------------- */
 		function renderAccounts() {
@@ -154,20 +155,89 @@ return view.extend({
 							'style': 'margin-right:6px;font-family:monospace;font-size:11px;opacity:.85'
 						}, String(ring.state) + (retry > 0 ? ' · ' + Math.ceil(retry / 60) + 'm' : ''));
 					}
-				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td left' }, E('strong', {}, label)),
-					E('td', { 'class': 'td left' }, E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ])),
-					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
+					/* Provisioning status comes from the background worker's public
+					   state file. It never contains a token. */
+					var prov = entry.provision && typeof entry.provision === 'object' ? entry.provision : null;
+					var provBits = [ badge ];
+					if (ringEl) provBits.push(' ', ringEl);
+					if (prov && prov.status) {
+						var provText = String(prov.status) + (prov.step ? ' · ' + prov.step : '')
+							+ (prov.error_code ? ' · ' + prov.error_code : '');
+						provBits.push(E('div', { 'style': 'font-family:monospace;font-size:11px;opacity:.85' }, provText));
+						if (prov.error) provBits.push(E('div', { 'style': 'color:#dc2626;font-size:11px' }, String(prov.error)));
+						if (prov.warning) provBits.push(E('div', { 'style': 'color:#f59e0b;font-size:11px' }, String(prov.warning)));
+						if (prov.repo_url && /^https:\/\/github\.com\//.test(prov.repo_url)) {
+							provBits.push(E('div', {}, E('a', { 'href': prov.repo_url, 'target': '_blank', 'rel': 'noopener noreferrer' }, prov.repo_url)));
+						}
+						if (prov.verification_conclusion) {
+							provBits.push(E('div', { 'style': 'font-size:11px;opacity:.85' }, _('Verification run') + ': ' + String(prov.verification_conclusion)));
+						}
+					}
+					var actions = [];
+					if (truthy(entry.ready)) {
+						actions.push(pui.btn(_('Provision'), 'soft-blue mk-small', function() {
+							return act('provision', { label: label }).then(function(r) {
+								say(message, (r && r.ok) ? _('Provisioning queued for %s.').format(label)
+								                         : _('Refused: %s').format(errorText(r)), !(r && r.ok));
+								return refresh();
+							}).catch(function(e) {
+								say(message, _('Refused: %s').format(e && e.message ? e.message : _('unknown error')), true);
+								return refresh();
+							});
+						}, 'play'));
+						actions.push(' ');
+					}
+					actions.push(pui.btn(_('Remove'), 'soft-blue mk-small', function() {
 						return act('token-remove', { label: label }).then(function(r) {
 							say(message, (r && r.ok) ? _('Removed %s.').format(label)
 							                         : _('Could not remove %s.').format(label), !(r && r.ok));
 							return refresh();
 						});
-					}, 'trash'))
+					}, 'trash'));
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left' }, E('strong', {}, label)),
+					E('td', { 'class': 'td left' }, E('span', {}, provBits)),
+					E('td', { 'class': 'td right' }, actions)
 				]));
 			});
 			while (accountsEl.firstChild) accountsEl.firstChild.remove();
 			rows.forEach(function(r) { accountsEl.appendChild(r); });
+		}
+
+		/* Device-flow status entries, including labels that have no token yet. */
+		function renderOauth() {
+			var oauth = (live.oauth && typeof live.oauth === 'object') ? live.oauth : {};
+			var labels = Object.keys(oauth).sort();
+			var rows = [];
+			if (!labels.length) {
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left', 'colspan': '3' },
+						_('No GitHub authorization is pending.'))
+				]));
+			}
+			labels.forEach(function(label) {
+				var o = oauth[label] || {};
+				var info = String(o.status || '') + (o.error_code ? ' · ' + o.error_code : '')
+					+ (o.error ? ' — ' + o.error : '');
+				var codeBits = [];
+				if (o.status === 'pending' && o.user_code) {
+					codeBits.push(E('div', {}, _('Code') + ': ' + E('strong', { 'style': 'font-family:monospace;font-size:14px' }, String(o.user_code))));
+					if (o.verification_uri && /^https:\/\/github\.com\//.test(o.verification_uri)) {
+						codeBits.push(E('div', {}, E('a', { 'href': o.verification_uri, 'target': '_blank', 'rel': 'noopener noreferrer' }, o.verification_uri)));
+					}
+				}
+				var linkBits = [];
+				if (o.repo_url && /^https:\/\/github\.com\//.test(o.repo_url)) {
+					linkBits.push(E('div', {}, E('a', { 'href': o.repo_url, 'target': '_blank', 'rel': 'noopener noreferrer' }, o.repo_url)));
+				}
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td left' }, E('strong', {}, label), codeBits),
+					E('td', { 'class': 'td left' }, info, linkBits),
+					E('td', { 'class': 'td right' })
+				]));
+			});
+			while (oauthEl.firstChild) oauthEl.firstChild.remove();
+			rows.forEach(function(r) { oauthEl.appendChild(r); });
 		}
 
 		function paint() {
@@ -212,6 +282,7 @@ return view.extend({
 			diagEl.textContent = diagText || '—';
 
 			renderAccounts();
+			renderOauth();
 		}
 
 		function refresh() {
@@ -462,6 +533,91 @@ return view.extend({
 			}, 'check'))
 		]));
 
+		/* OAuth device flow and automatic provisioning. The client ID is a public
+		 * identifier; no client secret is stored on the router and the access
+		 * token is never shown in this page. */
+		var oauthClientIn = input('gt-oauth_client_id', live.oauth_client_id || '', 'text');
+		var oauthLabelIn = input('gt-oauth_label', '', 'text');
+		var provFields = [
+			[ 'provision_repo', _('Target repository name'), live.provision_repo ],
+			[ 'provision_branch', _('Target branch (empty = repository default)'), live.provision_branch ]
+		];
+		var provRows = [
+			line(_('OAuth client ID (public; no client secret is stored)'), oauthClientIn),
+			line(_('Account label for the new GitHub account'), oauthLabelIn)
+		];
+		provFields.forEach(function(f) {
+			provRows.push(line(f[1], input('gt-' + f[0], f[2], 'text')));
+		});
+		provRows.push(line(_('Push the account token as a repository secret'), flag('gt-provision_flag_secret', true)));
+		provRows.push(line(_('Enable scheduled rotation after provisioning'), flag('gt-provision_enable_rotation', String(live.provision_enable_rotation) !== '0')));
+		provRows.push(line(_('Run a safe dry-run verification after provisioning'), flag('gt-provision_verify_run', String(live.provision_verify_run) !== '0')));
+		provRows.push(line(_('Automatic provisioning when a token is stored'), flag('gt-auto_provision', truthy(live.auto_provision))));
+
+		var provisionCard = pui.card(_('Connect GitHub account and automatic provisioning'), 'github', '#0ea5e9', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' },
+				_('Connect a GitHub account with the official device flow. The browser shows a short code and a github.com link; after approval the router obtains a short-lived token, stores it with mode 0600 and provisions a private repository with only the control-plane workflow. The full Zirgozar project is never cloned or forked.')),
+			E('table', { 'class': 'table' }, [
+				E('thead', { 'class': 'thead' }, E('tr', { 'class': 'tr' }, [
+					E('th', { 'class': 'th left' }, _('Label')),
+					E('th', { 'class': 'th left' }, _('Authorization')),
+					E('th', { 'class': 'th right' }, '')
+				])),
+				oauthEl
+			]),
+			E('table', { 'class': 'table' }, E('tbody', {}, provRows)),
+			E('div', { 'class': 'cbi-section-actions' }, [
+				pui.btn(_('Connect GitHub account'), 'primary', function() {
+					var label = txt('gt-oauth_label');
+					if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(label)) {
+						say(message, _('The label may only hold letters, digits, dots, - and _.'), true);
+						return null;
+					}
+					var clientId = txt('gt-oauth_client_id');
+					var chain = act('set', { section: 'rotation', option: 'oauth_client_id', value: clientId })
+						.then(function(r) {
+							if (!r || !truthy(r.ok)) throw new Error(errorText(r));
+							return act('oauth-start', { label: label });
+						})
+						.then(function(r) {
+							if (r && truthy(r.ok)) say(message, _('Authorization started for %s: open github.com/login/device and enter the code shown below.').format(label), false);
+							else say(message, _('Refused: %s').format(errorText(r)), true);
+							return refresh();
+						}).catch(function(e) {
+							say(message, _('Refused: %s').format(e && e.message ? e.message : _('unknown error')), true);
+							return refresh();
+						});
+					return chain;
+				}, 'github'),
+				' ',
+				pui.btn(_('Save provisioning settings'), 'soft-blue', function() {
+					var writes = [
+						{ option: 'provision_repo', value: txt('gt-provision_repo') },
+						{ option: 'provision_branch', value: txt('gt-provision_branch') },
+						{ option: 'provision_enable_rotation', value: on('gt-provision_enable_rotation') },
+						{ option: 'provision_verify_run', value: on('gt-provision_verify_run') },
+						{ option: 'auto_provision', value: on('gt-auto_provision') }
+					];
+					var failed = null;
+					var chain = Promise.resolve();
+					writes.forEach(function(w) {
+						chain = chain.then(function() {
+							if (failed) return null;
+							return act('set', { section: 'rotation', option: w.option, value: w.value })
+								.then(function(r) { if (!r || !truthy(r.ok)) failed = w.option + ': ' + errorText(r, _('refused')); });
+						});
+					});
+					return chain.then(function() {
+						say(message, failed ? _('Not saved: %s').format(failed) : _('Provisioning settings saved.'), !!failed);
+						return refresh();
+					}).catch(function(e) {
+						say(message, _('Not saved: %s').format(e && e.message ? e.message : _('unknown error')), true);
+						return refresh();
+					});
+				}, 'check')
+			])
+		]));
+
 		var helpCard = pui.card(_('How the rotation behaves'), 'book', '#64748b', E('div', {}, [
 			E('p', {}, _('One account per session. The agent claims the next one in the ring while the current session still serves traffic, stages it, warms it up with real probes, and only then replaces the live session. If the warm-up fails, the previous link is restored and the new account is reported as failed.')),
 			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
@@ -491,7 +647,7 @@ return view.extend({
 		livePoller = tick;
 		poll.add(tick, 10);
 
-		rootEl = pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+		rootEl = pui.page([ stateCard, accountsCard, provisionCard, planCard, watchdogCard, helpCard ]);
 		return rootEl;
 	},
 

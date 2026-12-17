@@ -1,0 +1,223 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# gt-provision.sh - bounded background worker for automatic GitHub Tunnel
+# account provisioning on OpenWrt. The LuCI backend queues work with this
+# script; it never does slow GitHub calls inside an rpcd request.
+#
+#   gt-provision.sh worker <label>         provision the stored token
+#   gt-provision.sh device-worker <label>  run the OAuth device flow, then provision
+#   gt-provision.sh resume                 resume queued/pending jobs after boot
+#
+# BusyBox ash compatible. Tokens are read by the helper from the mode-0600
+# token file; they are never passed on argv, written to a log or stored in the
+# public state files.
+set -u
+
+CONFIG=zirgozar_gt_rotate
+STATE_DIR_DEFAULT=/var/run/zirgozar-gt
+TOKEN_DIR_DEFAULT=/etc/zirgozar/gt-tokens
+BIN_DEFAULT=/usr/libexec/zirgozar/zgz-gt-provision
+SRC_DEFAULT=/usr/share/zirgozar/gt-provision
+API_BASE="${GT_GITHUB_API_BASE:-https://api.github.com}"
+GITHUB_BASE="${GT_GITHUB_BASE:-https://github.com}"
+
+log() {
+	if command -v logger >/dev/null 2>&1; then
+		logger -t gt-provision -- "$*" 2>/dev/null || true
+	fi
+}
+
+opt() { # opt <option> <default>
+	_v="$(uci -q get "$CONFIG.rotation.$1" 2>/dev/null)"
+	[ -n "$_v" ] || _v="$2"
+	printf '%s' "$_v"
+}
+
+valid_label() {
+	case "${1:-}" in
+		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 63 ]
+}
+
+state_dir() { opt state_dir "$STATE_DIR_DEFAULT"; }
+token_dir() { opt token_dir "$TOKEN_DIR_DEFAULT"; }
+prov_bin() { printf '%s' "${GT_PROVISION_BIN:-$BIN_DEFAULT}"; }
+prov_src() { printf '%s' "${GT_PROVISION_SRC:-$SRC_DEFAULT}"; }
+
+lock_busy() { # lock_busy <lockdir>
+	[ -d "$1" ] || return 1
+	_pid="$(cat "$1/pid" 2>/dev/null || true)"
+	case "$_pid" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	kill -0 "$_pid" 2>/dev/null
+}
+
+lock_acquire() { # lock_acquire <lockdir>
+	if mkdir "$1" 2>/dev/null; then
+		printf '%s\n' "$$" >"$1/pid"
+		return 0
+	fi
+	if lock_busy "$1"; then
+		return 1
+	fi
+	# Stale lock (owner is gone): remove it once and retry.
+	rm -rf "$1" 2>/dev/null || true
+	if mkdir "$1" 2>/dev/null; then
+		printf '%s\n' "$$" >"$1/pid"
+		return 0
+	fi
+	return 1
+}
+
+lock_release() {
+	[ -d "$1" ] || return 0
+	_pid="$(cat "$1/pid" 2>/dev/null || true)"
+	[ "$_pid" = "$$" ] && rm -rf "$1" 2>/dev/null || true
+}
+
+write_failed_state() { # write_failed_state <state_dir> <label> <step> <code> <message>
+	_dir="$1"; _label="$2"; _step="$3"; _code="$4"; _msg="$5"
+	case "$_label" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+	# Labels are restricted to [A-Za-z0-9_.-] and messages are fixed strings, so
+	# this hand-built JSON needs no escaping. No credential ever passes here.
+	_tmp="$_dir/.provision-$_label.tmp.$$"
+	printf '{"version":1,"label":"%s","status":"failed","step":"%s","error_code":"%s","error":"%s","updated_at":%s}\n' \
+		"$_label" "$_step" "$_code" "$_msg" "$(date +%s)" >"$_tmp" 2>/dev/null || return 1
+	mv -f "$_tmp" "$_dir/provision-$_label.json" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+	return 0
+}
+
+write_failed_oauth() { # write_failed_oauth <state_dir> <label> <code> <message>
+	_dir="$1"; _label="$2"; _code="$3"; _msg="$4"
+	case "$_label" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+	_tmp="$_dir/.oauth-$_label.tmp.$$"
+	printf '{"version":1,"label":"%s","status":"failed","error_code":"%s","error":"%s","updated_at":%s}\n' \
+		"$_label" "$_code" "$_msg" "$(date +%s)" >"$_tmp" 2>/dev/null || return 1
+	mv -f "$_tmp" "$_dir/oauth-$_label.json" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+	return 0
+}
+
+provision_flags() { # provision_flags: prints the shared helper flags, one per line
+	printf '%s\n' "-repo" "$(opt provision_repo gh-tunnel)"
+	printf '%s\n' "-branch" "$(opt provision_branch '')"
+	printf '%s\n' "-workflow" "$(prov_src)/gt-rotate-dispatch.yml"
+	printf '%s\n' "-rotator" "$(prov_src)/gh-account-rotator.mjs"
+	printf '%s\n' "-state-dir" "$(state_dir)"
+	printf '%s\n' "-api-base" "$API_BASE"
+	printf '%s\n' "-enable-rotation=$(opt provision_enable_rotation 1)"
+	printf '%s\n' "-verify-run=$(opt provision_verify_run 1)"
+}
+
+run_worker() {
+	_label="$1"
+	valid_label "$_label" || { log "refused invalid label"; exit 2; }
+	_dir="$(state_dir)"
+	_tok="$(token_dir)"
+	mkdir -p "$_dir" 2>/dev/null || true
+	_lock="$_dir/provision-$_label.lock"
+	lock_acquire "$_lock" || { log "provisioning already running for a label"; exit 0; }
+	trap 'lock_release "$_lock"' EXIT INT TERM
+	_bin="$(prov_bin)"
+	if [ ! -x "$_bin" ]; then
+		write_failed_state "$_dir" "$_label" "start" "provision_helper_missing" \
+			"the provisioning helper zgz-gt-provision is not installed; reinstall the zirgozar package" || true
+		log "provisioning helper missing"
+		exit 1
+	fi
+	# Build the argument list without eval and without any token material.
+	# shellcheck disable=SC2046
+	set -- $(provision_flags)
+	# shellcheck disable=SC2086
+	"$_bin" provision -label "$_label" -token-file "$_tok/$_label" "$@" >/dev/null 2>&1
+	_rc=$?
+	if [ "$_rc" -ne 0 ]; then
+		log "provisioning finished with exit $_rc for label $_label"
+	fi
+	exit "$_rc"
+}
+
+run_device_worker() {
+	_label="$1"
+	valid_label "$_label" || exit 2
+	_dir="$(state_dir)"
+	_tok="$(token_dir)"
+	mkdir -p "$_dir" 2>/dev/null || true
+	_lock="$_dir/device-$_label.lock"
+	lock_acquire "$_lock" || { log "authorization already running for a label"; exit 0; }
+	trap 'lock_release "$_lock"' EXIT INT TERM
+	_bin="$(prov_bin)"
+	_client_id="$(opt oauth_client_id '')"
+	if [ -z "$_client_id" ]; then
+		write_failed_oauth "$_dir" "$_label" "oauth_client_not_configured" \
+			"the OAuth client ID is not configured; save it in the GitHub Tunnel page first" || true
+		exit 1
+	fi
+	if [ ! -x "$_bin" ]; then
+		write_failed_oauth "$_dir" "$_label" "provision_helper_missing" \
+			"the provisioning helper zgz-gt-provision is not installed; reinstall the zirgozar package" || true
+		exit 1
+	fi
+	# shellcheck disable=SC2046
+	set -- $(provision_flags)
+	# shellcheck disable=SC2086
+	"$_bin" device-start -label "$_label" -client-id "$_client_id" \
+		-state-dir "$_dir" -token-dir "$_tok" \
+		-github-base "$GITHUB_BASE" -api-base "$API_BASE" "$@" >/dev/null 2>&1 || exit 1
+	"$_bin" device-poll -label "$_label" -state-dir "$_dir" >/dev/null 2>&1
+	exit $?
+}
+
+detach_worker() {
+	if command -v setsid >/dev/null 2>&1; then
+		setsid /bin/sh "$0" "$@" </dev/null >/dev/null 2>&1 &
+	else
+		( /bin/sh "$0" "$@" </dev/null >/dev/null 2>&1 & ) &
+	fi
+}
+
+resume_jobs() {
+	_dir="$(state_dir)"
+	[ -d "$_dir" ] || exit 0
+	for _f in "$_dir"/provision-*.json; do
+		[ -f "$_f" ] || continue
+		_base="${_f##*/}"
+		_label="${_base#provision-}"
+		_label="${_label%.json}"
+		valid_label "$_label" || continue
+		case "$_label" in *.lock) continue ;; esac
+		grep -q '"status":"\(queued\|running\)"' "$_f" 2>/dev/null || continue
+		lock_busy "$_dir/provision-$_label.lock" && continue
+		detach_worker worker "$_label"
+	done
+	for _f in "$_dir"/oauth-*.secret.json; do
+		[ -f "$_f" ] || continue
+		_base="${_f##*/}"
+		_label="${_base#oauth-}"
+		_label="${_label%.secret.json}"
+		valid_label "$_label" || continue
+		lock_busy "$_dir/device-$_label.lock" && continue
+		detach_worker device-worker "$_label"
+	done
+	exit 0
+}
+
+case "${1:-}" in
+	worker)
+		[ "$#" -ge 2 ] || exit 2
+		run_worker "$2"
+		;;
+	device-worker)
+		[ "$#" -ge 2 ] || exit 2
+		run_device_worker "$2"
+		;;
+	resume)
+		resume_jobs
+		;;
+	*)
+		printf 'usage: gt-provision.sh worker|device-worker <label> | resume\n' >&2
+		exit 2
+		;;
+esac

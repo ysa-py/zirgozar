@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// State is the public provisioning status written for LuCI. It never holds a
+// token, a device code, a refresh token or a repository secret value.
+type State struct {
+	Version                int    `json:"version"`
+	Label                  string `json:"label"`
+	Status                 string `json:"status"`
+	Step                   string `json:"step"`
+	Login                  string `json:"login,omitempty"`
+	UserID                 int64  `json:"user_id,omitempty"`
+	Repo                   string `json:"repo,omitempty"`
+	RepoURL                string `json:"repo_url,omitempty"`
+	Branch                 string `json:"branch,omitempty"`
+	Private                *bool  `json:"private,omitempty"`
+	RepoCreated            bool   `json:"repo_created"`
+	RepoReused             bool   `json:"repo_reused"`
+	WorkflowDeployed       bool   `json:"workflow_deployed"`
+	WorkflowVisible        bool   `json:"workflow_visible"`
+	SecretConfigured       bool   `json:"secret_configured"`
+	VariableConfigured     bool   `json:"variable_configured"`
+	VerificationRunID      int64  `json:"verification_run_id,omitempty"`
+	VerificationConclusion string `json:"verification_conclusion,omitempty"`
+	DuplicateAccountLabel  string `json:"duplicate_account_label,omitempty"`
+	ErrorCode              string `json:"error_code,omitempty"`
+	Error                  string `json:"error,omitempty"`
+	Warning                string `json:"warning,omitempty"`
+	Attempts               int    `json:"attempts,omitempty"`
+	UpdatedAt              int64  `json:"updated_at"`
+}
+
+// OAuthStatus is the public device-flow status written for LuCI. It never
+// contains the device_code, the access token or a refresh token.
+type OAuthStatus struct {
+	Version         int    `json:"version"`
+	Label           string `json:"label"`
+	Status          string `json:"status"`
+	UserCode        string `json:"user_code,omitempty"`
+	VerificationURI string `json:"verification_uri,omitempty"`
+	ExpiresIn       int64  `json:"expires_in,omitempty"`
+	Interval        int64  `json:"interval,omitempty"`
+	Login           string `json:"login,omitempty"`
+	RepoURL         string `json:"repo_url,omitempty"`
+	ErrorCode       string `json:"error_code,omitempty"`
+	Error           string `json:"error,omitempty"`
+	UpdatedAt       int64  `json:"updated_at"`
+}
+
+// oauthSecret is the private device-flow state (mode 0600). The device code is
+// a short-lived credential, so it is kept out of the public status file.
+type oauthSecret struct {
+	Version      int    `json:"version"`
+	Label        string `json:"label"`
+	ClientID     string `json:"client_id"`
+	DeviceCode   string `json:"device_code"`
+	DeviceURL    string `json:"device_url"`
+	TokenURL     string `json:"token_url"`
+	APIBase      string `json:"api_base"`
+	TokenDir     string `json:"token_dir"`
+	Repo         string `json:"repo"`
+	Branch       string `json:"branch"`
+	Workflow     string `json:"workflow"`
+	Rotator      string `json:"rotator"`
+	StateDir     string `json:"state_dir"`
+	EnableRotate bool   `json:"enable_rotation"`
+	VerifyRun    bool   `json:"verify_run"`
+	Interval     int64  `json:"interval"`
+	ExpiresAt    int64  `json:"expires_at"`
+}
+
+var tokenPattern = regexp.MustCompile(`(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})`)
+
+// redact removes credential-shaped values from any string that can reach a
+// log, the state file or the web interface.
+func redact(value, secret string) string {
+	out := value
+	if secret != "" {
+		out = strings.ReplaceAll(out, secret, "***")
+	}
+	return tokenPattern.ReplaceAllString(out, "***")
+}
+
+func oneLine(value string) string {
+	replacer := strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
+	out := replacer.Replace(value)
+	if len(out) > 512 {
+		out = out[:512]
+	}
+	return out
+}
+
+// writeFileAtomic writes data to a private temporary file in the same
+// directory, fsyncs it, renames it over path and fsyncs the directory.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".gt-tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+func writeJSONAtomic(path string, v any, mode os.FileMode) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	return writeFileAtomic(path, raw, mode)
+}
+
+func saveState(path string, st *State) error {
+	if st.Version == 0 {
+		st.Version = 1
+	}
+	st.UpdatedAt = time.Now().Unix()
+	st.Error = oneLine(redact(st.Error, ""))
+	st.Warning = oneLine(redact(st.Warning, ""))
+	return writeJSONAtomic(path, st, 0o644)
+}
+
+func saveOAuthStatus(path string, st *OAuthStatus) error {
+	if st.Version == 0 {
+		st.Version = 1
+	}
+	st.UpdatedAt = time.Now().Unix()
+	st.Error = oneLine(redact(st.Error, ""))
+	return writeJSONAtomic(path, st, 0o644)
+}
+
+func readTokenFile(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("token file is not readable: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("token file must be a regular file")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("token file permissions are too broad (expected 0600)")
+	}
+	if info.Size() > 4096 {
+		return "", fmt.Errorf("token file is larger than 4096 bytes")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("token file is not readable: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if !plausibleToken(token) {
+		return "", fmt.Errorf("token format is not plausible")
+	}
+	return token, nil
+}
+
+var tokenChars = regexp.MustCompile(`^[A-Za-z0-9_.-]{20,}$`)
+
+func plausibleToken(token string) bool {
+	return len(token) <= 4096 && tokenChars.MatchString(token)
+}

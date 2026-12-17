@@ -145,12 +145,62 @@ repository secret and is opt-in. Two labels with the same token are warned
 about: they are one GitHub account, and the label processed last wins for that
 repository.
 
+## 5b. Automatic provisioning from LuCI (official device flow)
+
+No terminal command is needed for a new account. In **Services -> Zirgozar ->
+GitHub Tunnel**:
+
+1. Save the public **OAuth client ID** of an OAuth app with the device flow
+   enabled. Only this public client ID is stored in UCI
+   (`zirgozar_gt_rotate.rotation.oauth_client_id`); no client secret lives on the
+   router.
+2. Set the target repository name (default `gh-tunnel`, always private), the
+   target branch (empty follows the repository default branch), and whether
+   `GT_ROTATE_ENABLED=true` and a safe `dry_run=true` verification run should be
+   enabled.
+3. Enter an account label and click **Connect GitHub account**. The page shows
+   the short `user_code` and the `https://github.com/login/device` link. GitHub
+   asks the account owner to approve the requested `repo workflow` access; the
+   router never sees a password or a 2FA code.
+4. A detached worker runs `zgz-gt-provision`: it validates the token with
+   `GET /user`, creates a new private repository (or safely reuses an existing
+   one), writes only `.github/workflows/gt-rotate-dispatch.yml` and
+   `contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs` through the
+   Contents API, seals the account token into the `GT_TOKENS_JSON` repository
+   secret, optionally sets `GT_ROTATE_ENABLED=true`, confirms GitHub lists the
+   workflow, and dispatches a safe dry-run verification whose conclusion is
+   shown on the page.
+
+The full Zirgozar project is never cloned or forked into an account repository.
+Unrelated files and commits in an existing repository are preserved. Duplicate
+labels for the same GitHub account reuse the same repository, so they cannot
+create multiple repositories.
+
+**One-time opt-in:** enable **Automatic provisioning when a token is stored**
+(`auto_provision=1`, off by default) once. After that, saving any new account
+token in LuCI queues the same bounded worker automatically; the rpcd call
+returns at once. A per-label `mkdir` lock prevents duplicate jobs, the state is
+persisted under `/var/run/zirgozar-gt`, and the init script resumes queued or
+pending jobs after a reboot. The **Provision** button retries a failed job.
+
+Permissions for a fine-grained PAT fallback (when device flow is not used):
+Repository creation write (or Administration write where the account/API still
+requires it), Contents read/write, Workflows read/write, Secrets read/write,
+Variables read/write (only when scheduled rotation is enabled), Actions
+read/write (dry-run verification), Metadata read. Classic PATs need `repo` and
+`workflow`. Failures are classified (`invalid_token`, `github_rate_limited`,
+`missing_permission_secrets`, `missing_permission_workflows`,
+`branch_not_found`, `network_dns`, `network_tcp`, `network_tls`, ...), and a
+token is never printed, logged, returned to the browser or passed on argv. If
+GitHub is unreachable the job records the network error and can be retried when
+connectivity returns; no token bypasses filtering, DPI or rate limits.
+
 ## 6. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `refusing to allow a Personal Access Token to create or update workflow` | classic token without `workflow` scope, or fine-grained token without Workflows write | add the scope/permission and re-run |
-| `HTTP 403 Resource not accessible by personal access token` on repository creation | classic token without `repo`, or fine-grained token without Administration write | add the scope/permission |
+| `HTTP 403 Resource not accessible by personal access token` on repository creation | classic token without `repo`, or fine-grained token without Repository creation write (or Administration write) | add the scope/permission |
 | `HTTP 403 Must have admin rights to Repository` when setting the secret | token without Secrets write (fine-grained) or not the repository owner | add Secrets write or use the owner token |
 | Workflow run says the branch is not the default branch | branch-scoped cache guard | run from the default branch |
 | LuCI shows `not set yet` for "Next in the ring" | no token account is visible in `token_dir` yet | store a token: the ring is built from the token files in `token_dir` |

@@ -1,0 +1,60 @@
+# اتصال خودکار حساب GitHub و ساخت مخزن در Zirgozar
+
+این قابلیت در صفحهٔ **سرویس‌ها → Zirgozar → GitHub Tunnel** است. برای هر حساب
+جدید لازم نیست ترمینال باز کنید، توکن دستی بسازید یا اسکریپت
+`propagate-github-tunnel.sh` را اجرا کنید.
+
+## مراحل
+
+1. در صفحه، **OAuth client ID** عمومی یک OAuth App را که Device Flow آن فعال است
+   ذخیره کنید. فقط همین شناسهٔ عمومی در UCI ذخیره می‌شود
+   (`zirgozar_gt_rotate.rotation.oauth_client_id`). هیچ client secret روی روتر
+   ذخیره نمی‌شود.
+2. نام مخزن مقصد (پیش‌فرض `gh-tunnel`، همیشه خصوصی)، نام شاخه (خالی یعنی شاخهٔ
+   پیش‌فرض مخزن) و این‌که `GT_ROTATE_ENABLED=true` تنظیم شود و یک اجرای آزمایشی
+   امن `dry_run=true` انجام شود یا نه را مشخص کنید.
+3. یک برچسب حساب وارد کنید و **Connect GitHub account** را بزنید. صفحه کد کوتاه
+   `user_code` و نشانی `https://github.com/login/device` را نشان می‌دهد. مالک حساب
+   دسترسی `repo workflow` را در GitHub تأیید می‌کند. روتر رمز یا کد دومرحله‌ای شما
+   را نمی‌بیند.
+4. یک کارگر پس‌زمینه‌ای `zgz-gt-provision` را اجرا می‌کند: توکن را با
+   `GET /user` بررسی می‌کند، مخزن خصوصی می‌سازد (یا مخزن موجود را با احتیاط
+   دوباره استفاده می‌کند)، فقط دو فایل
+   `.github/workflows/gt-rotate-dispatch.yml` و
+   `contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs` را با Contents API
+   می‌نویسد، توکن حساب را به‌صورت رمزشده در Secret مخزن `GT_TOKENS_JSON`
+   می‌گذارد، در صورت انتخاب `GT_ROTATE_ENABLED=true` را تنظیم می‌کند، ثبت
+   Workflow را در GitHub بررسی می‌کند و یک اجرای آزمایشی امن را اجرا و نتیجهٔ آن
+   را در صفحه نشان می‌دهد.
+
+پروژهٔ کامل Zirgozar هرگز داخل مخزن حساب کلون یا Fork نمی‌شود. فایل‌ها و
+کامیت‌های نامرتبط در مخزن موجود دست‌نخورده می‌مانند. دو برچسب برای یک حساب
+GitHub از همان مخزن استفاده می‌کنند و مخزن تکراری نمی‌سازند.
+
+## فعال‌سازی یک‌باره
+
+گزینهٔ **Automatic provisioning when a token is stored** (`auto_provision=1`،
+پیش‌فرض خاموش) را یک بار فعال کنید. بعد از آن، ذخیرهٔ هر توکن جدید در LuCI کارگر
+پس‌زمینه را خودکار در صف می‌گذارد و درخواست rpcd فوراً برمی‌گردد. قفل
+`mkdir` برای هر برچسب از اجرای هم‌زمان جلوگیری می‌کند. وضعیت در
+`/var/run/zirgozar-gt` ذخیره می‌شود و سرویس init کارهای در صف یا نیمه‌تمام را
+پس از راه‌اندازی مجدد روتر ادامه می‌دهد. دکمهٔ **Provision** کار ناموفق را دوباره
+اجرا می‌کند.
+
+## دسترسی‌های لازم برای PAT
+
+برای Fine-grained PAT: دسترسی **Repository creation: write** (یا
+**Administration: write** در حساب‌هایی که هنوز لازم دارند)، **Contents:
+read/write**، **Workflows: read/write**، **Secrets: read/write**، **Variables:
+read/write** فقط وقتی چرخش زمان‌بندی‌شده فعال است، **Actions: read/write** برای
+اجرای آزمایشی، و **Metadata: read**. برای Classic PAT: `repo` و `workflow`.
+
+## خطاها و امنیت
+
+خطاها دقیق دسته‌بندی می‌شوند: `invalid_token`، `github_rate_limited`،
+`missing_permission_secrets`، `missing_permission_workflows`،
+`branch_not_found`، `network_dns`، `network_tcp`، `network_tls` و غیره. توکن هرگز
+چاپ، ثبت در لاگ، برگردانده‌شدن به مرورگر یا قرارگرفتن در argv نمی‌شود. فایل توکن
+`0600` و پوشهٔ آن `0700` است. اگر GitHub در دسترس نباشد، کار با خطای شبکه ثبت
+می‌شود و بعداً می‌توان دوباره تلاش کرد. هیچ توکنی فیلترینگ، DPI یا محدودیت نرخ
+GitHub را دور نمی‌زند و GitHub Actions فقط کنترل‌پلین است، نه سرور تونل.

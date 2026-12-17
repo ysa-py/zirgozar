@@ -628,11 +628,188 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     assert.match(status().stdout, /^health=fail$/m);
 
     // The explicit probe mode still runs the health command and records it.
+    // Bound the clock from both sides: the agent records its timestamp while it
+    // runs, which may cross a second boundary before the assertion reads the
+    // clock. Compare against before/after bounds instead of one Date.now() call.
+    const probeBefore = Math.floor(Date.now() / 1000);
     const probed = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: { ...env, GT_STATUS_PROBE: "1" }, timeout: 20_000 });
+    const probeAfter = Math.floor(Date.now() / 1000);
     assert.equal(probed.status, 0, probed.stderr);
     assert.match(probed.stdout, /^health=fail$/m, probed.stdout);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), /^fail \d+$/m);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), new RegExp(`^fail ${Math.floor(Date.now() / 1000)}`));
+    const recorded = readFileSync(join(stateDir, "health.state"), "utf8");
+    const stamp = /^fail (\d+)$/m.exec(recorded);
+    assert.ok(stamp, `health state must record a failure timestamp, got: ${JSON.stringify(recorded)}`);
+    const recordedAt = Number(stamp[1]);
+    assert.ok(recordedAt >= probeBefore, `recorded timestamp ${recordedAt} is older than the probe start ${probeBefore}`);
+    assert.ok(recordedAt <= probeAfter, `recorded timestamp ${recordedAt} is newer than the probe end ${probeAfter}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("luci backend end-to-end: automatic provisioning queues a detached worker only when enabled and reports its status", async () => {
+  const rig = backendRig();
+  try {
+    const stub = join(rig.dir, "lib/zirgozar/gt-provision.sh");
+    writeFileSync(stub, "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$RIG_RUN/provision.log\"\n", { mode: 0o755 });
+    const log = join(rig.runDir, "provision.log");
+    const waitFor = async (path) => {
+      for (let i = 0; i < 50; i++) {
+        if (existsSync(path)) return true;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return false;
+    };
+
+    // Disabled by default: storing a token must not queue anything.
+    const off = rig.action({ action: "token-add", label: "alpha", token: PEER_TOKEN });
+    assert.equal(off.json && off.json.ok, true, JSON.stringify(off.json));
+    assert.equal(off.json.provision, "", "auto_provision is off by default");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(existsSync(log), false, "no worker may run while auto provisioning is disabled");
+
+    // Enable it once, then a new token queues the detached worker.
+    rig.uci("zirgozar_gt_rotate.rotation.auto_provision", "1");
+    const on = rig.action({ action: "token-add", label: "beta", token: PEER_TOKEN });
+    assert.equal(on.json && on.json.ok, true, JSON.stringify(on.json));
+    assert.equal(on.json.provision, "queued");
+    assert.ok(await waitFor(log), "the detached provisioning worker did not start");
+    assert.match(readFileSync(log, "utf8"), /^worker beta$/m);
+    assert.ok(existsSync(join(rig.runDir, "provision-beta.json")), "a queued provisioning state is written");
+    const status = rig.run("gtrotate");
+    assert.equal(status.json.accounts.beta.provision.status, "queued");
+    assert.equal(status.json.auto_provision, true);
+    assert.equal(status.json.provision_repo, "gh-tunnel");
+
+    // A live lock refuses a duplicate job instead of stacking workers.
+    writeFileSync(log, "");
+    const lock = join(rig.runDir, "provision-beta.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    const busy = rig.action({ action: "provision", label: "beta" });
+    assert.equal(busy.json && busy.json.ok, false);
+    assert.match(busy.json.error, /already running/);
+    const busyAdd = rig.action({ action: "token-add", label: "beta", token: PEER_TOKEN });
+    assert.equal(busyAdd.json && busyAdd.json.ok, true);
+    assert.equal(busyAdd.json.provision, "busy");
+    assert.equal(readFileSync(log, "utf8"), "", "no second worker may be spawned while the lock is held");
+
+    // Manual provisioning for an unknown account is refused with a precise reason.
+    const missing = rig.action({ action: "provision", label: "nobody" });
+    assert.equal(missing.json && missing.json.ok, false);
+    assert.match(missing.json.error, /no account token/);
+  } finally {
+    rig.cleanup();
+  }
+});
+
+test("luci backend end-to-end: oauth-start requires a configured client id and reports a precise error", () => {
+  const rig = backendRig();
+  try {
+    const noClient = rig.action({ action: "oauth-start", label: "alpha" });
+    assert.equal(noClient.json && noClient.json.ok, false);
+    assert.match(noClient.json.error, /OAuth client ID is not configured/);
+    const set = rig.action({ action: "set", section: "rotation", option: "oauth_client_id", value: "Iv1.testclientid" });
+    assert.equal(set.json && set.json.ok, true, JSON.stringify(set.json));
+    const bad = rig.action({ action: "set", section: "rotation", option: "oauth_client_id", value: "bad id" });
+    assert.equal(bad.json && bad.json.ok, false);
+    const badRepo = rig.action({ action: "set", section: "rotation", option: "provision_repo", value: "../escape" });
+    assert.equal(badRepo.json && badRepo.json.ok, false);
+    const start = rig.action({ action: "oauth-start", label: "alpha" });
+    // The worker script is not installed in the rig by default.
+    assert.equal(start.json && start.json.ok, false);
+    assert.match(start.json.error, /provisioning worker is not installed/);
+  } finally {
+    rig.cleanup();
+  }
+});
+
+test("gt-provision worker: runs the helper without argv credentials, writes precise failures and honours the lock", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gt-provision-worker-"));
+  const bin = join(dir, "bin");
+  const uciDir = join(dir, "uci");
+  const stateDir = join(dir, "run");
+  const tokenDir = join(dir, "tokens");
+  for (const d of [bin, uciDir, stateDir, tokenDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(bin, "uci"), ["#!/bin/sh", "q=0", '[ "${1:-}" = "-q" ] && { q=1; shift; }', 'cmd="${1:-}"; shift 2>/dev/null || true', '[ "$cmd" = get ] || exit 1', 'f="$RIG_UCI/$1"', 'if [ -r "$f" ]; then cat "$f"; else exit 1; fi', ""].join("\n"), { mode: 0o755 });
+  writeFileSync(join(bin, "logger"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const [k, v] of Object.entries({
+    "zirgozar_gt_rotate.rotation.state_dir": stateDir,
+    "zirgozar_gt_rotate.rotation.token_dir": tokenDir,
+    "zirgozar_gt_rotate.rotation.provision_repo": "gh-tunnel",
+    "zirgozar_gt_rotate.rotation.provision_branch": "main",
+    "zirgozar_gt_rotate.rotation.provision_enable_rotation": "1",
+    "zirgozar_gt_rotate.rotation.provision_verify_run": "1",
+    "zirgozar_gt_rotate.rotation.oauth_client_id": "Iv1.testclientid",
+  })) writeFileSync(join(uciDir, k), v);
+  const TOKEN = "unit-test-alpha-credential-0123456789";
+  writeFileSync(join(tokenDir, "alpha"), TOKEN, { mode: 0o600 });
+  const fakeHelper = join(dir, "zgz-gt-provision");
+  const calls = join(dir, "calls.log");
+  writeFileSync(fakeHelper, `#!/bin/sh
+printf '%s\\n' "$*" >> "${calls}"
+case "$1" in
+  provision)
+    printf '{"version":1,"label":"alpha","status":"ok","step":"done","login":"acct-alpha","repo":"acct-alpha/gh-tunnel","repo_url":"https://github.com/acct-alpha/gh-tunnel","updated_at":1}\\n' > "$RIG_RUN/provision-alpha.json"
+    ;;
+  device-start)
+    printf '{"version":1,"label":"alpha","status":"pending","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","updated_at":1}\\n' > "$RIG_RUN/oauth-alpha.json"
+    ;;
+  device-poll)
+    printf '%s\\n' "$?" >> "${calls}.poll"
+    ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  const WORKER = join(ROOT, "contrib/github-tunnel-proxy/rotate/gt-provision.sh");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uciDir, RIG_RUN: stateDir,
+    GT_PROVISION_BIN: fakeHelper, GT_PROVISION_SRC: join(dir, "src") };
+  const run = (args) => spawnSync("sh", [WORKER, ...args], { encoding: "utf8", env, timeout: 20_000 });
+  try {
+    const ok = run(["worker", "alpha"]);
+    assert.equal(ok.status, 0, ok.stderr);
+    const logged = readFileSync(calls, "utf8");
+    assert.match(logged, /provision -label alpha -token-file /);
+    assert.ok(!logged.includes(TOKEN), "the token must never appear in helper argv");
+    assert.ok(!ok.stdout.includes(TOKEN) && !ok.stderr.includes(TOKEN));
+    const state = JSON.parse(readFileSync(join(stateDir, "provision-alpha.json"), "utf8"));
+    assert.equal(state.status, "ok");
+    assert.equal(state.login, "acct-alpha");
+    assert.equal(existsSync(join(stateDir, "provision-alpha.lock")), false, "the lock is released");
+
+    const dev = run(["device-worker", "alpha"]);
+    assert.equal(dev.status, 0, dev.stderr);
+    const path = join(stateDir, "oauth-alpha.json");
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).status, "pending");
+    assert.ok(readFileSync(calls, "utf8").includes("device-start -label alpha -client-id Iv1.testclientid"));
+    assert.ok(existsSync(calls + ".poll"), "device-poll runs after device-start");
+
+    // Missing helper gives an actionable state, not a silent success.
+    writeFileSync(join(stateDir, "provision-alpha.json"), "{}");
+    const missing = spawnSync("sh", [WORKER, "worker", "alpha"], { encoding: "utf8",
+      env: { ...env, GT_PROVISION_BIN: join(dir, "nope") }, timeout: 20_000 });
+    assert.notEqual(missing.status, 0);
+    const failed = JSON.parse(readFileSync(join(stateDir, "provision-alpha.json"), "utf8"));
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.error_code, "provision_helper_missing");
+
+    // A live lock makes a duplicate worker exit without invoking the helper.
+    writeFileSync(calls, "");
+    mkdirSync(join(stateDir, "provision-alpha.lock"), { recursive: true });
+    writeFileSync(join(stateDir, "provision-alpha.lock/pid"), String(process.pid));
+    const locked = run(["worker", "alpha"]);
+    assert.equal(locked.status, 0);
+    assert.equal(readFileSync(calls, "utf8"), "");
+
+    // resume re-queues a stale queued job (lock pid is the live test process,
+    // so use a new label with no lock and a queued state).
+    writeFileSync(join(stateDir, "provision-beta.json"), '{"version":1,"label":"beta","status":"queued"}\n');
+    const resumed = run(["resume"]);
+    assert.equal(resumed.status, 0, resumed.stderr);
+    for (let i = 0; i < 50 && !/-label beta/.test(readFileSync(calls, "utf8")); i++) {
+      spawnSync("sleep", ["0.04"]);
+    }
+    assert.match(readFileSync(calls, "utf8"), /provision -label beta/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

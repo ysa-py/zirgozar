@@ -140,6 +140,7 @@ jobs:
           set -euo pipefail
           (cd tools/amnezia && go vet ./... && go test -race -count=1 ./...)
           (cd tools/gtcrypto && go vet ./... && go test -race -count=1 ./...)
+          (cd tools/gtprovision && go vet ./... && go test -race -count=1 ./...)
           sh build/build-amnezia.sh x86_64
           sh test/test-amnezia.sh
           node test/test-amnezia-ui.js

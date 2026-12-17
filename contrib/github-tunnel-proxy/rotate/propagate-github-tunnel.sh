@@ -73,10 +73,12 @@ env: GT_TOKENS_JSON  {"<label>":"<token>", ...}   (required)
 
 token permissions:
   classic PAT          scopes: repo, workflow
-  fine-grained PAT     Administration RW (create/administer repositories),
-                       Contents RW (push), Workflows RW (.github/workflows),
-                       Secrets RW (repository secrets), Variables RW only when
-                       --enable-rotation is used; Metadata read is implied
+  fine-grained PAT     Repository creation: write (create personal repositories;
+                       Administration: write is the equivalent where the account
+                       or API still requires it), Contents RW (push),
+                       Workflows RW (.github/workflows), Secrets RW (repository
+                       secrets), Variables RW only when --enable-rotation is
+                       used; Metadata read is implied
   GitHub App token     the same repository permissions as fine-grained
 EOF
 }

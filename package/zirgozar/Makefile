@@ -55,7 +55,12 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
 	$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-provision.sh $(1)/usr/libexec/zirgozar/gt-provision.sh
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
+	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-provision $(1)/usr/libexec/zirgozar/zgz-gt-provision
+	$(INSTALL_DIR) $(1)/usr/share/zirgozar/gt-provision
+	$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml
+	$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/gt-provision/gh-account-rotator.mjs
 
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_DATA) ./files/zirgozar.config $(1)/etc/config/zirgozar
