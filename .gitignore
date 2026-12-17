@@ -22,3 +22,7 @@ release/
 # compiled Python is never committed (OpenSSF Scorecard: binary artifacts)
 __pycache__/
 *.pyc
+prebuilt/*/zgz-brain
+
+# Rust crate build output
+zgz-brain/target/

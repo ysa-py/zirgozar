@@ -1,0 +1,54 @@
+# Migration notes
+
+## Backward compatibility contract
+
+- No existing UCI config file, section, option, list, LuCI view, route, rpcd
+  method, CLI script, init service or translation was removed or renamed.
+  `compat/feature-inventory.json` is the machine-readable contract and CI fails
+  when a previously listed item disappears.
+- The `zirgozar` config gains one additive, inactive section:
+
+```
+config brain 'brain'
+	option enabled '0'
+	option explore '0'
+	option gamma '0.95'
+	option probe_interval '300'
+	option safe_mode '0'
+```
+
+Existing installations keep `/etc/config/zirgozar`; on upgrade the new section
+has no effect until the administrator sets `enabled=1`. If the section is
+missing entirely, `zgz-brain` uses the same safe defaults.
+
+- The LuCI page `/cgi-bin/luci/admin/services/zirgozar/brain` is additive. It
+  reports "not installed" when the optional binary is absent; all other pages
+  are unchanged.
+- rpcd methods `brain` and `brain_action` are additive; existing methods keep
+  their names, parameters and replies.
+
+## Optional binary and package behaviour
+
+- `prebuilt/<arch>/zgz-brain` is installed only when the build produced it
+  (`build/build-zgz-brain.sh <arch>`). On targets without a stable Rust musl
+  target the binary is omitted and the package, UI and backend keep working.
+- Uninstall/upgrade does not touch user data outside the package; runtime state
+  lives in `/var/run/zirgozar-brain` (tmpfs) by default.
+
+## Migrating a future/legacy state file
+
+- Snapshot format is versioned (`ZGZBRAIN-SNAPSHOT v1 <sha256>`). A snapshot
+  with a newer version, wrong checksum or malformed JSON is rejected, kept on
+  disk, and the engine falls back to safe defaults (no adaptive changes, no
+  probes unless explicitly invoked).
+- `zgz-brain reset` clears learned state (classifier, bandit, tuner, change
+  detector) while preserving safe mode and LKG/rollback history.
+- `zgz-brain export` produces a redacted JSON document; it cannot be imported
+  into `export` yet (import is a future additive feature).
+
+## Rollback
+
+- Disable the engine: `uci set zirgozar.brain.enabled=0 && uci commit zirgozar`
+  (or `safe_mode=1` to stop adaptive changes only).
+- Remove the UCI section, the LuCI view and the optional binary for a full
+  rollback; no other Zirgozar component depends on them.

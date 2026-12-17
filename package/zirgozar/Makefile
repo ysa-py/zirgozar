@@ -58,6 +58,10 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-provision.sh $(1)/usr/libexec/zirgozar/gt-provision.sh
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-provision $(1)/usr/libexec/zirgozar/zgz-gt-provision
+	# Optional: the adaptive engine binary is only shipped for targets with a
+	# static musl Rust build. When it is absent the package and UI still work.
+	[ ! -s ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-brain ] || \
+		$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-brain $(1)/usr/libexec/zirgozar/zgz-brain
 	$(INSTALL_DIR) $(1)/usr/share/zirgozar/gt-provision
 	$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml
 	$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/gt-provision/gh-account-rotator.mjs
@@ -133,6 +137,8 @@ define Package/zirgozar/install
 		$(1)/www/luci-static/resources/view/zirgozar/server.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js \
 		$(1)/www/luci-static/resources/view/zirgozar/github_tunnel.js
+	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/brain.js \
+		$(1)/www/luci-static/resources/view/zirgozar/brain.js
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/zirgozar
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/zirgozar/clients.js \

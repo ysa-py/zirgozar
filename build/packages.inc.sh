@@ -79,9 +79,9 @@ publish_archive() (
 	fi
 )
 
-# stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary> <gt-provision-binary>
+# stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary> <gt-provision-binary> [zgz-brain-binary]
 stage_zgz() {
-	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"; gt_provision="$5"
+	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"; gt_provision="$5"; zgz_brain="${6:-}"
 	f="$root/package/zirgozar/files"
 	i="$work/zirgozar"
 
@@ -131,6 +131,11 @@ stage_zgz() {
 	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
 	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
 	install -m 0755 "$gt_provision" "$i/usr/libexec/zirgozar/zgz-gt-provision"
+	# Optional: the adaptive engine is only built for targets with a static musl
+	# Rust toolchain. Absent binary leaves package and UI fully functional.
+	if [ -n "$zgz_brain" ] && [ -s "$zgz_brain" ]; then
+		install -m 0755 "$zgz_brain" "$i/usr/libexec/zirgozar/zgz-brain"
+	fi
 	install -d "$i/usr/share/zirgozar/gt-provision"
 	install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml"
 	install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/gt-provision/gh-account-rotator.mjs"
@@ -327,7 +332,7 @@ stage_luci_assets() {
 	install -d "$i/www/luci-static/resources/view/zirgozar" \
 	           "$i/www/luci-static/resources/zirgozar" \
 	           "$i/usr/share/luci/menu.d" "$i/usr/share/rpcd/acl.d"
-	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel; do
+	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel brain; do
 		install -m 0644 "$l/www/luci-static/resources/view/zirgozar/$v.js" \
 			"$i/www/luci-static/resources/view/zirgozar/$v.js"
 	done
