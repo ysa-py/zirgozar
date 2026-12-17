@@ -137,6 +137,92 @@ fn probe_without_targets_sends_nothing_and_succeeds() {
 }
 
 #[test]
+fn probe_refuses_when_disabled_or_in_safe_mode_and_sends_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = temp_dir("probegate");
+    let state = dir.join("state");
+    for (tag, body, expect) in [
+        (
+            "disabled",
+            format!(
+                "config brain 'brain'\n\toption enabled '0'\n\toption probe_tcp_targets '{}'\n",
+                addr
+            ),
+            "brain.enabled=0",
+        ),
+        (
+            "safe_mode",
+            format!(
+                "config brain 'brain'\n\toption enabled '1'\n\toption safe_mode '1'\n\toption probe_tcp_targets '{}'\n",
+                addr
+            ),
+            "safe mode",
+        ),
+    ] {
+        let cfg = write_config(&dir, &body);
+        let out = Command::new(bin())
+            .args([
+                "probe",
+                "--json",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--state-dir",
+                state.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{tag}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("\"probed\":false"), "{tag}: {text}");
+        assert!(text.contains(expect), "{tag}: {text}");
+        assert!(
+            !state.join("state.json").exists(),
+            "{tag}: refused probe must not write state"
+        );
+        match listener.accept() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("{tag}: refused probe sent traffic: {other:?}"),
+        }
+    }
+    // The global --safe-mode flag also blocks an explicit probe.
+    let cfg = write_config(
+        &dir,
+        &format!(
+            "config brain 'brain'\n\toption enabled '1'\n\toption probe_tcp_targets '{}'\n",
+            addr
+        ),
+    );
+    let out = Command::new(bin())
+        .args([
+            "probe",
+            "--safe-mode",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"probed\":false"), "{text}");
+    assert!(text.contains("safe mode"), "{text}");
+    assert!(!state.join("state.json").exists());
+    match listener.accept() {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("--safe-mode probe sent traffic: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn probe_loopback_target_measures_tcp_and_persists_state_once() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

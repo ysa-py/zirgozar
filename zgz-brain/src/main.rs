@@ -435,7 +435,35 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "probe" => {
+            // Master switch and safe mode gate all active probing, including
+            // this explicit CLI action: disabled or safe-mode runs send no
+            // traffic and never train or persist adaptive state.
+            if !cfg.enabled {
+                let reason = "brain.enabled=0; no traffic sent";
+                if opts.json {
+                    let mut j = Value::obj();
+                    j.set("probed", Value::Bool(false));
+                    j.set("reason", Value::Str(reason.into()));
+                    println!("{}", j.to_json_string());
+                } else {
+                    println!("{reason}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let (mut engine, _) = load_engine(&cfg)?;
+            if engine.safe_mode() {
+                let reason = "safe mode is active; no probe sent and no adaptive change made";
+                if opts.json {
+                    let mut j = Value::obj();
+                    j.set("probed", Value::Bool(false));
+                    j.set("safe_mode", Value::Bool(true));
+                    j.set("reason", Value::Str(reason.into()));
+                    println!("{}", j.to_json_string());
+                } else {
+                    println!("{reason}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let limits = ProbeLimits::default();
             match probe::run_round(&cfg, limits) {
                 None => {

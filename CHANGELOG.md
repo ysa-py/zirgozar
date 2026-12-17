@@ -21,6 +21,19 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(zgz-brain): `probe` (CLI and the LuCI rpcd `probe` action) now refuses to
+  send traffic or train/save state when `brain.enabled=0` or safe mode is
+  active (including stored safety state and `--safe-mode`); regression test
+  proves no connection and no state file.
+- docs(adr): ADR-001 now records the verified 2026-12-17 provenance/license
+  evidence: `tachyon` is GPL-2.0, `tachyon-core` is a proprietary binary
+  license (all rights reserved), and `ysa-py/zirgozar` is an AGPL-3.0 fork of
+  `dreamboxone/zirgozar`; clean-room boundary confirmed, no reuse allowed.
+- test: firewall ruleset suites now skip only the `nft --check` assertions when
+  the container has no kernel netlink socket (shape assertions still run);
+  route-monitor restart-budget test has a wider cooldown margin so slow hosts
+  do not false-fail.
+
 - fix(zgz-brain): DNS probe now rejects responses from a wrong source address,
   validates transaction id and question echo, compares UDP vs TCP answers and an
   optional trusted resolver (`probe_dns_trusted_server`). UDP timeouts are no

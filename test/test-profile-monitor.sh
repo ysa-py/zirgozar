@@ -218,7 +218,10 @@ mode "$TOR" ok
 
 echo "== a spent restart budget is re-armed on a clock, never in a burst"
 rig_set route_restart_max 1
-rig_set route_restart_cooldown 6
+# One tick takes a few seconds (real worker probes). 7 s keeps the second tick
+# inside the cooldown with margin, while staying well below the 20 s backoff
+# for one restart so re-arming cannot double-restart in the same tick.
+rig_set route_restart_cooldown 7
 rig_set route_quarantine_secs 10
 mode "$TOR" fail
 tick
@@ -228,12 +231,12 @@ check "$(alive "$WP_c_tor")" gone 'the restart really ended the process'
 start_worker c-tor "$TOR"
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a spent budget stops the restarts'
-sleep 7
+sleep 6
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 0 'the budget is re-armed once the cooldown has passed'
-check "$("$P" events | grep -c 'restart budget re-armed after 6s')" 1 'and the re-arming is in the event log'
+check "$("$P" events | grep -c 'restart budget re-armed after 7s')" 1 'and the re-arming is in the event log'
 check "$(alive "$WP_c_tor")" alive 're-arming alone kills nothing: the backoff still applies'
-sleep 11
+sleep 9
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
 mode "$TOR" ok

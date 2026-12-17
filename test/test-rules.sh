@@ -25,6 +25,20 @@ if ! command -v nft >/dev/null 2>&1; then
 	exit 0
 fi
 
+# nft needs a usable kernel netlink socket for --check. Some containers do not
+# provide one; that is an environment limit, not a ruleset error. Any other
+# nft failure still falls through to the assertions below.
+if ! nft list tables >/dev/null 2>&1; then
+	_nft_err="$(nft list tables 2>&1 | head -1)"
+	case "$_nft_err" in
+		*"Unable to initialize Netlink socket"*|*"Protocol not supported"*|*"Operation not permitted"*)
+			echo "  skip - nft cannot reach the kernel netlink socket on this machine ($_nft_err)"
+			rig_report
+			exit 0
+			;;
+	esac
+fi
+
 WORK="$RIG/work"
 mkdir -p "$WORK"
 

@@ -8,7 +8,9 @@ a compact online statistical model.
 - Rust 2021, **zero external crates** (only `std`). Static musl build is small
   and needs no C library at runtime.
 - Optional and disableable: `brain.enabled=0` (default) and existing Zirgozar
-  features never depend on it. The package and LuCI work when the binary is
+  features never depend on it. With `enabled=0` or in safe mode no command
+  (including an explicit `probe` or the LuCI probe action) sends probe traffic
+  or writes adaptive state. The package and LuCI work when the binary is
   absent.
 - No outbound telemetry. No packet is sent unless the administrator configures
   probe targets in UCI.
@@ -18,7 +20,8 @@ a compact online statistical model.
 ```
 zgz-brain status [--json]     regime, arms, probe evidence, safety state
 zgz-brain explain             human-readable explanation of state and last action
-zgz-brain probe [--json]      one bounded probe round; no target => no traffic
+zgz-brain probe [--json]      one bounded probe round; requires brain.enabled=1,
+                              never in safe mode, no target => no traffic
 zgz-brain reset               reset learned state (safe mode/safety kept)
 zgz-brain export              redacted JSON snapshot
 zgz-brain safe-mode           stop adaptive changes, keep management access

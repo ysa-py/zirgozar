@@ -2580,8 +2580,20 @@ method_brain_action() {
 		return 0
 	fi
 	_b_out=''
+	_b_en=0
+	case "$(brain_opt enabled)" in 1|true|on|yes) _b_en=1 ;; esac
 	case "${action:-}" in
 		probe)
+			if [ "$_b_en" != 1 ]; then
+				fail 'brain.enabled=0: enable the adaptive engine first'
+				return 0
+			fi
+			case "$(brain_opt safe_mode)" in
+				1|true|on|yes)
+					fail 'safe mode is active: probes are disabled'
+					return 0
+					;;
+			esac
 			_b_out="$(gt_capture 15 "$BRAIN_BIN" probe --json --config "$BRAIN_CONFIG")"
 			;;
 		safe-mode)
