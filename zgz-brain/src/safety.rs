@@ -316,7 +316,8 @@ impl Safety {
         };
         let mut s = Safety::new(cfg);
         s.state = state;
-        s.safe_mode = safe_mode || state == LkgState::SafeMode;
+        // A failed rollback must never load without safe mode active.
+        s.safe_mode = safe_mode || matches!(state, LkgState::SafeMode | LkgState::RollbackFailed);
         s.consecutive_failures = consecutive as u32;
         s.circuit_open_until = circuit_until as u64;
         s.rollback_count = rollbacks as u32;
@@ -418,6 +419,18 @@ mod tests {
         assert!(s2.safe_mode);
         assert_eq!(s2.state, LkgState::SafeMode);
         assert!(Safety::from_json(&crate::json::parse(r#"{"state":"bogus"}"#).unwrap()).is_none());
+    }
+
+    #[test]
+    fn rollback_failed_snapshot_always_implies_safe_mode() {
+        let v = crate::json::parse(
+            r#"{"state":"rollback_failed","safe_mode":false,"confirm_window_secs":180,"consecutive_failures":1,"circuit_open_until":0,"rollback_count":1,"last_rollback_verified":false,"last_commit_id":null,"pending":null}"#,
+        )
+        .unwrap();
+        let mut s = Safety::from_json(&v).unwrap();
+        assert_eq!(s.state, LkgState::RollbackFailed);
+        assert!(s.safe_mode);
+        assert_eq!(s.begin_change("next", 1000), Err(SafetyError::SafeMode));
     }
 
     #[test]

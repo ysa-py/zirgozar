@@ -87,7 +87,9 @@ bucket).
 - **Change points** (`src/change_point.rs`): bounded CUSUM and ADWIN-lite.
 - **LKG safety** (`src/safety.rs`): 180 s confirmation window, verified rollback,
   circuit breaker after `K` failed confirmations, global safe mode, minimum
-  change interval.
+  change interval. Safe mode is sticky on state load: a saved snapshot cannot
+  clear a newer UCI `safe_mode=1` or `--safe-mode`, and `rollback_failed`
+  always loads in safe mode.
 - **Tuner** (`src/tuner.rs`): bounded hill-climbing over 6 desync parameters
   with fixed bounds, stability scoring, per-context known-good cache and LKG
   gated apply/verify/rollback.

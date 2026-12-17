@@ -418,9 +418,12 @@ impl Engine {
             return None;
         }
         let external_path_viable = v.get("external_path_viable").and_then(Value::as_bool);
+        // Safe mode is sticky: a persisted snapshot must never clear a
+        // safe_mode request from the current UCI config or `--safe-mode`.
+        // It may only turn safe mode on when the snapshot recorded it.
         let mut cfg = config;
-        if let Some(sm) = v.get("safe_mode").and_then(Value::as_bool) {
-            cfg.safe_mode = sm;
+        if v.get("safe_mode").and_then(Value::as_bool).unwrap_or(false) {
+            cfg.safe_mode = true;
         }
         let mut e = Engine::new(cfg, context, Vec::new());
         e.classifier = classifier;
@@ -578,6 +581,27 @@ mod tests {
         let v = e.to_json();
         let e2 = Engine::from_json(e.config.clone(), e.context, &v).unwrap();
         assert!(e2.safe_mode());
+    }
+
+    #[test]
+    fn snapshot_cannot_clear_current_safe_mode() {
+        let mut e = test_engine();
+        let v = e.to_json();
+        assert!(v.get("safe_mode").and_then(Value::as_bool) == Some(false));
+        // Current UCI or --safe-mode requests safe mode; an old snapshot that
+        // recorded false must not clear it.
+        let mut cfg = e.config.clone();
+        cfg.safe_mode = true;
+        let restored = Engine::from_json(cfg, e.context, &v).unwrap();
+        assert!(restored.safe_mode());
+        assert!(!restored.probe_due(0));
+        // A snapshot that recorded safe mode on stays on even if UCI is off.
+        e.safety.enter_safe_mode();
+        let v2 = e.to_json();
+        let mut cfg2 = test_engine().config;
+        cfg2.safe_mode = false;
+        let restored2 = Engine::from_json(cfg2, e.context, &v2).unwrap();
+        assert!(restored2.safe_mode());
     }
 
     #[test]

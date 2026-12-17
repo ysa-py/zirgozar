@@ -22,8 +22,9 @@ Last verified local commit before this change set: `d685df5`.
 |---|---|---|
 | Rust formatting | `cd zgz-brain && cargo fmt --check` | pass |
 | Rust lints | `cargo clippy --locked --all-targets -- -D warnings` | pass |
-| Rust unit tests | `cargo test --locked --offline` (lib) | 99 passed, 0 failed |
-| Rust CLI integration tests | `cargo test --locked --offline` (`tests/cli.rs`) | 11 passed, 0 failed |
+| Rust unit tests | `cargo test --locked --offline` (lib) | 102 passed, 0 failed |
+| Rust CLI integration tests | `cargo test --locked --offline` (`tests/cli.rs`) | 12 passed, 0 failed |
+| Safe-mode load precedence | `cli::snapshot_cannot_clear_newer_safe_mode_for_probe` plus engine/safety/daemon unit tests | pass: UCI `safe_mode=1` and `--safe-mode` win over an old `safe_mode=false` snapshot; no connection, state unchanged |
 | Static musl release build (x86_64) | `sh build/build-zgz-brain.sh x86_64` | pass, 676,528 bytes, gzip 345,618 bytes |
 | Cross builds (aarch64 / armv7 musl) | `sh build/build-zgz-brain.sh aarch64_cortex-a53` (RUSTFLAGS `-C linker=rust-lld`); armv7 built directly with `cargo build --release --locked --target armv7-unknown-linux-musleabihf` and the same RUSTFLAGS | pass, 597,624 / 576,484 bytes |
 | Riscv64 cross build | `sh build/build-zgz-brain.sh riscv64_riscv64` | skipped with a clear message (no cross C toolchain; optional binary omitted) |
@@ -78,5 +79,6 @@ Last verified local commit before this change set: `d685df5`.
 | `nft --check` kernel validation locally | `test-rules.sh` / `test-acl.sh` need a kernel netlink socket; this container returns `mnl.c:61: Unable to initialize Netlink socket: Protocol not supported`, so those checks now print an explicit skip and only run the shape assertions | Run on a host/CI with working nftables kernel support |
 | `ucode` runtime locally | Not installed in this sandbox; Ucode-dependent tests skip (CI compiles pinned ucode and runs the independent HMAC vector) | Covered by GitHub Actions, not by this local sandbox |
 | DoH/DoT DNS integrity (TLS-based), full QUIC handshake/Initial parsing, Telegram/MCP (remaining directive scope) | Crate has zero external dependencies and no TLS stack; DNS now compares UDP vs TCP and an optional trusted resolver, QUIC Version Negotiation is probed; geo files support optional SHA-256 checks and optional OpenWrt `usign` detached signatures with LKG fallback and `zgz-geo verify` | Decide on a small audited DoH/DoT path or keep plain UDP/TCP/trusted comparison; test against a real DoH/DoT endpoint only with verified tooling |
+| Real upstream geo `usign` signature test | The default upstream `FDeghy/Iran-v2ray-rules` `release` directory (checked 2026-12-17 via GitHub API) publishes `.sha256sum` files but no `.sig` files, so `geo_sign_key` signature verification can only be tested with a signed mirror/stub; usign itself was tested with the real `openwrt/usign` binary | Configure `geo_sign_key` + `geoip_sig_url`/`geosite_sig_url` only when a real signed mirror exists |
 | `dreamboxone/zirgozar`, `Dushnilin/tachyon`, `Dushnilin/tachyon-core` provenance/license verification | Verified 2026-12-17 via GitHub API (see ADR-001): `ysa-py/zirgozar` is an AGPL-3.0 fork of `dreamboxone/zirgozar`; `tachyon` is GPL-2.0; `tachyon-core` is a proprietary all-rights-reserved binary license | Clean-room only; `tachyon-core` must never be reused or bundled; any `tachyon` reuse needs a new ADR |
 | Release workflow dry-run with the new `zgz-brain` build step and SBOM | Not run locally (workflow run in CI pending); attestation covers `release/*` after SBOM is written | Run the release workflow in test-only mode and confirm `sbom.spdx.json` is attested |

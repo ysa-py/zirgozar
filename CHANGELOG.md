@@ -21,6 +21,11 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(zgz-brain): safe mode is now sticky when a saved snapshot loads. A
+  snapshot with `safe_mode=false` can no longer clear a newer UCI
+  `safe_mode=1` or `--safe-mode`, a `rollback_failed` snapshot always implies
+  safe mode, and the daemon cycle also checks the config `safe_mode`. Added
+  unit and CLI regressions that prove no probe traffic and no state write.
 - fix(zgz-brain): `probe` (CLI and the LuCI rpcd `probe` action) now refuses to
   send traffic or train/save state when `brain.enabled=0` or safe mode is
   active (including stored safety state and `--safe-mode`); regression test

@@ -223,6 +223,109 @@ fn probe_refuses_when_disabled_or_in_safe_mode_and_sends_nothing() {
 }
 
 #[test]
+fn snapshot_cannot_clear_newer_safe_mode_for_probe() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = temp_dir("probesticky");
+    let state = dir.join("state");
+    // Create a real snapshot with safe_mode=false and enabled=1.
+    let cfg = write_config(
+        &dir,
+        "config brain 'brain'\n\toption enabled '1'\n\toption safe_mode '0'\n",
+    );
+    let reset = Command::new(bin())
+        .args([
+            "reset",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        reset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reset.stderr)
+    );
+    assert!(state.join("state.json").exists());
+    let before = std::fs::read(state.join("state.json")).unwrap();
+    // A newer UCI safe_mode=1 must win over the saved safe_mode=false.
+    let cfg = write_config(
+        &dir,
+        &format!(
+            "config brain 'brain'\n\toption enabled '1'\n\toption safe_mode '1'\n\toption probe_tcp_targets '{}'\n",
+            addr
+        ),
+    );
+    let status = Command::new(bin())
+        .args([
+            "status",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let stext = String::from_utf8_lossy(&status.stdout);
+    assert!(stext.contains("\"safe_mode\":true"), "{stext}");
+    let probe = Command::new(bin())
+        .args([
+            "probe",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let ptext = String::from_utf8_lossy(&probe.stdout);
+    assert!(ptext.contains("\"probed\":false"), "{ptext}");
+    assert!(ptext.contains("safe mode"), "{ptext}");
+    match listener.accept() {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("safe-mode probe sent traffic: {other:?}"),
+    }
+    assert_eq!(std::fs::read(state.join("state.json")).unwrap(), before);
+    // The --safe-mode flag is equally sticky against the same snapshot.
+    let cfg = write_config(
+        &dir,
+        &format!(
+            "config brain 'brain'\n\toption enabled '1'\n\toption safe_mode '0'\n\toption probe_tcp_targets '{}'\n",
+            addr
+        ),
+    );
+    let probe = Command::new(bin())
+        .args([
+            "probe",
+            "--json",
+            "--safe-mode",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let ptext = String::from_utf8_lossy(&probe.stdout);
+    assert!(ptext.contains("\"probed\":false"), "{ptext}");
+    assert!(ptext.contains("safe mode"), "{ptext}");
+    match listener.accept() {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("--safe-mode probe sent traffic: {other:?}"),
+    }
+    assert_eq!(std::fs::read(state.join("state.json")).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn probe_loopback_target_measures_tcp_and_persists_state_once() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

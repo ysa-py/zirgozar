@@ -55,7 +55,7 @@ pub fn run_cycle(
     if !cfg.enabled {
         return result(false, "brain.enabled=0; daemon stops", true);
     }
-    if engine.safe_mode() {
+    if cfg.safe_mode || engine.safe_mode() {
         return result(
             false,
             "safe mode is active; adaptive changes stopped",
@@ -160,6 +160,31 @@ mod tests {
         let r = run_cycle(&cfg, &mut e, &mut store, 1000);
         assert!(!r.probed);
         assert!(r.reason.contains("safe mode"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_safe_mode_blocks_probe_even_if_engine_not_marked() {
+        let dir = temp_dir("cfgsafemode");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut cfg = BrainConfig {
+            enabled: true,
+            state_dir: dir.to_string_lossy().to_string(),
+            probe_tcp_targets: vec![addr.to_string()],
+            ..BrainConfig::default()
+        };
+        let mut e = Engine::with_default_arms(cfg.clone(), Context::unknown());
+        cfg.safe_mode = true;
+        let mut store = StateStore::new(dir.join("state.json"));
+        let r = run_cycle(&cfg, &mut e, &mut store, 1000);
+        assert!(!r.probed);
+        assert!(r.reason.contains("safe mode"));
+        match listener.accept() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("safe-mode cycle sent traffic: {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
