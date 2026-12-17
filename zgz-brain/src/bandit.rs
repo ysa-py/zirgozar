@@ -526,6 +526,10 @@ impl Bandit {
                         j.set("failures", Value::Num(a.failures as f64));
                         j.set("cooldown_until", Value::Num(a.cooldown_until as f64));
                         j.set(
+                            "consecutive_failures",
+                            Value::Num(a.consecutive_failures as f64),
+                        );
+                        j.set(
                             "circuit_open_until",
                             Value::Num(a.circuit_open_until as f64),
                         );
@@ -560,6 +564,11 @@ impl Bandit {
                 .get("last_pull_round")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
+            // Added later; an older snapshot without it starts at zero.
+            let consecutive_failures = a
+                .get("consecutive_failures")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             if !pulls.is_finite()
                 || pulls < 0.0
                 || !mean.is_finite()
@@ -567,6 +576,8 @@ impl Bandit {
                 || cooldown_until < 0.0
                 || circuit_open_until < 0.0
                 || last_pull_round < 0.0
+                || !consecutive_failures.is_finite()
+                || consecutive_failures < 0.0
             {
                 return None;
             }
@@ -578,6 +589,7 @@ impl Bandit {
             st.successes = successes.max(0.0) as u64;
             st.failures = failures.max(0.0) as u64;
             st.cooldown_until = cooldown_until as u64;
+            st.consecutive_failures = consecutive_failures as u32;
             st.circuit_open_until = circuit_open_until as u64;
             st.last_pull_round = last_pull_round as u64;
             arms.push(st);
@@ -836,11 +848,30 @@ mod tests {
             b.advance_round();
             b.update(s.arm, 0.4, true, 0);
         }
+        // A failed outcome must keep its circuit-breaker streak across restore.
+        b.update(ArmId::Xhttp, 0.0, false, 0);
+        let streak = b.arm(ArmId::Xhttp).unwrap().consecutive_failures;
+        assert!(streak >= 1);
         let v = b.to_json();
         let b2 = Bandit::from_json(cfg(true), &v).unwrap();
         assert_eq!(b2.round, b.round);
         assert_eq!(b2.arms.len(), b.arms.len());
         assert_eq!(b2.arms[0].pulls, b.arms[0].pulls);
+        assert_eq!(b2.arm(ArmId::Xhttp).unwrap().consecutive_failures, streak);
+        // An older snapshot without the field still loads with a zero streak.
+        let mut old = Value::obj();
+        let mut old_arms = Vec::new();
+        for arm in v.get("arms").unwrap().as_array().unwrap() {
+            let mut clean = Value::obj();
+            for (k, val) in arm.as_object().unwrap() {
+                if k != "consecutive_failures" {
+                    clean.set(k, val.clone());
+                }
+            }
+            old_arms.push(clean);
+        }
+        old.set("arms", Value::Arr(old_arms));
+        assert!(Bandit::from_json(cfg(true), &old).is_some());
         let bad = crate::json::parse(r#"{"arms":[{"arm":"reality_vision","pulls":-1,"mean":0.5,"available":true}],"round":0}"#).unwrap();
         assert!(Bandit::from_json(cfg(true), &bad).is_none());
     }

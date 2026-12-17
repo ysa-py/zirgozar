@@ -359,9 +359,13 @@ impl Engine {
         if version != 1.0 {
             return None;
         }
-        let classifier = Classifier::from_json(v.get("classifier")?).ok()?;
+        let mut classifier = Classifier::from_json(v.get("classifier")?).ok()?;
+        // Current configuration wins for thresholds; the snapshot holds learned
+        // state only.
+        classifier.min_confidence = config.min_confidence;
         let bandit = Bandit::from_json(config.bandit_config(), v.get("bandit")?)?;
-        let safety = Safety::from_json(v.get("safety")?)?;
+        let mut safety = Safety::from_json(v.get("safety")?)?;
+        safety.config = config.safety_config();
         let tuner = Tuner::from_json(v.get("tuner")?)?;
         let cusum = Cusum::from_json(v.get("cusum")?)?;
         let rounds = v.get("rounds")?.as_f64()?;
@@ -417,6 +421,13 @@ impl Engine {
         if !no_viable_rounds.is_finite() || no_viable_rounds < 0.0 {
             return None;
         }
+        let suppressed_probe_rounds = v
+            .get("suppressed_probe_rounds")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        if !suppressed_probe_rounds.is_finite() || suppressed_probe_rounds < 0.0 {
+            return None;
+        }
         let external_path_viable = v.get("external_path_viable").and_then(Value::as_bool);
         // Safe mode is sticky: a persisted snapshot must never clear a
         // safe_mode request from the current UCI config or `--safe-mode`.
@@ -438,6 +449,7 @@ impl Engine {
         e.last_probe_at = last_probe_at as u64;
         e.external_path_viable = external_path_viable;
         e.no_viable_rounds = no_viable_rounds as u32;
+        e.suppressed_probe_rounds = suppressed_probe_rounds as u64;
         e.change_detected = v
             .get("change_detected")
             .and_then(Value::as_bool)
@@ -635,6 +647,47 @@ mod tests {
         let mut bad2 = v.clone();
         bad2.set("rounds", Value::Num(-1.0));
         assert!(Engine::from_json(e.config.clone(), e.context, &bad2).is_none());
+    }
+
+    #[test]
+    fn snapshot_keeps_current_config_thresholds_and_suppressed_rounds() {
+        let mut e = test_engine();
+        e.config.min_confidence = 0.7;
+        e.config.lkg_window_secs = 120;
+        e.config.circuit_k = 5;
+        let wi = ProbeEvidence {
+            tcp_ok: Some(false),
+            tls_ok: Some(false),
+            external_all_failed: Some(true),
+            timestamp: 10,
+            ..ProbeEvidence::default()
+        };
+        e.observe_evidence(wi.clone());
+        e.observe_evidence(ProbeEvidence {
+            timestamp: 70,
+            ..wi
+        });
+        e.note_probe_suppressed();
+        e.note_probe_suppressed();
+        let v = e.to_json();
+        // Current UCI config has different thresholds than the saved engine.
+        let mut cfg = e.config.clone();
+        cfg.min_confidence = 0.8;
+        cfg.lkg_window_secs = 90;
+        cfg.circuit_k = 2;
+        let restored = Engine::from_json(cfg, e.context, &v).unwrap();
+        assert_eq!(restored.classifier.min_confidence, 0.8);
+        assert_eq!(restored.safety.config.confirm_window_secs, 90);
+        assert_eq!(restored.safety.config.circuit_k, 2);
+        assert_eq!(restored.suppressed_probe_rounds, 2);
+        // Suppressed recovery cooldown must still work after restore: it needs
+        // the persisted suppressed count, not a reset to zero.
+        assert!(restored.probes_suppressed());
+        assert!(restored.probe_due(700));
+        assert!(!restored.probe_due(600));
+        let mut bad = v.clone();
+        bad.set("suppressed_probe_rounds", Value::Num(-1.0));
+        assert!(Engine::from_json(restored.config.clone(), e.context, &bad).is_none());
     }
 
     #[test]

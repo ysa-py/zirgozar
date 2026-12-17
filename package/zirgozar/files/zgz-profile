@@ -41,7 +41,14 @@ EVENTS="$WROOT/events.log"
 TAB="$(printf '\t')"
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
-now() { date +%s; }
+now() {
+	# ZGZ_NOW_FILE is a test hook for a deterministic clock; unset in production.
+	if [ -n "${ZGZ_NOW_FILE:-}" ] && [ -r "$ZGZ_NOW_FILE" ]; then
+		cat "$ZGZ_NOW_FILE"
+	else
+		date +%s
+	fi
+}
 lines() { _l="$(grep -c . "$1" 2>/dev/null)" || true; echo "${_l:-0}"; }
 
 # ------------------------------------------------------------------ plan

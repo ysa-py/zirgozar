@@ -21,6 +21,15 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- test(route-monitor): the restart-budget test now advances an optional
+  test-only clock file (`ZGZ_NOW_FILE`; production keeps real `date +%s`), so
+  cooldown and backoff checks do not depend on slow-host tick duration.
+- fix(zgz-brain): snapshot restore keeps the current UCI `min_confidence`,
+  `lkg_window_secs` and `circuit_k` instead of snapshot defaults, restores
+  `suppressed_probe_rounds`, and persists the safety change-rate-limit
+  timestamp and each bandit arm's consecutive-failure streak. Older snapshots
+  still load. `zgz-gt-provision` now reports directory fsync failures when it
+  saves state, so a state write is not called durable when the sync failed.
 - feat(zgz-brain): optional `probe_http_target` UCI key gives the throughput
   collapse probe its own plain-HTTP `host:port` endpoint. When it is empty the
   old first-TLS-target fallback is unchanged. With only `probe_http_target`

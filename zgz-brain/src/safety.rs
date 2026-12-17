@@ -268,6 +268,13 @@ impl Safety {
                 .unwrap_or(Value::Null),
         );
         o.set(
+            "last_change_at",
+            match self.last_change_at {
+                Some(t) => Value::Num(t as f64),
+                None => Value::Null,
+            },
+        );
+        o.set(
             "pending",
             match &self.pending {
                 Some(p) => {
@@ -326,6 +333,18 @@ impl Safety {
             .get("last_commit_id")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // `last_change_at` was added later; an older snapshot without it
+        // stays valid and simply has no rate-limit timestamp.
+        s.last_change_at = match v.get("last_change_at") {
+            None | Some(Value::Null) => None,
+            Some(x) => {
+                let t = x.as_f64()?;
+                if !t.is_finite() || t < 0.0 {
+                    return None;
+                }
+                Some(t as u64)
+            }
+        };
         if let Some(p) = v.get("pending") {
             if let Some(obj) = p.as_object() {
                 let candidate_id = obj.get("candidate_id")?.as_str()?.to_string();
@@ -443,5 +462,36 @@ mod tests {
         s.confirm(110).unwrap();
         assert_eq!(s.begin_change("b", 200), Err(SafetyError::ChangePending));
         assert!(s.begin_change("b", 400).is_ok());
+    }
+
+    #[test]
+    fn change_rate_limit_and_failure_state_survive_snapshot_round_trip() {
+        let mut s = Safety::new(SafetyConfig {
+            min_change_interval_secs: 300,
+            ..SafetyConfig::default()
+        });
+        s.begin_change("a", 1000).unwrap();
+        s.confirm(1010).unwrap();
+        let v = s.to_json();
+        let mut s2 = Safety::from_json(&v).unwrap();
+        assert_eq!(s2.last_change_at, Some(1000));
+        // Restored state must still rate-limit a new change after a restart.
+        assert_eq!(s2.begin_change("b", 1100), Err(SafetyError::ChangePending));
+        assert!(s2.begin_change("b", 1300).is_ok());
+        // A negative persisted timestamp rejects the snapshot.
+        let mut bad = v.clone();
+        bad.set("last_change_at", Value::Num(-5.0));
+        assert!(Safety::from_json(&bad).is_none());
+        // An older snapshot without the field still loads.
+        let mut old = Value::obj();
+        if let Some(map) = v.as_object() {
+            for (k, val) in map {
+                if k != "last_change_at" {
+                    old.set(k, val.clone());
+                }
+            }
+        }
+        assert!(old.get("last_change_at").is_none());
+        assert!(Safety::from_json(&old).is_some());
     }
 }

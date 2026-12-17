@@ -22,7 +22,8 @@ Last verified local commit before this change set: `d685df5`.
 |---|---|---|
 | Rust formatting | `cd zgz-brain && cargo fmt --check` | pass |
 | Rust lints | `cargo clippy --locked --all-targets -- -D warnings` | pass |
-| Rust unit tests | `cargo test --locked --offline` (lib) | 105 passed, 0 failed |
+| Rust unit tests | `cargo test --locked --offline` (lib) | 107 passed, 0 failed |
+| Snapshot persistence | `engine::tests::snapshot_keeps_current_config_thresholds_and_suppressed_rounds`, `safety::tests::change_rate_limit_and_failure_state_survive_snapshot_round_trip`, `bandit::tests::json_round_trip` | pass: current UCI thresholds win on load; suppressed rounds, change rate limit and failure streak survive snapshot round trip; old snapshots without new fields still load |
 | HTTP throughput probe target | `probe::tests::explicit_http_probe_target_is_used_without_tls_target`, `throughput_falls_back_to_tls_target_when_http_target_unset` (loopback fast-then-stalled server) | pass: explicit `probe_http_target` works without a TLS target; empty setting keeps the old TLS-target fallback |
 | Rust CLI integration tests | `cargo test --locked --offline` (`tests/cli.rs`) | 12 passed, 0 failed |
 | Safe-mode load precedence | `cli::snapshot_cannot_clear_newer_safe_mode_for_probe` plus engine/safety/daemon unit tests | pass: UCI `safe_mode=1` and `--safe-mode` win over an old `safe_mode=false` snapshot; no connection, state unchanged |
@@ -41,7 +42,8 @@ Last verified local commit before this change set: `d685df5`.
 | Probe safety gate smoke (musl binary) | `probe --json` with `enabled=1, safe_mode=1` and with `enabled=0` | `probed:false`, no state directory created |
 | New init script syntax | `sh -n package/zirgozar/files/zirgozar-brain.init` | pass (not run under procd) |
 | Deterministic simulation, 50 seeds | `zgz-brain simulate --seeds 50` | 249/250 phases recovered (max N = 50), whitelist safe 50/50, management selectable 50/50, 1 reported binomial miss |
-| Full host test suite | `sh test/run.sh` | exit 0, 1,984 assertions passed, 0 failed, 38 suites; 27 explicit skips (no ucode, no xray/openvpn/busybox-awk, no kernel netlink for nft, no package manager/jshn) |
+| Route-monitor test determinism | `sh test/test-profile-monitor.sh` | 64 passed, 0 failed; uses the optional test-only `ZGZ_NOW_FILE` clock so restart cooldown/backoff assertions do not depend on tick duration |
+| Full host test suite | `sh test/run.sh` | exit 0, 1,984 assertions passed, 0 failed, 37 suites; 22 explicit skip lines (no ucode, no xray/openvpn/busybox-awk, no kernel netlink for nft, no package manager/jshn, no usign) |
 | Package staging, view strings, translations, ACL/menu | `sh test/test-package.sh` | 345 passed, 0 failed without usign (346 with usign); 1 explicit usign skip |
 | Shell syntax / BusyBox warnings for changed scripts | `sh -n` and ShellCheck 0.11 `--shell=busybox --severity=warning` on `zgz-geo`, `build-zgz-brain.sh`, `test-package.sh`, `test-acl.sh`, `test-rules.sh`, `test-profile-monitor.sh`, `luci.zirgozar` | pass (rc 0; `luci.zirgozar` has only the pre-existing line-510 SC2034 baseline) |
 | i18n catalog completeness/format | `node test/test-i18n.js` | pass |

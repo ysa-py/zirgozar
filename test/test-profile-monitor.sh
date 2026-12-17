@@ -169,6 +169,11 @@ trap 'kill $SITE $WP_c_tor $WP_c_psiphon 2>/dev/null' EXIT
 		"$PSI" C_PSIPHON_AETHER_OUTPUT c-psiphon "$WP_c_psiphon" "$(cat "$WR/c-psiphon/start")" "$(date +%s)"
 } > "$WR/port-manifest.tsv"
 
+# A deterministic clock: restart cooldown/backoff assertions must not depend on
+# how long a real probe tick takes on a slow host. The hook is unset in production.
+export ZGZ_NOW_FILE="$RIG/now"
+date +%s > "$ZGZ_NOW_FILE"
+advance() { _n="$(cat "$ZGZ_NOW_FILE")"; echo $((_n + $1)) > "$ZGZ_NOW_FILE"; }
 J() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
 S() { "$P" status json > "$RIG/s.json" 2>"$RIG/s.err"; }
 RS() { J "[r for r in d['routes'] if r['route']=='$1'][0]$2" < "$RIG/s.json"; }
@@ -190,7 +195,7 @@ check "$(alive "$WP_c_tor")$(alive "$WP_c_psiphon")" alivealive 'an idle route i
 echo "== the exit address is measured, and a change is reported"
 check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 203.0.113.7 'the address the world sees is measured through the route'
 printf '198.51.100.9\n' > "$RIG/egress.txt"
-sleep 1.2
+advance 2
 tick; S
 check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 198.51.100.9 'a new exit address is measured on the next tick'
 check "$(RS C_TOR_REVERSE_OUT "['egress_prev']")" 203.0.113.7 'the previous address is kept, not overwritten'
@@ -218,9 +223,8 @@ mode "$TOR" ok
 
 echo "== a spent restart budget is re-armed on a clock, never in a burst"
 rig_set route_restart_max 1
-# One tick takes a few seconds (real worker probes). 7 s keeps the second tick
-# inside the cooldown with margin, while staying well below the 20 s backoff
-# for one restart so re-arming cannot double-restart in the same tick.
+# 7 s keeps the second tick inside the cooldown, while staying below the 10 s
+# backoff for a fresh restart so re-arming cannot double-restart in one tick.
 rig_set route_restart_cooldown 7
 rig_set route_quarantine_secs 10
 mode "$TOR" fail
@@ -231,12 +235,12 @@ check "$(alive "$WP_c_tor")" gone 'the restart really ended the process'
 start_worker c-tor "$TOR"
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a spent budget stops the restarts'
-sleep 6
+advance 7
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 0 'the budget is re-armed once the cooldown has passed'
 check "$("$P" events | grep -c 'restart budget re-armed after 7s')" 1 'and the re-arming is in the event log'
 check "$(alive "$WP_c_tor")" alive 're-arming alone kills nothing: the backoff still applies'
-sleep 9
+advance 10
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
 mode "$TOR" ok

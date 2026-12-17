@@ -100,8 +100,9 @@ func oneLine(value string) string {
 	return out
 }
 
-// writeFileAtomic writes data to a private temporary file in the same
-// directory, fsyncs it, renames it over path and fsyncs the directory.
+// writeFileAtomic writes data to a temporary file in the same directory,
+// fsyncs it, renames it over path and fsyncs the directory. A directory sync
+// failure is reported: without it the rename is not proven durable.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -136,9 +137,17 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		_ = os.Remove(name)
 		return err
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("cannot open state directory for sync: %w", err)
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return fmt.Errorf("cannot sync state directory: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("cannot close state directory: %w", closeErr)
 	}
 	return nil
 }
