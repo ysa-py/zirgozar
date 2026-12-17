@@ -194,6 +194,14 @@ impl ProbeEvidence {
             Some(crate::json::Value::Bool(b)) => Some(*b),
             Some(_) => return None,
         };
+        let samples = v.get("samples")?.as_f64()?;
+        let timestamp = v.get("timestamp")?.as_f64()?;
+        if !samples.is_finite() || samples < 0.0 || samples > 255.0 {
+            return None;
+        }
+        if !timestamp.is_finite() || timestamp < 0.0 {
+            return None;
+        }
         Some(ProbeEvidence {
             tcp_ok: opt("tcp_ok")?,
             tls_ok: opt("tls_ok")?,
@@ -206,8 +214,8 @@ impl ProbeEvidence {
             active_probe_indicator: opt("active_probe_indicator")?,
             external_all_failed: opt("external_all_failed")?,
             label,
-            samples: v.get("samples")?.as_f64()? as u8,
-            timestamp: v.get("timestamp")?.as_f64()? as u64,
+            samples: samples as u8,
+            timestamp: timestamp as u64,
             summary: v
                 .get("summary")
                 .and_then(crate::json::Value::as_str)
@@ -698,6 +706,27 @@ mod tests {
         assert_eq!(ev.throughput_collapse, Some(true), "{ev:?}");
         assert!(ev.summary.contains("throughput"), "{}", ev.summary);
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn evidence_json_rejects_negative_or_oversized_counts() {
+        let ev = ProbeEvidence {
+            samples: 1,
+            timestamp: 10,
+            summary: "probe".into(),
+            ..ProbeEvidence::default()
+        };
+        let base = ev.to_json();
+        let mut bad = base.clone();
+        bad.set("samples", crate::json::Value::Num(-1.0));
+        assert!(ProbeEvidence::from_json(&bad).is_none());
+        let mut bad = base.clone();
+        bad.set("samples", crate::json::Value::Num(300.0));
+        assert!(ProbeEvidence::from_json(&bad).is_none());
+        let mut bad = base.clone();
+        bad.set("timestamp", crate::json::Value::Num(-1.0));
+        assert!(ProbeEvidence::from_json(&bad).is_none());
+        assert!(ProbeEvidence::from_json(&base).is_some());
     }
 
     #[test]

@@ -137,8 +137,10 @@ unsupported target is reported as built.
   and DoH/DoT (which need a TLS stack) are not implemented. DoH/DoT was not
   hand-rolled because the crate has zero external dependencies and no audited
   TLS client. The geo downloader supports optional SHA-256 checksums
-  (`geoip_sha256`, `geosite_sha256`) with last-known-good fallback and
-  `zgz-geo verify`; there is no signed remote manifest yet.
+  (`geoip_sha256`, `geosite_sha256`) with last-known-good fallback, optional
+  detached OpenWrt `usign` signatures (`geo_sign_key`, `geoip_sig_url`,
+  `geosite_sig_url`) with last-known-good fallback, and `zgz-geo verify`;
+  the default upstream publishes checksums but no signatures yet.
 - The procd daemon service (`/etc/init.d/zirgozar-brain`) is optional and not
   enabled by default. It starts a loop only when the binary exists and
   `brain.enabled=1`; with `enabled=0` no process starts. Each cycle re-reads

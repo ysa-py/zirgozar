@@ -2597,8 +2597,10 @@ method_brain_action() {
 			_b_out="$(gt_capture 15 "$BRAIN_BIN" probe --json --config "$BRAIN_CONFIG")"
 			;;
 		safe-mode)
-			uci -q set "zirgozar.brain.safe_mode=1" 2>/dev/null
-			uci -q commit zirgozar 2>/dev/null
+			if ! uci -q set "zirgozar.brain.safe_mode=1" 2>/dev/null || ! uci -q commit zirgozar 2>/dev/null; then
+				fail 'safe mode could not be saved to UCI'
+				return 0
+			fi
 			_b_out="$(gt_capture 5 "$BRAIN_BIN" safe-mode --json --config "$BRAIN_CONFIG")"
 			;;
 		reset)

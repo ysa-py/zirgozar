@@ -188,12 +188,24 @@ sed -i 's/^n="${ZGZ_WORKER_DIR##\*\/}".*$/&\n[ -z "$ZGZ_FAKE_HOLD" ] || { printf
 rm -rf "$ZGZ_RUN/workers"
 ZGZ_FAKE_HOLD=1 "$P" run c-tor >/dev/null 2>&1 &
 HOLD=$!
-sleep 2
+# Wait (bounded) for the background worker to publish its manifest row instead
+# of assuming a fixed sleep is enough on a loaded host.
+_i=0
+while [ "$_i" -lt 100 ]; do
+	[ "$(awk -F'\t' '$4 == "c-tor" { print $9 }' "$ZGZ_RUN/workers/port-manifest.tsv" 2>/dev/null | sort -u)" = running ] && break
+	sleep 0.1
+	_i=$((_i + 1))
+done
 check "$(awk -F'\t' '$4 == "c-tor" { print $9 }' "$ZGZ_RUN/workers/port-manifest.tsv" | sort -u)" running 'the port manifest records a live worker as running'
 check "$(awk -F'\t' '$4 == "c-tor" && $6 != "-" && $7 != "-" { n++ } END { print (n > 0) }' "$ZGZ_RUN/workers/port-manifest.tsv")" 1 'the manifest records owner pid and process start identity'
 check "$(awk -F'\t' '$4 == "c-psiphon" { print $9 }' "$ZGZ_RUN/workers/port-manifest.tsv" | sort -u)" '' 'a worker that was never started has no manifest rows claiming otherwise'
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null
-sleep 1
+_i=0
+while [ "$_i" -lt 100 ]; do
+	[ "$("$P" ports | awk -F'\t' '$4 == "c-tor" { print $9 }' | sort -u)" = released ] && break
+	sleep 0.1
+	_i=$((_i + 1))
+done
 check "$("$P" ports | awk -F'\t' '$4 == "c-tor" { print $9 }' | sort -u)" released 'after the worker dies its ports are reported released'
 # AETHER_* in the caller's environment must not reach a worker
 AETHER_TOR=reverse AETHER_PSIPHON=reverse "$P" run c-tor >/dev/null 2>&1

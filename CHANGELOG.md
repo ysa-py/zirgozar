@@ -21,6 +21,22 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(zgz-brain): `StateStore::load` now checks the snapshot size from file
+  metadata before reading it, so an oversized file cannot be loaded into
+  memory on a small router. Atomic snapshot writes now return directory
+  open/sync errors instead of ignoring them, so a write is not reported
+  durable when the rename was not synced. `probe_dns_expected` validates and
+  deduplicates IP addresses (invalid entries are ignored with a warning),
+  `doctor --fix` refuses a `state_dir` path that is a regular file without
+  changing it, and probe evidence JSON rejects negative/oversized `samples`
+  and negative `timestamp`. The rpcd `safe-mode` action now reports an error
+  when the UCI set/commit fails. Older snapshots remain valid.
+- fix(build): `build/make-sbom.py` now recognises table-form dependencies
+  (`[dependencies.NAME]`) instead of describing such a crate as std-only, and
+  reads the package version only from `[package]`.
+- test(profiles): the live-worker manifest assertions now poll with a bounded
+  timeout instead of fixed sleeps, so a loaded host does not fail the test
+  before the worker publishes its manifest row.
 - test(route-monitor): the restart-budget test now advances an optional
   test-only clock file (`ZGZ_NOW_FILE`; production keeps real `date +%s`), so
   cooldown and backoff checks do not depend on slow-host tick duration.

@@ -434,6 +434,9 @@ pub fn fix(cfg: &BrainConfig, state_path: &Path) -> Result<Vec<String>, String> 
         crate::state::ensure_private_dir(dir).map_err(|e| format!("{e}"))?;
         actions.push(format!("created private state directory {}", cfg.state_dir));
     } else {
+        if !dir.is_dir() {
+            return Err("brain.state_dir exists but is not a directory".into());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -667,6 +670,22 @@ mod tests {
                 0o600
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fix_refuses_state_dir_that_is_a_file() {
+        let dir = temp_dir("notdir");
+        let state = dir.join("state");
+        std::fs::write(&state, b"not a directory").unwrap();
+        let cfg = BrainConfig {
+            state_dir: state.to_string_lossy().to_string(),
+            ..BrainConfig::default()
+        };
+        let path = state.join("state.json");
+        assert!(fix(&cfg, &path).is_err());
+        // The file must be preserved untouched.
+        assert_eq!(std::fs::read(&state).unwrap(), b"not a directory");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

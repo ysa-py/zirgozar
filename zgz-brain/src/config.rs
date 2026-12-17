@@ -237,12 +237,20 @@ impl BrainConfig {
                             }
                         }
                         "probe_dns_expected" => {
-                            cfg.probe_dns_expected = value
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string)
-                                .collect()
+                            let mut expected = Vec::new();
+                            for item in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                                if item.parse::<std::net::IpAddr>().is_ok() {
+                                    if !expected.contains(&item.to_string()) {
+                                        expected.push(item.to_string());
+                                    }
+                                } else {
+                                    cfg.warnings.push(
+                                        "brain.probe_dns_expected: invalid IP address ignored"
+                                            .into(),
+                                    );
+                                }
+                            }
+                            cfg.probe_dns_expected = expected;
                         }
                         "context_asn" => {
                             if value.is_empty() {
@@ -512,6 +520,20 @@ config brain 'brain'
         assert!(c.ctx_asn.is_none());
         assert_eq!(c.ctx_access, AccessType::Unknown);
         assert_eq!(c.warnings.len(), 5, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn dns_expected_rejects_non_ip_entries() {
+        let text = r#"
+config brain 'brain'
+	option probe_dns_expected '93.184.216.34, not-an-ip, 93.184.216.34, 2606:2800:220:1:248:1893:25c8:1946'
+"#;
+        let c = BrainConfig::from_uci(text);
+        assert_eq!(c.probe_dns_expected.len(), 2);
+        assert_eq!(c.probe_dns_expected[0], "93.184.216.34");
+        assert!(c.probe_dns_expected[1].contains(':'));
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+        assert!(c.warnings[0].contains("probe_dns_expected"));
     }
 
     #[test]

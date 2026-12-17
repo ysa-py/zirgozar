@@ -31,15 +31,21 @@ def rust_crate(root):
         return None
     version = "0.0.0"
     deps_empty = True
+    in_package = False
     in_deps = False
     with open(cargo, "r", encoding="utf-8") as f:
         for line in f:
             s = line.strip()
-            if s.startswith("version"):
-                version = s.split("=", 1)[1].strip().strip('"')
             if s.startswith("["):
-                in_deps = s == "[dependencies]"
-            elif in_deps and s and not s.startswith("#"):
+                in_package = s == "[package]"
+                # Any [dependencies] or [dependencies.NAME] table counts.
+                in_deps = s == "[dependencies]" or s.startswith("[dependencies.")
+                continue
+            if not s or s.startswith("#"):
+                continue
+            if in_package and s.startswith("version") and "=" in s:
+                version = s.split("=", 1)[1].strip().strip('"')
+            elif in_deps:
                 deps_empty = False
     return version, deps_empty
 

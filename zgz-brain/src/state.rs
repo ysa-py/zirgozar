@@ -144,6 +144,18 @@ impl StateStore {
         let Some(path) = self.path.clone() else {
             return Err(StateError::Missing);
         };
+        // Check the size before reading so an oversized snapshot cannot be
+        // loaded into memory on a small router.
+        let meta = std::fs::metadata(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                StateError::Missing
+            } else {
+                StateError::Io(e.to_string())
+            }
+        })?;
+        if meta.len() as usize > MAX_SNAPSHOT_BYTES {
+            return Err(StateError::TooLarge(meta.len() as usize));
+        }
         let encoded = std::fs::read_to_string(&path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 StateError::Missing
@@ -251,9 +263,10 @@ fn write_atomic_inner(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
         }
         std::fs::rename(&tmp, path)?;
-        if let Ok(d) = std::fs::File::open(parent) {
-            let _ = d.sync_all();
-        }
+        // The rename is only durable once the directory entry is synced.
+        // Report open/sync failures instead of silently claiming durability.
+        let dir = std::fs::File::open(parent)?;
+        dir.sync_all()?;
         Ok(())
     })();
     if write_result.is_err() {
@@ -361,6 +374,21 @@ mod tests {
         let dir = temp_dir("missing");
         let mut store = StateStore::new(dir.join("absent.json"));
         assert_eq!(store.load(), Err(StateError::Missing));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn store_load_rejects_oversized_file() {
+        let dir = temp_dir("oversized");
+        let path = dir.join("state.json");
+        // One byte over the cap must be rejected before the file is read.
+        let big = vec![b'x'; MAX_SNAPSHOT_BYTES + 1];
+        std::fs::write(&path, &big).unwrap();
+        let mut store = StateStore::new(&path);
+        assert_eq!(
+            store.load(),
+            Err(StateError::TooLarge(MAX_SNAPSHOT_BYTES + 1))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
