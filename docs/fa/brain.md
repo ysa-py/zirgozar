@@ -22,9 +22,28 @@
 - هدف‌ها را در UCI تنظیم کنید: `probe_tcp_targets`، `probe_tls_targets`، `probe_udp_targets`، `probe_dns_server`، `probe_dns_name`، `probe_dns_expected`.
 - هر کاوش زمان محدود، سقف تلاش، محدودیت نرخ و حجم محدود دارد. فقط نقطه‌هایی را تست کنید که اجازه تست آن‌ها را دارید.
 
+## سرویس پس‌زمینه اختیاری
+
+سرویس `zirgozar-brain` در `/etc/init.d/zirgozar-brain` هست ولی به طور پیش‌فرض فعال نیست. فقط وقتی برنامه نصب باشد و `brain.enabled=1` باشد اجرا می‌شود. اگر `enabled=0` باشد هیچ پردازه‌ای اجرا نمی‌شود. هر دور تنظیم‌ها را از UCI می‌خواند، در حالت ایمن کاوش نمی‌کند، فاصله کاوش را رعایت می‌کند و فقط به هدف‌های تنظیم‌شده کاوش می‌کند.
+
+برای فعال کردن:
+
+```sh
+/etc/init.d/zirgozar-brain enable
+/etc/init.d/zirgozar-brain start
+```
+
+## عیب‌یابی و ابزارها
+
+- `zgz-brain doctor --json`: بررسی تنظیم‌ها، مجوز پوشه حالت، اعتبار snapshot، حالت ایمن و هدف‌های کاوش. هیچ بسته‌ای نمی‌فرستد و UCI را تغییر نمی‌دهد.
+- `zgz-brain quick-fix --json`: فقط اصلاح‌های محلی امن: ساخت یا خصوصی‌کردن پوشه حالت (0700)، حذف فایل موقت باقی‌مانده و کنار گذاشتن snapshot خراب با پسوند `.corrupt` (مجوز 0600). snapshot اصلی پاک نمی‌شود.
+- `zgz-brain snapshot --out PATH` و `zgz-brain restore --from PATH`: ذخیره و بازگردانی snapshot با چک‌سام. فایل خراب رد می‌شود.
+- `zgz-brain support-bundle --json`: گزارش محلی بدون رمز و توکن برای پشتیبانی.
+- دو روش rpcd هم اضافه شد: `doctor` و `quick-fix`.
+
 ## محدودیت‌ها
 
-- این نسخه حلقه دائمی پس‌زمینه ندارد. کاوش با دستور یا دکمه صفحه اجرا می‌شود.
+- سرویس procd فقط روی میزبان با `sh -n` بررسی نحوی شده و روی OpenWrt واقعی اجرا نشده است.
 - اندازه‌گیری روی روتر واقعی، شبیه‌ساز QEMU و شبکه واقعی ایران انجام نشده است.
 - خروجی شبیه‌ساز فرض‌های مهندسی است و اندازه‌گیری شبکه واقعی نیست.
 - مقایسه DNS با DoH/DoT، تحلیل کامل QUIC و به‌روزرسانی امضاشده داده جغرافیایی هنوز پیاده نشده است.
@@ -38,6 +57,12 @@ zgz-brain probe --json
 zgz-brain safe-mode
 zgz-brain reset
 zgz-brain export
+zgz-brain daemon --once --json
+zgz-brain doctor --json
+zgz-brain quick-fix --json
+zgz-brain snapshot --out /tmp/brain.snap
+zgz-brain restore --from /tmp/brain.snap
+zgz-brain support-bundle --json
 zgz-brain simulate --seeds 50
 ```
 

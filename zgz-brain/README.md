@@ -22,8 +22,17 @@ zgz-brain probe [--json]      one bounded probe round; no target => no traffic
 zgz-brain reset               reset learned state (safe mode/safety kept)
 zgz-brain export              redacted JSON snapshot
 zgz-brain safe-mode           stop adaptive changes, keep management access
+zgz-brain daemon [--once]    opt-in probe loop; only when brain.enabled=1
+zgz-brain doctor [--fix]      local checks; --fix applies safe local repairs
+zgz-brain quick-fix           alias for doctor --fix
+zgz-brain snapshot --out P    save a checksummed copy of current state
+zgz-brain restore --from P    restore a checksummed snapshot file
+zgz-brain support-bundle      redacted local diagnostics (no secrets)
 zgz-brain simulate [--seeds N] deterministic regime-shift simulation (offline)
 ```
+
+Options include `--once` (daemon: one cycle and exit), `--fix` (doctor),
+`--out PATH` (snapshot), `--from PATH` (restore).
 
 Options: `--config PATH` (default `/etc/config/zirgozar`), `--state-dir PATH`
 (override `brain.state_dir`), `--safe-mode`, `--json`, `--version`, `--help`.
@@ -105,8 +114,16 @@ stays fully functional. No unsupported target is reported as built.
   MIPS, RISC-V were not executed in the development environment.
 - Probe implementations cover the signals listed above; full QUIC handshakes,
   DoH/DoT comparison and signed geo-data refresh are not implemented yet.
-- There is no daemon loop yet: `probe` runs on demand (CLI or LuCI button) and
-  state is persisted between invocations. `zgz-brain probe` performed directly
-  by an administrator is an explicit action, not a background daemon.
+- The procd daemon service (`/etc/init.d/zirgozar-brain`) is optional and not
+  enabled by default. It starts a loop only when the binary exists and
+  `brain.enabled=1`; with `enabled=0` no process starts. Each cycle re-reads
+  UCI, sends no probe in safe mode, honours the whitelist recovery cooldown and
+  probes only configured targets. The service was syntax-checked on the host
+  only and has not been run under OpenWrt procd yet.
+- `doctor` / `quick-fix` cover local state: config warnings, state-directory
+  permissions, snapshot validity, safe mode and probe-target presence. They
+  never send traffic and never change UCI. `quick-fix` only creates or tightens
+  the private state directory, removes stale atomic-write temp files and
+  quarantines an invalid snapshot beside the original (mode 0600).
 - The classifier priors and simulator probabilities are engineering
   assumptions, not measurements of any real ISP or censorship system.

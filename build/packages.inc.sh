@@ -108,6 +108,9 @@ stage_zgz() {
 	install -m 0755 "$f/zirgozar-dns.init" "$i/etc/init.d/zirgozar-dns"
 	install -m 0755 "$f/zirgozar-server.init" "$i/etc/init.d/zirgozar-server"
 	install -m 0755 "$f/zirgozar-killswitch.init" "$i/etc/init.d/zirgozar-killswitch"
+	# Optional zgz-brain daemon service; not enabled by default and exits at once
+	# when the optional binary is absent or brain.enabled=0.
+	install -m 0755 "$f/zirgozar-brain.init" "$i/etc/init.d/zirgozar-brain"
 	install -d "$i/etc/hotplug.d/firewall"
 	install -m 0755 "$f/zirgozar-killswitch.hotplug" "$i/etc/hotplug.d/firewall/90-zirgozar-killswitch"
 	install -m 0644 "$f/zgz-common.sh" "$i/usr/libexec/zgz-common.sh"

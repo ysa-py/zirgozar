@@ -87,6 +87,7 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/zirgozar-dns.init $(1)/etc/init.d/zirgozar-dns
 	$(INSTALL_BIN) ./files/zirgozar-server.init $(1)/etc/init.d/zirgozar-server
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.init $(1)/etc/init.d/zirgozar-killswitch
+	$(INSTALL_BIN) ./files/zirgozar-brain.init $(1)/etc/init.d/zirgozar-brain
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/firewall
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.hotplug $(1)/etc/hotplug.d/firewall/90-zirgozar-killswitch
 

@@ -34,6 +34,13 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
   aarch64, armv7, riscv64 via `build/build-zgz-brain.sh`; other targets skip
   cleanly), UCI `brain` section, ACL/menu/navigation entries, Persian/Chinese/
   Russian translations.
+- feat(zgz-brain): opt-in procd service `/etc/init.d/zirgozar-brain`
+  (not enabled by default; exits unless binary present and `brain.enabled=1`),
+  `daemon` loop command (`--once` for one cycle), `doctor` / `quick-fix`
+  safe local repairs (state dir 0700, stale temp files, quarantine invalid
+  snapshot as `.corrupt` mode 0600), checksummed `snapshot --out` /
+  `restore --from`, redacted `support-bundle`, and rpcd actions `doctor` /
+  `quick-fix`. Inventory check now treats counts as monotonic.
 - Compatibility: `compat/feature-inventory.json` + `tools/feature-inventory`
   gate in `.github/workflows/brain.yml`; reports `AUDIT-REPORT.md`, `STATUS.md`,
   `THREAT-MODEL.md`, `MIGRATION.md`, `BENCHMARKS.md`,

@@ -2592,6 +2592,12 @@ method_brain_action() {
 		reset)
 			_b_out="$(gt_capture 5 "$BRAIN_BIN" reset --json --config "$BRAIN_CONFIG")"
 			;;
+		doctor)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" doctor --json --config "$BRAIN_CONFIG")"
+			;;
+		quick-fix)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" quick-fix --json --config "$BRAIN_CONFIG")"
+			;;
 		*)
 			fail 'unknown action'
 			return 0

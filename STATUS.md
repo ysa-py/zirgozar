@@ -22,9 +22,11 @@ Last verified local commit before this change set: `d685df5`.
 |---|---|---|
 | Rust formatting | `cd zgz-brain && cargo fmt --check` | pass |
 | Rust lints | `cargo clippy --locked --all-targets -- -D warnings` | pass |
-| Rust unit tests | `cargo test --locked` (lib) | 78 passed, 0 failed |
-| Rust CLI integration tests | `cargo test --locked` (`tests/cli.rs`) | 6 passed, 0 failed |
-| Static musl release build | `cargo build --release --locked --target x86_64-unknown-linux-musl` | pass, 635,568 bytes, gzip 327,744 bytes |
+| Rust unit tests | `cargo test --locked` (lib) | 86 passed, 0 failed |
+| Rust CLI integration tests | `cargo test --locked` (`tests/cli.rs`) | 9 passed, 0 failed |
+| Static musl release build | `cargo build --release --locked --target x86_64-unknown-linux-musl` | pass, 660,144 bytes, gzip 337,169 bytes |
+| New commands smoke test (musl binary) | `doctor --json`, `daemon --once --json`, `snapshot --out`, `restore --from`, `support-bundle --json` against a temporary config | pass, no traffic without targets |
+| New init script syntax | `sh -n package/zirgozar/files/zirgozar-brain.init` | pass (not run under procd) |
 | Deterministic simulation, 50 seeds | `zgz-brain simulate --seeds 50` | 249/250 phases recovered (max N = 50), whitelist safe 50/50, management selectable 50/50, 1 reported binomial miss |
 | Package staging, view strings, translations, ACL/menu | `sh test/test-package.sh` | 344 passed, 0 failed |
 | i18n catalog completeness/format | `node test/test-i18n.js` | pass |
@@ -57,8 +59,8 @@ Last verified local commit before this change set: `d685df5`.
 | OpenWrt 23.05/24.10/25.12 QEMU install, firewall, LKG rollback, 64/128 MB memory profiles | No QEMU/OpenWrt environment | Boot x86_64 and armsr images, install package, run `zgz-brain status/probe/simulate`, record logs |
 | Physical router (mipsel/arm/aarch64) and real Iranian ISP measurements | No hardware/network | Measure per-ASN with explicit probe targets; update priors only from measured outcomes |
 | Rust builds for arm/aarch64/riscv64/mips/loongarch | Only x86_64 musl built; mips/loongarch lack stable Rust std | Build arm/aarch64/riscv64 in CI; decide nightly build-std for mips after review |
-| Long-running daemon loop / procd service for zgz-brain | Not implemented (CLI + rpcd action only) | Add opt-in procd loop with bounded interval and LKG gate |
+| Procd daemon service run on OpenWrt | Init script added and syntax-checked only; no OpenWrt/procd environment | Enable `/etc/init.d/zirgozar-brain` on an x86_64/QEMU image with `brain.enabled=1`, watch a probe cycle |
 | LuCI page visual/browser check | Not opened in a browser | Open `/cgi-bin/luci/admin/services/zirgozar/brain` on a router, click each action |
-| DoH/DoT DNS integrity, QUIC handshake, signed geo-data refresh, full 16-check doctor/quick-fix catalogue, snapshots/restore, support bundle, Telegram/MCP (all remaining directive scope) | Out of this increment | Implement additively in following increments, test-first |
+| DoH/DoT DNS integrity, QUIC handshake, signed geo-data refresh, Telegram/MCP (remaining directive scope) | Out of this increment | Implement additively in following increments, test-first. (Doctor/quick-fix, snapshot/restore, support bundle and opt-in daemon are now added.) |
 | `dreamboxone/zirgozar`, `Dushnilin/tachyon`, `Dushnilin/tachyon-core` provenance/license verification | Not fetched in this run | Fetch pinned commits, inspect LICENSE files, record ADR; use clean-room only until resolved |
 | CodeQL/SBOM/signed release for `zgz-brain` | Not wired into release.yml yet | Add to release pipeline and verify with a dry-run package build |

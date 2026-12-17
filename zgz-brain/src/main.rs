@@ -1,19 +1,26 @@
 //! `zgz-brain` command-line interface.
 //!
 //! Required commands: `status`, `explain`, `probe`, `reset`, `export` and the
-//! global `--safe-mode` flag. Extra commands (`simulate`) exist for offline
-//! evidence and never touch the network.
+//! global `--safe-mode` flag. Extra commands (`simulate`, `daemon`, `doctor`,
+//! `quick-fix`, `snapshot`, `restore`, `support-bundle`) are local and bounded;
+//! none of them touches the network except an explicit `probe` with configured
+//! targets.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zgz_brain::config::BrainConfig;
 use zgz_brain::context::Context;
+use zgz_brain::daemon;
+use zgz_brain::doctor;
 use zgz_brain::engine::Engine;
 use zgz_brain::json::Value;
 use zgz_brain::probe::{self, ProbeLimits};
 use zgz_brain::simulator;
-use zgz_brain::state::{read_snapshot, StateError, StateStore};
+use zgz_brain::state::{
+    encode, read_snapshot, write_atomic, write_atomic_export, StateError, StateStore,
+};
 use zgz_brain::{explain, privacy, VERSION};
 
 const DEFAULT_CONFIG_PATH: &str = "/etc/config/zirgozar";
@@ -36,6 +43,10 @@ struct Options {
     state_dir: Option<PathBuf>,
     safe_mode: bool,
     seeds: u64,
+    once: bool,
+    fix: bool,
+    out: Option<PathBuf>,
+    from: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -45,12 +56,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
     let mut state_dir: Option<PathBuf> = None;
     let mut safe_mode = false;
     let mut seeds: u64 = 50;
+    let mut once = false;
+    let mut fix = false;
+    let mut out: Option<PathBuf> = None;
+    let mut from: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         match a.as_str() {
             "--json" => json = true,
             "--safe-mode" => safe_mode = true,
+            "--once" => once = true,
+            "--fix" => fix = true,
             "--config" => {
                 i += 1;
                 let p = args.get(i).ok_or("--config needs a path")?;
@@ -60,6 +77,16 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 i += 1;
                 let p = args.get(i).ok_or("--state-dir needs a path")?;
                 state_dir = Some(PathBuf::from(p));
+            }
+            "--out" => {
+                i += 1;
+                let p = args.get(i).ok_or("--out needs a path")?;
+                out = Some(PathBuf::from(p));
+            }
+            "--from" => {
+                i += 1;
+                let p = args.get(i).ok_or("--from needs a path")?;
+                from = Some(PathBuf::from(p));
             }
             "--seeds" => {
                 i += 1;
@@ -92,6 +119,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if safe_mode && command.is_empty() {
         command = "safe-mode".into();
     }
+    if command == "quick-fix" {
+        fix = true;
+        command = "doctor".into();
+    }
     if command.is_empty() {
         command = "status".into();
     }
@@ -102,6 +133,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
         state_dir,
         safe_mode,
         seeds,
+        once,
+        fix,
+        out,
+        from,
     })
 }
 
@@ -116,12 +151,22 @@ fn print_help() {
            reset             Reset learned state (classifier, bandit, tuner)\n  \
            export            Export a redacted JSON snapshot of current state\n  \
            safe-mode         Enter global safe mode (stops adaptive changes)\n  \
+           daemon            Opt-in probe loop (only when brain.enabled=1)\n  \
+           doctor            Local checks (use --fix or quick-fix for safe repairs)\n  \
+           quick-fix         Safe local repairs: state dir, temp files, bad snapshot\n  \
+           snapshot          Save a checksummed copy of current state (--out PATH)\n  \
+           restore           Restore a checksummed snapshot file (--from PATH)\n  \
+           support-bundle    Redacted local diagnostics for support (no secrets)\n  \
            simulate          Run the deterministic regime-shift simulator\n\n\
          Options:\n  \
            --json            Print JSON\n  \
            --config PATH     UCI config file (default {DEFAULT_CONFIG_PATH})\n  \
            --state-dir PATH  Override brain.state_dir\n  \
            --safe-mode       Enter safe mode before running the command\n  \
+           --once            With daemon: run one cycle and exit\n  \
+           --fix             With doctor: apply safe local repairs\n  \
+           --out PATH        With snapshot: destination file\n  \
+           --from PATH       With restore: source snapshot file\n  \
            --seeds N         Simulator seeds (default 50)\n  \
            --version         Print version\n  \
            --help            Print this help"
@@ -143,6 +188,13 @@ fn state_path(cfg: &BrainConfig) -> PathBuf {
     Path::new(&cfg.state_dir).join("state.json")
 }
 
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn load_engine(cfg: &BrainConfig) -> Result<(Engine, bool), String> {
     let path = state_path(cfg);
     let ctx = Context::unknown();
@@ -162,6 +214,187 @@ fn load_engine(cfg: &BrainConfig) -> Result<(Engine, bool), String> {
             Ok((Engine::with_default_arms(cfg.clone(), ctx), false))
         }
     }
+}
+
+fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let path = state_path(cfg);
+    let mut actions: Vec<String> = Vec::new();
+    if opts.fix {
+        actions = doctor::fix(cfg, &path)?;
+    }
+    let findings = doctor::check(cfg, &path);
+    if opts.json {
+        let mut j = Value::obj();
+        j.set(
+            "findings",
+            Value::Arr(findings.iter().map(doctor::Finding::to_json).collect()),
+        );
+        j.set(
+            "fix_actions",
+            Value::Arr(actions.iter().map(|a| Value::Str(a.clone())).collect()),
+        );
+        j.set("ok", Value::Bool(!doctor::has_errors(&findings)));
+        println!("{}", privacy::redact_json(&j).to_json_string());
+    } else {
+        for a in &actions {
+            println!("fixed: {}", privacy::redact_line(a));
+        }
+        for f in &findings {
+            println!(
+                "{} [{}] {}",
+                f.severity.as_str(),
+                f.id,
+                privacy::redact_line(&f.detail)
+            );
+        }
+    }
+    if doctor::has_errors(&findings) {
+        Ok(ExitCode::from(1))
+    } else {
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+fn run_daemon(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    if !cfg.enabled {
+        if opts.json {
+            let mut j = Value::obj();
+            j.set("running", Value::Bool(false));
+            j.set("reason", Value::Str("brain.enabled=0".into()));
+            println!("{}", j.to_json_string());
+        } else {
+            println!("brain.enabled=0; daemon not started");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (mut engine, _) = load_engine(cfg)?;
+    let mut store = StateStore::new(state_path(cfg));
+    loop {
+        let live = load_config(opts);
+        if !live.enabled {
+            if !opts.json && !opts.once {
+                println!("brain.enabled=0; daemon stops");
+            }
+            break;
+        }
+        if live.safe_mode && !engine.safe_mode() {
+            engine.safety.enter_safe_mode();
+        }
+        engine.config = live.clone();
+        let r = daemon::run_cycle(&live, &mut engine, &mut store, now_secs());
+        if opts.json {
+            println!("{}", privacy::redact_json(&r.to_json()).to_json_string());
+        } else {
+            println!(
+                "daemon: probed={} reason={}",
+                r.probed,
+                privacy::redact_line(&r.reason)
+            );
+        }
+        if let Some(e) = &r.save_error {
+            eprintln!(
+                "zgz-brain: could not save state ({})",
+                privacy::redact_line(e)
+            );
+        }
+        if r.stop || opts.once {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(live.probe_interval.clamp(60, 86_400)));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_snapshot(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let out = opts.out.as_ref().ok_or("snapshot needs --out PATH")?;
+    let (engine, _) = load_engine(cfg)?;
+    let encoded = encode(&engine.to_json());
+    write_atomic_export(out, encoded.as_bytes()).map_err(|e| format!("{e}"))?;
+    if opts.json {
+        let mut j = Value::obj();
+        j.set("snapshot", Value::Str(out.to_string_lossy().to_string()));
+        j.set("ok", Value::Bool(true));
+        println!("{}", j.to_json_string());
+    } else {
+        println!("snapshot saved: {}", out.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_restore(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let from = opts.from.as_ref().ok_or("restore needs --from PATH")?;
+    let v = read_snapshot(from).map_err(|e| format!("snapshot rejected: {e}"))?;
+    if Engine::from_json(cfg.clone(), Context::unknown(), &v).is_none() {
+        return Err("snapshot rejected: incompatible or malformed engine state".into());
+    }
+    let encoded = encode(&v);
+    write_atomic(&state_path(cfg), encoded.as_bytes()).map_err(|e| format!("{e}"))?;
+    if opts.json {
+        let mut j = Value::obj();
+        j.set("restored", Value::Bool(true));
+        j.set("from", Value::Str(from.to_string_lossy().to_string()));
+        println!("{}", j.to_json_string());
+    } else {
+        println!("state restored from {}", from.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let (engine, restored) = load_engine(cfg)?;
+    let findings = doctor::check(cfg, &state_path(cfg));
+    let mut config = Value::obj();
+    config.set("enabled", Value::Bool(cfg.enabled));
+    config.set("explore", Value::Bool(cfg.explore));
+    config.set("gamma", Value::Num(cfg.gamma));
+    config.set("probe_interval", Value::Num(cfg.probe_interval as f64));
+    config.set("safe_mode", Value::Bool(cfg.safe_mode));
+    config.set("state_dir", Value::Str(cfg.state_dir.clone()));
+    config.set(
+        "probe_targets_configured",
+        Value::Num(
+            (cfg.probe_tcp_targets.len()
+                + cfg.probe_tls_targets.len()
+                + cfg.probe_udp_targets.len()
+                + usize::from(cfg.probe_dns_server.is_some() && cfg.probe_dns_name.is_some()))
+                as f64,
+        ),
+    );
+    let mut bundle = Value::obj();
+    bundle.set("bundle_version", Value::Num(1.0));
+    bundle.set("version", Value::Str(VERSION.to_string()));
+    bundle.set("generated_at", Value::Num(now_secs() as f64));
+    bundle.set("config", config);
+    bundle.set("snapshot_restored", Value::Bool(restored));
+    bundle.set("status", engine.status_json());
+    bundle.set(
+        "doctor",
+        Value::Arr(findings.iter().map(doctor::Finding::to_json).collect()),
+    );
+    let bundle = privacy::redact_json(&bundle);
+    if opts.json {
+        println!("{}", bundle.to_json_string());
+    } else {
+        println!("zgz-brain support bundle {VERSION}");
+        println!("generated_at: {}", now_secs());
+        println!("snapshot_restored: {restored}");
+        println!(
+            "enabled={} safe_mode={} probe_interval={}",
+            cfg.enabled,
+            engine.safe_mode(),
+            cfg.probe_interval
+        );
+        for f in &findings {
+            println!(
+                "{} [{}] {}",
+                f.severity.as_str(),
+                f.id,
+                privacy::redact_line(&f.detail)
+            );
+        }
+        print!("{}", explain::explain(&engine));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -278,6 +511,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "daemon" => run_daemon(&opts, &cfg),
+        "doctor" => run_doctor(&opts, &cfg),
+        "snapshot" => run_snapshot(&opts, &cfg),
+        "restore" => run_restore(&opts, &cfg),
+        "support-bundle" => support_bundle(&opts, &cfg),
         "simulate" => {
             let phases = simulator::default_phases();
             let suite = simulator::run_suite(opts.seeds, &phases);

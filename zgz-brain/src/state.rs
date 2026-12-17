@@ -190,10 +190,38 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Create the parent directory of an operator-supplied output path with mode
+/// 0700 only when it is new. An existing directory such as /tmp is left as is.
+fn ensure_output_parent(dir: &Path) -> std::io::Result<()> {
+    let existed = dir.exists();
+    std::fs::create_dir_all(dir)?;
+    if !existed {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
 /// Atomic write: same-directory temp file, fsync, mode 0600, rename, fsync dir.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     ensure_private_dir(parent)?;
+    write_atomic_inner(path, bytes)
+}
+
+/// Atomic write to an operator-supplied export path. The existing parent
+/// directory permissions are not changed; the new file itself is mode 0600.
+pub fn write_atomic_export(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    ensure_output_parent(parent)?;
+    write_atomic_inner(path, bytes)
+}
+
+fn write_atomic_inner(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())

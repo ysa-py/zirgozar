@@ -144,6 +144,30 @@ def main(argv):
         old = set(flatten(committed))
         missing = sorted(old - now)
         added = sorted(now - old)
+        # Counters (package file count, test count, translation counts) are
+        # allowed to grow but must never shrink; compare them numerically.
+        for key in ("package_files", "tests_count"):
+            old_n = committed.get(key)
+            new_n = inventory.get(key)
+            if isinstance(old_n, int) and isinstance(new_n, int):
+                missing = [m for m in missing if m != (key, old_n)]
+                added = [a for a in added if a != (key, old_n)]
+                if new_n < old_n:
+                    missing.append((key, f"count shrank from {old_n} to {new_n}"))
+                elif new_n > old_n:
+                    added.append((key, f"count grew from {old_n} to {new_n}"))
+        old_tr = committed.get("translations") or {}
+        new_tr = inventory.get("translations") or {}
+        for name, old_n in old_tr.items():
+            new_n = new_tr.get(name, 0)
+            missing = [m for m in missing if m != ("translations." + name, old_n)]
+            added = [a for a in added if a != ("translations." + name, old_n)]
+            if new_n < old_n:
+                missing.append(("translations." + name, f"count shrank from {old_n} to {new_n}"))
+            elif new_n > old_n:
+                added.append(("translations." + name, f"count grew from {old_n} to {new_n}"))
+        missing = sorted(set(missing))
+        added = sorted(set(added))
         for prefix, item in missing:
             print(f"inventory: MISSING {prefix}: {item}", file=sys.stderr)
         for prefix, item in added:

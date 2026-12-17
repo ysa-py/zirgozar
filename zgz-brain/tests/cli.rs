@@ -257,6 +257,135 @@ fn corrupted_snapshot_is_rejected_and_state_falls_back_safely() {
 }
 
 #[test]
+fn doctor_quick_fix_and_support_bundle_work_locally() {
+    let dir = temp_dir("doctor");
+    let cfg = write_config(&dir, "config brain 'brain'\n\toption enabled '1'\n");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let snap = state.join("state.json");
+    std::fs::write(&snap, b"broken snapshot").unwrap();
+    let base = |cmd: &str| {
+        Command::new(bin())
+            .args([
+                cmd,
+                "--json",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--state-dir",
+                state.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+    };
+    let doc = base("doctor");
+    assert_eq!(doc.status.code(), Some(1));
+    let dtext = String::from_utf8_lossy(&doc.stdout);
+    assert!(dtext.contains("\"severity\":\"error\""), "{dtext}");
+
+    let fix = base("quick-fix");
+    assert!(
+        fix.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fix.stderr)
+    );
+    let ftext = String::from_utf8_lossy(&fix.stdout);
+    assert!(ftext.contains("quarantined"), "{ftext}");
+    assert!(!snap.exists());
+    assert!(state.join("state.json.corrupt").exists());
+
+    let bundle = base("support-bundle");
+    assert!(bundle.status.success());
+    let btext = String::from_utf8_lossy(&bundle.stdout);
+    assert!(btext.contains("\"bundle_version\":1"), "{btext}");
+    assert!(btext.contains("\"doctor\""), "{btext}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_and_restore_roundtrip_and_reject_bad_file() {
+    let dir = temp_dir("snapshot");
+    let cfg = write_config(&dir, "config brain 'brain'\n\toption enabled '1'\n");
+    let state = dir.join("state");
+    let out = dir.join("saved.snap");
+    let run = |args: &[&str]| {
+        Command::new(bin())
+            .args(args)
+            .args([
+                "--config",
+                cfg.to_str().unwrap(),
+                "--state-dir",
+                state.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+    };
+    let save = run(&["snapshot", "--out", out.to_str().unwrap(), "--json"]);
+    assert!(
+        save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    assert!(out.exists());
+    let restore = run(&["restore", "--from", out.to_str().unwrap(), "--json"]);
+    assert!(
+        restore.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restore.stderr)
+    );
+    assert!(state.join("state.json").exists());
+    let st = run(&["status", "--json"]);
+    assert!(String::from_utf8_lossy(&st.stdout).contains("\"snapshot_restored\":true"));
+
+    let bad = dir.join("bad.snap");
+    std::fs::write(&bad, b"not a snapshot").unwrap();
+    let rejected = run(&["restore", "--from", bad.to_str().unwrap()]);
+    assert!(!rejected.status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn daemon_once_stops_when_disabled_and_sends_nothing_without_targets() {
+    let dir = temp_dir("daemon");
+    let off = write_config(&dir, "config brain 'brain'\n\toption enabled '0'\n");
+    let state = dir.join("state");
+    let out = Command::new(bin())
+        .args([
+            "daemon",
+            "--once",
+            "--json",
+            "--config",
+            off.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"running\":false"));
+    assert!(!state.join("state.json").exists());
+
+    let on = write_config(&dir, "config brain 'brain'\n\toption enabled '1'\n");
+    let out2 = Command::new(bin())
+        .args([
+            "daemon",
+            "--once",
+            "--json",
+            "--config",
+            on.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out2.status.success());
+    let text = String::from_utf8_lossy(&out2.stdout);
+    assert!(text.contains("\"probed\":false"), "{text}");
+    assert!(text.contains("no probe targets"), "{text}");
+    assert!(!state.join("state.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn simulate_command_reports_success_with_summary() {
     let dir = temp_dir("sim");
     let out = Command::new(bin())
