@@ -221,15 +221,15 @@ impl Tuner {
             return false;
         }
         let score = score.clamp(0.0, 1.0);
-        let improved = match self.best_score {
+        // Compare against the best known score for this context. A new context
+        // has its own baseline, so a context with a lower best score than
+        // another context can still learn its own known-good.
+        let baseline = self.known_good.get(ctx_key).map(|kg| kg.score);
+        let improved = match baseline {
             None => true,
             Some(b) => score > b + self.min_improvement,
         };
         if improved {
-            self.best = candidate;
-            self.best_score = Some(score);
-            self.last_change_round = round;
-            self.has_changed = true;
             self.known_good.insert(
                 ctx_key.to_string(),
                 KnownGood {
@@ -238,6 +238,16 @@ impl Tuner {
                     updated_at_round: round,
                 },
             );
+            let global_improved = match self.best_score {
+                None => true,
+                Some(b) => score > b + self.min_improvement,
+            };
+            if global_improved {
+                self.best = candidate;
+                self.best_score = Some(score);
+            }
+            self.last_change_round = round;
+            self.has_changed = true;
         }
         improved
     }
@@ -349,7 +359,11 @@ impl Tuner {
                 Some(s)
             }
         };
-        let evaluations = v.get("evaluations")?.as_f64()? as u64;
+        let evaluations = v.get("evaluations")?.as_f64()?;
+        if !evaluations.is_finite() || evaluations < 0.0 || evaluations.fract() != 0.0 {
+            return None;
+        }
+        let evaluations = evaluations as u64;
         let mut t = Tuner {
             best,
             best_score,
@@ -455,6 +469,22 @@ mod tests {
     }
 
     #[test]
+    fn known_good_is_tracked_per_context() {
+        let mut t = Tuner::new();
+        let a = DesyncParams([8, 8, 1, 10, 25, 0]);
+        let b = DesyncParams([16, 8, 1, 10, 25, 0]);
+        assert!(t.record(a, 0.9, "ctx-a", 1));
+        // A lower score in a different context is still that context's best.
+        assert!(t.record(b, 0.7, "ctx-b", 2));
+        assert_eq!(t.known_good("ctx-b").unwrap().params, b);
+        assert_eq!(t.best, a);
+        assert_eq!(t.best_score, Some(0.9));
+        // Within ctx-b, a change below the margin is still rejected.
+        let c = DesyncParams([20, 8, 1, 10, 25, 0]);
+        assert!(!t.record(c, 0.71, "ctx-b", 3));
+    }
+
+    #[test]
     fn stability_score_requires_samples_and_rejects_nan() {
         assert!(stability_score(&[]).is_none());
         assert!(stability_score(&[0.5, 0.5]).is_none());
@@ -519,5 +549,7 @@ mod tests {
         assert!(t2.known_good("ctx").is_some());
         let bad = crate::json::parse(r#"{"best":{"split_pos":9999,"ttl":1,"fake_count":0,"burst_delay_ms":0,"inter_delay_ms":0,"tcp_seg":0},"evaluations":0}"#).unwrap();
         assert!(Tuner::from_json(&bad).is_none());
+        let bad_eval = crate::json::parse(r#"{"best":{"split_pos":8,"ttl":8,"fake_count":1,"burst_delay_ms":10,"inter_delay_ms":25,"tcp_seg":0},"best_score":null,"evaluations":-1}"#).unwrap();
+        assert!(Tuner::from_json(&bad_eval).is_none());
     }
 }

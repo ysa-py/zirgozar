@@ -161,25 +161,44 @@ pub fn probe(target: &str, timeout: Duration) -> UdpOutcome {
         };
     }
     let mut buf = [0u8; 1500];
-    match socket.recv_from(&mut buf) {
-        Ok((_n, _from)) => UdpOutcome {
-            reachable: true,
-            responded: true,
-            error: false,
-            rtt_ms: start.elapsed().as_millis() as u64,
-        },
-        Err(e) => {
-            use std::io::ErrorKind::*;
-            let error = matches!(
-                e.kind(),
-                ConnectionRefused | ConnectionReset | HostUnreachable
-            );
-            // Timeout is ambiguous: it is neither reachable nor a hard error.
-            UdpOutcome {
+    loop {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return UdpOutcome {
                 reachable: false,
                 responded: false,
-                error,
+                error: false,
                 rtt_ms: start.elapsed().as_millis() as u64,
+            };
+        }
+        let _ = socket.set_read_timeout(Some(remaining));
+        match socket.recv_from(&mut buf) {
+            Ok((_n, from)) => {
+                // Ignore a reply from any other source: a spoofed datagram
+                // must never be recorded as the target answering.
+                if from != addrs[0] {
+                    continue;
+                }
+                return UdpOutcome {
+                    reachable: true,
+                    responded: true,
+                    error: false,
+                    rtt_ms: start.elapsed().as_millis() as u64,
+                };
+            }
+            Err(e) => {
+                use std::io::ErrorKind::*;
+                let error = matches!(
+                    e.kind(),
+                    ConnectionRefused | ConnectionReset | HostUnreachable
+                );
+                // Timeout is ambiguous: it is neither reachable nor a hard error.
+                return UdpOutcome {
+                    reachable: false,
+                    responded: false,
+                    error,
+                    rtt_ms: start.elapsed().as_millis() as u64,
+                };
             }
         }
     }
@@ -229,43 +248,47 @@ pub fn probe_quic(target: &str, timeout: Duration) -> QuicOutcome {
         };
     }
     let mut buf = [0u8; 2048];
-    match socket.recv_from(&mut buf) {
-        Ok((n, from)) => {
-            let rtt = start.elapsed().as_millis() as u64;
-            if from != addr {
+    loop {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return QuicOutcome {
+                vn_responded: false,
+                versions: Vec::new(),
+                error: false,
+                rtt_ms: start.elapsed().as_millis() as u64,
+            };
+        }
+        let _ = socket.set_read_timeout(Some(remaining));
+        match socket.recv_from(&mut buf) {
+            Ok((n, from)) => {
+                let rtt = start.elapsed().as_millis() as u64;
+                // Ignore packets from another source or that are not a valid
+                // Version Negotiation response; keep waiting until the
+                // deadline for the real answer.
+                if from != addr {
+                    continue;
+                }
+                if let Some(versions) = parse_vn_response(&buf[..n]) {
+                    return QuicOutcome {
+                        vn_responded: true,
+                        versions,
+                        error: false,
+                        rtt_ms: rtt,
+                    };
+                }
+            }
+            Err(e) => {
+                use std::io::ErrorKind::*;
+                let error = matches!(
+                    e.kind(),
+                    ConnectionRefused | ConnectionReset | HostUnreachable
+                );
                 return QuicOutcome {
                     vn_responded: false,
                     versions: Vec::new(),
-                    error: false,
-                    rtt_ms: rtt,
+                    error,
+                    rtt_ms: start.elapsed().as_millis() as u64,
                 };
-            }
-            match parse_vn_response(&buf[..n]) {
-                Some(versions) => QuicOutcome {
-                    vn_responded: true,
-                    versions,
-                    error: false,
-                    rtt_ms: rtt,
-                },
-                None => QuicOutcome {
-                    vn_responded: false,
-                    versions: Vec::new(),
-                    error: false,
-                    rtt_ms: rtt,
-                },
-            }
-        }
-        Err(e) => {
-            use std::io::ErrorKind::*;
-            let error = matches!(
-                e.kind(),
-                ConnectionRefused | ConnectionReset | HostUnreachable
-            );
-            QuicOutcome {
-                vn_responded: false,
-                versions: Vec::new(),
-                error,
-                rtt_ms: start.elapsed().as_millis() as u64,
             }
         }
     }
@@ -330,6 +353,66 @@ mod tests {
         assert_eq!(parse_vn_response(&empty), None);
         empty.extend_from_slice(&[0, 0, 0, 0]);
         assert_eq!(parse_vn_response(&empty), Some(vec![0]));
+    }
+
+    #[test]
+    fn udp_probe_ignores_spoofed_source() {
+        // A datagram from a different source must not count as reachable.
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let spoof = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            let (_n, from) = server.recv_from(&mut buf).unwrap();
+            let _ = spoof.send_to(b"spoof", from);
+            thread::sleep(Duration::from_millis(250));
+        });
+        let out = probe(&addr.to_string(), Duration::from_millis(120));
+        assert!(!out.responded);
+        assert!(!out.reachable);
+        assert!(!out.error);
+        handle.join().unwrap();
+
+        // The real answer after the spoofed one is still accepted.
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let spoof = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            let (_n, from) = server.recv_from(&mut buf).unwrap();
+            let _ = spoof.send_to(b"spoof", from);
+            thread::sleep(Duration::from_millis(30));
+            let _ = server.send_to(b"real", from);
+        });
+        let out = probe(&addr.to_string(), Duration::from_millis(500));
+        assert!(out.responded, "{out:?}");
+        assert!(out.reachable, "{out:?}");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn quic_probe_skips_spoofed_and_non_vn_packets() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let spoof = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let (_n, from) = server.recv_from(&mut buf).unwrap();
+            // Spoofed VN-shaped packet from the wrong source.
+            let mut spoofed = vec![0x80, 0, 0, 0, 0, 0, 0];
+            spoofed.extend_from_slice(&1u32.to_be_bytes());
+            let _ = spoof.send_to(&spoofed, from);
+            // Garbage from the real server.
+            let _ = server.send_to(b"not-quic", from);
+            thread::sleep(Duration::from_millis(20));
+            let mut vn = vec![0x80, 0, 0, 0, 0, 2, 0xAA, 0xBB, 0];
+            vn.extend_from_slice(&1u32.to_be_bytes());
+            let _ = server.send_to(&vn, from);
+        });
+        let out = probe_quic(&addr.to_string(), Duration::from_millis(500));
+        assert!(out.vn_responded, "{out:?}");
+        assert_eq!(out.versions, vec![1]);
+        handle.join().unwrap();
     }
 
     #[test]

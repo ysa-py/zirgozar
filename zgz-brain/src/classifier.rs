@@ -292,7 +292,7 @@ impl Classifier {
             .get("features")
             .and_then(Value::as_f64)
             .ok_or(ClassifierError::InvalidWeights)?;
-        if feat as usize != FEATURE_COUNT {
+        if feat != FEATURE_COUNT as f64 {
             return Err(ClassifierError::InvalidWeights);
         }
         let rows = v
@@ -454,6 +454,9 @@ mod tests {
         assert!(Classifier::from_json(&bad).is_err());
         let nan = crate::json::parse(r#"{"features":9,"weights":[],"bias":[]}"#).unwrap();
         assert!(Classifier::from_json(&nan).is_err());
+        // A fractional feature count such as 9.5 must not be truncated to 9.
+        let frac = crate::json::parse(r#"{"features":9.5,"weights":[],"bias":[]}"#).unwrap();
+        assert!(Classifier::from_json(&frac).is_err());
     }
 
     #[test]

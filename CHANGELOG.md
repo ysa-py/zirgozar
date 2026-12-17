@@ -21,6 +21,19 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(zgz-brain): UDP and QUIC probes now ignore replies from a wrong source
+  address and keep reading until the deadline (QUIC skips non-VN and
+  wrong-source packets instead of reporting no response); the DNS parser
+  rejects truncated (TC=1) responses; the throughput probe now starts the
+  second-half clock when the first half completes, so a pause before the
+  first second-half read is counted and a slow second half is detected.
+- fix(zgz-brain): `Tuner::record` tracks `known_good` per context key (a new
+  context starts with no baseline) and updates the global `best` only on a
+  global improvement. Tuner and classifier JSON now reject negative/NaN/
+  fractional counts (old snapshots still load).
+- fix(amnezia): `saveAccount` now fsyncs the account file before close and the
+  parent directory after rename and returns sync errors, so a saved private
+  key is durable and not reported saved when the sync fails.
 - fix(zgz-brain): `StateStore::load` now checks the snapshot size from file
   metadata before reading it, so an oversized file cannot be loaded into
   memory on a small router. Atomic snapshot writes now return directory

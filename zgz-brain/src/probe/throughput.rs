@@ -86,8 +86,7 @@ pub fn probe_addr(
     let mut first_half_bytes = 0usize;
     let mut first_half_ms = 0u64;
     let mut total = 0usize;
-    let mut half_mark = max_bytes / 2;
-    let mut second_half_ms = 0u64;
+    let half_mark = max_bytes / 2;
     let mut second_half_start: Option<Instant> = None;
     let mut last_note = "ok";
     loop {
@@ -102,9 +101,11 @@ pub fn probe_addr(
                     first_half_bytes += take;
                     if first_half_bytes == half_mark {
                         first_half_ms = start.elapsed().as_millis() as u64;
+                        // The second half starts now, not when its first read
+                        // happens to return: a pause before that read is part
+                        // of the second half and must count.
+                        second_half_start = Some(Instant::now());
                     }
-                } else if second_half_start.is_none() {
-                    second_half_start = Some(Instant::now());
                 }
                 total += n;
             }
@@ -119,22 +120,14 @@ pub fn probe_addr(
             }
         }
     }
-    // Adjust if max_bytes changed half mark after clamping.
-    if half_mark > max_bytes {
-        half_mark = max_bytes / 2;
-    }
-    if let Some(t) = second_half_start {
-        second_half_ms = t.elapsed().as_millis() as u64;
-    }
     let collapse = if total >= MIN_BYTES_FOR_COLLAPSE && first_half_bytes >= half_mark {
         // Compare time per byte: second half slower than 4x first half, or stalled.
         let first_rate = first_half_bytes as f64 / first_half_ms.max(1) as f64;
         let second_bytes = total.saturating_sub(half_mark) as f64;
-        let elapsed_second = if last_note == "ok" {
-            second_half_ms as f64
-        } else {
-            (start.elapsed().as_millis() as u64).max(second_half_ms) as f64
-        };
+        let elapsed_second = second_half_start
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or_else(|| start.elapsed().as_millis() as u64)
+            as f64;
         if last_note == "stalled" && second_bytes > 0.0 {
             Some(true)
         } else if elapsed_second > 0.0 {
@@ -178,6 +171,28 @@ mod tests {
             thread::sleep(Duration::from_millis(900));
         });
         let out = probe_addr(addr, "example.com", Duration::from_millis(300), 131_072);
+        assert!(out.bytes >= MIN_BYTES_FOR_COLLAPSE, "{out:?}");
+        assert_eq!(out.collapse, Some(true), "{out:?}");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn detects_slow_second_half_without_full_stall() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            // First half well above half_mark arrives at once, then the second
+            // half is delayed but still arrives before the read timeout.
+            let chunk = vec![b'a'; 70_000];
+            let _ = s.write_all(&chunk);
+            let _ = s.flush();
+            thread::sleep(Duration::from_millis(250));
+            let _ = s.write_all(&chunk);
+        });
+        let out = probe_addr(addr, "example.com", Duration::from_millis(1000), 131_072);
         assert!(out.bytes >= MIN_BYTES_FOR_COLLAPSE, "{out:?}");
         assert_eq!(out.collapse, Some(true), "{out:?}");
         handle.join().unwrap();

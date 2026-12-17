@@ -147,6 +147,11 @@ pub fn parse_answers(packet: &[u8]) -> Result<Vec<String>, String> {
     if packet[2] & 0x80 == 0 {
         return Err("not a response".into());
     }
+    // A truncated response is incomplete; it must not be used as the full
+    // answer set (the TCP query is compared against it instead).
+    if packet[2] & 0x02 != 0 {
+        return Err("truncated response".into());
+    }
     let rcode = packet[3] & 0x0f;
     if rcode != 0 {
         return Err(format!("rcode {rcode}"));
@@ -336,6 +341,13 @@ mod tests {
         let mut not_response = p.clone();
         not_response[2] = 0;
         assert!(parse_answers(&not_response).is_err());
+        // A truncated (TC=1) answer is incomplete and must be rejected.
+        let mut truncated = p.clone();
+        truncated[2] |= 0x02;
+        assert_eq!(
+            parse_answers(&truncated),
+            Err("truncated response".to_string())
+        );
     }
 
     #[test]
