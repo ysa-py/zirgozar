@@ -47,13 +47,15 @@ Last verified local commit before this change set: `d685df5`.
 | Deterministic simulation, 50 seeds | `zgz-brain simulate --seeds 50` | 249/250 phases recovered (max N = 50), whitelist safe 50/50, management selectable 50/50, 1 reported binomial miss |
 | Route-monitor test determinism | `sh test/test-profile-monitor.sh` | 64 passed, 0 failed; uses the optional test-only `ZGZ_NOW_FILE` clock so restart cooldown/backoff assertions do not depend on tick duration |
 | Profile live-worker test determinism | `sh test/test-profiles.sh` | 103 passed, 0 failed; manifest running/released checks poll with a bounded timeout instead of fixed sleeps (a loaded full-suite run had failed 3 assertions on the old 2 s wait) |
-| Full host test suite | `sh test/run.sh` | exit 0, 1,984 assertions passed, 0 failed, 37 suites, 0 failures (re-run after the probe validation, tuner/classifier and Amnezia durability fixes; an earlier run failed only the profile timing assertions, fixed by bounded polling); explicit skips remain for missing ucode, xray/openvpn/busybox-awk, kernel netlink for nft, package manager/jshn and usign |
+| Traffic state and shared replace durability | `sh test/test-stats.sh` (31 passed, 0 failed) | pass: `stats.state` and the flush update are replaced by rename (inode changes, no leftover temp, totals kept); `write_if_changed` writes a hard-linked old destination's new content without changing the old link's content, and leaves an unchanged file alone |
+| Full host test suite | `sh test/run.sh` | exit 0, 1,991 assertions passed, 0 failed, 37 suites, 0 failures (re-run after the atomic state/replace durability fixes; explicit skips remain for missing ucode, xray/openvpn/busybox-awk, kernel netlink for nft, package manager/jshn and usign) |
 | Package staging, view strings, translations, ACL/menu | `sh test/test-package.sh` | 345 passed, 0 failed without usign (346 with usign); 1 explicit usign skip |
 | Shell syntax / BusyBox warnings for changed scripts | `sh -n` and ShellCheck 0.11 `--shell=busybox --severity=warning` on `zgz-geo`, `build-zgz-brain.sh`, `test-package.sh`, `test-acl.sh`, `test-rules.sh`, `test-profile-monitor.sh`, `luci.zirgozar` | pass (rc 0; `luci.zirgozar` has only the pre-existing line-510 SC2034 baseline) |
 | i18n catalog completeness/format | `node test/test-i18n.js` | pass |
 | UI unit checks | `node test/test-navigation.js`, `test-ui.js`, `test-status-ui.js`, `test-profiles-ui.js` | pass |
 | npm i18n test source | `node test/test-i18n.js` | pass |
 | Compatibility inventory | `python3 tools/feature-inventory/gen_inventory.py --check compat/feature-inventory.json` | pass, 0 missing |
+| GitHub Actions CI for `65fd881` | CodeQL, Adaptive engine (zgz-brain) and inventory, Go helper gates, GitHub Tunnel runner tests, Parser fuzzing, Test coverage, Build and release packages (including the architecture matrix) | all completed `success` |
 | GitHub Actions CI for `ab9e607` | CodeQL, Adaptive engine (zgz-brain) and inventory, Go helper gates, GitHub Tunnel runner tests, Parser fuzzing, Test coverage, Build and release packages | all completed `success` |
 | Earlier GitHub Tunnel backend/Go/package suite (commit `d685df5`) | `npm run check && npm test` (115 tests), `go test -race ./...` (7 tests), CI run `49976352028` etc. | all green in CI |
 

@@ -21,6 +21,11 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(stats/common): `write_if_changed` and the traffic state/flush writes in
+  `zgz-stats` now write a temporary file beside the destination and rename it
+  into place, so a power cut or full disk leaves the previous file whole
+  instead of an empty or half-written one (state, selected-node metadata,
+  subscription keeps, kill-switch range lists).
 - fix(zgz-brain): UDP and QUIC probes now ignore replies from a wrong source
   address and keep reading until the deadline (QUIC skips non-VN and
   wrong-source packets instead of reporting no response); the DNS parser

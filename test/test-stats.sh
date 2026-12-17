@@ -273,4 +273,46 @@ else
 	bad "daily history reports large stored totals without clipping: $J"
 fi
 
+echo "== state files are replaced by rename, never truncated in place"
+# A power cut in the middle of a write must not leave an empty stats.state or
+# usage.db: the new file is written beside the old one and moved over it.
+rm -f "$RIG/run/stats.state" "$DB"
+sh "$STATS" sample >/dev/null 2>&1 || true
+before="$(stat -c %i "$RIG/run/stats.state" 2>/dev/null)"
+sh "$STATS" sample >/dev/null 2>&1 || true
+after="$(stat -c %i "$RIG/run/stats.state" 2>/dev/null)"
+if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
+	ok "sampling replaces the state file by rename"
+else
+	bad "sampling replaces the state file by rename (inode $before -> $after)"
+fi
+leftover=0
+for _lf in "$RIG/run"/stats.state.new.*; do
+	[ -e "$_lf" ] || continue
+	leftover=$((leftover + 1))
+done
+check "$leftover" "0" "no temporary state file is left behind"
+sh "$STATS" flush >/dev/null 2>&1 || true
+check "$(sed -n 's/^day_proxy_up=//p' "$RIG/run/stats.state")" "3000000001" \
+	"flush keeps the running total when it updates the flush time"
+
+# The shared replace helper used for usage history, subscriptions and the
+# selected node: an existing file is never truncated in place.
+. "$RIG/lib/zgz-common.sh"
+printf 'old\n' > "$RIG/work/replace.dst"
+ln "$RIG/work/replace.dst" "$RIG/work/replace.keep"
+printf 'new\n' > "$RIG/work/replace.src"
+if write_if_changed "$RIG/work/replace.src" "$RIG/work/replace.dst"; then
+	ok "a changed file is written"
+else
+	bad "a changed file is written"
+fi
+check "$(cat "$RIG/work/replace.keep")" "old" "the previous file is not truncated in place"
+check "$(cat "$RIG/work/replace.dst")" "new" "the new file replaces it"
+if write_if_changed "$RIG/work/replace.src" "$RIG/work/replace.dst"; then
+	bad "an unchanged file is not rewritten"
+else
+	ok "an unchanged file is not rewritten"
+fi
+
 rig_report

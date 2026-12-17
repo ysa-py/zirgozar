@@ -166,9 +166,16 @@ cmd_flush() {
 		"$(num "$(get_state day_proxy_down)")" \
 		"$(num "$(get_state day_direct_up)")" \
 		"$(num "$(get_state day_direct_down)")"
-	sed -i '/^last_flush=/d' "$STATE" 2>/dev/null || true
-	echo "last_flush=$(date +%s)" >> "$STATE"
-	return 0
+	_fl_tmp="$STATE.new.$$"
+	if {
+		grep -v '^last_flush=' "$STATE" 2>/dev/null || true
+		printf 'last_flush=%s\n' "$(date +%s)"
+	} > "$_fl_tmp" && mv -f "$_fl_tmp" "$STATE" 2>/dev/null; then
+		return 0
+	fi
+	rm -f "$_fl_tmp"
+	warn "could not save the traffic flush time"
+	return 1
 }
 
 # Today's four totals as they were last written down, or nothing.
@@ -269,7 +276,12 @@ cmd_sample() {
 
 	_lastflush="$(num "$(get_state last_flush)")"
 
-	cat > "$STATE" <<EOF
+	# Replace the state by rename, not by truncating it in place: a power cut
+	# during a write must leave the previous totals readable, not an empty
+	# file that loses the day's traffic at the next flush.
+	_st_tmp="$STATE.new.$$"
+	rm -f "$_st_tmp"
+	if ! cat > "$_st_tmp" <<EOF
 day=$_today
 last_proxy_up=$_cpu
 last_proxy_down=$_cpd
@@ -282,6 +294,16 @@ day_direct_down=$_add
 last_flush=$_lastflush
 core=$_core
 EOF
+	then
+		rm -f "$_st_tmp"
+		warn "could not save the traffic state"
+		return 1
+	fi
+	if ! mv -f "$_st_tmp" "$STATE" 2>/dev/null; then
+		rm -f "$_st_tmp"
+		warn "could not save the traffic state"
+		return 1
+	fi
 
 	if [ $((_now - _lastflush)) -ge "$FLUSH_EVERY" ]; then
 		cmd_flush
