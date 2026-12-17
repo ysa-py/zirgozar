@@ -298,6 +298,7 @@ pub fn run_round(config: &BrainConfig, limits: ProbeLimits) -> Option<ProbeEvide
     let has_any = !config.probe_tcp_targets.is_empty()
         || !config.probe_tls_targets.is_empty()
         || !config.probe_udp_targets.is_empty()
+        || config.probe_http_target.is_some()
         || dns_configured;
     if !has_any {
         return None;
@@ -446,10 +447,18 @@ pub fn run_round(config: &BrainConfig, limits: ProbeLimits) -> Option<ProbeEvide
         measured += 1;
     }
 
-    // Throughput collapse is only measured on the first TLS target (HTTP test
-    // endpoint must be configured by the operator).
-    if let Some(target) = config.probe_tls_targets.first() {
-        if ev.tcp_ok.unwrap_or(true) && ev.tls_ok.unwrap_or(true) {
+    // Throughput collapse needs a plain-HTTP endpoint. Use the explicit
+    // `probe_http_target` when set; otherwise keep the old fallback to the
+    // first TLS target so existing configurations behave as before.
+    let http_probe = match &config.probe_http_target {
+        Some(target) => Some((target.as_str(), true)),
+        None => config
+            .probe_tls_targets
+            .first()
+            .map(|target| (target.as_str(), false)),
+    };
+    if let Some((target, explicit)) = http_probe {
+        if explicit || (ev.tcp_ok.unwrap_or(true) && ev.tls_ok.unwrap_or(true)) {
             let host = target.rsplit_once(':').map(|(h, _)| h).unwrap_or(target);
             let r = throughput::probe_http(target, host, timeout, limits.max_bytes);
             if let Some(collapse) = r.collapse {
@@ -618,6 +627,77 @@ mod tests {
             map.remove("quic_vn");
         }
         assert_eq!(ProbeEvidence::from_json(&j).unwrap().quic_vn, None);
+    }
+
+    fn fast_then_stalled_server(listener: std::net::TcpListener) -> std::thread::JoinHandle<()> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let chunk = vec![b'a'; 40_000];
+            let _ = s.write_all(&chunk);
+            let _ = s.flush();
+            let _ = s.write_all(&chunk);
+            std::thread::sleep(Duration::from_millis(700));
+        })
+    }
+
+    #[test]
+    fn explicit_http_probe_target_is_used_without_tls_target() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = fast_then_stalled_server(listener);
+        let cfg = BrainConfig {
+            probe_http_target: Some(addr.to_string()),
+            ..BrainConfig::default()
+        };
+        let limits = ProbeLimits {
+            timeout_ms: 250,
+            max_bytes: 131_072,
+            ..ProbeLimits::default()
+        };
+        let ev = run_round(&cfg, limits).expect("explicit HTTP target is a probe target");
+        assert_eq!(ev.throughput_collapse, Some(true), "{ev:?}");
+        assert!(ev.summary.contains("throughput"), "{}", ev.summary);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn throughput_falls_back_to_tls_target_when_http_target_unset() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            // First connection: TLS first-flight probe -> answer with a
+            // handshake record. Second connection: old HTTP throughput probe.
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(&[0x16, 0x03, 0x03, 0x00, 0x04, 0x02, 0x00, 0x00, 0x00]);
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let chunk = vec![b'a'; 40_000];
+            let _ = s.write_all(&chunk);
+            let _ = s.flush();
+            let _ = s.write_all(&chunk);
+            std::thread::sleep(Duration::from_millis(700));
+        });
+        let cfg = BrainConfig {
+            probe_tls_targets: vec![addr.to_string()],
+            ..BrainConfig::default()
+        };
+        let limits = ProbeLimits {
+            timeout_ms: 250,
+            max_bytes: 131_072,
+            ..ProbeLimits::default()
+        };
+        let ev = run_round(&cfg, limits).expect("TLS target is still a probe target");
+        assert_eq!(ev.tls_ok, Some(true), "{ev:?}");
+        assert_eq!(ev.throughput_collapse, Some(true), "{ev:?}");
+        assert!(ev.summary.contains("throughput"), "{}", ev.summary);
+        handle.join().unwrap();
     }
 
     #[test]

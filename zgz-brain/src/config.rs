@@ -30,6 +30,9 @@ pub struct BrainConfig {
     pub probe_tcp_targets: Vec<String>,
     pub probe_tls_targets: Vec<String>,
     pub probe_udp_targets: Vec<String>,
+    /// Optional plain-HTTP endpoint (`host:port`) for the throughput-collapse
+    /// probe. When empty, the first TLS target is used as before.
+    pub probe_http_target: Option<String>,
     /// Optional plain DNS server (`ip:port`) and name for DNS integrity checks.
     pub probe_dns_server: Option<String>,
     pub probe_dns_name: Option<String>,
@@ -62,6 +65,7 @@ impl Default for BrainConfig {
             probe_tcp_targets: Vec::new(),
             probe_tls_targets: Vec::new(),
             probe_udp_targets: Vec::new(),
+            probe_http_target: None,
             probe_dns_server: None,
             probe_dns_name: None,
             probe_dns_expected: Vec::new(),
@@ -186,6 +190,17 @@ impl BrainConfig {
                         }
                         "probe_udp_targets" => {
                             cfg.probe_udp_targets = parse_targets(&value, &mut cfg.warnings)
+                        }
+                        "probe_http_target" => {
+                            if value.is_empty() {
+                                cfg.probe_http_target = None;
+                            } else if valid_target(&value) {
+                                cfg.probe_http_target = Some(value);
+                            } else {
+                                cfg.warnings.push(
+                                    "brain.probe_http_target: must be host:port; ignored".into(),
+                                );
+                            }
                         }
                         "probe_dns_server" => {
                             if value.is_empty() {
@@ -497,6 +512,22 @@ config brain 'brain'
         assert!(c.ctx_asn.is_none());
         assert_eq!(c.ctx_access, AccessType::Unknown);
         assert_eq!(c.warnings.len(), 5, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn http_probe_target_is_optional_and_validated() {
+        let c = BrainConfig::from_uci("config brain 'brain'\n");
+        assert!(c.probe_http_target.is_none());
+        let c = BrainConfig::from_uci(
+            "config brain 'brain'\n\toption probe_http_target 'example.com:8080'\n",
+        );
+        assert_eq!(c.probe_http_target.as_deref(), Some("example.com:8080"));
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let c = BrainConfig::from_uci(
+            "config brain 'brain'\n\toption probe_http_target 'http://bad/path'\n",
+        );
+        assert!(c.probe_http_target.is_none());
+        assert!(c.warnings.iter().any(|w| w.contains("probe_http_target")));
     }
 
     #[test]

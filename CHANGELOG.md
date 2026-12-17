@@ -21,6 +21,11 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- feat(zgz-brain): optional `probe_http_target` UCI key gives the throughput
+  collapse probe its own plain-HTTP `host:port` endpoint. When it is empty the
+  old first-TLS-target fallback is unchanged. With only `probe_http_target`
+  set, the round counts as configured and runs without a TLS target. Loopback
+  regressions cover the explicit target and the old fallback.
 - fix(zgz-brain): safe mode is now sticky when a saved snapshot loads. A
   snapshot with `safe_mode=false` can no longer clear a newer UCI
   `safe_mode=1` or `--safe-mode`, a `rollback_failed` snapshot always implies

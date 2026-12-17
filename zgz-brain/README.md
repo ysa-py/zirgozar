@@ -54,6 +54,8 @@ Advanced (safe defaults, validated and clamped): `alpha`, `lkg_window_secs`
 (default 180), `circuit_k` (default 3), `min_confidence`, `state_dir`
 (default `/var/run/zirgozar-brain`), and explicit probe targets:
 `probe_tcp_targets`, `probe_tls_targets`, `probe_udp_targets`,
+`probe_http_target` (optional plain-HTTP endpoint for the throughput probe;
+when empty the first TLS target is still used as before),
 `probe_dns_server`, `probe_dns_name`, `probe_dns_expected`,
 `probe_dns_trusted_server`, and context options `context_asn` (1..4294967295)
 and `context_access` (`mobile`, `fixed`, `unknown`). Targets are `host:port`;
@@ -73,7 +75,8 @@ bucket).
   server's version list is informational, no crypto or full handshake), plain
   DNS A query over UDP and TCP with source-address, id and question-echo
   validation plus optional trusted-resolver comparison, HTTP throughput-collapse
-  test on an operator-configured endpoint, conservative RST/active-probing
+  test on an operator-configured plain-HTTP endpoint (`probe_http_target`, with
+  the old TLS-target fallback when unset), conservative RST/active-probing
   indicators. Every probe has timeout, retry cap, rate limiter and volume
   limits.
 - **Classifier** (`src/classifier.rs`): 9 clipped features, bounded multinomial

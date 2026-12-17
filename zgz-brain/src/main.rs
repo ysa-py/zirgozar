@@ -363,6 +363,7 @@ fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String>
             (cfg.probe_tcp_targets.len()
                 + cfg.probe_tls_targets.len()
                 + cfg.probe_udp_targets.len()
+                + usize::from(cfg.probe_http_target.is_some())
                 + usize::from(cfg.probe_dns_server.is_some() && cfg.probe_dns_name.is_some()))
                 as f64,
         ),

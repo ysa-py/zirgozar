@@ -22,7 +22,8 @@ Last verified local commit before this change set: `d685df5`.
 |---|---|---|
 | Rust formatting | `cd zgz-brain && cargo fmt --check` | pass |
 | Rust lints | `cargo clippy --locked --all-targets -- -D warnings` | pass |
-| Rust unit tests | `cargo test --locked --offline` (lib) | 102 passed, 0 failed |
+| Rust unit tests | `cargo test --locked --offline` (lib) | 105 passed, 0 failed |
+| HTTP throughput probe target | `probe::tests::explicit_http_probe_target_is_used_without_tls_target`, `throughput_falls_back_to_tls_target_when_http_target_unset` (loopback fast-then-stalled server) | pass: explicit `probe_http_target` works without a TLS target; empty setting keeps the old TLS-target fallback |
 | Rust CLI integration tests | `cargo test --locked --offline` (`tests/cli.rs`) | 12 passed, 0 failed |
 | Safe-mode load precedence | `cli::snapshot_cannot_clear_newer_safe_mode_for_probe` plus engine/safety/daemon unit tests | pass: UCI `safe_mode=1` and `--safe-mode` win over an old `safe_mode=false` snapshot; no connection, state unchanged |
 | Static musl release build (x86_64) | `sh build/build-zgz-brain.sh x86_64` | pass, 676,528 bytes, gzip 345,618 bytes |

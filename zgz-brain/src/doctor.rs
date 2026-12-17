@@ -276,6 +276,7 @@ pub fn check(cfg: &BrainConfig, state_path: &Path) -> Vec<Finding> {
     let targets = cfg.probe_tcp_targets.len()
         + cfg.probe_tls_targets.len()
         + cfg.probe_udp_targets.len()
+        + usize::from(cfg.probe_http_target.is_some())
         + usize::from(cfg.probe_dns_server.is_some() && cfg.probe_dns_name.is_some());
     out.push(if targets == 0 {
         ok(

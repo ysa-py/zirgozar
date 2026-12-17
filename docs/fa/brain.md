@@ -20,7 +20,8 @@
 ## کاوش‌ها
 
 - بدون هدف تنظیم‌شده هیچ بسته‌ای فرستاده نمی‌شود.
-- هدف‌ها را در UCI تنظیم کنید: `probe_tcp_targets`، `probe_tls_targets`، `probe_udp_targets`، `probe_dns_server`، `probe_dns_name`، `probe_dns_expected`، `probe_dns_trusted_server`.
+- هدف‌ها را در UCI تنظیم کنید: `probe_tcp_targets`، `probe_tls_targets`، `probe_udp_targets`، `probe_http_target`، `probe_dns_server`، `probe_dns_name`، `probe_dns_expected`، `probe_dns_trusted_server`.
+- `probe_http_target` اختیاری است و یک نقطه انتهایی HTTP ساده (`host:port`) برای کاوش افت سرعت است. اگر خالی باشد، مثل قبل اولین هدف TLS استفاده می‌شود.
 - هدف‌های DNS باید `ip:port` واقعی باشند و سرور و نام باید با هم تنظیم شوند. پاسخ DNS از نشانی دیگر یا با پرسش متفاوت رد می‌شود. پاسخ UDP و TCP با هم و با سرور DNS مورد اعتماد مقایسه می‌شود.
 - کاوش UDP هنگام بی‌پاسخی «اندازه‌گیری‌نشده» می‌ماند و موفق حساب نمی‌شود. یک بسته ۱۲۰۰ بایتی کاوش نسخه QUIC هم فرستاده می‌شود و فهرست نسخه‌های سرور فقط اطلاع‌رسانی است.
 - بافت راهبرد با `context_asn` و `context_access` (`mobile`، `fixed`، `unknown`) تنظیم می‌شود. ASN خام ذخیره یا نمایش داده نمی‌شود و پنجره زمانی شش‌ساعتی UTC است.
