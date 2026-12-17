@@ -35,7 +35,7 @@ var callAction = rpc.declare({
 
 function parseStatus(reply) {
 	if (!reply || typeof reply.status_json !== 'string' || !reply.status_json) return null;
-	try { return JSON.parse(reply.status_json); } catch (e) { return null; }
+	try { return JSON.parse(reply.status_json); } catch { return null; }
 }
 
 function line(label, value) {
