@@ -46,6 +46,20 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
   bounded timeouts. New CLI command `apply`.
 - feat(zgz-brain): AmneziaWG I2/I3/I4 presets added to the arm inventory; brain
   state default changed to persistent `/etc/zirgozar/brain-state`.
+- fix(gtprovision): the LuCI provisioning worker now gives the helper the
+  persistent `provision_state_dir`, not `/var/run`, so queued jobs are replaced
+  by the real result and boot resume does not loop. Duplicate numeric GitHub
+  identities are serialized with a per-account `flock` and checked across
+  unverified, running and failed records. Empty workflow state, unrelated
+  commit SHA/event and unreadable run timestamps are rejected. Malformed or
+  symlinked token expiry metadata requires reauthorization. Stale-lock
+  acquisition fails closed and a fresh lock without a pid is treated as busy.
+- fix(zgz-brain): apply path protection now canonicalizes paths (so repeated
+  slashes and `.` segments cannot bypass `/etc/config/` protection), protects
+  additional management files such as `/etc/resolv.conf`, hosts and crontabs,
+  stages the candidate before validation, refuses to treat a missing or
+  corrupted LKG as verified rollback, and requires `apply_enabled=1` for the
+  explicit `apply` command. Remaining: no cross-process apply lock (O-107).
 
 ## Unreleased — adaptive engine (zgz-brain)
 

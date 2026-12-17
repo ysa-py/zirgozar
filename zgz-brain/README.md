@@ -25,6 +25,7 @@ zgz-brain probe [--json]      one bounded probe round; requires brain.enabled=1,
 zgz-brain reset               reset learned state (safe mode/safety kept)
 zgz-brain export              redacted JSON snapshot
 zgz-brain safe-mode           stop adaptive changes, keep management access
+zgz-brain apply [--json]      one gated LKG apply; requires apply_enabled=1
 zgz-brain daemon [--once]    opt-in probe loop; only when brain.enabled=1
 zgz-brain doctor [--fix]      local checks; --fix applies safe local repairs
 zgz-brain quick-fix           alias for doctor --fix
@@ -52,7 +53,7 @@ Options: `--config PATH` (default `/etc/config/zirgozar`), `--state-dir PATH`
 
 Advanced (safe defaults, validated and clamped): `alpha`, `lkg_window_secs`
 (default 180), `circuit_k` (default 3), `min_confidence`, `state_dir`
-(default `/var/run/zirgozar-brain`), and explicit probe targets:
+(default `/etc/zirgozar/brain-state`), and explicit probe targets:
 `probe_tcp_targets`, `probe_tls_targets`, `probe_udp_targets`,
 `probe_http_target` (optional plain-HTTP endpoint for the throughput probe;
 when empty the first TLS target is still used as before),
@@ -64,6 +65,17 @@ literal `ip:port`; an incomplete DNS pair does not count as a target. With no
 targets configured no probe traffic is generated. The raw ASN is never stored
 or displayed; context keys are anonymized hashes of (ASN, access, UTC 6-hour
 bucket).
+
+The gated apply path is off by default: `apply_enabled=1` is required for
+both the daemon and the explicit `apply` command. `apply_config_path` names
+the non-management config file, and `apply_validate_cmd`, `apply_apply_cmd`,
+`apply_health_cmd` and optional `apply_rollback_cmd` are absolute executables
+run directly with no shell and a bounded `apply_timeout_ms` (default 5000).
+Protected paths (`/etc/config/`, init scripts, firewall, DNS, SSH, Dropbear,
+tokens, crontabs, profile) are refused with canonical path checks. The
+candidate is staged before validation; a failed validation, apply or health
+check restores and verifies the previous file and LKG. A missing, corrupt or
+unverified LKG enters safe mode.
 
 ## What it does
 

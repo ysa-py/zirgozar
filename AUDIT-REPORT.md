@@ -77,7 +77,7 @@ default) were added to the inventory; existing items remain unchanged.
 
 ## Follow-up audit — 2026-12-17
 
-Findings GT-167..GT-177 and open items O-101..O-106 are recorded in
+Findings GT-167..GT-184 and open items O-101..O-107 are recorded in
 `docs/BUG_LEDGER.md`. Summary of verification levels:
 
 - Verified by local execution: Go provisioning tests (mock GitHub),

@@ -7,6 +7,8 @@
 - بسته زیرگذر برنامه را فقط روی هدف‌هایی نصب می‌کند که ساخت static musl برایشان انجام شده باشد. اگر برنامه نصب نباشد، بسته و صفحه‌های وب عادی کار می‌کنند.
 - تنظیم‌ها در بخش `brain` در فایل `/etc/config/zirgozar` هستند. مقدار `enabled` به طور پیش‌فرض `0` است.
 - `safe_mode=1` تغییرهای تطبیقی را متوقف می‌کند و دسترسی مدیریت محلی را حفظ می‌کند.
+- وضعیت پیش‌فرض در `/etc/zirgozar/brain-state` ذخیره می‌شود تا پس از راه‌اندازی مجدد از دست نرود.
+- اعمال تغییر تنظیمات (`zgz-brain apply` و حلقهٔ daemon) به طور پیش‌فرض خاموش است و `apply_enabled=1` می‌خواهد. مسیرهای مدیریتی مثل `/etc/config/`، init، firewall، DNS، SSH و توکن‌ها رد می‌شوند. کاندید پیش از validation نوشته می‌شود؛ اگر validation، apply یا health شکست بخورد، فایل قبلی و LKG بازگردانده و بررسی می‌شوند. LKG گمشده یا خراب وارد حالت ایمن می‌شود.
 - تا وقتی `enabled=1` نباشد یا حالت ایمن فعال باشد، هیچ کاوشی (حتی دستور `probe` یا دکمه صفحه وب) بسته‌ای نمی‌فرستد و وضعیت تطبیقی را تغییر نمی‌دهد.
 
 ## صفحه وب
@@ -69,6 +71,7 @@ zgz-brain status --json
 zgz-brain explain
 zgz-brain probe --json
 zgz-brain safe-mode
+zgz-brain apply --json
 zgz-brain reset
 zgz-brain export
 zgz-brain daemon --once --json

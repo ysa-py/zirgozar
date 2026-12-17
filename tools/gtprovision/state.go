@@ -207,12 +207,28 @@ func readTokenFile(path string) (string, error) {
 		return "", fmt.Errorf("token file is larger than 4096 bytes")
 	}
 	// Optional expiry metadata stored beside the token after an expiring
-	// token grant. A missing file means a non-expiring OAuth App token.
-	if expRaw, expErr := os.ReadFile(path + ".expires"); expErr == nil {
+	// token grant. A missing file means a non-expiring OAuth App token. An
+	// existing file must be a private regular file with one valid timestamp;
+	// a malformed, unreadable or symlinked expiry record is never ignored.
+	expPath := path + ".expires"
+	if expInfo, expErr := os.Lstat(expPath); expErr == nil {
+		if !expInfo.Mode().IsRegular() || expInfo.Mode().Perm()&0o077 != 0 || expInfo.Size() > 64 {
+			return "", fmt.Errorf("%w: token expiry metadata is not a private regular file", errTokenExpired)
+		}
+		expRaw, readErr := os.ReadFile(expPath)
+		if readErr != nil {
+			return "", fmt.Errorf("%w: token expiry metadata is not readable", errTokenExpired)
+		}
 		var expiresAt int64
-		if _, scanErr := fmt.Sscanf(strings.TrimSpace(string(expRaw)), "%d", &expiresAt); scanErr == nil && expiresAt > 0 && time.Now().Unix() >= expiresAt {
+		n, scanErr := fmt.Sscanf(strings.TrimSpace(string(expRaw)), "%d", &expiresAt)
+		if scanErr != nil || n != 1 || expiresAt <= 0 || strings.TrimSpace(fmt.Sprintf("%d", expiresAt)) != strings.TrimSpace(string(expRaw)) {
+			return "", fmt.Errorf("%w: token expiry metadata is malformed", errTokenExpired)
+		}
+		if time.Now().Unix() >= expiresAt {
 			return "", errTokenExpired
 		}
+	} else if !errors.Is(expErr, os.ErrNotExist) {
+		return "", fmt.Errorf("token expiry metadata is not readable: %w", expErr)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

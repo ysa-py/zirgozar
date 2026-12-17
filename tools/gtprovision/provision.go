@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -199,10 +200,24 @@ func runProvision(opts provisionOptions) (*State, error) {
 	if err := json.Unmarshal(body, &user); err != nil || user.Login == "" || user.ID == 0 {
 		return failState(st, path, "identity", "invalid_identity", "GitHub returned an unexpected user identity"), fmt.Errorf("invalid identity response")
 	}
+	// Serialize provisioning for the same numeric GitHub account before
+	// recording the identity on disk. The lock is held across duplicate
+	// detection, repository creation and verification so two labels for one
+	// account cannot race into creating two repositories, and a waiter does not
+	// publish an identity record that makes the lock owner reject itself.
+	lockDir := opts.StateDir
+	if lockDir == "" {
+		lockDir = filepath.Dir(path)
+	}
+	releaseAccount, lockErr := lockAccount(lockDir, user.ID)
+	if lockErr != nil {
+		return failState(st, path, "identity", "state_lock_failed", "cannot lock the provisioning state directory"), lockErr
+	}
+	defer releaseAccount()
 	st.Login = user.Login
 	st.UserID = user.ID
 	st.State = StateIdentityVerified
-	st.DuplicateAccountLabel = findDuplicateAccount(opts.StateDir, opts.Label, user.ID)
+	st.DuplicateAccountLabel = findDuplicateAccount(lockDir, opts.Label, user.ID)
 	_ = saveState(path, st)
 	if st.DuplicateAccountLabel != "" {
 		return failState(st, path, "identity", "duplicate_account",
@@ -420,10 +435,14 @@ func runProvision(opts provisionOptions) (*State, error) {
 				"GitHub did not list the deployed workflow .github/workflows/gt-rotate-dispatch.yml for this repository"),
 			fmt.Errorf("workflow not found")
 	}
-	if workflowState != "active" && workflowState != "" {
+	if workflowState != "active" {
 		st.WorkflowVisible = true
+		shownState := workflowState
+		if shownState == "" {
+			shownState = "unknown"
+		}
 		return failState(st, path, "workflow", "workflow_disabled",
-				fmt.Sprintf("the workflow .github/workflows/gt-rotate-dispatch.yml is %s, not active", workflowState)),
+				fmt.Sprintf("the workflow .github/workflows/gt-rotate-dispatch.yml is %s, not active", shownState)),
 			fmt.Errorf("workflow not active")
 	}
 	st.WorkflowVisible = true
@@ -486,6 +505,41 @@ func runProvision(opts provisionOptions) (*State, error) {
 	return st, nil
 }
 
+// lockAccount takes an exclusive per-account flock under stateDir. It returns a
+// release function. The lock file is never a credential store and holds no data.
+func lockAccount(stateDir string, userID int64) (func(), error) {
+	if stateDir == "" || userID <= 0 {
+		return func() {}, fmt.Errorf("invalid account lock parameters")
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, err
+	}
+	if fi, err := os.Lstat(stateDir); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("state directory is not a real directory")
+	}
+	lockPath := filepath.Join(stateDir, fmt.Sprintf(".account-%d.lock", userID))
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("account lock is not a regular file")
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+// findDuplicateAccount rejects any other label that already recorded the same
+// authoritative numeric GitHub account id. It deliberately includes
+// unverified, running and failed attempts: an interrupted run may already have
+// created the account repository, so removing that label is required.
 func findDuplicateAccount(stateDir, label string, userID int64) string {
 	if stateDir == "" || userID == 0 {
 		return ""
@@ -501,6 +555,10 @@ func findDuplicateAccount(stateDir, label string, userID int64) string {
 		if other == label || !validLabel(other) {
 			continue
 		}
+		fi, statErr := os.Lstat(match)
+		if statErr != nil || !fi.Mode().IsRegular() || fi.Size() > 64*1024 {
+			continue
+		}
 		raw, err := os.ReadFile(match)
 		if err != nil || len(raw) > 64*1024 {
 			continue
@@ -509,7 +567,7 @@ func findDuplicateAccount(stateDir, label string, userID int64) string {
 		if json.Unmarshal(raw, &st) != nil {
 			continue
 		}
-		if st.UserID == userID && st.Status == "ok" {
+		if st.UserID == userID {
 			return other
 		}
 	}
@@ -669,9 +727,28 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 	if timeout <= 0 {
 		timeout = 90 * time.Second
 	}
+	// Pin verification to the current commit of the target branch. A run on
+	// another branch, another commit or with an unreadable timestamp is never
+	// accepted as verification of this provisioning operation.
+	status, body, _, err := api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/branches/"+escapePath(branch), nil, true)
+	if err != nil {
+		return 0, "", false, err
+	}
+	if status != 200 {
+		return 0, "", false, apiFailure("verification", status, body)
+	}
+	var branchInfo struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if json.Unmarshal(body, &branchInfo) != nil || branchInfo.Commit.SHA == "" {
+		return 0, "", false, &apiError{Code: "github_api_error", Message: "GitHub did not report the target branch commit"}
+	}
+	expectedSHA := branchInfo.Commit.SHA
 	started := time.Now().Add(-5 * time.Second)
 	dispatchPath := fmt.Sprintf("/repos/%s/%s/actions/workflows/%d/dispatches", ownerEsc, repoEsc, workflowID)
-	status, body, _, err := api.do("POST", dispatchPath, map[string]any{
+	status, body, _, err = api.do("POST", dispatchPath, map[string]any{
 		"ref":    branch,
 		"inputs": map[string]string{"dry_run": "true"},
 	}, false)
@@ -694,40 +771,43 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 	for {
 		status, body, _, err = api.do("GET", runsPath, nil, true)
 		if err != nil {
-			return 0, "", false, err
+			return lastRunID, "", false, err
 		}
 		if status != 200 {
-			return 0, "", false, apiFailure("verification", status, body)
+			return lastRunID, "", false, apiFailure("verification", status, body)
 		}
 		var runs struct {
 			WorkflowRuns []struct {
-				ID         int64  `json:"id"`
-				Status     string `json:"status"`
-				Conclusion string `json:"conclusion"`
-				CreatedAt  string `json:"created_at"`
-				HeadBranch string `json:"head_branch"`
+				ID           int64  `json:"id"`
+				Status       string `json:"status"`
+				Conclusion   string `json:"conclusion"`
+				CreatedAt    string `json:"created_at"`
+				HeadBranch   string `json:"head_branch"`
+				HeadSHA      string `json:"head_sha"`
+				Event        string `json:"event"`
+				DisplayTitle string `json:"display_title"`
 			} `json:"workflow_runs"`
 		}
-		if json.Unmarshal(body, &runs) == nil {
-			for _, run := range runs.WorkflowRuns {
-				created, parseErr := time.Parse(time.RFC3339, run.CreatedAt)
-				if parseErr == nil && created.Before(started) {
-					continue
-				}
-				// The run must belong to the expected branch; an empty branch
-				// or a different branch is never accepted as our verification.
-				if run.HeadBranch != branch {
-					continue
-				}
-				lastRunID = run.ID
-				if run.Status == "completed" {
-					if run.Conclusion == "" {
-						return run.ID, "missing", false, nil
-					}
-					return run.ID, run.Conclusion, false, nil
-				}
-				break
+		if err := json.Unmarshal(body, &runs); err != nil {
+			return lastRunID, "", false, &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected workflow run list"}
+		}
+		for _, run := range runs.WorkflowRuns {
+			created, parseErr := time.Parse(time.RFC3339, run.CreatedAt)
+			if parseErr != nil || created.Before(started) {
+				continue
 			}
+			// Match the exact branch, commit and event, not just the workflow.
+			if run.HeadBranch != branch || run.HeadSHA != expectedSHA || (run.Event != "" && run.Event != "workflow_dispatch") {
+				continue
+			}
+			lastRunID = run.ID
+			if run.Status == "completed" {
+				if run.Conclusion == "" {
+					return run.ID, "missing", false, nil
+				}
+				return run.ID, run.Conclusion, false, nil
+			}
+			break
 		}
 		if time.Now().After(deadline) {
 			return lastRunID, "", true, nil

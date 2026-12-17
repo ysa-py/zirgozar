@@ -172,16 +172,20 @@ GitHub Tunnel**:
    shown on the page.
 
 The full Zirgozar project is never cloned or forked into an account repository.
-Unrelated files and commits in an existing repository are preserved. Duplicate
-labels for the same GitHub account reuse the same repository, so they cannot
-create multiple repositories.
+Unrelated files and commits in an existing repository are preserved. A
+second label for the same authoritative numeric GitHub account id is refused
+with `duplicate_account`; concurrent requests are serialized by a per-account
+file lock, so they cannot create multiple repositories. Remove the old label
+or reuse it instead. This check includes unverified, running and failed state
+records because an interrupted run may already have created the repository.
 
 **One-time opt-in:** enable **Automatic provisioning when a token is stored**
 (`auto_provision=1`, off by default) once. After that, saving any new account
 token in LuCI queues the same bounded worker automatically; the rpcd call
-returns at once. A per-label `mkdir` lock prevents duplicate jobs, the state is
-persisted under `/var/run/zirgozar-gt`, and the init script resumes queued or
-pending jobs after a reboot. The **Provision** button retries a failed job.
+returns at once. A per-label `mkdir` lock under the runtime directory prevents duplicate jobs,
+the job and OAuth state is persisted under `/etc/zirgozar/gt-provision`
+(`provision_state_dir`), and the init script resumes queued or pending jobs
+after a reboot. The **Provision** button retries a failed job.
 
 Permissions for a fine-grained PAT fallback (when device flow is not used):
 Repository creation write (or Administration write where the account/API still

@@ -16,7 +16,7 @@ use crate::tuner::{DesyncParams, Tuner};
 
 /// Paths the adaptive engine must never write. These carry management access
 /// (UCI, init, firewall, DNS, SSH) and are not part of an experiment.
-pub const PROTECTED_PREFIXES: [&str; 10] = [
+pub const PROTECTED_PREFIXES: [&str; 16] = [
     "/etc/config/",
     "/etc/init.d/",
     "/etc/rc.d/",
@@ -27,6 +27,12 @@ pub const PROTECTED_PREFIXES: [&str; 10] = [
     "/etc/dnsmasq",
     "/etc/ssh/",
     "/etc/zirgozar/gt-tokens",
+    "/etc/crontabs/",
+    "/etc/profile",
+    "/etc/rc.local",
+    "/etc/sysctl.d/",
+    "/etc/resolv.conf",
+    "/etc/hosts",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,14 +60,30 @@ impl Default for ApplyConfig {
     }
 }
 
+/// Accept only a canonical absolute path. Repeated slashes, `.` segments,
+/// trailing slashes and `..` are rejected so a protected path cannot be
+/// disguised as `/etc//config/...` or `/etc/./config/...`.
 fn valid_path(path: &str) -> bool {
-    path.starts_with('/')
-        && path.len() <= 200
-        && !path.contains("..")
-        && !path.chars().any(|c| c.is_whitespace() || c.is_control())
+    if !path.starts_with('/')
+        || path.len() > 200
+        || path.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let mut parts = 0usize;
+    for part in path.split('/').skip(1) {
+        if part.is_empty() || part == "." || part == ".." {
+            return false;
+        }
+        parts += 1;
+    }
+    parts > 0
 }
 
 pub fn is_protected(path: &str) -> bool {
+    if !valid_path(path) {
+        return true;
+    }
     PROTECTED_PREFIXES
         .iter()
         .any(|prefix| path.starts_with(prefix))
@@ -248,19 +270,27 @@ pub fn apply_tuned<B: ApplyBackend>(
             return ApplyStatus::ReadFailed(e);
         }
     }
+    let next = candidate_text(&candidate);
+    // Stage the candidate in the active path before validation runs. The
+    // validator must inspect the new candidate, not the old configuration. If
+    // it rejects the candidate, restore the previous configuration and prove
+    // the restored state is healthy. The apply command does not run yet.
+    if backend.write_atomic(&cfg.config_path, &next).is_err() {
+        let verified = restore(backend, cfg, &lkg_path, &previous, false);
+        safety.record_rollback(verified, now);
+        return ApplyStatus::ApplyFailed;
+    }
     if !cfg.validate_cmd.is_empty() {
         match backend.run(&cfg.validate_cmd, cfg.timeout_ms) {
             Ok(true) => {}
             _ => {
-                safety.record_rollback(true, now);
+                let verified = restore(backend, cfg, &lkg_path, &previous, false);
+                safety.record_rollback(verified, now);
                 return ApplyStatus::ValidationFailed;
             }
         }
     }
-    let next = candidate_text(&candidate);
-    if backend.write_atomic(&cfg.config_path, &next).is_err()
-        || backend.run(&cfg.apply_cmd, cfg.timeout_ms) != Ok(true)
-    {
+    if backend.run(&cfg.apply_cmd, cfg.timeout_ms) != Ok(true) {
         let verified = restore(backend, cfg, &lkg_path, &previous, true);
         safety.record_rollback(verified, now);
         return ApplyStatus::ApplyFailed;
@@ -307,11 +337,13 @@ fn restore<B: ApplyBackend>(
     {
         return false;
     }
-    // Rollback is proven only when the restored LKG file still exists and the
-    // independent health check passes again.
-    if let Ok(Some(lkg)) = backend.read(lkg_path) {
-        if previous.as_deref() != Some(lkg.as_str()) {
-            return false;
+    // Rollback is proven only when the restored LKG file still exists, matches
+    // the previous configuration byte-for-byte, and the independent health
+    // check passes again. A missing or corrupted LKG is never accepted.
+    if let Some(prev) = previous {
+        match backend.read(lkg_path) {
+            Ok(Some(lkg)) if lkg == *prev => {}
+            _ => return false,
         }
     }
     matches!(backend.health(&cfg.health_cmd, cfg.timeout_ms), Ok(true))
@@ -336,7 +368,9 @@ mod tests {
         fail_apply: bool,
         fail_health_after_apply: bool,
         fail_health_always: bool,
+        tamper_lkg_on_rollback: bool,
         applied: bool,
+        seen_validate_content: Option<String>,
     }
 
     impl ApplyBackend for MemBackend {
@@ -354,6 +388,7 @@ mod tests {
         fn run(&mut self, cmd: &str, _timeout_ms: u64) -> Result<bool, String> {
             self.commands.push(cmd.to_string());
             if cmd == "/bin/validate" {
+                self.seen_validate_content = self.files.get("/tmp/desync.conf").cloned();
                 return Ok(!self.fail_validate);
             }
             if cmd == "/bin/apply" {
@@ -362,6 +397,10 @@ mod tests {
                 }
                 self.applied = true;
                 return Ok(true);
+            }
+            if cmd == "/bin/rollback" && self.tamper_lkg_on_rollback {
+                self.files
+                    .insert("/tmp/desync.conf.lkg".into(), "corrupt\n".into());
             }
             Ok(true)
         }
@@ -414,8 +453,13 @@ mod tests {
         );
         for path in [
             "/etc/config/network",
+            "/etc//config/network",
+            "/etc/./config/network",
+            "/etc/config/../config/network",
             "/etc/init.d/zirgozar",
             "/etc/dropbear/authorized_keys",
+            "/etc/resolv.conf",
+            "/etc/crontabs/root",
         ] {
             let mut c = cfg();
             c.config_path = path.to_string();
@@ -448,6 +492,11 @@ mod tests {
         assert_eq!(
             b.commands,
             vec!["/bin/validate", "/bin/apply", "/bin/health"]
+        );
+        let validated = b.seen_validate_content.clone().unwrap_or_default();
+        assert!(
+            validated.contains("split_pos=36"),
+            "validator saw {validated:?}"
         );
     }
 
@@ -516,6 +565,36 @@ mod tests {
         );
         assert_eq!(s.last_rollback_verified, Some(true));
         assert!(!s.safe_mode);
+    }
+
+    #[test]
+    fn corrupt_lkg_fails_rollback_verification_and_enters_safe_mode() {
+        let mut t = Tuner::new();
+        let mut s = safety();
+        let mut b = MemBackend {
+            fail_health_after_apply: true,
+            tamper_lkg_on_rollback: true,
+            ..Default::default()
+        };
+        b.files
+            .insert("/tmp/desync.conf".into(), "original\n".into());
+        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
+        assert!(
+            matches!(
+                out,
+                ApplyStatus::RolledBack {
+                    verified: false,
+                    ..
+                }
+            ),
+            "{out:?}"
+        );
+        assert!(s.safe_mode);
+        assert_eq!(s.state, LkgState::RollbackFailed);
+        assert_eq!(
+            b.files.get("/tmp/desync.conf.lkg").map(String::as_str),
+            Some("corrupt\n")
+        );
     }
 
     #[test]

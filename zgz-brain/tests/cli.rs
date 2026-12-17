@@ -411,6 +411,43 @@ fn safe_mode_persists_and_reset_keeps_safety() {
 }
 
 #[test]
+fn apply_is_refused_until_apply_enabled_is_set() {
+    let dir = temp_dir("applydisabled");
+    let target = dir.join("desync.conf");
+    std::fs::write(&target, "original\n").unwrap();
+    let cfg = write_config(
+        &dir,
+        &format!(
+            "config brain 'brain'\n\toption enabled '1'\n\toption apply_enabled '0'\n\toption apply_config_path '{}'\n\toption apply_apply_cmd '/bin/true'\n\toption apply_health_cmd '/bin/true'\n",
+            target.to_str().unwrap()
+        ),
+    );
+    let state = dir.join("state");
+    let out = Command::new(bin())
+        .args([
+            "apply",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"result\":\"not_configured\""), "{text}");
+    assert!(text.contains("\"committed\":false"), "{text}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "original\n");
+    assert!(!target.with_extension("conf.lkg").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn corrupted_snapshot_is_rejected_and_state_falls_back_safely() {
     let dir = temp_dir("corrupt");
     let cfg = write_config(&dir, "config brain 'brain'\n\toption enabled '1'\n");

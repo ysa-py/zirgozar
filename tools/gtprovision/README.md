@@ -24,11 +24,11 @@ Unrelated files, branches and commits in an existing repository are untouched.
 
 ```sh
 zgz-gt-provision device-start -label alpha -client-id <public-client-id> \
-  -state-dir /var/run/zirgozar-gt -token-dir /etc/zirgozar/gt-tokens \
+  -state-dir /etc/zirgozar/gt-provision -token-dir /etc/zirgozar/gt-tokens \
   -repo gh-tunnel -branch main \
   -workflow /usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml \
   -rotator /usr/share/zirgozar/gt-provision/gh-account-rotator.mjs
-zgz-gt-provision device-poll  -label alpha -state-dir /var/run/zirgozar-gt
+zgz-gt-provision device-poll  -label alpha -state-dir /etc/zirgozar/gt-provision
 zgz-gt-provision provision -label alpha -token-file /etc/zirgozar/gt-tokens/alpha ...
 ```
 
@@ -37,7 +37,7 @@ The router backend runs these in the detached, lock-protected
 
 ## Files and privacy
 
-* Public status is written atomically to `/var/run/zirgozar-gt/oauth-<label>.json`
+* Public status is written atomically to `/etc/zirgozar/gt-provision/oauth-<label>.json`
   and `provision-<label>.json`. These files never contain a token, device code or
   repository secret value.
 * The pending device code lives only in `oauth-<label>.secret.json` (mode `0600`)

@@ -729,12 +729,14 @@ test("gt-provision worker: runs the helper without argv credentials, writes prec
   const bin = join(dir, "bin");
   const uciDir = join(dir, "uci");
   const stateDir = join(dir, "run");
+  const provDir = join(dir, "provision-state");
   const tokenDir = join(dir, "tokens");
-  for (const d of [bin, uciDir, stateDir, tokenDir]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, uciDir, stateDir, provDir, tokenDir]) mkdirSync(d, { recursive: true });
   writeFileSync(join(bin, "uci"), ["#!/bin/sh", "q=0", '[ "${1:-}" = "-q" ] && { q=1; shift; }', 'cmd="${1:-}"; shift 2>/dev/null || true', '[ "$cmd" = get ] || exit 1', 'f="$RIG_UCI/$1"', 'if [ -r "$f" ]; then cat "$f"; else exit 1; fi', ""].join("\n"), { mode: 0o755 });
   writeFileSync(join(bin, "logger"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const [k, v] of Object.entries({
     "zirgozar_gt_rotate.rotation.state_dir": stateDir,
+    "zirgozar_gt_rotate.rotation.provision_state_dir": provDir,
     "zirgozar_gt_rotate.rotation.token_dir": tokenDir,
     "zirgozar_gt_rotate.rotation.provision_repo": "gh-tunnel",
     "zirgozar_gt_rotate.rotation.provision_branch": "main",
@@ -748,12 +750,18 @@ test("gt-provision worker: runs the helper without argv credentials, writes prec
   const calls = join(dir, "calls.log");
   writeFileSync(fakeHelper, `#!/bin/sh
 printf '%s\\n' "$*" >> "${calls}"
+out="$RIG_RUN"
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "-state-dir" ] && out="$arg"
+  prev="$arg"
+done
 case "$1" in
   provision)
-    printf '{"version":1,"label":"alpha","status":"ok","step":"done","login":"acct-alpha","repo":"acct-alpha/gh-tunnel","repo_url":"https://github.com/acct-alpha/gh-tunnel","updated_at":1}\\n' > "$RIG_RUN/provision-alpha.json"
+    printf '{"version":1,"label":"alpha","status":"ok","step":"done","login":"acct-alpha","repo":"acct-alpha/gh-tunnel","repo_url":"https://github.com/acct-alpha/gh-tunnel","updated_at":1}\\n' > "$out/provision-alpha.json"
     ;;
   device-start)
-    printf '{"version":1,"label":"alpha","status":"pending","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","updated_at":1}\\n' > "$RIG_RUN/oauth-alpha.json"
+    printf '{"version":1,"label":"alpha","status":"pending","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","updated_at":1}\\n' > "$out/oauth-alpha.json"
     ;;
   device-poll)
     printf '%s\\n' "$?" >> "${calls}.poll"
@@ -770,26 +778,28 @@ exit 0
     assert.equal(ok.status, 0, ok.stderr);
     const logged = readFileSync(calls, "utf8");
     assert.match(logged, /provision -label alpha -token-file /);
+    assert.ok(logged.includes(`-state-dir ${provDir}`), "the helper must receive the persistent provision state dir, not /var/run");
     assert.ok(!logged.includes(TOKEN), "the token must never appear in helper argv");
     assert.ok(!ok.stdout.includes(TOKEN) && !ok.stderr.includes(TOKEN));
-    const state = JSON.parse(readFileSync(join(stateDir, "provision-alpha.json"), "utf8"));
+    const state = JSON.parse(readFileSync(join(provDir, "provision-alpha.json"), "utf8"));
     assert.equal(state.status, "ok");
     assert.equal(state.login, "acct-alpha");
+    assert.equal(existsSync(join(stateDir, "provision-alpha.json")), false, "provision state must not be written to the runtime dir");
     assert.equal(existsSync(join(stateDir, "provision-alpha.lock")), false, "the lock is released");
 
     const dev = run(["device-worker", "alpha"]);
     assert.equal(dev.status, 0, dev.stderr);
-    const path = join(stateDir, "oauth-alpha.json");
+    const path = join(provDir, "oauth-alpha.json");
     assert.equal(JSON.parse(readFileSync(path, "utf8")).status, "pending");
     assert.ok(readFileSync(calls, "utf8").includes("device-start -label alpha -client-id Iv1.testclientid"));
     assert.ok(existsSync(calls + ".poll"), "device-poll runs after device-start");
 
     // Missing helper gives an actionable state, not a silent success.
-    writeFileSync(join(stateDir, "provision-alpha.json"), "{}");
+    writeFileSync(join(provDir, "provision-alpha.json"), "{}");
     const missing = spawnSync("sh", [WORKER, "worker", "alpha"], { encoding: "utf8",
       env: { ...env, GT_PROVISION_BIN: join(dir, "nope") }, timeout: 20_000 });
     assert.notEqual(missing.status, 0);
-    const failed = JSON.parse(readFileSync(join(stateDir, "provision-alpha.json"), "utf8"));
+    const failed = JSON.parse(readFileSync(join(provDir, "provision-alpha.json"), "utf8"));
     assert.equal(failed.status, "failed");
     assert.equal(failed.error_code, "provision_helper_missing");
 
@@ -801,9 +811,17 @@ exit 0
     assert.equal(locked.status, 0);
     assert.equal(readFileSync(calls, "utf8"), "");
 
-    // resume re-queues a stale queued job (lock pid is the live test process,
-    // so use a new label with no lock and a queued state).
-    writeFileSync(join(stateDir, "provision-beta.json"), '{"version":1,"label":"beta","status":"queued"}\n');
+    // A fresh lock without a pid is the mkdir->pid window and must be busy too.
+    rmSync(join(stateDir, "provision-alpha.lock"), { recursive: true, force: true });
+    mkdirSync(join(stateDir, "provision-alpha.lock"));
+    const windowLock = run(["worker", "alpha"]);
+    assert.equal(windowLock.status, 0);
+    assert.equal(readFileSync(calls, "utf8"), "");
+    rmSync(join(stateDir, "provision-alpha.lock"), { recursive: true, force: true });
+
+    // resume re-queues a stale queued job from the persistent state dir
+    // (use a new label with no lock and a queued state).
+    writeFileSync(join(provDir, "provision-beta.json"), '{"version":1,"label":"beta","status":"queued"}\n');
     const resumed = run(["resume"]);
     assert.equal(resumed.status, 0, resumed.stderr);
     for (let i = 0; i < 50 && !/-label beta/.test(readFileSync(calls, "utf8")); i++) {

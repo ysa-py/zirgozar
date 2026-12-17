@@ -110,7 +110,14 @@ Last verified local commit before this change set: `d685df5`.
   (all 13 test files incl. backend-luci 12/12 and 103 other tests).
 - Shell: `sh -n` pass on changed LuCI backend, `gt-provision.sh` and init
   script; `sh test/run.sh` run on host.
-- Not run in this session: OpenWrt/QEMU, physical router, live GitHub OAuth or
-  provisioning, live ISP probes, `cargo audit`/`cargo deny`, `actionlint`,
-  `gitleaks`, `shellcheck` (tools not installed). See `docs/BUG_LEDGER.md`
-  open items O-101..O-106.
+- Follow-up pass fixed GT-178..GT-184: persistent worker state flag, per-account
+  duplicate lock and broader duplicate detection, exact workflow/commit/event
+  verification, strict expiry metadata, canonical apply path protection,
+  candidate validation, corrupt-LKG rollback failure and CLI apply gating,
+  and stale-lock races. Re-ran Go race tests (19s), Rust fmt/clippy/tests
+  (125 lib + 13 CLI), Node syntax + backend-luci 12/12 and `sh -n`.
+- Host `sh test/run.sh` completed with `EXIT=0` on the pre-follow-up tree.
+- Not run: OpenWrt/QEMU, physical router, live GitHub OAuth or provisioning,
+  live ISP probes, `cargo audit`/`cargo deny`, `actionlint`, `gitleaks`,
+  `shellcheck` (tools not installed). See `docs/BUG_LEDGER.md` open items
+  O-101..O-107.

@@ -218,5 +218,10 @@ verification (no false success), duplicate identity refusal, expired token and
 refresh-token pair storage, persistent provisioning state directory, stale
 lock PID-reuse detection, pending device-code resume, zgz-brain real staged
 apply with LKG/rollback, daemon arm selection, complete AmneziaWG preset list,
-persistent brain state default. Remaining gaps: real GitHub, OpenWrt/QEMU or
-hardware verification, per-core adapters and multi-path connectivity manager.
+persistent brain state default. Second audit pass fixed GT-178..GT-184:
+persistent worker state flag, per-account duplicate lock, exact workflow run
+matching, strict expiry metadata, canonical apply protection, candidate
+validation, corrupt-LKG rollback handling, CLI apply gating and lock races.
+Remaining gaps: real GitHub, OpenWrt/QEMU or hardware verification, per-core
+adapters, multi-path connectivity manager and cross-process apply locking
+(O-107).

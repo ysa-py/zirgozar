@@ -265,7 +265,9 @@ fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
 fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     let (mut engine, restored) = load_engine(cfg)?;
     let acfg = cfg.apply_config();
-    let status = if !cfg.enabled || engine.safe_mode() {
+    let status = if !cfg.apply_enabled {
+        ApplyStatus::NotConfigured
+    } else if !cfg.enabled || engine.safe_mode() {
         ApplyStatus::SafetyBlocked(zgz_brain::safety::SafetyError::SafeMode)
     } else {
         let mut backend = apply::FileBackend;

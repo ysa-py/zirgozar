@@ -1,7 +1,8 @@
 //! Compact, versioned, checksummed, atomically written persistent snapshots.
 //!
-//! Runtime state belongs in tmpfs (`/var/run/zirgozar-brain` by default). The
-//! snapshot is written only when its serialized bytes changed. Writes go to a
+//! State lives in a persistent private directory (`/etc/zirgozar/brain-state`
+//! by default, overridable with `brain.state_dir`). The snapshot is written
+//! only when its serialized bytes changed. Writes go to a
 //! temporary file in the same directory, are fsynced, chmodded to 0600, then
 //! atomically renamed; the directory is 0700 and fsynced after the rename.
 //! Corrupt, truncated, bad-checksum and future-version snapshots are rejected

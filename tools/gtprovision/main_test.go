@@ -67,6 +67,7 @@ type fakeGitHub struct {
 	repoExists      bool
 	repoPrivate     bool
 	repoBranch      string
+	branchHeadSHA   string
 	files           map[string]string
 	fileSHAs        map[string]string
 	secrets         map[string]string
@@ -82,6 +83,10 @@ type fakeGitHub struct {
 	runConclusion   string
 	runStatus       string
 	runBranch       string
+	runHeadSHA      string
+	runCreatedAt    string
+	runEvent        string
+	repoCreates     int
 	dispatchInputs  map[string]string
 	dispatchRef     string
 	secretKeyReads  int
@@ -148,6 +153,7 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("new repository must be private by default")
 		}
 		f.repoExists = true
+		f.repoCreates++
 		f.repoPrivate = private
 		if f.repoBranch == "" {
 			f.repoBranch = "main"
@@ -162,7 +168,11 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 			writeGH(w, 404, map[string]string{"message": "Branch not found"})
 			return
 		}
-		writeGH(w, 200, map[string]any{"name": branch})
+		sha := f.branchHeadSHA
+		if sha == "" {
+			sha = "sha-" + branch
+		}
+		writeGH(w, 200, map[string]any{"name": branch, "commit": map[string]string{"sha": sha}})
 	case strings.HasPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/"):
 		dest := strings.TrimPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/")
 		if r.Method == "GET" {
@@ -273,11 +283,7 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && path == "/repos/"+f.login+"/"+f.repoName+"/actions/workflows":
 		list := []map[string]any{}
 		if f.repoExists && !f.workflowHidden {
-			state := f.workflowState
-			if state == "" {
-				state = "active"
-			}
-			list = append(list, map[string]any{"id": f.workflowID, "path": ".github/workflows/gt-rotate-dispatch.yml", "state": state})
+			list = append(list, map[string]any{"id": f.workflowID, "path": ".github/workflows/gt-rotate-dispatch.yml", "state": f.workflowState})
 		}
 		writeGH(w, 200, map[string]any{"total_count": len(list), "workflows": list})
 	case r.Method == "POST" && path == "/repos/"+f.login+"/"+f.repoName+"/actions/workflows/"+itoa(f.workflowID)+"/dispatches":
@@ -300,10 +306,25 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 			if branch == "" {
 				branch = f.repoBranch
 			}
+			sha := f.runHeadSHA
+			if sha == "" {
+				sha = f.branchHeadSHA
+				if sha == "" {
+					sha = "sha-" + branch
+				}
+			}
+			created := f.runCreatedAt
+			if created == "" {
+				created = time.Now().UTC().Format(time.RFC3339)
+			}
+			event := f.runEvent
+			if event == "" {
+				event = "workflow_dispatch"
+			}
 			runs = append(runs, map[string]any{
 				"id": f.runID, "status": f.runStatus, "conclusion": f.runConclusion,
-				"created_at":  time.Now().UTC().Format(time.RFC3339),
-				"head_branch": branch, "event": "workflow_dispatch",
+				"created_at":  created,
+				"head_branch": branch, "head_sha": sha, "event": event,
 			})
 		}
 		writeGH(w, 200, map[string]any{"workflow_runs": runs})
@@ -784,11 +805,13 @@ func TestProvisionRequiresListedActiveWorkflow(t *testing.T) {
 	if err == nil || st.State != StateWorkflowNotFound || st.ErrorCode != "workflow_not_found" || st.Status == "ok" {
 		t.Fatalf("missing workflow must fail with WORKFLOW_NOT_FOUND: %+v (%v)", st, err)
 	}
-	_, st2, err2, _ := setupProvision(t, func(f *fakeGitHub) {
-		f.workflowState = "disabled_manually"
-	}, true, 2*time.Second)
-	if err2 == nil || st2.State != StateWorkflowDisabled || st2.ErrorCode != "workflow_disabled" || st2.Status == "ok" {
-		t.Fatalf("disabled workflow must fail with WORKFLOW_DISABLED: %+v (%v)", st2, err2)
+	for _, state := range []string{"disabled_manually", "", "unknown"} {
+		_, st2, err2, _ := setupProvision(t, func(f *fakeGitHub) {
+			f.workflowState = state
+		}, true, 2*time.Second)
+		if err2 == nil || st2.State != StateWorkflowDisabled || st2.ErrorCode != "workflow_disabled" || st2.Status == "ok" {
+			t.Fatalf("workflow state %q must fail with WORKFLOW_DISABLED: %+v (%v)", state, st2, err2)
+		}
 	}
 }
 
@@ -798,6 +821,21 @@ func TestProvisionRejectsRunFromWrongBranch(t *testing.T) {
 	}, true, 400*time.Millisecond)
 	if err == nil || st.State != StateVerificationTimed || st.VerificationConclusion != "" {
 		t.Fatalf("a run on another branch must not verify the workflow: %+v (%v)", st, err)
+	}
+}
+
+func TestProvisionRejectsUnrelatedCommitOrBadTimestampRun(t *testing.T) {
+	_, st, err, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.runHeadSHA = "sha-unrelated"
+	}, true, 400*time.Millisecond)
+	if err == nil || st.State != StateVerificationTimed || st.VerificationConclusion != "" {
+		t.Fatalf("a run on another commit must not verify the workflow: %+v (%v)", st, err)
+	}
+	_, st2, err2, _ := setupProvision(t, func(f *fakeGitHub) {
+		f.runCreatedAt = "not-a-timestamp"
+	}, true, 400*time.Millisecond)
+	if err2 == nil || st2.State != StateVerificationTimed || st2.VerificationConclusion != "" {
+		t.Fatalf("a run without a readable timestamp must not verify the workflow: %+v (%v)", st2, err2)
 	}
 }
 
@@ -834,6 +872,91 @@ func TestProvisionRefusesDuplicateNumericIdentity(t *testing.T) {
 	}
 }
 
+func TestProvisionDuplicateIdentityIncludesUnfinishedAndUnverifiedLabels(t *testing.T) {
+	for _, other := range []string{
+		`{"version":1,"label":"other","status":"unverified","state":"PROVISIONED_UNVERIFIED","user_id":424242,"updated_at":1}`,
+		`{"version":1,"label":"other","status":"running","state":"FILES_DEPLOYED","user_id":424242,"updated_at":1}`,
+		`{"version":1,"label":"other","status":"failed","state":"SECRET_FAILED","user_id":424242,"repo_created":true,"updated_at":1}`,
+	} {
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "run")
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "provision-other.json"), []byte(other), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fake := newFakeGitHub(t)
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		tokenFile := filepath.Join(dir, "tokens", "alpha")
+		_ = os.MkdirAll(filepath.Dir(tokenFile), 0o700)
+		_ = os.WriteFile(tokenFile, []byte(fake.token), 0o600)
+		workflow, rotator := writeTempSource(t, dir)
+		st, err := runProvision(provisionOptions{
+			Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+			Workflow: workflow, Rotator: rotator, StateDir: stateDir, APIBase: server.URL,
+			VerifyRun: false,
+		})
+		server.Close()
+		if err == nil || st.ErrorCode != "duplicate_account" || st.State != StateRepositoryFailed {
+			t.Fatalf("duplicate identity must be refused for %s: %+v (%v)", other, st, err)
+		}
+		if fake.repoCreates != 0 {
+			t.Fatalf("duplicate identity created %d repositories", fake.repoCreates)
+		}
+	}
+}
+
+func TestProvisionConcurrentDuplicateIdentityCreatesOneRepository(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "run")
+	fake := newFakeGitHub(t)
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer server.Close()
+	workflow, rotator := writeTempSource(t, dir)
+	tokens := filepath.Join(dir, "tokens")
+	_ = os.MkdirAll(tokens, 0o700)
+	for _, label := range []string{"alpha", "beta"} {
+		if err := os.WriteFile(filepath.Join(tokens, label), []byte(fake.token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]struct {
+		st  *State
+		err error
+	}, 2)
+	for i, label := range []string{"alpha", "beta"} {
+		wg.Add(1)
+		go func(i int, label string) {
+			defer wg.Done()
+			<-start
+			st, err := runProvision(provisionOptions{
+				Label: label, TokenFile: filepath.Join(tokens, label), Repo: "gh-tunnel", Branch: "main",
+				Workflow: workflow, Rotator: rotator, StateDir: stateDir, APIBase: server.URL,
+				VerifyRun: false,
+			})
+			results[i].st, results[i].err = st, err
+		}(i, label)
+	}
+	close(start)
+	wg.Wait()
+	okCount, duplicateCount := 0, 0
+	for _, r := range results {
+		if r.err == nil && r.st != nil && r.st.Status == "unverified" {
+			okCount++
+		} else if r.st != nil && r.st.ErrorCode == "duplicate_account" {
+			duplicateCount++
+		} else {
+			t.Fatalf("unexpected concurrent result: %+v (%v)", r.st, r.err)
+		}
+	}
+	if okCount != 1 || duplicateCount != 1 || fake.repoCreates != 1 {
+		t.Fatalf("expected one provision and one duplicate, got ok=%d duplicate=%d repoCreates=%d", okCount, duplicateCount, fake.repoCreates)
+	}
+}
+
 func TestProvisionExpiredStoredTokenRequiresReauthorization(t *testing.T) {
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "tokens", "alpha")
@@ -858,6 +981,32 @@ func TestProvisionExpiredStoredTokenRequiresReauthorization(t *testing.T) {
 	})
 	if st2.ErrorCode == "token_expired" {
 		t.Fatalf("a non-expired token must not be rejected as expired: %+v", st2)
+	}
+	// Malformed, loose or symlinked expiry metadata must never be ignored.
+	if err := os.WriteFile(tokenFile+".expires", []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st3, err3 := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: filepath.Join(dir, "run3"),
+		APIBase: "http://127.0.0.1:1", VerifyRun: false,
+	})
+	if err3 == nil || st3.ErrorCode != "token_expired" || st3.State != StateReauthorization {
+		t.Fatalf("malformed expiry metadata must require reauthorization: %+v (%v)", st3, err3)
+	}
+	_ = os.Remove(tokenFile + ".expires")
+	target := filepath.Join(dir, "future-expiry")
+	_ = os.WriteFile(target, []byte("9999999999\n"), 0o600)
+	if err := os.Symlink(target, tokenFile+".expires"); err != nil {
+		t.Fatal(err)
+	}
+	st4, err4 := runProvision(provisionOptions{
+		Label: "alpha", TokenFile: tokenFile, Repo: "gh-tunnel", Branch: "main",
+		Workflow: workflow, Rotator: rotator, StateDir: filepath.Join(dir, "run4"),
+		APIBase: "http://127.0.0.1:1", VerifyRun: false,
+	})
+	if err4 == nil || st4.ErrorCode != "token_expired" || st4.State != StateReauthorization {
+		t.Fatalf("symlinked expiry metadata must require reauthorization: %+v (%v)", st4, err4)
 	}
 }
 

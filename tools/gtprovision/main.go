@@ -47,7 +47,7 @@ func main() {
 		fs.StringVar(&opts.Branch, "branch", "", "target branch (empty follows the repository default)")
 		fs.StringVar(&opts.Workflow, "workflow", "", "local workflow file to deploy")
 		fs.StringVar(&opts.Rotator, "rotator", "", "local rotator helper to deploy")
-		fs.StringVar(&opts.StateDir, "state-dir", "/var/run/zirgozar-gt", "state directory")
+		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
 		fs.StringVar(&opts.StateFile, "state-file", "", "override the provisioning state file")
 		fs.StringVar(&opts.APIBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
 		fs.BoolVar(&opts.EnableRotation, "enable-rotation", false, "set GT_ROTATE_ENABLED=true after deployment")
@@ -65,7 +65,7 @@ func main() {
 		var opts deviceStartOptions
 		fs.StringVar(&opts.Label, "label", "", "account label")
 		fs.StringVar(&opts.ClientID, "client-id", "", "OAuth app client ID (public identifier)")
-		fs.StringVar(&opts.StateDir, "state-dir", "/var/run/zirgozar-gt", "state directory")
+		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
 		fs.StringVar(&opts.GitHubURL, "github-base", "https://github.com", "GitHub web/device-flow base URL")
 		fs.StringVar(&opts.APIBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
 		fs.StringVar(&opts.TokenDir, "token-dir", "/etc/zirgozar/gt-tokens", "token directory")
@@ -86,7 +86,7 @@ func main() {
 	case "device-poll":
 		fs := flag.NewFlagSet("device-poll", flag.ExitOnError)
 		var opts devicePollOptions
-		fs.StringVar(&opts.StateDir, "state-dir", "/var/run/zirgozar-gt", "state directory")
+		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
 		fs.StringVar(&opts.Label, "label", "", "account label")
 		maxWait := fs.Int("max-wait", 0, "test hook: stop waiting after this many seconds (0 = until expiry)")
 		_ = fs.Parse(os.Args[2:])

@@ -87,7 +87,12 @@ lock_busy() { # lock_busy <lockdir>
 	[ -d "$1" ] || return 1
 	_pid="$(cat "$1/pid" 2>/dev/null || true)"
 	case "$_pid" in
-		''|*[!0-9]*) return 1 ;;
+		''|*[!0-9]*)
+			# The owner writes its pid right after mkdir. A fresh lock without a
+			# pid belongs to that window and is busy; an old one is stale.
+			[ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] && return 1
+			return 0
+			;;
 	esac
 	kill -0 "$_pid" 2>/dev/null || return 1
 	! lock_pid_recycled "$_pid" "$1"
@@ -102,11 +107,12 @@ lock_acquire() { # lock_acquire <lockdir>
 		return 1
 	fi
 	# Stale lock (owner is gone or the pid was recycled): rename it to a unique
-	# path first so a lock another worker just acquired is never deleted.
+	# path first so a lock another worker just acquired is never deleted. If
+	# the rename loses a race, fail closed instead of deleting the winner.
 	if mv "$1" "$1.stale.$$" 2>/dev/null; then
 		rm -rf "$1.stale.$$" 2>/dev/null || true
 	else
-		rm -rf "$1" 2>/dev/null || true
+		return 1
 	fi
 	if mkdir "$1" 2>/dev/null; then
 		printf '%s\n' "$$" >"$1/pid"
@@ -148,7 +154,7 @@ provision_flags() { # provision_flags: prints the shared helper flags, one per l
 	printf '%s\n' "-branch" "$(opt provision_branch '')"
 	printf '%s\n' "-workflow" "$(prov_src)/gt-rotate-dispatch.yml"
 	printf '%s\n' "-rotator" "$(prov_src)/gh-account-rotator.mjs"
-	printf '%s\n' "-state-dir" "$(state_dir)"
+	printf '%s\n' "-state-dir" "$(provision_state_dir)"
 	printf '%s\n' "-api-base" "$API_BASE"
 	printf '%s\n' "-enable-rotation=$(opt provision_enable_rotation 1)"
 	printf '%s\n' "-verify-run=$(opt provision_verify_run 1)"

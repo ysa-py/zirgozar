@@ -1675,7 +1675,13 @@ gt_prov_state_dir() {
 gt_lock_busy() {
 	[ -d "$1" ] || return 1
 	_lpid="$(cat "$1/pid" 2>/dev/null || true)"
-	case "$_lpid" in ''|*[!0-9]*) return 1 ;; esac
+	case "$_lpid" in
+		''|*[!0-9]*)
+			# A fresh lock without its pid is in the mkdir->write window.
+			[ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] && return 1
+			return 0
+			;;
+	esac
 	kill -0 "$_lpid" 2>/dev/null || return 1
 	[ -r "/proc/$_lpid/stat" ] || return 0
 	_lt="$(sed -n 's/.*) [A-Za-z] \([0-9]*\) .*/\1/p' "/proc/$_lpid/stat" 2>/dev/null | head -1)"
