@@ -29,6 +29,13 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
   evidence: `tachyon` is GPL-2.0, `tachyon-core` is a proprietary binary
   license (all rights reserved), and `ysa-py/zirgozar` is an AGPL-3.0 fork of
   `dreamboxone/zirgozar`; clean-room boundary confirmed, no reuse allowed.
+- feat(geo): optional detached OpenWrt `usign` signature verification for
+  `geoip.dat`/`geosite.dat` via `geo_sign_key` + `geoip_sig_url` /
+  `geosite_sig_url`. When a key is configured, update requires an HTTPS
+  signature that verifies before replacing either file, and keeps the last
+  good data+signature pair on any failure; `zgz-geo verify` checks both.
+  Tested with a real `openwrt/usign` binary (346/346 with usign, 345/345 and
+  one explicit skip without it).
 - test: firewall ruleset suites now skip only the `nft --check` assertions when
   the container has no kernel netlink socket (shape assertions still run);
   route-monitor restart-budget test has a wider cooldown margin so slow hosts
