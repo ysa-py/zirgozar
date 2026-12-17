@@ -403,3 +403,70 @@ fn simulate_command_reports_success_with_summary() {
     assert!(text.contains("\"management_all_ok\":true"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn doctor_json_lists_sixteen_checks_and_context_stays_anonymous() {
+    let dir = temp_dir("doctor16");
+    let cfg = write_config(
+        &dir,
+        "config brain 'brain'\n\toption enabled '1'\n\toption context_asn '12345'\n\toption context_access 'mobile'\n\toption probe_dns_server '1.1.1.1:53'\n",
+    );
+    let state = dir.join("state");
+    let out = Command::new(bin())
+        .args([
+            "doctor",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for id in [
+        "enabled",
+        "config",
+        "state_dir",
+        "state_dir_perms",
+        "state_dir_writable",
+        "snapshot",
+        "snapshot_perms",
+        "safe_mode",
+        "probe_targets",
+        "dns_pair",
+        "probe_interval",
+        "lkg_window",
+        "circuit_k",
+        "explore",
+        "context",
+        "clock",
+    ] {
+        assert!(
+            text.contains(&format!("\"id\":\"{id}\"")),
+            "missing doctor check {id} in {text}"
+        );
+    }
+    assert!(text.contains("\"id\":\"dns_pair\",\"severity\":\"warn\""));
+    // The raw ASN must never appear in output; only `asn_known` and a hash.
+    assert!(!text.contains("12345"), "raw ASN leaked: {text}");
+
+    let st = Command::new(bin())
+        .args([
+            "status",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(st.status.success());
+    let stext = String::from_utf8_lossy(&st.stdout);
+    assert!(stext.contains("\"asn_known\":true"));
+    assert!(stext.contains("\"access\":\"mobile\""));
+    assert!(!stext.contains("12345"), "raw ASN leaked: {stext}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

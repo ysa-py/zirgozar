@@ -4,10 +4,17 @@
 //! snapshot, and reports findings. It never sends network traffic and never
 //! changes configuration. `fix` applies only safe local repairs: create or
 //! tighten the private state directory, remove stale temporary files left by an
-//! interrupted atomic write, and quarantine an invalid snapshot beside the
-//! original file (mode 0600) instead of deleting it.
+//! interrupted atomic write, tighten a loose snapshot mode to 0600 and
+//! quarantine an invalid snapshot beside the original file (mode 0600) instead
+//! of deleting it.
+//!
+//! The check catalogue has 16 fixed checks: `enabled`, `config`, `state_dir`,
+//! `state_dir_perms`, `state_dir_writable`, `snapshot`, `snapshot_perms`,
+//! `safe_mode`, `probe_targets`, `dns_pair`, `probe_interval`, `lkg_window`,
+//! `circuit_k`, `explore`, `context` and `clock`.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::BrainConfig;
 use crate::json::Value;
@@ -52,134 +59,340 @@ fn state_dir_is_safe(cfg: &BrainConfig) -> bool {
     cfg.state_dir.starts_with('/') && !cfg.state_dir.contains("..")
 }
 
+fn ok(id: &'static str, detail: impl Into<String>) -> Finding {
+    Finding {
+        id,
+        severity: Severity::Ok,
+        detail: detail.into(),
+    }
+}
+
+fn warn(id: &'static str, detail: impl Into<String>) -> Finding {
+    Finding {
+        id,
+        severity: Severity::Warn,
+        detail: detail.into(),
+    }
+}
+
+fn error(id: &'static str, detail: impl Into<String>) -> Finding {
+    Finding {
+        id,
+        severity: Severity::Error,
+        detail: detail.into(),
+    }
+}
+
+#[cfg(unix)]
+fn file_mode(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
+}
+
 /// Read-only diagnostics.
 pub fn check(cfg: &BrainConfig, state_path: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
+
+    // 1. enabled
     out.push(if cfg.enabled {
-        Finding {
-            id: "enabled",
-            severity: Severity::Ok,
-            detail: "brain.enabled=1".into(),
-        }
+        ok("enabled", "brain.enabled=1")
     } else {
-        Finding {
-            id: "enabled",
-            severity: Severity::Ok,
-            detail: "brain.enabled=0 (disabled; no adaptive behaviour runs)".into(),
-        }
+        ok(
+            "enabled",
+            "brain.enabled=0 (disabled; no adaptive behaviour runs)",
+        )
     });
-    for w in &cfg.warnings {
-        out.push(Finding {
-            id: "config",
-            severity: Severity::Warn,
-            detail: w.clone(),
-        });
+
+    // 2. config warnings (one finding per warning; one ok finding when clean)
+    if cfg.warnings.is_empty() {
+        out.push(ok("config", "no configuration warnings"));
+    } else {
+        for w in &cfg.warnings {
+            out.push(warn("config", w.clone()));
+        }
     }
+
+    // 3. state_dir path / type
     if !state_dir_is_safe(cfg) {
-        out.push(Finding {
-            id: "state_dir",
-            severity: Severity::Error,
-            detail: "brain.state_dir must be an absolute path without '..'".into(),
-        });
+        out.push(error(
+            "state_dir",
+            "brain.state_dir must be an absolute path without '..'",
+        ));
     } else {
         let dir = Path::new(&cfg.state_dir);
         match std::fs::metadata(dir) {
-            Ok(meta) if !meta.is_dir() => out.push(Finding {
-                id: "state_dir",
-                severity: Severity::Error,
-                detail: "brain.state_dir exists but is not a directory".into(),
-            }),
-            Ok(meta) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = meta.permissions().mode() & 0o777;
-                    if mode & 0o077 != 0 {
-                        out.push(Finding {
-                            id: "state_dir",
-                            severity: Severity::Warn,
-                            detail: format!(
-                                "state directory permissions are {:04o}; expected 0700",
-                                mode
-                            ),
-                        });
-                    } else {
-                        out.push(Finding {
-                            id: "state_dir",
-                            severity: Severity::Ok,
-                            detail: "state directory exists with private permissions".into(),
-                        });
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = meta;
-                    out.push(Finding {
-                        id: "state_dir",
-                        severity: Severity::Ok,
-                        detail: "state directory exists".into(),
-                    });
-                }
+            Ok(meta) if !meta.is_dir() => out.push(error(
+                "state_dir",
+                "brain.state_dir exists but is not a directory",
+            )),
+            Ok(_) => out.push(ok("state_dir", "state directory exists")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                out.push(ok("state_dir", "state directory not created yet"))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => out.push(Finding {
-                id: "state_dir",
-                severity: Severity::Ok,
-                detail: "state directory not created yet".into(),
-            }),
-            Err(e) => out.push(Finding {
-                id: "state_dir",
-                severity: Severity::Warn,
-                detail: format!("state directory cannot be read: {e}"),
-            }),
+            Err(e) => out.push(warn(
+                "state_dir",
+                format!("state directory cannot be read: {e}"),
+            )),
         }
     }
+
+    // 4. state_dir permissions
+    #[cfg(unix)]
+    {
+        let dir = Path::new(&cfg.state_dir);
+        if state_dir_is_safe(cfg) {
+            if let Some(mode) = file_mode(dir) {
+                if std::fs::metadata(dir).map(|m| m.is_dir()).unwrap_or(false) {
+                    if mode & 0o077 != 0 {
+                        out.push(warn(
+                            "state_dir_perms",
+                            format!("state directory permissions are {mode:04o}; expected 0700"),
+                        ));
+                    } else {
+                        out.push(ok(
+                            "state_dir_perms",
+                            "state directory has private permissions (0700)",
+                        ));
+                    }
+                } else {
+                    out.push(ok(
+                        "state_dir_perms",
+                        "not a directory; permissions not checked",
+                    ));
+                }
+            } else {
+                out.push(ok("state_dir_perms", "state directory not created yet"));
+            }
+        } else {
+            out.push(warn(
+                "state_dir_perms",
+                "unsafe state directory path; permissions not checked",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        out.push(ok(
+            "state_dir_perms",
+            "permissions not checked on this platform",
+        ));
+    }
+
+    // 5. state_dir writable
+    #[cfg(unix)]
+    {
+        let dir = Path::new(&cfg.state_dir);
+        if state_dir_is_safe(cfg) {
+            if let Some(mode) = file_mode(dir) {
+                if std::fs::metadata(dir).map(|m| m.is_dir()).unwrap_or(false) {
+                    if mode & 0o200 == 0 {
+                        out.push(warn(
+                            "state_dir_writable",
+                            format!("state directory mode {mode:04o} has no owner write bit"),
+                        ));
+                    } else {
+                        out.push(ok(
+                            "state_dir_writable",
+                            "state directory is writable by owner",
+                        ));
+                    }
+                } else {
+                    out.push(ok(
+                        "state_dir_writable",
+                        "not a directory; writability not checked",
+                    ));
+                }
+            } else {
+                out.push(ok("state_dir_writable", "state directory not created yet"));
+            }
+        } else {
+            out.push(warn(
+                "state_dir_writable",
+                "unsafe state directory path; writability not checked",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        out.push(ok(
+            "state_dir_writable",
+            "writability not checked on this platform",
+        ));
+    }
+
+    // 6. snapshot validity
     match read_snapshot(state_path) {
-        Ok(_) => out.push(Finding {
-            id: "snapshot",
-            severity: Severity::Ok,
-            detail: "snapshot checksum and version are valid".into(),
-        }),
-        Err(StateError::Missing) => out.push(Finding {
-            id: "snapshot",
-            severity: Severity::Ok,
-            detail: "no snapshot yet".into(),
-        }),
-        Err(e) => out.push(Finding {
-            id: "snapshot",
-            severity: Severity::Error,
-            detail: format!("snapshot rejected: {e} (original file preserved)"),
-        }),
+        Ok(_) => out.push(ok("snapshot", "snapshot checksum and version are valid")),
+        Err(StateError::Missing) => out.push(ok("snapshot", "no snapshot yet")),
+        Err(e) => out.push(error(
+            "snapshot",
+            format!("snapshot rejected: {e} (original file preserved)"),
+        )),
     }
+
+    // 7. snapshot permissions
+    #[cfg(unix)]
+    {
+        if state_path.exists() {
+            match file_mode(state_path) {
+                Some(mode) if mode & 0o077 != 0 => out.push(warn(
+                    "snapshot_perms",
+                    format!("snapshot permissions are {mode:04o}; expected 0600"),
+                )),
+                Some(mode) => out.push(ok(
+                    "snapshot_perms",
+                    format!("snapshot permissions are private ({mode:04o})"),
+                )),
+                None => out.push(warn(
+                    "snapshot_perms",
+                    "snapshot permissions cannot be read",
+                )),
+            }
+        } else {
+            out.push(ok("snapshot_perms", "no snapshot yet"));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        out.push(ok(
+            "snapshot_perms",
+            "permissions not checked on this platform",
+        ));
+    }
+
+    // 8. safe_mode
     if cfg.safe_mode {
-        out.push(Finding {
-            id: "safe_mode",
-            severity: Severity::Warn,
-            detail: "safe mode is active: adaptive changes stopped, management access kept".into(),
-        });
+        out.push(warn(
+            "safe_mode",
+            "safe mode is active: adaptive changes stopped, management access kept",
+        ));
     } else {
-        out.push(Finding {
-            id: "safe_mode",
-            severity: Severity::Ok,
-            detail: "safe mode is off".into(),
-        });
+        out.push(ok("safe_mode", "safe mode is off"));
     }
+
+    // 9. probe_targets
     let targets = cfg.probe_tcp_targets.len()
         + cfg.probe_tls_targets.len()
         + cfg.probe_udp_targets.len()
         + usize::from(cfg.probe_dns_server.is_some() && cfg.probe_dns_name.is_some());
     out.push(if targets == 0 {
-        Finding {
-            id: "probe_targets",
-            severity: Severity::Ok,
-            detail: "no probe targets configured; no active probe traffic is generated".into(),
-        }
+        ok(
+            "probe_targets",
+            "no probe targets configured; no active probe traffic is generated",
+        )
     } else {
-        Finding {
-            id: "probe_targets",
-            severity: Severity::Ok,
-            detail: format!("{targets} probe target(s) configured"),
-        }
+        ok(
+            "probe_targets",
+            format!("{targets} probe target(s) configured"),
+        )
     });
+
+    // 10. dns_pair: a DNS server/name/trusted server must be paired
+    let dns_pair_ok = matches!(
+        (
+            cfg.probe_dns_server.is_some(),
+            cfg.probe_dns_name.is_some(),
+            cfg.probe_dns_trusted_server.is_some(),
+        ),
+        (true, true, _) | (false, false, false)
+    );
+    out.push(if !dns_pair_ok {
+        warn(
+            "dns_pair",
+            "DNS probe is incomplete: set probe_dns_server and probe_dns_name together (and probe_dns_trusted_server only with them)",
+        )
+    } else {
+        ok(
+            "dns_pair",
+            if cfg.probe_dns_server.is_some() {
+                "DNS probe pair is complete"
+            } else {
+                "no DNS probe configured"
+            },
+        )
+    });
+
+    // 11. probe_interval
+    if (60..=86_400).contains(&cfg.probe_interval) {
+        out.push(ok(
+            "probe_interval",
+            format!("probe_interval={}s", cfg.probe_interval),
+        ));
+    } else {
+        out.push(warn(
+            "probe_interval",
+            format!("probe_interval={} outside [60, 86400]", cfg.probe_interval),
+        ));
+    }
+
+    // 12. lkg_window
+    if (1..=3600).contains(&cfg.lkg_window_secs) {
+        out.push(ok(
+            "lkg_window",
+            format!("lkg_window_secs={}s", cfg.lkg_window_secs),
+        ));
+    } else {
+        out.push(warn(
+            "lkg_window",
+            format!("lkg_window_secs={} outside [1, 3600]", cfg.lkg_window_secs),
+        ));
+    }
+
+    // 13. circuit_k
+    if (1..=100).contains(&cfg.circuit_k) {
+        out.push(ok("circuit_k", format!("circuit_k={}", cfg.circuit_k)));
+    } else {
+        out.push(warn(
+            "circuit_k",
+            format!("circuit_k={} outside [1, 100]", cfg.circuit_k),
+        ));
+    }
+
+    // 14. explore
+    out.push(if cfg.explore && !cfg.enabled {
+        warn(
+            "explore",
+            "brain.explore=1 has no effect while brain.enabled=0",
+        )
+    } else if cfg.explore {
+        ok(
+            "explore",
+            "exploration is enabled (active probes only to configured targets)",
+        )
+    } else {
+        ok("explore", "exploration is off")
+    });
+
+    // 15. context (display-safe; never prints the raw ASN)
+    out.push(ok(
+        "context",
+        format!(
+            "asn={}, access={} (bucketed by UTC 6-hour window)",
+            if cfg.ctx_asn.is_some() {
+                "known"
+            } else {
+                "unknown"
+            },
+            cfg.ctx_access.as_str()
+        ),
+    ));
+
+    // 16. clock
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if (1_700_000_000..=4_102_444_800).contains(&now) {
+        out.push(ok("clock", "system clock is within the expected range"));
+    } else {
+        out.push(warn(
+            "clock",
+            "system clock is far from the expected range; timestamps may be wrong",
+        ));
+    }
+
     out
 }
 
@@ -187,7 +400,29 @@ pub fn has_errors(findings: &[Finding]) -> bool {
     findings.iter().any(|f| f.severity == Severity::Error)
 }
 
-/// Safe local repairs. Returns `(actions, error)`; no network, no UCI change.
+/// The 16 check ids this doctor always emits (plus one extra `config` finding
+/// per additional configuration warning).
+pub const CHECK_IDS: [&str; 16] = [
+    "enabled",
+    "config",
+    "state_dir",
+    "state_dir_perms",
+    "state_dir_writable",
+    "snapshot",
+    "snapshot_perms",
+    "safe_mode",
+    "probe_targets",
+    "dns_pair",
+    "probe_interval",
+    "lkg_window",
+    "circuit_k",
+    "explore",
+    "context",
+    "clock",
+];
+
+/// Safe local repairs. Returns the list of applied actions; no network, no UCI
+/// change.
 pub fn fix(cfg: &BrainConfig, state_path: &Path) -> Result<Vec<String>, String> {
     if !state_dir_is_safe(cfg) {
         return Err("brain.state_dir must be an absolute path without '..'".into());
@@ -230,25 +465,45 @@ pub fn fix(cfg: &BrainConfig, state_path: &Path) -> Result<Vec<String>, String> 
         }
     }
     if state_path.exists() {
-        if let Err(e) = read_snapshot(state_path) {
-            let quarantine = quarantine_path(state_path);
-            if std::fs::rename(state_path, &quarantine).is_ok() {
+        match read_snapshot(state_path) {
+            Ok(_) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(
-                        &quarantine,
-                        std::fs::Permissions::from_mode(0o600),
-                    );
+                    if let Some(mode) = file_mode(state_path) {
+                        if mode & 0o077 != 0 {
+                            std::fs::set_permissions(
+                                state_path,
+                                std::fs::Permissions::from_mode(0o600),
+                            )
+                            .map_err(|e| format!("{e}"))?;
+                            actions.push(format!(
+                                "tightened snapshot permissions from {mode:04o} to 0600"
+                            ));
+                        }
+                    }
                 }
-                actions.push(format!(
-                    "quarantined invalid snapshot ({}); original kept as {}",
-                    e,
-                    quarantine
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("state.json.corrupt")
-                ));
+            }
+            Err(e) => {
+                let quarantine = quarantine_path(state_path);
+                if std::fs::rename(state_path, &quarantine).is_ok() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            &quarantine,
+                            std::fs::Permissions::from_mode(0o600),
+                        );
+                    }
+                    actions.push(format!(
+                        "quarantined invalid snapshot ({}); original kept as {}",
+                        e,
+                        quarantine
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("state.json.corrupt")
+                    ));
+                }
             }
         }
     }
@@ -285,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn check_reports_defaults_clean() {
+    fn check_reports_defaults_clean_and_has_16_categories() {
         let dir = temp_dir("clean");
         let cfg = BrainConfig {
             state_dir: dir.join("state").to_string_lossy().to_string(),
@@ -295,6 +550,52 @@ mod tests {
         assert!(!has_errors(&findings));
         assert!(findings.iter().any(|f| f.id == "probe_targets"));
         assert!(findings.iter().any(|f| f.id == "snapshot"));
+        for id in CHECK_IDS {
+            assert!(findings.iter().any(|f| f.id == id), "missing check id {id}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flags_loose_dir_snapshot_and_dns_pair() {
+        let dir = temp_dir("loose");
+        let state = dir.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = state.join("state.json");
+        let cfg = BrainConfig {
+            state_dir: state.to_string_lossy().to_string(),
+            probe_dns_server: Some("1.1.1.1:53".into()),
+            explore: true,
+            ..BrainConfig::default()
+        };
+        let findings = check(&cfg, &path);
+        for id in [
+            "state_dir_perms",
+            "snapshot_perms",
+            "dns_pair",
+            "explore",
+            "context",
+            "clock",
+        ] {
+            assert!(findings.iter().any(|f| f.id == id), "missing check id {id}");
+        }
+        assert!(findings
+            .iter()
+            .any(|f| f.id == "state_dir_perms" && f.severity == Severity::Warn));
+        assert!(findings
+            .iter()
+            .any(|f| f.id == "dns_pair" && f.severity == Severity::Warn));
+        assert!(findings
+            .iter()
+            .any(|f| f.id == "explore" && f.severity == Severity::Warn));
+        // No raw ASN is ever printed in the context finding.
+        let ctx_finding = findings.iter().find(|f| f.id == "context").unwrap();
+        assert!(ctx_finding.detail.contains("access=unknown"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -333,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn fix_creates_private_dir_and_removes_stale_temp_files() {
+    fn fix_creates_private_dir_removes_stale_temp_and_tightens_snapshot() {
         let dir = temp_dir("fix");
         let state = dir.join("state");
         let cfg = BrainConfig {
@@ -353,6 +654,16 @@ mod tests {
             assert_eq!(
                 std::fs::metadata(&state).unwrap().permissions().mode() & 0o777,
                 0o700
+            );
+            // A valid but world-readable snapshot is tightened, not deleted.
+            let snap = crate::state::encode(&crate::json::Value::obj());
+            std::fs::write(&path, snap.as_bytes()).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let actions3 = fix(&cfg, &path).unwrap();
+            assert!(actions3.iter().any(|a| a.contains("tightened snapshot")));
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
             );
         }
         let _ = std::fs::remove_dir_all(&dir);

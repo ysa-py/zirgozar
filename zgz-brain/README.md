@@ -51,19 +51,28 @@ Advanced (safe defaults, validated and clamped): `alpha`, `lkg_window_secs`
 (default 180), `circuit_k` (default 3), `min_confidence`, `state_dir`
 (default `/var/run/zirgozar-brain`), and explicit probe targets:
 `probe_tcp_targets`, `probe_tls_targets`, `probe_udp_targets`,
-`probe_dns_server`, `probe_dns_name`, `probe_dns_expected`. Targets are
-`host:port`; invalid and duplicate entries are dropped with a warning. With no
-targets configured no probe traffic is generated.
+`probe_dns_server`, `probe_dns_name`, `probe_dns_expected`,
+`probe_dns_trusted_server`, and context options `context_asn` (1..4294967295)
+and `context_access` (`mobile`, `fixed`, `unknown`). Targets are `host:port`;
+invalid and duplicate entries are dropped with a warning. DNS servers must be
+literal `ip:port`; an incomplete DNS pair does not count as a target. With no
+targets configured no probe traffic is generated. The raw ASN is never stored
+or displayed; context keys are anonymized hashes of (ASN, access, UTC 6-hour
+bucket).
 
 ## What it does
 
 - **Probes** (`src/probe/`): bounded TCP connect timing, raw TLS 1.2
   `ClientHello` first-flight liveness (not a full handshake, no certificate
   validation), SNI target-vs-decoy comparison, bounded UDP datagram path test
-  (limited signal, not QUIC), plain DNS A query parser/comparison, HTTP
-  throughput-collapse test on an operator-configured endpoint, conservative
-  RST/active-probing indicators. Every probe has timeout, retry cap, rate
-  limiter and volume limits.
+  (a timeout is reported as unmeasured, not as success), QUIC Version
+  Negotiation probe (one 1200-byte greased-version long-header packet; the
+  server's version list is informational, no crypto or full handshake), plain
+  DNS A query over UDP and TCP with source-address, id and question-echo
+  validation plus optional trusted-resolver comparison, HTTP throughput-collapse
+  test on an operator-configured endpoint, conservative RST/active-probing
+  indicators. Every probe has timeout, retry cap, rate limiter and volume
+  limits.
 - **Classifier** (`src/classifier.rs`): 9 clipped features, bounded multinomial
   logistic model (weights clipped to `[-4, 4]`), weak documented priors, online
   updates only from confident rule-derived labels, abstains (`Unknown`) below
@@ -103,27 +112,38 @@ sh ../build/build-zgz-brain.sh x86_64   # stages prebuilt/x86_64/zgz-brain
 ```
 
 `build/build-zgz-brain.sh` maps `x86_64`, `aarch64_*`,
-`arm_cortex-a7[_neon-vfpv4]` and `riscv64_*` to stable Rust musl targets. Other
-targets (including `mipsel_24kc`, `mips_24kc`, `loongarch64_*`) are skipped with
-a clear message; the optional binary is simply omitted there and the package
-stays fully functional. No unsupported target is reported as built.
+`arm_cortex-a7[_neon-vfpv4]` and `riscv64_*` to stable Rust musl targets.
+aarch64 and armv7 use `-C linker=rust-lld` with rustup's self-contained musl
+libc. riscv64 musl has no self-contained libc: the script uses
+`riscv64-linux-musl-gcc` / `riscv64-linux-gnu-gcc` when present, and otherwise
+skips loudly (exit 0, binary omitted). Other targets (including `mipsel_24kc`,
+`mips_24kc`, `loongarch64_*`) are skipped with a clear message; the optional
+binary is simply omitted there and the package stays fully functional. No
+unsupported target is reported as built.
 
 ## Honest limits
 
 - Real-router measurements, OpenWrt/QEMU runs and Rust cross-builds for ARM,
   MIPS, RISC-V were not executed in the development environment.
-- Probe implementations cover the signals listed above; full QUIC handshakes,
-  DoH/DoT comparison and signed geo-data refresh are not implemented yet.
+- Probe implementations cover the signals listed above; full QUIC handshakes
+  and DoH/DoT (which need a TLS stack) are not implemented. DoH/DoT was not
+  hand-rolled because the crate has zero external dependencies and no audited
+  TLS client. The geo downloader supports optional SHA-256 checksums
+  (`geoip_sha256`, `geosite_sha256`) with last-known-good fallback and
+  `zgz-geo verify`; there is no signed remote manifest yet.
 - The procd daemon service (`/etc/init.d/zirgozar-brain`) is optional and not
   enabled by default. It starts a loop only when the binary exists and
   `brain.enabled=1`; with `enabled=0` no process starts. Each cycle re-reads
   UCI, sends no probe in safe mode, honours the whitelist recovery cooldown and
   probes only configured targets. The service was syntax-checked on the host
   only and has not been run under OpenWrt procd yet.
-- `doctor` / `quick-fix` cover local state: config warnings, state-directory
-  permissions, snapshot validity, safe mode and probe-target presence. They
-  never send traffic and never change UCI. `quick-fix` only creates or tightens
-  the private state directory, removes stale atomic-write temp files and
-  quarantines an invalid snapshot beside the original (mode 0600).
+- `doctor` has a 16-check local catalogue: enabled state, config warnings,
+  state-directory path/permissions/writability, snapshot validity/permissions,
+  safe mode, probe-target presence, DNS-pair completeness, probe interval, LKG
+  window, circuit breaker limit, exploration flag, display-safe context and
+  clock range. It never sends traffic and never changes UCI. `quick-fix` only
+  creates or tightens the private state directory, removes stale atomic-write
+  temp files, tightens a loose snapshot to 0600 and quarantines an invalid
+  snapshot beside the original (mode 0600).
 - The classifier priors and simulator probabilities are engineering
   assumptions, not measurements of any real ISP or censorship system.

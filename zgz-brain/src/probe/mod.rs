@@ -64,6 +64,9 @@ pub struct ProbeEvidence {
     pub rst_indicator: Option<bool>,
     pub sni_specific: Option<bool>,
     pub udp_ok: Option<bool>,
+    /// QUIC Version Negotiation response seen on the configured UDP target.
+    /// Informational only: a timeout is ambiguous and stays `None`.
+    pub quic_vn: Option<bool>,
     pub dns_mismatch: Option<bool>,
     pub throughput_collapse: Option<bool>,
     pub active_probe_indicator: Option<bool>,
@@ -146,6 +149,7 @@ impl ProbeEvidence {
         o.set("rst_indicator", opt(self.rst_indicator));
         o.set("sni_specific", opt(self.sni_specific));
         o.set("udp_ok", opt(self.udp_ok));
+        o.set("quic_vn", opt(self.quic_vn));
         o.set("dns_mismatch", opt(self.dns_mismatch));
         o.set("throughput_collapse", opt(self.throughput_collapse));
         o.set("active_probe_indicator", opt(self.active_probe_indicator));
@@ -184,12 +188,19 @@ impl ProbeEvidence {
             }
             None => None,
         };
+        // `quic_vn` was added later; an older snapshot without it stays valid.
+        let quic_vn = match v.get("quic_vn") {
+            None | Some(crate::json::Value::Null) => None,
+            Some(crate::json::Value::Bool(b)) => Some(*b),
+            Some(_) => return None,
+        };
         Some(ProbeEvidence {
             tcp_ok: opt("tcp_ok")?,
             tls_ok: opt("tls_ok")?,
             rst_indicator: opt("rst_indicator")?,
             sni_specific: opt("sni_specific")?,
             udp_ok: opt("udp_ok")?,
+            quic_vn,
             dns_mismatch: opt("dns_mismatch")?,
             throughput_collapse: opt("throughput_collapse")?,
             active_probe_indicator: opt("active_probe_indicator")?,
@@ -259,16 +270,35 @@ pub fn resolve(target: &str, timeout_ms: u64) -> Result<Vec<std::net::SocketAddr
     Ok(addrs)
 }
 
+/// Derive the conservative "all external paths failed" signal only from
+/// definitive measurements. A single failed probe is never enough: both TCP
+/// and TLS must have been measured as failed, and no transport may have
+/// succeeded. Unmeasured (`None`) or timed-out signals never flip it.
+pub fn derive_external_all_failed(
+    tcp_ok: Option<bool>,
+    tls_ok: Option<bool>,
+    udp_ok: Option<bool>,
+) -> Option<bool> {
+    if tcp_ok == Some(true) || tls_ok == Some(true) || udp_ok == Some(true) {
+        return Some(false);
+    }
+    if tcp_ok == Some(false) && tls_ok == Some(false) {
+        return Some(true);
+    }
+    None
+}
+
 /// Run one bounded probe round against the configured targets. Returns `None`
-/// when no target is configured (no traffic is generated in that case).
+/// when no complete probe is configured (no traffic is generated in that
+/// case). A DNS server without a name (or the reverse) counts as unconfigured.
 pub fn run_round(config: &BrainConfig, limits: ProbeLimits) -> Option<ProbeEvidence> {
     let limits = limits.sanitized();
     let timeout = Duration::from_millis(limits.timeout_ms);
+    let dns_configured = config.probe_dns_server.is_some() && config.probe_dns_name.is_some();
     let has_any = !config.probe_tcp_targets.is_empty()
         || !config.probe_tls_targets.is_empty()
         || !config.probe_udp_targets.is_empty()
-        || config.probe_dns_server.is_some()
-        || (config.probe_dns_name.is_some() && config.probe_dns_server.is_some());
+        || dns_configured;
     if !has_any {
         return None;
     }
@@ -328,27 +358,90 @@ pub fn run_round(config: &BrainConfig, limits: ProbeLimits) -> Option<ProbeEvide
 
     if let Some(target) = config.probe_udp_targets.first() {
         let r = udp_quic::probe(target, timeout);
-        ev.udp_ok = Some(r.reachable);
+        // A plain UDP timeout is ambiguous and stays unmeasured (`None`)
+        // instead of being reported as a working UDP path.
+        ev.udp_ok = if r.responded {
+            Some(true)
+        } else if r.error {
+            Some(false)
+        } else {
+            None
+        };
         notes.push(format!("udp {target}: {}", r.label()));
+        let q = udp_quic::probe_quic(target, timeout);
+        ev.quic_vn = if q.vn_responded {
+            Some(true)
+        } else if q.error {
+            Some(false)
+        } else {
+            None
+        };
+        notes.push(format!(
+            "quic-vn {target}: {} ({} versions)",
+            q.label(),
+            q.versions.len()
+        ));
         measured += 1;
     }
 
     if let (Some(server), Some(name)) = (&config.probe_dns_server, &config.probe_dns_name) {
-        let r = dns::query_a(server, name, timeout);
-        match r {
-            Ok(answers) => {
-                if !config.probe_dns_expected.is_empty() {
-                    let mismatch = config
-                        .probe_dns_expected
-                        .iter()
-                        .all(|ip| !answers.contains(ip));
-                    ev.dns_mismatch = Some(mismatch);
-                } else {
-                    ev.dns_mismatch = Some(answers.is_empty());
+        let udp_answers = dns::query_a(server, name, timeout);
+        let tcp_answers = dns::query_a_tcp(server, name, timeout);
+        let primary = udp_answers.as_ref().ok().or(tcp_answers.as_ref().ok());
+        let mut mismatch = false;
+        match (&udp_answers, &tcp_answers) {
+            (Ok(u), Ok(t)) => {
+                notes.push(format!(
+                    "dns {name}: udp {} answers, tcp {} answers",
+                    u.len(),
+                    t.len()
+                ));
+                if dns::answers_disagree(Some(u), Some(t)) {
+                    mismatch = true;
+                    notes.push("dns udp/tcp answers differ".into());
                 }
-                notes.push(format!("dns {name}: {} answers", answers.len()));
             }
-            Err(e) => notes.push(format!("dns {name}: failed ({e})")),
+            (Ok(u), Err(_)) => {
+                notes.push(format!("dns {name}: udp {} answers, tcp failed", u.len()))
+            }
+            (Err(_), Ok(t)) => {
+                notes.push(format!("dns {name}: udp failed, tcp {} answers", t.len()))
+            }
+            (Err(eu), Err(et)) => notes.push(format!("dns {name}: failed (udp {eu}; tcp {et})")),
+        }
+        if let Some(trusted) = &config.probe_dns_trusted_server {
+            if trusted != server {
+                let r = dns::query_a(trusted, name, timeout)
+                    .or_else(|_| dns::query_a_tcp(trusted, name, timeout));
+                match (&r, primary) {
+                    (Ok(tr), Some(p)) => {
+                        notes.push(format!("dns trusted resolver: {} answers", tr.len()));
+                        if dns::answers_disagree(Some(p), Some(tr)) {
+                            mismatch = true;
+                            notes.push("dns answers differ from trusted resolver".into());
+                        }
+                    }
+                    (Err(_), _) => notes.push("dns trusted resolver: failed".into()),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(answers) = primary {
+            if !config.probe_dns_expected.is_empty() {
+                if config
+                    .probe_dns_expected
+                    .iter()
+                    .all(|ip| !answers.contains(ip))
+                {
+                    mismatch = true;
+                }
+            } else if answers.is_empty() {
+                mismatch = true;
+            }
+            ev.dns_mismatch = Some(mismatch);
+        } else if ev.dns_mismatch.is_none() {
+            // Both queries failed: this is not a measured integrity result.
+            ev.dns_mismatch = None;
         }
         measured += 1;
     }
@@ -374,7 +467,7 @@ pub fn run_round(config: &BrainConfig, limits: ProbeLimits) -> Option<ProbeEvide
 
     // Whitelist heuristic requires an explicit "all external arms failed"
     // signal; a single failed probe never sets it.
-    ev.external_all_failed = None;
+    ev.external_all_failed = derive_external_all_failed(ev.tcp_ok, ev.tls_ok, ev.udp_ok);
     ev.samples = measured;
     ev.summary = crate::privacy::redact_line(&notes.join("; "));
     ev.label = ev.derive_label();
@@ -452,6 +545,79 @@ mod tests {
         assert_eq!(ev2.label, ev.label);
         // Bounded summaries are redacted.
         assert!(crate::privacy::redact_line("tcp 1.1.1.1:443 ok") == "tcp 1.1.1.1:443 ok");
+    }
+
+    #[test]
+    fn external_all_failed_requires_two_definitive_failures() {
+        assert_eq!(
+            derive_external_all_failed(Some(false), Some(false), None),
+            Some(true)
+        );
+        assert_eq!(derive_external_all_failed(Some(false), None, None), None);
+        assert_eq!(
+            derive_external_all_failed(Some(true), Some(false), None),
+            Some(false)
+        );
+        assert_eq!(
+            derive_external_all_failed(Some(false), Some(false), Some(true)),
+            Some(false)
+        );
+        assert_eq!(derive_external_all_failed(None, None, None), None);
+        // A full failure pattern derives the whitelist label; a timeout-only
+        // UDP signal never creates a false Normal label.
+        let ev = ProbeEvidence {
+            tcp_ok: Some(false),
+            tls_ok: Some(false),
+            ..ProbeEvidence::default()
+        };
+        assert_eq!(ev.derive_label(), None);
+        let ev = ProbeEvidence {
+            tcp_ok: Some(false),
+            tls_ok: Some(false),
+            external_all_failed: Some(true),
+            ..ProbeEvidence::default()
+        };
+        assert_eq!(ev.derive_label().unwrap().0, Regime::WhitelistMode);
+        let unknown_udp = ProbeEvidence {
+            tcp_ok: Some(true),
+            tls_ok: Some(true),
+            udp_ok: None,
+            ..ProbeEvidence::default()
+        };
+        assert_eq!(unknown_udp.derive_label(), None);
+    }
+
+    #[test]
+    fn dns_server_without_name_is_not_a_probe_target() {
+        let cfg = BrainConfig {
+            probe_dns_server: Some("127.0.0.1:5353".into()),
+            ..BrainConfig::default()
+        };
+        assert!(run_round(&cfg, ProbeLimits::default()).is_none());
+        let cfg = BrainConfig {
+            probe_dns_name: Some("example.com".into()),
+            ..BrainConfig::default()
+        };
+        assert!(run_round(&cfg, ProbeLimits::default()).is_none());
+    }
+
+    #[test]
+    fn quic_vn_json_field_is_optional_for_old_snapshots() {
+        let ev = ProbeEvidence {
+            tcp_ok: Some(true),
+            udp_ok: Some(true),
+            quic_vn: Some(true),
+            samples: 1,
+            timestamp: 1,
+            summary: "probe".into(),
+            ..ProbeEvidence::default()
+        };
+        let mut j = ev.to_json();
+        assert!(ProbeEvidence::from_json(&j).unwrap().quic_vn == Some(true));
+        if let crate::json::Value::Obj(map) = &mut j {
+            map.remove("quic_vn");
+        }
+        assert_eq!(ProbeEvidence::from_json(&j).unwrap().quic_vn, None);
     }
 
     #[test]

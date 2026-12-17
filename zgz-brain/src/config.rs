@@ -6,6 +6,7 @@
 //! unclamped.
 
 use crate::bandit::BanditConfig;
+use crate::context::AccessType;
 use crate::safety::SafetyConfig;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +35,13 @@ pub struct BrainConfig {
     pub probe_dns_name: Option<String>,
     /// Optional expected answers for that name (comma-separated IPs).
     pub probe_dns_expected: Vec<String>,
+    /// Optional second, independently trusted resolver (`ip:port`). Answers
+    /// that disagree with the first resolver mark `dns_mismatch`.
+    pub probe_dns_trusted_server: Option<String>,
+    /// Optional strategy context: ASN/access type used for anonymized cache
+    /// keys and display. The raw ASN is never shown or persisted in clear.
+    pub ctx_asn: Option<u32>,
+    pub ctx_access: AccessType,
     pub state_dir: String,
     /// Non-fatal notes collected while parsing.
     pub warnings: Vec<String>,
@@ -57,6 +65,9 @@ impl Default for BrainConfig {
             probe_dns_server: None,
             probe_dns_name: None,
             probe_dns_expected: Vec::new(),
+            probe_dns_trusted_server: None,
+            ctx_asn: None,
+            ctx_access: AccessType::Unknown,
             state_dir: "/var/run/zirgozar-brain".to_string(),
             warnings: Vec::new(),
         }
@@ -177,13 +188,37 @@ impl BrainConfig {
                             cfg.probe_udp_targets = parse_targets(&value, &mut cfg.warnings)
                         }
                         "probe_dns_server" => {
-                            if !value.is_empty() {
-                                cfg.probe_dns_server = Some(value)
+                            if value.is_empty() {
+                                cfg.probe_dns_server = None;
+                            } else if valid_dns_server(&value) {
+                                cfg.probe_dns_server = Some(value);
+                            } else {
+                                cfg.warnings.push(
+                                    "brain.probe_dns_server: must be a literal ip:port; ignored"
+                                        .into(),
+                                );
                             }
                         }
                         "probe_dns_name" => {
-                            if !value.is_empty() {
-                                cfg.probe_dns_name = Some(value)
+                            if value.is_empty() {
+                                cfg.probe_dns_name = None;
+                            } else if crate::probe::dns::build_query(&value, 0).is_ok() {
+                                cfg.probe_dns_name = Some(value);
+                            } else {
+                                cfg.warnings
+                                    .push("brain.probe_dns_name: invalid DNS name; ignored".into());
+                            }
+                        }
+                        "probe_dns_trusted_server" => {
+                            if value.is_empty() {
+                                cfg.probe_dns_trusted_server = None;
+                            } else if valid_dns_server(&value) {
+                                cfg.probe_dns_trusted_server = Some(value);
+                            } else {
+                                cfg.warnings.push(
+                                    "brain.probe_dns_trusted_server: must be a literal ip:port; ignored"
+                                        .into(),
+                                );
                             }
                         }
                         "probe_dns_expected" => {
@@ -194,6 +229,28 @@ impl BrainConfig {
                                 .map(str::to_string)
                                 .collect()
                         }
+                        "context_asn" => {
+                            if value.is_empty() {
+                                cfg.ctx_asn = None;
+                            } else {
+                                match value.parse::<u32>() {
+                                    Ok(v) if v > 0 => cfg.ctx_asn = Some(v),
+                                    _ => cfg.warnings.push(
+                                        "brain.context_asn: invalid ASN (expected 1..4294967295); ignored"
+                                            .into(),
+                                    ),
+                                }
+                            }
+                        }
+                        "context_access" => match value.as_str() {
+                            "mobile" | "fixed" | "unknown" | "" => {
+                                cfg.ctx_access = AccessType::from_str(&value)
+                            }
+                            _ => cfg.warnings.push(
+                                "brain.context_access: expected mobile, fixed or unknown; ignored"
+                                    .into(),
+                            ),
+                        },
                         "state_dir" => {
                             if value.starts_with('/') && !value.contains("..") {
                                 cfg.state_dir = value;
@@ -316,6 +373,13 @@ fn parse_targets(value: &str, warnings: &mut Vec<String>) -> Vec<String> {
     out
 }
 
+/// DNS probe server addresses must be literal `ip:port`: no hostname lookup
+/// is done for them (that would need a resolver, which is the thing under
+/// test).
+fn valid_dns_server(t: &str) -> bool {
+    valid_target(t) && t.parse::<std::net::SocketAddr>().is_ok()
+}
+
 pub fn valid_target(t: &str) -> bool {
     if t.len() > 255 || t.contains("://") || t.contains('/') || t.contains('@') {
         return false;
@@ -396,6 +460,43 @@ config brain 'brain'
         assert!(!c.enabled);
         assert_eq!(c.state_dir, "/var/run/zirgozar-brain");
         assert!(c.warnings.len() >= 5);
+    }
+
+    #[test]
+    fn dns_and_context_options_validate() {
+        let text = r#"
+config brain 'brain'
+	option probe_dns_server '1.1.1.1:53'
+	option probe_dns_name 'example.com'
+	option probe_dns_trusted_server '9.9.9.9:53'
+	option probe_dns_expected '93.184.216.34, 2606:2800:220:1:248:1893:25c8:1946'
+	option context_asn '12345'
+	option context_access 'mobile'
+"#;
+        let c = BrainConfig::from_uci(text);
+        assert_eq!(c.probe_dns_server.as_deref(), Some("1.1.1.1:53"));
+        assert_eq!(c.probe_dns_name.as_deref(), Some("example.com"));
+        assert_eq!(c.probe_dns_trusted_server.as_deref(), Some("9.9.9.9:53"));
+        assert_eq!(c.probe_dns_expected.len(), 2);
+        assert_eq!(c.ctx_asn, Some(12345));
+        assert_eq!(c.ctx_access, AccessType::Mobile);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+
+        let bad = r#"
+config brain 'brain'
+	option probe_dns_server 'resolver.example.com:53'
+	option probe_dns_name 'bad..name'
+	option probe_dns_trusted_server 'not-an-address'
+	option context_asn '0'
+	option context_access 'satellite'
+"#;
+        let c = BrainConfig::from_uci(bad);
+        assert!(c.probe_dns_server.is_none());
+        assert!(c.probe_dns_name.is_none());
+        assert!(c.probe_dns_trusted_server.is_none());
+        assert!(c.ctx_asn.is_none());
+        assert_eq!(c.ctx_access, AccessType::Unknown);
+        assert_eq!(c.warnings.len(), 5, "{:?}", c.warnings);
     }
 
     #[test]

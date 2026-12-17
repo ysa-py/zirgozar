@@ -195,9 +195,14 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Strategy context from optional UCI values plus the current UTC 6-hour bucket.
+fn build_context(cfg: &BrainConfig, now: u64) -> Context {
+    Context::for_now(cfg.ctx_asn, cfg.ctx_access, now)
+}
+
 fn load_engine(cfg: &BrainConfig) -> Result<(Engine, bool), String> {
     let path = state_path(cfg);
-    let ctx = Context::unknown();
+    let ctx = build_context(cfg, now_secs());
     match read_snapshot(&path) {
         Ok(v) => {
             match Engine::from_json(cfg.clone(), ctx, &v) {
@@ -324,7 +329,7 @@ fn run_snapshot(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
 fn run_restore(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     let from = opts.from.as_ref().ok_or("restore needs --from PATH")?;
     let v = read_snapshot(from).map_err(|e| format!("snapshot rejected: {e}"))?;
-    if Engine::from_json(cfg.clone(), Context::unknown(), &v).is_none() {
+    if Engine::from_json(cfg.clone(), build_context(cfg, now_secs()), &v).is_none() {
         return Err("snapshot rejected: incompatible or malformed engine state".into());
     }
     let encoded = encode(&v);
@@ -350,6 +355,8 @@ fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String>
     config.set("probe_interval", Value::Num(cfg.probe_interval as f64));
     config.set("safe_mode", Value::Bool(cfg.safe_mode));
     config.set("state_dir", Value::Str(cfg.state_dir.clone()));
+    config.set("asn_known", Value::Bool(cfg.ctx_asn.is_some()));
+    config.set("access", Value::Str(cfg.ctx_access.as_str().to_string()));
     config.set(
         "probe_targets_configured",
         Value::Num(

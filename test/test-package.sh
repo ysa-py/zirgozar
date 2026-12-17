@@ -585,6 +585,52 @@ else
 	echo "  skip - no node on this machine"
 fi
 
+echo "== geo checksum verification and last-known-good fallback"
+(
+	tmp="$(mktemp -d)" || exit 1
+	trap 'rm -rf "$tmp"' EXIT
+	mkdir -p "$tmp/lib" "$tmp/bin" "$tmp/run" "$tmp/etc/geo" || exit 1
+	cat > "$tmp/bin/curl" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+	chmod +x "$tmp/bin/curl"
+	cat > "$tmp/lib/zgz-common.sh" <<'STUB'
+cfg() { eval "printf '%s' \"\${TEST_CFG_$1:-$2}\""; }
+warn() { :; }
+log() { :; }
+say_message() { :; }
+clear_message() { :; }
+cfg_bool() { echo 0; }
+remote_size() { echo 16; }
+human_size() { echo "16 B"; }
+find_xray() { return 1; }
+download_checked() { cp "$FAKE_SRC" "$2"; }
+STUB
+	old="$tmp/old.dat"; new="$tmp/new.dat"
+	printf 'old geo data\n' > "$old"
+	printf 'new geo data\n' > "$new"
+	printf 'old geo data\n' > "$tmp/etc/geo/geoip.dat"
+	old_sum="$(sha256sum "$old" | cut -d' ' -f1)"
+	new_sum="$(sha256sum "$new" | cut -d' ' -f1)"
+	bad_sum='0000000000000000000000000000000000000000000000000000000000000000'
+	run_geo() {
+		PATH="$tmp/bin:$PATH" FAKE_SRC="$FAKE_SRC" ZGZ_LIB="$tmp/lib" ZGZ_RUN="$tmp/run" ZGZ_ETC="$tmp/etc" \
+			TEST_CFG_geo_dir="$tmp/etc/geo" TEST_CFG_geoip_url='https://example.invalid/geoip.dat' \
+			TEST_CFG_geoip_sha256="$1" sh "$ROOT/package/zirgozar/files/zgz-geo" "$2" "$3"
+	}
+	# Matching checksum: installed file verifies.
+	run_geo "$old_sum" verify | grep -q '^geoip: ok$' || exit 1
+	# Wrong checksum: verify fails and the update is refused, old file kept.
+	! run_geo "$bad_sum" verify >/dev/null 2>&1 || exit 1
+	! FAKE_SRC="$new" run_geo "$bad_sum" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$old" "$tmp/etc/geo/geoip.dat" || exit 1
+	# Right checksum: update installs the new file.
+	FAKE_SRC="$new" run_geo "$new_sum" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$new" "$tmp/etc/geo/geoip.dat" || exit 1
+) && ok "a checksum mismatch keeps the last good geo file and a match installs the new one" ||
+	bad "geo checksum verification or last-known-good fallback failed"
+
 echo "== one version everywhere"
 _pv="$(sed -n 's/^VERSION=//p' "$ROOT/build/packages.inc.sh")-r$(sed -n 's/^RELEASE=//p' "$ROOT/build/packages.inc.sh")"
 for mk in "$ROOT/package/zirgozar/Makefile" "$ROOT/package/luci-app-zirgozar/Makefile"; do

@@ -24,6 +24,28 @@ if ! command -v cargo >/dev/null 2>&1; then
 	echo "zgz-brain: skipping $target (cargo not installed)" >&2
 	exit 0
 fi
+# aarch64 and armv7 musl use the self-contained libc shipped with rustup and
+# need rust-lld (the host GNU ld rejects the aarch64 flags). riscv64 musl does
+# not ship a self-contained libc, so it needs an external cross C toolchain;
+# without one the optional binary is skipped instead of breaking the package.
+case "$triple" in
+	aarch64-*|armv7-*)
+		RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C linker=rust-lld"
+		export RUSTFLAGS
+		;;
+	riscv64*)
+		if command -v riscv64-linux-musl-gcc >/dev/null 2>&1; then
+			CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=riscv64-linux-musl-gcc
+			export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER
+		elif command -v riscv64-linux-gnu-gcc >/dev/null 2>&1; then
+			CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=riscv64-linux-gnu-gcc
+			export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER
+		else
+			echo "zgz-brain: skipping $target (no riscv64 cross C toolchain for musl linking; optional binary omitted)" >&2
+			exit 0
+		fi
+		;;
+esac
 if command -v rustup >/dev/null 2>&1; then
 	rustup target add "$triple" >/dev/null 2>&1 || true
 fi

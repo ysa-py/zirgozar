@@ -21,6 +21,26 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 ## Unreleased — adaptive engine (zgz-brain)
 
+- fix(zgz-brain): DNS probe now rejects responses from a wrong source address,
+  validates transaction id and question echo, compares UDP vs TCP answers and an
+  optional trusted resolver (`probe_dns_trusted_server`). UDP timeouts are no
+  longer reported as reachable; `external_all_failed` is derived from two
+  definitive TCP+TLS failures so real probes can confirm a whitelist-like
+  regime; an incomplete DNS pair no longer creates an empty probe round.
+- feat(zgz-brain): bounded QUIC Version Negotiation probe (1200-byte greased
+  long-header packet, version list parsing, informational `quic_vn` field),
+  strategy context options `context_asn` / `context_access` (raw ASN never
+  stored or shown) with UTC 6-hour bucket, and a 16-check `doctor` catalogue
+  (permissions, writability, DNS pair, parameter ranges, context, clock);
+  `quick-fix` also tightens a loose snapshot mode to 0600.
+- feat(geo): optional `geoip_sha256` / `geosite_sha256` checksum verification for
+  downloaded geo files with last-known-good fallback, and `zgz-geo verify`.
+- build(zgz-brain): aarch64/armv7 musl builds use `rust-lld`; riscv64 musl is
+  skipped unless a cross C toolchain exists; the release build matrix now
+  builds the optional binary per arch and the release job generates a
+  deterministic SPDX 2.3 SBOM (`build/make-sbom.py`) before attestation; CI
+  adds aarch64/armv7 cross-build gates.
+
 - feat(zgz-brain): new zero-dependency Rust crate with bounded probes (TCP,
   TLS first-flight, SNI target/decoy, UDP datagram, plain DNS, HTTP throughput
   collapse, conservative RST indicator), bounded online regime classifier with

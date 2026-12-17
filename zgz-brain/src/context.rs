@@ -58,6 +58,12 @@ impl Context {
         }
     }
 
+    /// Build the context for a Unix timestamp: the 6-hour bucket follows UTC.
+    pub fn for_now(asn: Option<u32>, access: AccessType, now_unix: u64) -> Self {
+        let utc_hour = ((now_unix / 3600) % 24) as u8;
+        Context::new(asn, access, utc_hour)
+    }
+
     /// Anonymized stable key, safe to persist and display.
     pub fn anonymized_key(&self) -> String {
         let raw = format!(
@@ -112,6 +118,21 @@ mod tests {
         assert_eq!(Context::new(Some(1), AccessType::Fixed, 5).bucket, 0);
         assert_eq!(Context::new(Some(1), AccessType::Fixed, 6).bucket, 1);
         assert_eq!(Context::new(Some(1), AccessType::Fixed, 23).bucket, 3);
+    }
+
+    #[test]
+    fn for_now_uses_utc_six_hour_buckets() {
+        // 2026-01-01T00:00:00Z = 1767225600, bucket 0; +7h = bucket 1.
+        let base = 1_767_225_600u64;
+        assert_eq!(Context::for_now(Some(1), AccessType::Fixed, base).bucket, 0);
+        assert_eq!(
+            Context::for_now(Some(1), AccessType::Fixed, base + 7 * 3600).bucket,
+            1
+        );
+        assert_eq!(
+            Context::for_now(Some(1), AccessType::Fixed, base + 23 * 3600).bucket,
+            3
+        );
     }
 
     #[test]
