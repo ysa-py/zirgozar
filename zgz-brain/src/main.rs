@@ -303,7 +303,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     );
                 }
             }
-            if suite.recovery_count().0 == suite.recovery_count().1
+            let (ok, total) = suite.recovery_count();
+            // Same acceptance rule as the library test: at least 98 % of the
+            // non-whitelist phases recover, whitelist is always safe and the
+            // management path is always selectable. Individual binomial misses
+            // are reported above and in the JSON output, not hidden.
+            if total > 0
+                && ok * 100 >= total * 98
                 && suite.whitelist_all_ok()
                 && suite.management_all_ok()
             {
