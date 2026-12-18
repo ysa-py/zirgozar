@@ -15,10 +15,14 @@ multi-account isolation harness (GT-212).
 Evidence on this runner: Go `gofmt`/`go vet`/`go test -race -count=1 ./...`
 pass; Rust `cargo fmt --check`, `cargo clippy --locked --offline --all-targets
 -- -D warnings`, `cargo test --locked --offline` pass (149 library + 15 CLI);
-`sh test/test-brain-recover-init.sh` 27/27 pass; `npm run check` pass and
-`node --test test/rotate.test.mjs` 12/12 pass. Full `npm test`, package suite and
-CI on the pushed commit are recorded in the PR final report; only completed
-commands are counted.
+`sh test/test-brain-recover-init.sh` 27/27 pass; `npm run check` pass;
+`node --test test/rotate.test.mjs` 12/12 pass; full `npm test` 115/115 pass
+(exit 0); `sh test/test-package.sh` 346/346 pass; the known flaky Node test
+`agent status: health is reported from the cached probe...` passed 100/100
+repetitions; feature inventory `--check` reports 11 additive changes and 0
+missing; BusyBox ShellCheck 0.11.0 policy reports 0 new warnings and 23
+retained. CI results on the pushed commits are recorded in the PR final
+report; only completed commands are counted.
 
 Still open and never claimed verified: real GitHub App/account provisioning and
 dispatched run (O-101), real core binaries/validators (O-102; adapter logic is
