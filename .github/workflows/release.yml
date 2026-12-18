@@ -794,10 +794,18 @@ jobs:
         run: |
           sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
 
+      - name: Install the pinned Zig cross linker for the optional Rust brain
+        if: ${{ contains(fromJSON('["x86_64","arm_cortex-a7_neon-vfpv4","aarch64_cortex-a53"]'), matrix.openwrt_arch) }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: ziglang==0.14.1
+
       - name: Build optional Rust brain for supported router targets
-        if: ${{ contains(matrix.openwrt_arch, 'aarch64_') || contains(matrix.openwrt_arch, 'arm_cortex-a') || matrix.openwrt_arch == 'x86_64' }}
+        if: ${{ contains(fromJSON('["x86_64","arm_cortex-a7_neon-vfpv4","aarch64_cortex-a53"]'), matrix.openwrt_arch) }}
         env:
           RUSTUP_TOOLCHAIN: '1.85.1'
+          ZGZ_ZIG_PYTHON: ${{ runner.temp }}/zig/bin/python
         run: |
           set -euo pipefail
           rustup toolchain install 1.85.1 --profile minimal
