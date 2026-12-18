@@ -1144,3 +1144,54 @@ func (p *Provisioner) validateConfig() error {
 	}
 	return nil
 }
+
+
+// refreshOne preserves the PR #21 refresh command's account-scoped behavior.
+// It refreshes only GitHub App Device Flow credentials through the normal
+// single-use refresh journal; PATs and remote Actions-secret synchronization
+// are deliberately outside this operation.
+func (p *Provisioner) refreshOne(label string) error {
+	if !labelPattern.MatchString(label) {
+		return errors.New("invalid account label")
+	}
+	lock, err := p.Store.lock(label)
+	if err != nil {
+		return errors.New("another operation is running for this account")
+	}
+	defer unlock(lock)
+
+	account, err := p.Store.account(label)
+	if err != nil {
+		return errors.New("cannot read account state")
+	}
+	if account != nil && account.Kind != "app" {
+		return errors.New("only GitHub App Device Flow accounts support local token refresh")
+	}
+	if account == nil {
+		pairPath := filepath.Join(p.Config.TokenDir, label+".pair")
+		if _, err := os.Lstat(pairPath); err != nil {
+			return errors.New("no GitHub App account or migratable token pair exists")
+		}
+	}
+
+	before := int64(0)
+	if account != nil {
+		before = account.ExpiresAt
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Config.Timeout)*time.Second)
+	defer cancel()
+	_, _, failure := p.token(ctx, &ProvisionJob{Label: label})
+	if failure != nil {
+		return errors.New(failure.Code)
+	}
+	updated, err := p.Store.account(label)
+	if err != nil || updated == nil || updated.Kind != "app" {
+		return errors.New("GitHub App account state was not persisted")
+	}
+	return printJSON(map[string]any{
+		"ok":        true,
+		"label":     label,
+		"refreshed": account != nil && updated.ExpiresAt > before,
+		"expires_at": updated.ExpiresAt,
+	})
+}
