@@ -175,7 +175,7 @@ func (p *Provisioner) disconnect(label string) error {
 	}
 	if job != nil {
 		job.State, job.Stage, job.NextAt = "cancelled", "disconnected", 0
-		job.DeviceSecret, job.UserCode, job.VerificationURL = "", "", ""
+		job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
 		job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 		job.IdentityVerified = false
 		if err := p.Store.saveJob(job); err != nil {
