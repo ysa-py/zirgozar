@@ -68,6 +68,10 @@ func legacySetEnv(name, value string) error {
 }
 
 func legacySetCommon(stateDir, tokenDir, repo, branch, visibility string, rotation bool) error {
+	if !filepath.IsAbs(stateDir) || strings.Contains(stateDir, "..") ||
+		!filepath.IsAbs(tokenDir) || strings.Contains(tokenDir, "..") {
+		return errors.New("state and token directories must be absolute paths without dot-dot components")
+	}
 	for name, value := range map[string]string{
 		"GT_PROVISION_ROOT":      stateDir,
 		"GT_TOKEN_DIR":           tokenDir,
@@ -322,6 +326,9 @@ func legacyProvision(args []string) error {
 // token directory. The source is retained, and an existing destination is
 // accepted only when it already contains the identical token.
 func legacyImportPAT(stateDir, tokenDir, label, source string) error {
+	if !filepath.IsAbs(source) {
+		return errors.New("token source path must be absolute")
+	}
 	if !labelPattern.MatchString(label) {
 		return errors.New("invalid account label")
 	}
