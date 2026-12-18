@@ -153,14 +153,14 @@ Go helper gates on the earlier port reported gofmt differences in connectivity.g
 
 ### CI evidence for latest recorded branch head
 
-Evidence snapshot: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`; latest source implementation snapshot: `e33433d6d63af7de86143c8ca5ee48aaea8797bd`. All latest-head jobs were queued at the time checked, not passed:
-- Go helper gates: run `50404855160` (both helper jobs queued).
-- Test coverage: run `50404855144` (coverage job queued).
-- Build and release packages: run `50404855128` (test and source-security jobs queued); push run `50404851763` (test and source-security jobs queued).
-- Runner tests: run `50404855206` (runner-tests job queued).
-- Rust Brain matrix: run `50404855151` (ARMv7, AArch64 and x86_64 jobs queued).
-- Parser fuzzing: run `50404855148` (fuzz job queued).
-- CodeQL: run `50404855120` (Python, Actions and JavaScript/TypeScript jobs queued).
+Evidence snapshot: `81b25308e14edf5682692ba89df22d5ccb5a357e`; latest source implementation snapshot: `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`. All latest-head jobs were queued at the time checked, not passed:
+- Go helper gates: run `50405859571` (both helper jobs queued).
+- Test coverage: run `50405859531` (coverage job queued).
+- Build and release packages: run `50405859595` (PR build/security queued); push run `50405851117` (push build/security queued).
+- Runner tests: run `50405859416` (runner-tests job queued).
+- Rust Brain matrix: run `50405859534` (ARMv7, AArch64 and x86_64 jobs queued).
+- Parser fuzzing: run `50405859404` (fuzz job queued).
+- CodeQL: run `50405859641` (Python, Actions and JavaScript/TypeScript jobs queued).
 
 Do not classify the new Go compatibility tests as passed until the latest Go gate completes. Prior successful CI at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` included package build/security tests and an ARM Cortex-A7 package build, but predates the compatibility-shim source changes. It is historical CI evidence only, not current-head CI and not physical hardware validation.
 
@@ -177,3 +177,6 @@ This addendum supersedes earlier statements in this report that direct `zgz-gt-p
 ## Pending legacy Device Flow migration regression tests — 2026-12-19
 
 The compatibility layer now includes a narrowly scoped migration path for an existing PR #21 in-progress GitHub App Device Flow. Regression tests were added for successful durable-job import (including source-file removal only after read-back verification), refusal/preservation of `legacy_oauth_app` state, refusal/preservation of custom workflow state, and refusal/preservation of expired device codes. Device client ID, device code, user code, expiration, polling interval, repository settings and per-job auto-provision choice are retained. The test code is present in `tools/gtcrypto/legacy_cli_test.go`; the latest Go/coverage/CodeQL/package/Rust/fuzz/runner jobs must complete before these tests are classified `UNIT_TESTED` or `CI_VERIFIED`.
+
+
+The current source test additions also cover migration of a still-pending PR #21 Device Flow. They validate successful migration and read-back, legacy OAuth App refusal/source retention, custom workflow refusal/source retention, and expired-code refusal/source retention. The source and test commit is `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`; status remains `IMPLEMENTED`, not `UNIT_TESTED` or `CI_VERIFIED` until the latest Go gate completes.
