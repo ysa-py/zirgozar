@@ -128,6 +128,8 @@ func legacyQueueJob(kind, label, branch string) error {
 	job.Branch = branch
 	job.BranchConfigured = true
 	job.Visibility = cfg.Visibility
+	job.AutoProvisionConfigured = true
+	job.AutoProvision = cfg.AutoProvision
 	job.RotateConfigured = true
 	job.Rotate = cfg.Rotate
 	if kind == "connect" {
@@ -346,6 +348,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		NextAt: time.Now().Unix() + interval,
 		RepoName: repo, TokenDir: secret.TokenDir, Branch: secret.Branch,
 		BranchConfigured: true, Visibility: visibility,
+		AutoProvisionConfigured: true, AutoProvision: false,
 		RotateConfigured: true, Rotate: secret.EnableRotate,
 		LastAttempt: time.Now().Unix(),
 	}
