@@ -98,6 +98,19 @@ stage_brain "$_stage_brain" "$ROOT" "$RIG/brain-fixture/zgz-brain" || exit 1
 check "$(stat -c %a "$_stage_brain/zgz-brain/usr/libexec/zirgozar/zgz-brain")" 755 "optional Rust helper is executable"
 cmp -s "$ROOT/LICENSE" "$_stage_brain/zgz-brain/usr/share/doc/zgz-brain/LICENSE" && ok "optional package includes its license" || bad "optional package license missing"
 
+# Both package formats must build the optional package from the same stage.
+# Structural, because building a real .apk needs an OpenWrt SDK: the release
+# workflow verifies dist/zgz-brain-*.apk and dist/zgz-brain_*.ipk and fails
+# if a builder drops the package.
+for _b in build-apk.sh build-ipk.sh; do
+	if grep -q 'stage_brain "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-brain"' "$ROOT/build/$_b" \
+		&& grep -q 'finalize zgz-brain "$ARCH"' "$ROOT/build/$_b"; then
+		ok "$_b builds zgz-brain when its binary exists"
+	else
+		bad "$_b does not build the optional zgz-brain package"
+	fi
+done
+
 echo "== every helper named actually exists"
 for s in $MK; do
 	if [ -f "$ROOT/package/zirgozar/files/$s" ]; then
