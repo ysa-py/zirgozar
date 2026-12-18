@@ -59,8 +59,12 @@ type ProvisionJob struct {
 	IdentityVerified        bool   `json:"identity_verified,omitempty"`
 	RepoURL                 string `json:"repo_url,omitempty"`
 	RepoCreated             bool   `json:"repo_created,omitempty"`
+	RepoName                string `json:"repo_name,omitempty"`
 	Branch                  string `json:"branch,omitempty"`
 	Visibility              string `json:"visibility,omitempty"`
+	RotateConfigured        bool   `json:"rotate_configured,omitempty"`
+	Rotate                  bool   `json:"rotate,omitempty"`
+	DeviceClientID          string `json:"device_client_id,omitempty"`
 	FilesState              string `json:"files_state,omitempty"`
 	SecretState             string `json:"secret_state,omitempty"`
 	SecretAcknowledged      bool   `json:"secret_acknowledged,omitempty"`
@@ -107,7 +111,7 @@ func envOr(name, fallback string) string {
 }
 
 func configFromEnv() ProvisionConfig {
-	cfg := ProvisionConfig{Root: envOr("GT_PROVISION_ROOT", "/etc/zirgozar/gt-provision"), TokenDir: envOr("GT_TOKEN_DIR", "/etc/zirgozar/gt-tokens"), SourceDir: envOr("GT_PROVISION_SOURCE", "/usr/share/zirgozar/github-tunnel"), ClientID: os.Getenv("GT_GITHUB_CLIENT_ID"), AutoProvision: boolEnv(os.Getenv("GT_PROVISION_AUTO"), false), Repo: envOr("GT_PROVISION_REPO", "gh-tunnel"), Branch: envOr("GT_PROVISION_BRANCH", "main"), Private: boolEnv(os.Getenv("GT_PROVISION_PRIVATE"), true), Rotate: boolEnv(os.Getenv("GT_PROVISION_ROTATE"), false), Proxy: os.Getenv("GT_GITHUB_PROXY"), Interface: os.Getenv("GT_GITHUB_INTERFACE"), Timeout: 15}
+	cfg := ProvisionConfig{Root: envOr("GT_PROVISION_ROOT", "/etc/zirgozar/gt-provision"), TokenDir: envOr("GT_TOKEN_DIR", "/etc/zirgozar/gt-tokens"), SourceDir: envOr("GT_PROVISION_SOURCE", "/usr/share/zirgozar/github-tunnel"), ClientID: os.Getenv("GT_GITHUB_CLIENT_ID"), AutoProvision: boolEnv(os.Getenv("GT_PROVISION_AUTO"), false), Repo: envOr("GT_PROVISION_REPO", "gh-tunnel"), Branch: os.Getenv("GT_PROVISION_BRANCH"), Private: boolEnv(os.Getenv("GT_PROVISION_PRIVATE"), true), Rotate: boolEnv(os.Getenv("GT_PROVISION_ROTATE"), false), Proxy: os.Getenv("GT_GITHUB_PROXY"), Interface: os.Getenv("GT_GITHUB_INTERFACE"), Timeout: 15}
 	cfg.Visibility = strings.ToLower(strings.TrimSpace(os.Getenv("GT_PROVISION_VISIBILITY")))
 	if cfg.Visibility == "" {
 		if cfg.Private {
