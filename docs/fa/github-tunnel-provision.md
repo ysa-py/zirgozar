@@ -102,3 +102,8 @@
 ## وضعیت CI و محدودیت‌های انتشار — ۱۹ دسامبر ۲۰۲۶
 
 آزمون‌های رگرسیون برای alias قدیمی، Device Flow، ذخیرهٔ optionهای job، حفظ فایل PAT مبدا و جلوگیری از overwrite اضافه شده‌اند؛ اما CI مربوط به HEAD ثبت‌شده در docs/RELEASE-EVIDENCE.md هنگام ثبت هنوز queued بود و نباید قبولی آن فرض شود. مجوزدهی واقعی مالک GitHub، ساخت repository واقعی، workflow live، endpoint مستقل مجاز، دریافت session روی روتر، forward واقعی TCP/UDP/DNS، تست QEMU سیستم OpenWrt و تست روتر فیزیکی هنوز انجام نشده‌اند یا مسدود هستند. وضعیت انتشار `NOT_PRODUCTION_READY` است.
+
+
+### انتقال مجوز Device Flow نیمه‌کاره از نسخهٔ قبلی
+
+اگر قبل از ارتقا Device Flow را شروع کرده‌اید و هنوز در وضعیت pending بوده، فرمان `zgz-gt-provision device-poll --label LABEL` می‌تواند state قدیمی را به صف پایدار جدید منتقل کند؛ فقط وقتی فایل خصوصی و عمومی هر دو معتبر باشند، provider به‌طور صریح `github_app_device_flow` باشد، کد منقضی نشده باشد و endpointها همان endpointهای رسمی GitHub باشند. پس از ذخیره و بازخوانی موفق job جدید، فایل خصوصی قدیمی حاوی device code حذف می‌شود و فایل status عمومی باقی می‌ماند. در حالت خطا، OAuth App قدیمی، endpoint/workflow سفارشی یا کد منقضی‌شده، state مبدا حذف یا تبدیل نمی‌شود و باید با Device Flow جدید GitHub App مجدداً مجوزدهی کنید.
