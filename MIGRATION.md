@@ -44,7 +44,7 @@ GitHub API GET/HEAD operations can retry across paths with a bounded attempt cou
 
 ## CLI migration
 
-The old standalone zgz-gt-provision commands device-start, device-poll and refresh do not have direct binary aliases in the current package. The former connectivity behavior is available through zgz-gt-crypto github connectivity. The current entry point is zgz-gt-crypto github with connect, provision, status, diagnose, connectivity, retry, disconnect, once and worker operations. Any local scripts that invoke the previous executable must be updated before removing it.
+The package now installs zgz-gt-provision as a compatibility alias to the same zgz-gt-crypto binary. It supports provision, device-start, device-poll (account label required), refresh (GitHub App Device Flow only), connectivity and version. Device Flow and provisioning operations are stored in the durable account queue; the procd worker resumes them. The current native entry point remains zgz-gt-crypto github with connect, provision, status, diagnose, connectivity, retry, disconnect, poll, refresh, once and worker operations. The shim rejects legacy_oauth_app conversion, custom workflow/rotator/API/state-file overrides, blocking max-wait, forced early refresh and Actions-secret synchronization. PAT import requires a private mode-0600 source file, retains the source and refuses to overwrite a different destination.
 
 The old optional refresh --update-secret behavior is not carried into the App Device Flow. App refresh credentials remain local; they are not automatically copied to GT_TOKENS_JSON. Existing PAT-mode repository secrets are preserved, not overwritten.
 
@@ -60,3 +60,10 @@ The old optional refresh --update-secret behavior is not carried into the App De
 ## Rollback and recovery
 
 The follow-up branch is additive. Revert its individual commits or the complete follow-up branch to return to the PR #22 baseline; do not rewrite shared history. For token migration, the old .pair source remains in place. If the new account state fails verification, stop the provisioning worker, preserve both copies securely, and recover using the retained source or an explicit new authorization. Never print tokens during troubleshooting.
+
+
+## Compatibility shim and durable queue — 2026-12-19
+
+Legacy CLI options are copied into the durable job record where they affect later worker execution: repository name, token directory, requested visibility, branch intent, rotation choice and the public GitHub App client ID. This prevents a process exit, router reboot or later UCI edit from silently changing the meaning of an already queued legacy job. An empty legacy target branch means follow the repository default branch. The client ID is public application metadata, not a credential; device codes and access/refresh tokens remain private and are redacted from status output.
+
+The old optional Actions-secret refresh contract is intentionally retired. New GitHub App refresh tokens are stored locally through the current refresh journal and are not copied into GitHub Actions secrets.
