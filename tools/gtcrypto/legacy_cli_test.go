@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,5 +189,133 @@ func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
 	err := legacyImportPAT(root, tokenDir, "alpha", "relative-token")
 	if err == nil || !strings.Contains(err.Error(), "must be absolute") {
 		t.Fatalf("expected relative token path rejection, got %v", err)
+	}
+}
+
+
+func writeLegacyPendingDeviceFixture(t *testing.T, root, label, provider, workflow string) string {
+	t.Helper()
+	tokenDir := filepath.Join(t.TempDir(), "tokens")
+	secret := legacyPendingOAuthSecret{
+		Version: 1, AuthProvider: provider, Label: label,
+		ClientID: "Iv1.fixture", DeviceCode: "device_code_fixture_0123456789abcdef",
+		DeviceURL: "https://github.com/login/device/code",
+		TokenURL: "https://github.com/login/oauth/access_token",
+		APIBase: legacyGitHubAPI, TokenDir: tokenDir,
+		Repo: "gh-tunnel", Branch: "stable", Visibility: "private",
+		Workflow: workflow, StateDir: root, VerifyRun: true,
+		Interval: 5, ExpiresAt: time.Now().Add(10 * time.Minute).Unix(),
+	}
+	raw, err := json.Marshal(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(root, "oauth-"+label+".secret.json")
+	if err := os.WriteFile(secretPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	status := legacyPendingOAuthStatus{
+		Version: 1, AuthProvider: provider, Label: label, Status: "pending",
+		UserCode: "ABCD-EFGH", VerificationURI: "https://github.com/login/device",
+	}
+	statusRaw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "oauth-"+label+".json"), statusRaw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return secretPath
+}
+
+func TestLegacyDevicePollMigratesPendingGitHubAppStateAfterVerification(t *testing.T) {
+	root := t.TempDir()
+	secretPath := writeLegacyPendingDeviceFixture(t, root, "alpha", "github_app_device_flow", "")
+	if err := legacyImportPendingDeviceFlow(root, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := newProvisionStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.job("alpha")
+	if err != nil || job == nil {
+		t.Fatalf("migrated job is missing: %#v %v", job, err)
+	}
+	if job.Kind != "connect" || job.State != "authorization_pending" ||
+		job.Stage != "authorize_on_github" ||
+		job.DeviceSecret != "device_code_fixture_0123456789abcdef" ||
+		job.DeviceClientID != "Iv1.fixture" ||
+		job.UserCode != "ABCD-EFGH" ||
+		job.VerificationURL != "https://github.com/login/device" ||
+		job.RepoName != "gh-tunnel" || job.Branch != "stable" ||
+		job.TokenDir == "" || job.Visibility != "private" {
+		t.Fatalf("legacy pending state was not faithfully migrated: %#v", job)
+	}
+	if _, err := os.Lstat(secretPath); !os.IsNotExist(err) {
+		t.Fatalf("private legacy device-code file should be removed only after verified migration: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "oauth-alpha.json")); err != nil {
+		t.Fatalf("public status file should remain available: %v", err)
+	}
+}
+
+func TestLegacyDevicePollRefusesOAuthAppPendingStateAndPreservesSource(t *testing.T) {
+	root := t.TempDir()
+	secretPath := writeLegacyPendingDeviceFixture(t, root, "alpha", "legacy_oauth_app", "")
+	err := legacyImportPendingDeviceFlow(root, "alpha")
+	if err == nil || !strings.Contains(err.Error(), "only an explicitly marked GitHub App") {
+		t.Fatalf("expected legacy OAuth App refusal, got %v", err)
+	}
+	if _, statErr := os.Stat(secretPath); statErr != nil {
+		t.Fatalf("legacy OAuth source state was changed or removed: %v", statErr)
+	}
+	store, storeErr := newProvisionStore(root)
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
+	job, jobErr := store.job("alpha")
+	if jobErr != nil || job != nil {
+		t.Fatalf("refused OAuth App state must not create a current job: %#v %v", job, jobErr)
+	}
+}
+
+func TestLegacyDevicePollRefusesCustomWorkflowAndPreservesSource(t *testing.T) {
+	root := t.TempDir()
+	secretPath := writeLegacyPendingDeviceFixture(t, root, "alpha", "github_app_device_flow", "/tmp/custom.yml")
+	err := legacyImportPendingDeviceFlow(root, "alpha")
+	if err == nil || !strings.Contains(err.Error(), "custom workflow/rotator") {
+		t.Fatalf("expected custom workflow refusal, got %v", err)
+	}
+	if _, statErr := os.Stat(secretPath); statErr != nil {
+		t.Fatalf("source device state was removed after refused migration: %v", statErr)
+	}
+}
+
+func TestLegacyDevicePollRefusesExpiredPendingCodeWithoutDeletingSource(t *testing.T) {
+	root := t.TempDir()
+	secretPath := writeLegacyPendingDeviceFixture(t, root, "alpha", "github_app_device_flow", "")
+	raw, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secret legacyPendingOAuthSecret
+	if err := json.Unmarshal(raw, &secret); err != nil {
+		t.Fatal(err)
+	}
+	secret.ExpiresAt = time.Now().Add(-time.Minute).Unix()
+	raw, err = json.Marshal(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = legacyImportPendingDeviceFlow(root, "alpha")
+	if err == nil || !strings.Contains(err.Error(), "has expired") {
+		t.Fatalf("expected expired code refusal, got %v", err)
+	}
+	if _, statErr := os.Stat(secretPath); statErr != nil {
+		t.Fatalf("expired source state should remain available for inspection: %v", statErr)
 	}
 }
