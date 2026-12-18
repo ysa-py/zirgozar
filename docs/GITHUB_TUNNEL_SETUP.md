@@ -265,3 +265,22 @@ connectivity returns; no token bypasses filtering, DPI or rate limits.
 | Service running, account stored, but lease/account show none | control plane unreachable and no eligible offline account, or the switch hook / warm-up failed, or a stale cooldown is blocking the account | read the **Last attempt** row: `no_lease` with `offline ring: no eligible token account (cooldown, gap or cap)` means the account is cooling/gapped/capped (press **Forget learned state** once after fixing the tunnel); `not_adopted` names a staging, hook or warm-up problem. The account is only charged for a health failure after its lease has been healthy once. |
 | Tunnel shows unreachable while a lease is held | the local tunnel has not answered yet | this is not charged to the account; the lease is kept while the agent keeps probing. Check the local proxy/port (`local_port`, `tunnel_match` or a `health_cmd`) or press **Switch account now** once the tunnel is up. With no lease the Tunnel row shows `—` because no session was started. |
 | A new repository's scheduled workflow run is skipped | execution guard: the repository is not opted in | set the repository variable `GT_ROTATE_ENABLED=true` (or re-run propagate with `--apply --enable-rotation`); a manual run can preview with `dry_run=true` or use `confirm=rotate` |
+
+## Default-branch workflow and execution-branch deployment
+
+GitHub accepts a `workflow_dispatch` event only when the workflow file exists
+on the repository's default branch. Zirgozar provisioning therefore deploys the
+managed workflow `.github/workflows/gt-rotate-dispatch.yml` together with
+`contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs` to the verified
+default branch and to the selected custom target branch (when they differ). It
+verifies both files on both branches by content hash before dispatching the
+safe dry-run verification, and requires every job of that exact run to complete
+without failure. Scheduled runs on the default branch have the workflow and its
+helper. A differing workflow file that lacks the managed marker (and is not
+recorded as previously deployed for the same account/repository) is treated as
+user-owned and is never overwritten (`workflow_owned_by_user`).
+
+The visibility option (`provision_visibility` / `-visibility`, default
+`private`) is validated in UCI/LuCI, persisted in the pending Device Flow OAuth
+state, survives a reboot, and is applied during provisioning. Existing
+repositories are never converted; a mismatch fails with `visibility_mismatch`.

@@ -267,3 +267,13 @@ always failed; fixed and tested. Core adapters O-102, real GitHub O-101,
 OpenWrt/QEMU/hardware O-104/O-112, live paths O-103, secondary provider O-111
 and App installation tokens O-109 remain open/partial as recorded in
 `docs/BUG_LEDGER.md`.
+
+## 2026-12-18 Version 6.0 pass
+
+Fixed GT-208 (workflow default-branch requirement, managed ownership, all-job
+checks, idempotent resume), GT-209 (visibility through Device Flow pending
+state), GT-210 (hard recovery timeout via SIGTERM+grace+SIGKILL), GT-211 (real
+`zgz-brain` core adapter contract; mock-executable host tests only) and GT-212
+(three-identity multi-account harness). No real GitHub, core binary, QEMU,
+OpenWrt or router runtime was available; those remain open as listed in
+`docs/BUG_LEDGER.md`.

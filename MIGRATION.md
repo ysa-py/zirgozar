@@ -75,3 +75,19 @@ missing entirely, `zgz-brain` uses the same safe defaults.
   (or `safe_mode=1` to stop adaptive changes only).
 - Remove the UCI section, the LuCI view and the optional binary for a full
   rollback; no other Zirgozar component depends on them.
+
+## Version 6.0 additive changes (post-`e843826`)
+
+- Pending OAuth device files gain `visibility` (`private` default; older files
+  without the field stay private). No existing state file is rewritten.
+- Provisioning state gains `default_branch`, `workflow_default_branch_verified`
+  and `helper_deployed`. Existing repositories may receive the managed workflow
+  and rotator helper on their default branch; a differing user-owned workflow
+  is refused (`workflow_owned_by_user`) and never overwritten.
+- The managed repository workflow adds a `# managed-by: zirgozar-github-tunnel`
+  comment line used for ownership checks.
+- `zirgozar-brain-recover` accepts optional test overrides
+  `ZGZ_BRAIN_RECOVER_TIMEOUT`/`ZGZ_BRAIN_RECOVER_GRACE`; production defaults are
+  90 s and 5 s. No UCI option or existing section changed.
+- `zgz-brain` status/support-bundle JSON adds `core_adapters`; old fields are
+  unchanged.

@@ -1,5 +1,33 @@
 # Zirgozar forensic audit report
 
+## 2026-12-18 Version 6.0 pass (starting `e843826`)
+
+Findings GT-208..GT-212 are in `docs/BUG_LEDGER.md`. Locally implemented and
+tested: workflow + rotator deployment and verification on both the repository
+default branch and the selected custom execution branch with user-owned workflow
+protection, hash verification before dispatch and all-job result checks
+(GT-208); Device Flow visibility propagation through pending OAuth state and
+restart recovery (GT-209); a real BusyBox-compatible hard recovery deadline with
+SIGTERM, grace and SIGKILL (GT-210); real `zgz-brain` core adapter contract with
+host mock-executable tests for seven cores (GT-211); and a three-identity
+multi-account isolation harness (GT-212).
+
+Evidence on this runner: Go `gofmt`/`go vet`/`go test -race -count=1 ./...`
+pass; Rust `cargo fmt --check`, `cargo clippy --locked --offline --all-targets
+-- -D warnings`, `cargo test --locked --offline` pass (149 library + 15 CLI);
+`sh test/test-brain-recover-init.sh` 27/27 pass; `npm run check` pass and
+`node --test test/rotate.test.mjs` 12/12 pass. Full `npm test`, package suite and
+CI on the pushed commit are recorded in the PR final report; only completed
+commands are counted.
+
+Still open and never claimed verified: real GitHub App/account provisioning and
+dispatched run (O-101), real core binaries/validators (O-102; adapter logic is
+mock-executable tested only), real OpenWrt/QEMU/procd/physical router
+(O-104/O-110/O-112), live router paths/ISP (O-103/O-105), local security
+scanners not installed (O-106), App installation tokens (O-109 partial) and an
+optional secondary provider (O-111).
+
+
 ## 2026-12-18 post-b55be7a pass
 
 New findings GT-202..GT-207 are in `docs/BUG_LEDGER.md`. Locally tested fixes:

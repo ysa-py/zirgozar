@@ -1,5 +1,25 @@
 # Threat model (zgz-brain and its integration)
 
+## Version 6.0 control-plane and core-adapter notes
+
+- Workflow deployment now places the managed workflow on the default branch
+  (GitHub's `workflow_dispatch` prerequisite) and on the execution branch, and
+  verifies exact content on both before dispatch. A differing workflow without
+  the managed marker (and without prior owned state) is user-owned and is
+  refused rather than overwritten.
+- Visibility from UCI/LuCI is persisted in the private pending OAuth state
+  (mode 0600) so a reboot cannot reset the administrator's policy to a weaker
+  value; legacy pending files default to private. Existing repositories are
+  never converted.
+- Core adapters run only operator-configured validators/commands, reject
+  protected management paths, refuse to activate without a prior baseline,
+  refuse when brain is disabled or in safe mode, hold a cross-process lock,
+  and restore + health-verify the baseline on any activation failure.
+- The recovery init kills a hung recovery process after the grace interval, so
+  a stuck child cannot block boot indefinitely; status/logging failures still
+  never stop boot.
+
+
 ## Post-b55be7a control-plane hardening
 
 - Permission preflight asks for Repository creation write first and treats

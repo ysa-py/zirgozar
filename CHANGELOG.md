@@ -1,5 +1,14 @@
 # Changelog / یادداشت‌های انتشار
 
+## 2026-12-18 Version 6.0 repair
+
+- fix(gt-provision): deploy and verify the managed workflow and rotator helper on both the repository default branch and the custom execution branch; verify the default-branch workflow before `workflow_dispatch`; read and check every job conclusion; preserve user-owned workflows; keep retries and interrupted deployments idempotent (GT-208).
+- fix(gt-provision): propagate and persist `provision_visibility` through the GitHub App Device Flow (`device-start` flag, private pending OAuth state, reboot recovery, `device-poll` -> `runProvision`); legacy pending files default to private (GT-209).
+- fix(zirgozar-brain-recover): enforce the recovery deadline with SIGTERM, grace interval and SIGKILL using BusyBox-compatible shell; classify 137/143 as timeout (GT-210).
+- feat(zgz-brain): add real core adapter contract and implementations for Xray, sing-box, sing-box-lx, Mihomo, WireGuard, AmneziaWG and WARP with mount/validation/staging/activation/health/connectivity/rollback guards, manifest in status/support bundle, and mock-executable tests (GT-211; real-runtime validation still open O-102).
+- test(gt-provision): add three-identity multi-account isolation harness (GT-212).
+
+
 Zirgozar publishes human-readable Persian and English release notes for users in [GitHub Releases](https://github.com/dreamboxone/zirgozar/releases). Version-specific source notes are maintained in [the release notes directory](.github/release-notes/README.md). The release workflow checks both languages before publishing.
 
 زیرگذر تغییرات هر نسخه را به فارسی و انگلیسی در بخش Releases منتشر می‌کند. فهرست زیر به یادداشت رسمی نسخه‌ها ارجاع می‌دهد؛ متن اصلی در همان صفحه انتشار نگهداری می‌شود.

@@ -1,5 +1,24 @@
 # Zirgozar status
 
+## 2026-12-18 Version 6.0 pass (post-`e843826`)
+
+Starting commit for this pass: `e843826b1b2f8b88393c228894672fce27568507` (verified as the PR #21 head on `freebuff/b8e12996595447d31dfc1ea7` before edits; PR open, base `master`, 86 check-runs = 84 success, 2 skipped, 0 failed).
+
+Implemented on this pass:
+- **GT-208 (workflow default-branch prerequisite):** provisioning now deploys the managed workflow and rotator helper to the verified default branch **and** the selected execution branch, verifies both files by exact content hash on each branch, refuses user-owned workflows without the managed marker, verifies the default-branch workflow before dispatch, verifies all jobs of the exact verification run, and keeps resumption idempotent. The repository workflow carries `# managed-by: zirgozar-github-tunnel`.
+- **GT-209 (Device Flow visibility propagation):** `-visibility` is accepted by `device-start`, validated there, stored in the private pending OAuth state, recovered after reboot (missing field defaults to `private`), and passed into `runProvision`. The shell worker already forwarded `-visibility`, but `device-start` rejected the unknown flag and the value was not persisted across poll.
+- **GT-210 (hard recovery deadline):** the boot recovery init now enforces its deadline with a BusyBox-safe watchdog: SIGTERM at the deadline, a documented grace interval, then SIGKILL, full reap; 137/143 are classified as `recovery_timeout`. Production default is 90 s + 5 s; tests override the values.
+- **GT-211 (real core adapters):** `zgz-brain` has a new `core_adapter` module with `CoreKind`/`SupportState` states (`INVENTORIED`, `AVAILABLE`, `VALIDATED`, `ACTIVE`, `HEALTHY`, `UNSUPPORTED`), a `BinaryCoreAdapter` for Xray, sing-box, sing-box-lx, Mihomo, WireGuard, AmneziaWG and WARP using each core's real version/validator contract, atomic staging, activation with reload/health/connectivity checks, verified rollback, baseline requirement, protected-path refusal, brain-disabled/safe-mode refusal and cross-process lock. WARP without an explicit validator is reported `UNSUPPORTED`. `status --json` and the support bundle include the live manifest.
+- **GT-212 (multi-account harness):** a deterministic three-identity mock GitHub integration test proves distinct numeric IDs, per-account state/repository/secret, no refresh material in Actions secrets, restart reconciliation without new repositories, duplicate-identity rejection and outage preservation of local registry/token files.
+
+Verification on this runner (local, mock/CI-style checks only):
+- Go `tools/gtprovision`: `gofmt` clean, `go vet ./...` pass, `go test -race -count=1 ./...` pass (includes new branch/visibility/jobs/multi-account tests).
+- Rust `zgz-brain`: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` pass: **149 library + 15 CLI tests** (mock executables for core adapters).
+- `sh test/test-brain-recover-init.sh`: **27/27** checks pass.
+- Node `contrib/github-tunnel-proxy`: `npm run check` pass; `node --test test/rotate.test.mjs` 12/12 pass. The full `npm test` result is reported in the final delivery note only if it completes.
+- Not verified: real GitHub App/account provisioning (O-101), real core runtime validation (no core binaries on this host; adapters are host mock-executable tested only, O-102 open for real-runtime verification), OpenWrt/QEMU/procd/physical router (O-104/O-112), live network/ISP (O-105), scanners (O-106), secondary provider (O-111). These are **NOT** claimed complete.
+
+
 Branch: `freebuff/b8e12996595447d31dfc1ea7`
 Starting commit for the post-b55be7a pass: `b55be7a0703772de14bb5ff4edb2463ac7d27614`.
 

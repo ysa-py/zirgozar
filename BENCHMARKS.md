@@ -93,3 +93,11 @@ Whitelist suppressed (no trials after confirmation), return to Normal N=11.
 - 64 MB / 128 MB OpenWrt device memory profiles.
 - Real probe latency/traffic volume and real strategy success rates.
 - Flash write counts on NAND/eMMC.
+
+## Version 6.0 (2026-12-18, post-`e843826`) - no new runtime measurements
+
+No router, QEMU image or real core binary was available in this pass, so no new
+runtime/RSS/CPU/latency numbers were taken. Existing numbers remain historical
+host-VM and earlier-tree measurements. The new core adapter code and recovery
+watchdog have host unit tests only; do not read them as router performance
+evidence.
