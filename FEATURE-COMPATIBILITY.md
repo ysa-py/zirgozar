@@ -30,9 +30,9 @@ Method: source inspection of both PRs/master plus the repository checks in `test
 
 ## PR #21 provisioning parity addendum (2026-12-19)
 
-The feature matrix in docs/PR21-PR23-FEATURE-PARITY.md is the authoritative source-level reconciliation. The original PR #21 path manager is not present in the current Go helper: direct/proxy/VPN/interface path scoring, independent probes, cooldown, hysteresis and per-path recovery are not restored. The current client supports one proxy or one bound interface. Old github_paths_json is forwarded and rejected fail-closed so the old policy is not silently discarded.
+The feature matrix in docs/PR21-PR23-FEATURE-PARITY.md is the authoritative source-level reconciliation. The original PR #21 path manager has been ported into tools/gtcrypto/connectivity.go and is used by the GitHub REST/OAuth client: up to eight direct/proxy/VPN/interface paths, independent probes, per-path scores, cooldown, hysteresis, recovery and bounded safe-read failover. Real router interface binding and network failover remain NOT_TESTED.
 
-The follow-up migrates only explicitly marked GitHub App Device Flow .pair records, preserves the source pair, stores the original public client ID, and requires reauthorization for legacy OAuth App pairs. Legacy UCI repository/branch/visibility/auto-provision/state settings are bridged into the current worker. Direct legacy zgz-gt-provision CLI aliases and remote App authorization revocation remain missing.
+The follow-up migrates only explicitly marked GitHub App Device Flow .pair records, preserves the source pair, stores the original public client ID, and requires reauthorization for legacy OAuth App pairs. Legacy UCI repository/branch/visibility/auto-provision/state settings are bridged into the current worker. The package now installs a constrained zgz-gt-provision compatibility shim for provision, device-start, device-poll, account-scoped App refresh and connectivity. Device client ID, repository, token directory, visibility, branch and rotation choices are persisted with jobs for worker recovery. Remote App authorization revocation remains missing; legacy Actions-secret refresh is intentionally retired.
 
 Do not interpret the existing Brain parity or Go mock provisioning results as complete PR #21 provisioning parity. The supported router-side tunnel data plane remains missing.
 
@@ -43,4 +43,9 @@ The former statement that github_paths_json is rejected fail-closed has been sup
 
 Only GET/HEAD API calls use bounded cross-path retries. Writes and OAuth/refresh POST operations are not blindly retried. Remote cleartext HTTP proxies are rejected except loopback; proxy credentials are sanitized. Interface/VPN binding uses Linux SO_BINDTODEVICE and fails closed if unavailable. Final-head CI is still pending; real router/network behavior has not been tested.
 
-Remaining known gaps: remote GitHub App authorization revoke, some direct legacy CLI aliases, legacy Actions-secret refresh behavior and the router-side VPN data plane.
+Remaining known gaps: remote GitHub App authorization revoke, intentionally retired legacy Actions-secret refresh behavior and the router-side VPN data plane.
+
+
+## 2026-12-19 compatibility update
+
+The direct legacy executable name is now packaged as an argv[0]-selected shim over zgz-gt-crypto. Regression tests were added for queue handoff, source-token retention, overwrite refusal, account-scoped App refresh and explicit refusal of legacy OAuth conversion and Actions-secret sync. Current-final-head CI was queued at source snapshot e33433d6d63af7de86143c8ca5ee48aaea8797bd; these new tests are not classified as passed until that run completes.
