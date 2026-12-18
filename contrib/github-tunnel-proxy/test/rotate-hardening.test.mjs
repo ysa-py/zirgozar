@@ -597,6 +597,8 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
 test("hardening: the dispatch workflow uses peek for dry runs and never reports a dry run as success", () => {
   const workflow = readFileSync(DISPATCH, "utf8");
   assert.match(workflow, /gh-account-rotator\.mjs peek/);
+  assert.match(workflow, /run-name:.*inputs\.request_id/, "router dispatches must have a unique public run title");
+  assert.match(workflow, /GT_CONTROL_MODE:.*inputs\.control_mode.*vars\.GT_CONTROL_MODE/, "router dry runs must override a stale persisted mode");
   assert.match(workflow, /dry_run != true/);
   assert.match(workflow, /Report the real credential outcome/);
   assert.doesNotMatch(workflow, /inputs\.dry_run == true && 'success'/, "dry-run must not fabricate a success outcome");
@@ -903,7 +905,7 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
   const idleAt = agent.indexOf('sleep_ms "$((GT_HEALTH_INTERVAL * 1000))" &', runStart);
   assert.ok(idleAt > 0, "the idle sleep must run in the background so a trapped SIGUSR1 interrupts wait(1)");
   assert.ok(agent.includes('_idle_sleep_pid=$!\n\t\twait "$_idle_sleep_pid" 2>/dev/null'), "the idle sleep must be waited for so the loop can react to a trap");
-  for (const file of ["gt-rotate-agent.sh", "gt-rotate-local-rr.sh", "gt-rotate-watchdog.sh", "propagate-github-tunnel.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init"]) {
+  for (const file of ["gt-rotate-agent.sh", "gt-rotate-local-rr.sh", "gt-rotate-watchdog.sh", "propagate-github-tunnel.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init", "zirgozar-gt-provision.init"]) {
     const text = readFileSync(join(ROTATE, file), "utf8");
     assert.doesNotMatch(text, /^\s*(?:declare\s|typeset\s|shopt\s|set\s+-o\s+pipefail|local\s+-[aA])/m, `${file} contains a Bash-only construct`);
   }
@@ -1382,4 +1384,43 @@ test("hardening+integration: an account is charged only after its lease has been
     await stopAgent(agent.child);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("hardening: forced PAT dry-run rejects a configured label with no secret even when cooling", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir, { GT_FORCED_ACCOUNT: "alpha", GT_TOKENS_JSON: JSON.stringify({ bravo: "unit-test-bravo-token" }) });
+  writeFileSync(env.GT_ROTATE_STATE, JSON.stringify({ version: 2, cursor: null, accounts: JSON.parse(env.GT_ACCOUNTS), uses: [], cooldowns: { alpha: Date.now() + 60_000 }, failureStreak: {}, lastError: {} }));
+  try {
+    const preview = runRotator(["peek"], env);
+    assert.equal(preview.status, 5, preview.stderr);
+    assert.equal(preview.outputs.reason, "missing_token");
+    assert.equal(preview.outputs.label, "alpha");
+    assert.equal(preview.outputs.token, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: forced labels absent from an implicit ring fail and prototype names cannot masquerade as tokens", () => {
+  const dir = tempDir();
+  const base = rotationEnv(dir, { GT_ACCOUNTS: "", GT_TOKENS_JSON: JSON.stringify({ bravo: "unit-test-bravo-token" }) });
+  try {
+    const missing = runRotator(["peek"], { ...base, GT_FORCED_ACCOUNT: "constructor" });
+    assert.equal(missing.status, 5, missing.stderr);
+    assert.equal(missing.outputs.reason, "missing_token");
+    assert.equal(missing.outputs.token, undefined);
+    const configured = { ...base, GT_ACCOUNTS: JSON.stringify([account("constructor", { priority: 50 })]), GT_FORCED_ACCOUNT: "constructor" };
+    const configuredMissing = runRotator(["peek"], configured);
+    assert.equal(configuredMissing.status, 5, configuredMissing.stderr);
+    assert.equal(configuredMissing.outputs.reason, "missing_token");
+    const present = { ...configured, GT_TOKENS_JSON: JSON.stringify({ constructor: "unit-test-constructor-token" }) };
+    const selected = runRotator(["peek"], present);
+    assert.equal(selected.status, 0, selected.stderr);
+    assert.equal(selected.outputs.label, "constructor");
+    assert.equal(selected.outputs.token, undefined);
+    const reported = runRotator(["report", "constructor", "failure", "fixture"], present);
+    assert.equal(reported.status, 0, reported.stderr);
+    assert.equal(reported.outputs.failure_streak, "1");
+    const status = runRotator(["status"], present);
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stdout, /failures=1 token=present/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

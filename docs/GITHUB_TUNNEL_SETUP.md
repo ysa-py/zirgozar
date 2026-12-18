@@ -118,6 +118,15 @@ account.
    because the workflow file was pushed there, and a skipped run checks nothing
    out and makes no API call.
 
+The router's opt-in Go provisioning path uses an explicit GitHub App Device
+Flow and a per-account queue. An existing PAT-mode `GT_TOKENS_JSON` secret is
+never overwritten: the first attempt reports `existing_secret_unmodified`, and
+**Keep existing secret and retry** explicitly acknowledges the existing secret
+without reading or replacing it. Router-initiated dry runs carry a public random
+`request_id` displayed in the workflow run name; unrelated manual runs are not
+attributed to the router. The managed dry-run verifies the control-plane step,
+not an App user token or a working tunnel.
+
 ## 5. Automatic provisioning of one repository per account
 
 ```sh

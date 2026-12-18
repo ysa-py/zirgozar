@@ -8,7 +8,7 @@ This directory contains an experimental runner source bundle for code review and
 - `agent/exits.mjs`: isolated VPN Gate/Psiphon exit slots.
 - `agent/relays.mjs`: outbound relay setup; SSH relays require explicit known-host pins, and localtunnel is used only when an already-installed binary path is supplied.
 - `agent/seal.mjs`: X25519 + HKDF-SHA256 + AES-256-GCM session envelope.
-- `agent/open-seal.mjs`: strict Node.js reference opener for the v2 envelope, including canonical base64url checks, authenticated session-ID binding and expiry validation. `tools/gtcrypto` provides a standard-library Go opener/key generator cross-built for the supported OpenWrt package architectures; it is a crypto primitive, not a router network client.
+- `agent/open-seal.mjs`: strict Node.js reference opener for the v2 envelope, including canonical base64url checks, authenticated session-ID binding and expiry validation. `tools/gtcrypto` provides a Go opener/key generator cross-built for the supported OpenWrt package architectures; it uses vendored BSD-3-Clause Go crypto modules and is a crypto primitive, not a router network client.
 - `agent/command-auth.mjs` and `agent/command-server.mjs`: method/path/request/body-bound HMAC command authentication, HTTP handler, and crash-persistent fail-closed runner replay journal.
 - `agent/xray-config.mjs`: loopback-only VLESS/WS endpoint and restricted status-channel route.
 - `agent/security.mjs`: subprocess environment, version pin, WebSocket verification, VPN Gate config allowlist, replay guard and bounded logs.
@@ -40,11 +40,11 @@ Tests use Node's built-in test runner and need no third-party packages.
 
 ## Safety
 
-Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before any isolated evaluation. This PR provides no supported production session workflow. A LuCI link can be added only after the router-side page and RPC implementation exist.
+Read the [bilingual safety document](https://github.com/ysa-py/zirgozar/blob/master/docs/SAFETY.md) before any isolated evaluation. This source provides no supported production session workflow. The LuCI GitHub Tunnel page and RPC exist for account and rotation control; they do not implement a tunnel data path.
 
 ## Required integration work not included in this bundle
 
-This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The OpenWrt package now includes `zgz-gt-crypto` (X25519 key generation and v2 envelope opening) and `zgz-gt-auth` (the runner's command HMAC signer). These are standalone primitives: no router network client fetches envelopes, installs or rotates session state, invokes the signer, or dispatches commands. The repository still needs a policy-compliant execution host, explicit account consent and least-privilege credential provisioning, durable session/replay state, UCI/procd management, LuCI/RPC/ACL controls, and a node adapter connected to profiles/failover. The GitHub-hosted persistent tunnel deployment is explicitly blocked by provider terms; do not restore it. Until a permitted host, the client integration, and target-device acceptance exist, do not provision a production session or describe it as end-to-end READY.
+This bundle alone is **not** a complete `github-tunnel-proxy` feature in Zirgozar. The OpenWrt package includes `zgz-gt-crypto` (X25519 key generation and v2 envelope opening), `zgz-gt-auth` (the runner's command HMAC signer), and opt-in GitHub account provisioning with a durable queue, procd worker and LuCI/RPC/ACL controls. The router still has no network client that fetches envelopes, installs or rotates session state, invokes the signer, or dispatches commands; it still needs a policy-compliant execution host, durable session/replay integration and a node adapter connected to profiles/failover. GitHub account authorization is explicit Device Flow consent, not permission to host a tunnel. The GitHub-hosted persistent tunnel deployment is explicitly blocked by provider terms; do not restore it. Until a permitted host, the client integration, and target-device acceptance exist, do not provision a production session or describe it as end-to-end READY.
 
 GitHub Actions usage allowances are plan-dependent and are not a fixed number of minutes or sessions. The previous `ZERO_BILLING_ENFORCED` variable was an owner attestation, not a live quota meter. This PR does not launch a session or verify a zero-billing allowance. Do not enable a paid plan or service automatically.
 
@@ -52,7 +52,7 @@ GitHub Actions usage allowances are plan-dependent and are not a fixed number of
 
 - No real OpenWrt router or Iranian ISP path was available for acceptance testing.
 - A successful unit test or WebSocket handshake through a stand-in is not proof of a real Tor/Psiphon/Aether composite route.
-- The retained Actions workflow runs source tests only; it does not host a session or provide a service.
+- The retained Actions workflows run source tests and optional control-plane checks only; they do not host a session or provide a tunnel service.
 - Any future host or provider must be reviewed for policy, billing, data handling and account authorization before use.
 
 
@@ -79,4 +79,4 @@ This closes first-use bearer-token theft and replay across a runner process rest
 
 ## Strict reference opener and vector
 
-`agent/open-seal.mjs` is the Node reference opener; `tools/gtcrypto` is a Go standard-library implementation cross-built for supported OpenWrt package architectures. CI tests the Go implementation against a fixed envelope independently generated with Node's X25519/HKDF/AES-GCM implementation. `zgz-gt-auth` separately signs runner commands. Neither primitive is wired into a network client or persistent session manager. The opener rejects expired/missing `endsAt` values, but a caller must persist consumed session IDs and request IDs to reject replay across process restarts. CI build/vector results do not replace execution on a target OpenWrt device.
+`agent/open-seal.mjs` is the Node reference opener; `tools/gtcrypto` is a Go implementation cross-built for supported OpenWrt package architectures, using vendored BSD-3-Clause crypto modules. CI tests the Go implementation against a fixed envelope independently generated with Node's X25519/HKDF/AES-GCM implementation. `zgz-gt-auth` separately signs runner commands. Neither primitive is wired into a network client or persistent session manager. The opener rejects expired/missing `endsAt` values, but a caller must persist consumed session IDs and request IDs to reject replay across process restarts. CI build/vector results do not replace execution on a target OpenWrt device.

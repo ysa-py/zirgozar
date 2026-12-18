@@ -64,6 +64,18 @@ repair() {
 }
 
 _key="$(route_key)"
+_lkg_enabled="$(cfg_bool lkg_enabled 1)"
+_lkg_auto=0
+[ -n "$(cfg node '')" ] || _lkg_auto=1
+_lkg="${ZGZ_LIB:-/usr/libexec}/zgz-lkg"
+_lkg_restore() {
+	[ "$_lkg_enabled" = 1 ] && [ "$_lkg_auto" = 1 ] && [ -x "$_lkg" ] || return 1
+	_lkg_result="$("$_lkg" observe "$_key" 0 2>/dev/null)" || return 1
+	case "$_lkg_result" in *'"restore":true'*) ;; *) return 1 ;; esac
+	"$_lkg" restore 2>/dev/null || return 1
+	log "restoring the last known good route after 180 seconds of failure"
+	repair fixed
+}
 if [ "$(cat "$ZGZ_RUN/health.key" 2>/dev/null)" != "$_key" ]; then
 	rm -f "$ZGZ_RUN/health.fail" "$ZGZ_RUN/health.slow" "$ZGZ_RUN/health.baseline" "$ZGZ_RUN/health.sweep"
 	printf '%s\n' "$_key" > "$ZGZ_RUN/health.key"
@@ -95,6 +107,9 @@ if tunnel_running; then
 	# Twice before acting. One failed request is a blip, and reconnecting
 	# on a blip drops every connection in progress to fix nothing.
 	if _ms="$("$ZGZ_LIB/zgz-test" live 2>/dev/null)"; then
+		if [ "$_lkg_enabled" = 1 ] && [ "$_lkg_auto" = 1 ] && [ -x "$_lkg" ]; then
+			"$_lkg" observe "$_key" 1 >/dev/null 2>&1 || true
+		fi
 		if [ "$(sed -n 's/^protocol=//p' "$ZGZ_BEST_META" | tail -1)" = balancing ]; then
 			say_status ready
 			case "$(cat "$ZGZ_MESSAGE" 2>/dev/null)" in 'Balancing '*) clear_message ;; esac
@@ -136,6 +151,7 @@ if tunnel_running; then
 		exit 0
 	fi
 
+	_lkg_restore || true
 	_fails="$(cat "$ZGZ_RUN/health.fail" 2>/dev/null || echo 0)"
 	case "$_fails" in
 		''|*[!0-9]*) _fails=0 ;;
@@ -166,5 +182,6 @@ if tunnel_running; then
 	repair force
 fi
 
+_lkg_restore || true
 log "the tunnel should be up and is not - repairing"
 repair next

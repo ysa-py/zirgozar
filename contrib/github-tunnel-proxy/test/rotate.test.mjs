@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { once } from "node:events";
@@ -65,6 +65,7 @@ test("rotation: shell helpers are valid POSIX sh and clean under node --check", 
     "gt-rotate-local-rr.sh",
     "install-gt-rotate.sh",
     "zirgozar-gt-rotate.init",
+    "zirgozar-gt-provision.init",
   ]) {
     const check = spawnSync("sh", ["-n", join(ROTATE, file)], { encoding: "utf8" });
     assert.equal(check.status, 0, `sh -n failed for ${file}: ${check.stderr}`);
@@ -368,4 +369,76 @@ test("rotation: the watchdog keeps its state across a respawn", () => {
   assert.match(script, /save_adaptive/);
   // The interval must never fall below interval_min, or the probe would spin.
   assert.match(script, /\[ "\$WD_INTERVAL_MIN" -lt 1 \] && WD_INTERVAL_MIN=1/);
+});
+
+
+test("rotation: standalone installer is idempotent, copies optional assets and refuses symlink state", () => {
+  const dir = makeStateDir();
+  try {
+    const source = join(dir, "source");
+    const bin = join(dir, "bin");
+    const uci = join(dir, "uci");
+    const state = join(dir, "state");
+    const tokens = join(dir, "tokens");
+    const share = join(dir, "share");
+    const init = join(dir, "init.d", "zirgozar-gt-rotate");
+    const provision = join(dir, "init.d", "zirgozar-gt-provision");
+    const procd = join(dir, "procd");
+    const log = join(dir, "install.log");
+    for (const path of [source, bin, uci]) mkdirSync(path, { recursive: true });
+    for (const name of ["gt-rotate-agent.sh", "gt-rotate-watchdog.sh", "gt-rotate-local-rr.sh", "zirgozar-gt-rotate.init", "zirgozar-gt-provision.init"]) {
+      writeFileSync(join(source, name), '#!/bin/sh\nprintf "%s %s\n" "$0" "$1" >> "$RIG_INSTALL_LOG"\nexit 0\n', { mode: 0o755 });
+    }
+    writeFileSync(join(source, "gh-account-rotator.mjs"), "// fixture\n");
+    writeFileSync(procd, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "uci"), `#!/bin/sh
+[ "$1" = "-q" ] && shift
+cmd="$1"; shift
+case "$cmd" in
+  get) file="$RIG_UCI/$1"; [ -f "$file" ] || exit 1; cat "$file" ;;
+  set) key="\${1%%=*}"; value="\${1#*=}"; printf '%s' "$value" > "$RIG_UCI/$key" ;;
+  commit) exit 0 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const helper = join(dir, "helper");
+    const workflow = join(dir, "workflow.yml");
+    writeFileSync(helper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(workflow, "# fixture workflow\n");
+    let script = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
+    script = script.replace(`[ "$(id -u)" = '0' ] || die 'must be run as root'`, "true")
+      .replaceAll("/usr/libexec/zirgozar", join(dir, "lib"))
+      .replaceAll("/etc/init.d/zirgozar-gt-rotate", init)
+      .replaceAll("/etc/init.d/zirgozar-gt-provision", provision)
+      .replaceAll("/etc/zirgozar/gt-tokens", tokens)
+      .replaceAll("/etc/zirgozar/gt", state)
+      .replaceAll("/usr/share/zirgozar/github-tunnel", share)
+      .replaceAll("/sbin/procd", procd);
+    const installer = join(dir, "installer.sh");
+    writeFileSync(installer, script, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uci, RIG_INSTALL_LOG: log, GT_CRYPTO_BIN: helper, GT_WORKFLOW_SOURCE: workflow };
+    const run = () => spawnSync("sh", [installer, source, "https://control.example.test"], { encoding: "utf8", env, timeout: 15_000 });
+    const first = run();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(statSync(tokens).mode & 0o777, 0o700);
+    assert.equal(statSync(state).mode & 0o777, 0o700);
+    assert.equal(statSync(join(dir, "lib", "zgz-gt-crypto")).mode & 0o777, 0o755);
+    assert.equal(readFileSync(join(share, "gt-rotate-dispatch.yml"), "utf8"), "# fixture workflow\n");
+    assert.ok(existsSync(join(share, "gh-account-rotator.mjs")));
+    assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.control_url"), "utf8"), "https://control.example.test");
+    writeFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "https://proxy.example.test");
+    const second = run();
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "utf8"), "https://proxy.example.test");
+    assert.match(readFileSync(log, "utf8"), /zirgozar-gt-provision start/);
+    rmSync(tokens, { recursive: true, force: true });
+    const target = join(dir, "target");
+    mkdirSync(target, { mode: 0o700 });
+    writeFileSync(join(target, "sentinel"), "untouched");
+    symlinkSync(target, tokens);
+    const refused = run();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /refusing symlink/);
+    assert.equal(readFileSync(join(target, "sentinel"), "utf8"), "untouched");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
