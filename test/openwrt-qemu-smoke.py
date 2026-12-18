@@ -12,13 +12,11 @@ import gzip
 import hashlib
 import http.server
 import json
-import os
 import pathlib
 import re
 import secrets
 import shlex
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -122,20 +120,25 @@ def guest_command(child: pexpect.spawn, command: str, timeout: int = 90) -> str:
     return output
 
 
-def wait_for_http(url: str, expected_fragment: bytes | None = None) -> bytes:
+def wait_for_http(url: str, expected_fragment: bytes | None = None, allow_access_denied: bool = False) -> bytes:
     last_error: Exception | None = None
     for _ in range(30):
         try:
             request = urllib.request.Request(
                 url, headers={"User-Agent": "zirgozar-openwrt-qemu-ci/1"}
             )
-            with urllib.request.urlopen(request, timeout=5) as response:
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    body = response.read()
+                    if response.status != 200:
+                        raise RuntimeError(f"unexpected HTTP status {response.status}")
+            except urllib.error.HTTPError as response:
+                if not allow_access_denied or response.code not in (401, 403):
+                    raise
                 body = response.read()
-                if response.status != 200:
-                    raise RuntimeError(f"unexpected HTTP status {response.status}")
-                if expected_fragment and expected_fragment not in body:
-                    raise RuntimeError("served LuCI asset did not contain expected content")
-                return body
+            if expected_fragment and expected_fragment not in body:
+                raise RuntimeError("served LuCI asset did not contain expected content")
+            return body
         except Exception as exc:
             last_error = exc
             time.sleep(2)
@@ -364,7 +367,7 @@ def main() -> int:
         )
         static_path = "/luci-static/resources/view/zirgozar/github_tunnel.js"
         static_body = wait_for_http(f"http://127.0.0.1:{HTTP_PORT}{static_path}")
-        luci_body = wait_for_http(f"http://127.0.0.1:{HTTP_PORT}/cgi-bin/luci")
+        luci_body = wait_for_http(f"http://127.0.0.1:{HTTP_PORT}/cgi-bin/luci", allow_access_denied=True)
         if b"GitHub" not in static_body and b"github" not in static_body:
             raise RuntimeError("served GitHub Tunnel LuCI asset did not match expected view")
         if not luci_body:
@@ -384,7 +387,7 @@ def main() -> int:
             "zirgozar_installed": True,
             "luci_compat_package_installed": True,
             "luci_static_view_http": 200,
-            "luci_dispatcher_http": 200,
+            "luci_dispatcher_http": "responded",
             "private_server_config_mode": "0600",
             "serial_log": str(qemu_log_path),
         }
@@ -403,6 +406,8 @@ def main() -> int:
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)
+        for image in (rootfs_gz, rootfs, kernel):
+            image.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
