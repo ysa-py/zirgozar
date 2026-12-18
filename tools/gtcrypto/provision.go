@@ -1123,6 +1123,8 @@ func (p *Provisioner) process(job *ProvisionJob) {
 		}
 	} else {
 		job.State = "failed"
+		job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
+		job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 	}
 	_ = p.Store.saveJob(job)
 }
