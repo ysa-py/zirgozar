@@ -1,5 +1,14 @@
 # Changelog / یادداشت‌های انتشار
 
+## Unified PR #22 follow-up (2026-12-18)
+
+- Integrate complete modular Rust Brain from PR #21 (`zgz-brain/`) with PR #22 shell compatibility (`analyze`, `lkg`, legacy `doctor`), LuCI view/RPC/ACL/menu and FA/RU/ZH translations.
+- Install and enable `zirgozar-brain-recover` for independent boot-time LKG recovery; keep `brain.enabled=0` default.
+- Harden `tools/gtcrypto`: managed workflow deployed/verified on default and target branches, `workflow_owned_by_user`/`workflow_default_branch_missing` errors, all workflow jobs must be completed and successful/skipped, job-persisted repository visibility with no existing-repo conversion, and interrupted single-use refresh journal.
+- Fix `gt_capture` wedged-helper termination delay; add deterministic tests.
+- Add unified integration/evidence docs, Persian summary, SBOM inventory and `scripts/bootstrap-dev-env.sh`.
+
+
 Zirgozar publishes human-readable Persian and English release notes for users in [GitHub Releases](https://github.com/dreamboxone/zirgozar/releases). Version-specific source notes are maintained in [the release notes directory](.github/release-notes/README.md). The release workflow checks both languages before publishing.
 
 زیرگذر تغییرات هر نسخه را به فارسی و انگلیسی در بخش Releases منتشر می‌کند. فهرست زیر به یادداشت رسمی نسخه‌ها ارجاع می‌دهد؛ متن اصلی در همان صفحه انتشار نگهداری می‌شود.

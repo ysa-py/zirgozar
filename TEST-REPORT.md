@@ -1,0 +1,75 @@
+# Test Report — unified branch
+
+Date: 2026-12-18 UTC. Workspace: Ubuntu 24.04-based gVisor container, x86_64, 2 vCPU, 4 GB RAM, non-root.
+Base and branches (live GitHub API verified this session):
+- `master` = `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`
+- PR #21 open/unmerged, head `28ef3343c1b00d970782229181a1633b6d1ef92d`
+- PR #22 open/unmerged, head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`
+- follow-up branch: `fix/zirgozar-pr22-production-completion` (stacked on PR #22 branch)
+
+## Toolchain self-bootstrap
+| Tool | Version / location | Evidence |
+|---|---|---|
+| OS / host | Ubuntu 24.04 gVisor, x86_64, non-root | inspected |
+| Node / npm | v24.22.1 / 11.19.1 (preinstalled, repo requires Node >=22) | `node --version`, `npm --version` |
+| Go | go1.22.10 at `.test-tools/go/bin/go` (official Go tarball bootstrapped earlier; `scripts/bootstrap-dev-env.sh` verifies official JSON sha256) | `go version`, `go test -race` |
+| Rust | rustc/cargo 1.100.1 stable at `$HOME/.cargo/bin`; rustfmt + clippy; target `x86_64-unknown-linux-musl` | `cargo --version` |
+| actionlint | 1.7.12, downloaded from GitHub release with API SHA-256 digest verified | `actionlint -version` |
+| gitleaks | 8.30.1, downloaded from GitHub release with API SHA-256 digest verified | `gitleaks version` |
+| shellcheck | **NOT USED / BLOCKED**: v0.10.0 tarball downloaded but no published SHA-256 digest from GitHub API, so it was not executed or installed | honest limitation |
+| ziglang / QEMU / OpenWrt SDK / Docker | absent; no root and no safe verified install attempted for this run | `command -v` checks |
+
+## Commands and results
+| Area | Command | Result | Evidence class |
+|---|---|---|---|
+| Rust format | `cd zgz-brain && cargo fmt --all -- --check` | PASS (exit 0) | UNIT_TESTED / CI-equivalent local |
+| Rust lint | `cargo clippy --locked --offline --all-targets -- -D warnings` | PASS | UNIT_TESTED |
+| Rust tests | `cargo test --locked --offline` | **169 pass** (154 library + 15 CLI; 0 fail) | UNIT_TESTED |
+| Rust release static build | `cargo build --release --offline --locked --target x86_64-unknown-linux-musl` | PASS; 825 KiB stripped static-pie ELF | INTEGRATION_TESTED |
+| Go format/vet | `gofmt -l .`, `go vet ./...` in `tools/gtcrypto` | PASS (no output) | UNIT_TESTED |
+| Go race tests | `go test -race -count=1 ./...` | PASS; `ok zirgozar/gtcrypto 7.409s` | UNIT_TESTED / MOCK_GITHUB_VERIFIED |
+| JS syntax | `cd contrib/github-tunnel-proxy && npm run check` | PASS | UNIT_TESTED |
+| JS full suite | `npm test` | **122 pass / 0 fail** (127,311 ms) | INTEGRATION_TESTED (simulated/fixture backend) |
+| Timestamp boundary repeat | 100 consecutive runs of `node --test --test-name-pattern='becomes unknown when stale' test/backend-luci.test.mjs` | **100 pass / 0 fail** (`/tmp/ts100.log`) | UNIT_TESTED deterministic repeat |
+| Capture regression | focused `capture terminates...` repeated 3x after final fix; full suite includes it | 3/3 pass (3.67–4.20 s), full suite pass | INTEGRATION_TESTED |
+| LKG shell + Rust | `sh test/test-lkg.sh` (plain and earlier with `ZGZ_BRAIN_BIN=$PWD/zgz-brain/target/debug/zgz-brain`) | PASS both | INTEGRATION_TESTED |
+| Brain boot recovery | `sh test/test-brain-recover-init.sh` | PASS, all 27 checks (`brain recover init: all checks passed`) | INTEGRATION_TESTED |
+| i18n | `node test/test-i18n.js` | PASS (Chinese/Russian catalogs, formatting, language switching, LuCI controls, Persian direction) | UNIT_TESTED |
+| Package consistency | `sh test/test-package.sh` (included in `test/run.sh` log) | PASS (views reachable, package paths, settings defaults, translations placeholders) | UNIT_TESTED |
+| Workflow lint | `actionlint .github/workflows/rust-brain.yml .github/workflows/gt-rotate-dispatch.yml` | PASS (exit 0) | SOURCE_REVIEWED / STATIC |
+| Secret scan | `gitleaks dir ... --redact` report | All 33 findings were under `.test-tools/go/src/...` (downloaded Go stdlib test fixtures), **none in project paths**; re-scan of final commit diff required | SOURCE_REVIEWED |
+| ShellCheck | not executed (see toolchain table) | BLOCKED | — |
+
+### Full shell suite `sh test/run.sh`
+Run in background (`/tmp/run-bg.log`); it ended with `######## something failed`. The log contains **39 FAIL lines**, dominated by this gVisor container's inability to load nftables netlink (`mnl.c:61: Unable to initialize Netlink socket: Protocol not supported`) in firewall/nft suites. The remaining failures are process/worker/backoff assertions in `test-profiles.sh` under gVisor process/PID semantics (port manifest worker state/owner PID, budget re-arm/backoff restart timing) plus one nft rule acceptance check (`nft accepts the router's own rules`). These are environment limitations of the container, not evidence for OpenWrt; the changed-area suites (`test-package.sh`, `test-lkg.sh`, `test-brain-recover-init.sh`, i18n) pass individually. Full OpenWrt validation remains **NOT_TESTED / BLOCKED**.
+
+## Evidence classification summary
+| Status | Scope |
+|---|---|
+| IMPLEMENTED | unified Brain, LuCI integration, gtcrypto hardening, capture fix, docs, bootstrap script |
+| SOURCE_REVIEWED | workflows/package paths, integration matrix, existing runner policy boundary |
+| UNIT_TESTED | Rust 169, Go suite incl. race, Node 122, i18n, LKG/recovery, package consistency |
+| INTEGRATION_TESTED | shell LKG with Rust binary, full Node backend simulation, static musl Brain smoke/resource run |
+| CI_VERIFIED | **NOT_TESTED for this new commit** until pushed and workflows observed |
+| MOCK_GITHUB_VERIFIED | Go provisioning tests use local fake GitHub server (OAuth/repo/workflow/jobs) |
+| REAL_GITHUB_VERIFIED | **BLOCKED**: no GitHub App credentials/consent/network account action in this environment |
+| LOCAL_TUNNEL_VERIFIED | **NOT_TESTED / BLOCKED at data plane**: this policy-gated bundle has no supported router-side tunnel client/data path; runner crypto/command/control-plane tests passed only |
+| OPENWRT_QEMU_USERMODE_VERIFIED | **NOT_TESTED / BLOCKED**: no QEMU binary/toolchain here |
+| OPENWRT_SYSTEM_QEMU_VERIFIED | **NOT_TESTED / BLOCKED**: no OpenWrt image/QEMU system emulation here |
+| PHYSICAL_ROUTER_VERIFIED | **NOT_TESTED**: no physical device/network |
+| REAL_NETWORK_MEASURED | **NOT_TESTED**: no ISP/router network measurement; only container CPU/RSS/runtime measured |
+| OpenWrt package/IPK builds | **NOT_TESTED / BLOCKED**: no OpenWrt SDK or package manager tooling |
+| ARM/aarch64 cross-builds | **NOT_TESTED / BLOCKED**: ziglang unavailable |
+
+## Bugs repaired and tested
+1. **gt_capture wedged-helper timeout** (`package/zirgozar/files/luci.zirgozar`): fixed wait logic; regression `backend-luci.test.mjs:740` passes; full Node 122/122.
+2. **Provisioning default-branch workflow and ownership** (`tools/gtcrypto/provision.go`): deploy + verify workflow/helper on default and target branches; wrong/missing default workflow returns `workflow_default_branch_missing`; user-owned workflow returns `workflow_owned_by_user`; tests added.
+3. **Workflow job verification** (`tools/gtcrypto/provision.go`): all jobs must be `completed` with `success`/`skipped`; regression added.
+4. **Visibility persistence/no conversion** (`store.go`, `provision.go`): `Visibility` stored in job state, `private` request rejects existing public repo, existing private repo never recreated/converted; test added.
+5. **Interrupted single-use refresh** (`store.go`, `provision.go`): private refresh journal; crash leaves account requiring reauthorization without replaying old refresh token; test added.
+
+## Bothered/unavailable items to complete outside this container
+- GitHub App registration/consent and live provisioning/workflow run; requires account owner and GitHub authorization.
+- Real tunnel data path: needs a policy-compliant client/execution host not present in this bundle.
+- QEMU user/system validation, OpenWrt SDK/IPK build, ARM cross-builds and physical router/ISP tests.
+- New-branch CI after push.
