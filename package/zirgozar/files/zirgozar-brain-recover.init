@@ -5,20 +5,82 @@
 # runs one bounded `zgz-brain recover` pass at boot before ordinary daemon work.
 # It deliberately ignores brain.enabled, apply_enabled, probes, targets and
 # network state. No listener is opened and no network operation is performed.
-# The recovery command reads the pending journal, restores the last verified
-# baseline under the cross-process lock and enters safe mode if recovery cannot
-# be verified.
+# Recovery errors are recorded in a private status file and in the system log;
+# a logging failure never stops boot or changes the recovery action.
 
 # shellcheck disable=SC2034
 START=11
 
-BRAIN_BIN=/usr/libexec/zirgozar/zgz-brain
-BRAIN_CONFIG=/etc/config/zirgozar
+BRAIN_BIN="${ZGZ_BRAIN_BIN:-/usr/libexec/zirgozar/zgz-brain}"
+BRAIN_CONFIG="${ZGZ_BRAIN_CONFIG:-/etc/config/zirgozar}"
+STATE_DIR="${ZGZ_BRAIN_STATE_DIR:-/etc/zirgozar/brain-state}"
+STATUS_FILE="$STATE_DIR/recovery-status.json"
+
+record_recovery() { # record_recovery <exit_code> <result> <detail>
+	_rc="$1"; _result="$2"; _detail="$3"
+	case "$_rc" in ''|*[!0-9]*) _rc=1 ;; esac
+	case "$_result" in ''|[!A-Za-z0-9_.-]*|*[!A-Za-z0-9_.-]*) _result="unknown" ;; esac
+	case "$_detail" in ''|[!A-Za-z0-9_.-]*|*[!A-Za-z0-9_.-]*) _detail="unknown" ;; esac
+	[ "${#_result}" -le 64 ] || _result="unknown"
+	[ "${#_detail}" -le 64 ] || _detail="unknown"
+	_rid="$(date +%s 2>/dev/null)-$$"
+	[ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || {
+		mkdir -p "$STATE_DIR" 2>/dev/null || true
+	}
+	if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
+		_tmp="$STATE_DIR/.recovery-status.tmp.$$"
+		if [ ! -e "$_tmp" ] && [ ! -L "$_tmp" ]; then
+			( umask 077; set -C; printf '{"version":1,"updated_at":%s,"recovery_id":"%s","exit_code":%s,"result":"%s","detail":"%s"}\n' \
+				"$(date +%s 2>/dev/null || echo 0)" "$_rid" "$_rc" "$_result" "$_detail" >"$_tmp" 2>/dev/null ) &&
+				chmod 600 "$_tmp" 2>/dev/null &&
+				sync 2>/dev/null || true
+			if [ -f "$_tmp" ] && [ ! -L "$_tmp" ] && [ -f "$STATUS_FILE" -o ! -e "$STATUS_FILE" ] && [ ! -L "$STATUS_FILE" ]; then
+				mv -f "$_tmp" "$STATUS_FILE" 2>/dev/null || rm -f "$_tmp" 2>/dev/null
+				sync 2>/dev/null || true
+			else
+				rm -f "$_tmp" 2>/dev/null || true
+			fi
+		fi
+	fi
+	if command -v logger >/dev/null 2>&1; then
+		logger -t zirgozar-brain-recover "recovery result=$_result exit=$_rc detail=$_detail id=$_rid" 2>/dev/null || true
+	fi
+}
 
 boot() {
-	[ -x "$BRAIN_BIN" ] || return 0
-	[ -f "$BRAIN_CONFIG" ] || return 0
-	"$BRAIN_BIN" recover --config "$BRAIN_CONFIG" >/dev/null 2>&1 || true
+	if [ ! -x "$BRAIN_BIN" ]; then
+		record_recovery 0 skipped_no_binary binary_not_installed
+		return 0
+	fi
+	if [ ! -f "$BRAIN_CONFIG" ] || [ -L "$BRAIN_CONFIG" ]; then
+		record_recovery 0 skipped_no_config config_not_installed
+		return 0
+	fi
+	_out="/tmp/zirgozar-brain-recover.$$"
+	( umask 077; : >"$_out" ) 2>/dev/null || _out=/dev/null
+	# Stock OpenWrt has no `timeout` applet; use a small background watchdog.
+	"$BRAIN_BIN" recover --config "$BRAIN_CONFIG" --json >"$_out" 2>/dev/null &
+	_pid=$!
+	( sleep 90; kill -TERM "$_pid" 2>/dev/null ) &
+	_wd=$!
+	wait "$_pid"
+	_rc=$?
+	kill "$_wd" 2>/dev/null || true
+	wait "$_wd" 2>/dev/null || true
+	_result=""
+	if [ "$_out" != /dev/null ] && [ -f "$_out" ] && [ ! -L "$_out" ]; then
+		_result="$(sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_.-]*\)".*/\1/p' "$_out" 2>/dev/null | head -1)"
+		rm -f "$_out" 2>/dev/null || true
+	fi
+	if [ "$_rc" -eq 0 ]; then
+		[ -n "$_result" ] || _result="completed"
+		record_recovery 0 "$_result" recovery_completed
+	elif [ "$_rc" -eq 124 ] || [ "$_rc" -eq 143 ]; then
+		record_recovery "$_rc" failed recovery_timeout
+	else
+		record_recovery "$_rc" failed recovery_failed
+	fi
+	return 0
 }
 
 start() {

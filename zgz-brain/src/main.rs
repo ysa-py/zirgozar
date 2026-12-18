@@ -20,7 +20,8 @@ use zgz_brain::json::Value;
 use zgz_brain::probe::{self, ProbeLimits};
 use zgz_brain::simulator;
 use zgz_brain::state::{
-    encode, read_snapshot, write_atomic, write_atomic_export, StateError, StateStore,
+    encode, migrate_legacy_state, read_snapshot, write_atomic, write_atomic_export, StateError,
+    StateStore,
 };
 use zgz_brain::{explain, privacy, VERSION};
 
@@ -265,6 +266,26 @@ fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     }
 }
 
+/// Read the bounded, sanitized boot-recovery record written by the init
+/// script. It never contains credentials or configuration values.
+fn recovery_status(cfg: &BrainConfig) -> Value {
+    let path = Path::new(&cfg.state_dir).join("recovery-status.json");
+    read_local_status(&path)
+}
+
+fn read_local_status(path: &Path) -> Value {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Value::Null;
+    };
+    if !meta.file_type().is_file() || meta.len() > 4096 {
+        return Value::Null;
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Value::Null;
+    };
+    zgz_brain::json::parse(&raw).unwrap_or(Value::Null)
+}
+
 fn recover_transaction(cfg: &BrainConfig, engine: &mut Engine) -> Option<ApplyStatus> {
     let acfg = cfg.apply_config();
     if !acfg.is_configured() || !acfg.is_valid() {
@@ -495,6 +516,11 @@ fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String>
     bundle.set("config", config);
     bundle.set("snapshot_restored", Value::Bool(restored));
     bundle.set("status", engine.status_json());
+    bundle.set("recovery", recovery_status(cfg));
+    bundle.set(
+        "migration",
+        read_local_status(&Path::new(&cfg.state_dir).join("migration-v1.json")),
+    );
     bundle.set(
         "doctor",
         Value::Arr(findings.iter().map(doctor::Finding::to_json).collect()),
@@ -528,6 +554,17 @@ fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String>
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let opts = parse(args)?;
     let cfg = load_config(&opts);
+    if cfg.state_dir == "/etc/zirgozar/brain-state" {
+        if let Err(e) = migrate_legacy_state(
+            Path::new("/var/run/zirgozar-brain"),
+            Path::new(&cfg.state_dir),
+        ) {
+            eprintln!(
+                "zgz-brain: legacy state migration did not run: {}",
+                privacy::redact_line(&e)
+            );
+        }
+    }
 
     match opts.command.as_str() {
         "status" | "explain" => {
@@ -536,6 +573,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 let mut j = engine.status_json();
                 j.set("version", Value::Str(VERSION.to_string()));
                 j.set("snapshot_restored", Value::Bool(restored));
+                j.set("recovery", recovery_status(&cfg));
+                j.set(
+                    "migration",
+                    read_local_status(&Path::new(&cfg.state_dir).join("migration-v1.json")),
+                );
                 if !cfg.warnings.is_empty() {
                     j.set(
                         "config_warnings",
@@ -550,6 +592,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 }
                 for w in &cfg.warnings {
                     println!("  config_warning: {w}");
+                }
+                let rec = recovery_status(&cfg);
+                if !matches!(rec, Value::Null) {
+                    println!(
+                        "  recovery: {}",
+                        privacy::redact_json(&rec).to_json_string()
+                    );
                 }
                 print!("{}", explain::explain(&engine));
             }

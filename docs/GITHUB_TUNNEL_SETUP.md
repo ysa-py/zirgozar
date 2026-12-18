@@ -17,13 +17,14 @@ token file locally; the token is never sent to the rotation control plane.
 | Token type | Permissions needed |
 | --- | --- |
 | Classic personal access token | scopes `repo` and `workflow` |
-| Fine-grained personal access token | **Administration: read/write** (create and administer repositories), **Contents: read/write** (push commits), **Workflows: read/write** (add or update `.github/workflows/*`), **Secrets: read/write** (repository secrets), **Variables: read/write** only when provisioning with `--enable-rotation` (sets `GT_ROTATE_ENABLED`). **Metadata: read** is implied and always granted. |
+| Fine-grained personal access token / GitHub App user token | **Repository creation: write** to create repositories (preferred; **Administration: write** is the accepted alternative), **Contents: read/write** (push commits), **Workflows: read/write** (add or update `.github/workflows/*`), **Secrets: read/write** (repository secrets), **Variables: read/write** only when provisioning with `--enable-rotation` (sets `GT_ROTATE_ENABLED`), **Actions: read/write** for workflow verification, **Metadata: read** for repository lookup. |
 | GitHub App installation token | the same repository permissions as the fine-grained row |
 
 Why each one is needed:
 
-* **repo / Administration** - `gh repo create` for a missing repository and
-  `gh api user` to learn which account a token belongs to.
+* **Repository creation / Administration** - create a missing repository;
+  either permission is accepted by `POST /user/repos`. Zirgozar asks for
+  Repository creation first and does not require broad Administration.
 * **Contents / repository write** - pushing the workflow and the rotator to the
   repository, and letting the workflow save its cache.
 * **Workflows** - pushing files under `.github/workflows/`; GitHub rejects
@@ -48,9 +49,12 @@ and the script reports the failure for that account.
 New connections use the official **GitHub App device flow**
 (`oauth_provider=github_app_device_flow`, `github_app_client_id`) and request
 only `offline_access`; App permissions are configured on the GitHub App
-registration (Metadata read, Administration write for `POST /user/repos`,
-Contents write, Workflows write, Actions read/write, Secrets write, Variables
-write as needed). A legacy OAuth App flow remains explicitly selectable as
+registration (**Repository creation: write** for `POST /user/repos` - or
+**Administration: write** as the accepted alternative; Metadata read for
+repository lookup; Contents write; Workflows write; Actions read/write; Secrets
+write; Variables write only when scheduled rotation is enabled). Zirgozar
+prefers the narrower Repository creation permission and never requests broad
+Administration unnecessarily. A legacy OAuth App flow remains explicitly selectable as
 `legacy_oauth_app` with `oauth_client_id` and scopes `repo workflow offline_access`;
 existing tokens without a provider stay legacy. `offline_access` requests an
 expiring access token (about eight hours) and a rotating refresh token (about
@@ -143,6 +147,16 @@ account.
 4. One account per run is selected in strict round-robin. After the last
    account the first one is used again; the same account is never used twice in
    a row while more than one exists.
+   **Architecture boundary (one account per repository):** automatic
+   provisioning creates a separate private repository per authorized GitHub
+   account and each repository's `GT_TOKENS_JSON` contains only that account's
+   own `{label: token}` entry. It never copies the full local token pool into
+   another account's repository and never includes refresh tokens. Multi-account
+   round-robin across local accounts is performed by the router's authenticated
+   lease manager and offline local round-robin selector, which choose which
+   single-account repository/secret to activate next. The shared `GT_TOKENS_JSON`
+   map above is a legacy/manual compatibility mode for an existing manual
+   repository; it is not produced by automatic per-account provisioning.
 5. Scheduled runs are guarded for new repositories: the `rotate` job is skipped
    as a whole unless the repository variable `GT_ROTATE_ENABLED` is `true` (set
    by `propagate-github-tunnel.sh --apply --enable-rotation`). Previewing with
@@ -199,8 +213,12 @@ GitHub Tunnel**:
    asks the account owner to approve the requested `repo workflow` access; the
    router never sees a password or a 2FA code.
 4. A detached worker runs `zgz-gt-provision`: it validates the token with
-   `GET /user`, creates a new private repository (or safely reuses an existing
-   one), writes only `.github/workflows/gt-rotate-dispatch.yml` and
+   `GET /user`, creates a new repository using the configured visibility
+   (`provision_visibility`, default private) or safely reuses an existing one,
+   checks that an existing repository's real visibility matches policy (never
+   changing it), initializes a verified custom target branch from the default
+   branch commit when needed, and writes only
+   `.github/workflows/gt-rotate-dispatch.yml` and
    `contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs` through the
    Contents API, seals the account token into the `GT_TOKENS_JSON` repository
    secret, optionally sets `GT_ROTATE_ENABLED=true`, confirms GitHub lists the
@@ -224,8 +242,7 @@ the job and OAuth state is persisted under `/etc/zirgozar/gt-provision`
 after a reboot. The **Provision** button retries a failed job.
 
 Permissions for a fine-grained PAT fallback (when device flow is not used):
-Repository creation write (or Administration write where the account/API still
-requires it), Contents read/write, Workflows read/write, Secrets read/write,
+Repository creation write (or Administration write as the accepted alternative), Contents read/write, Workflows read/write, Secrets read/write,
 Variables read/write (only when scheduled rotation is enabled), Actions
 read/write (dry-run verification), Metadata read. Classic PATs need `repo` and
 `workflow`. Failures are classified (`invalid_token`, `github_rate_limited`,

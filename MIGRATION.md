@@ -35,9 +35,17 @@ missing entirely, `zgz-brain` uses the same safe defaults.
 - Uninstall/upgrade does not touch user data outside the package; persistent
   LKG/safety state lives in `/etc/zirgozar/brain-state` by default
   (`brain.state_dir` overrides it). Pending apply journals and the cross-process
-  apply lock also live there. Old tmpfs `/var/run/zirgozar-brain` files are not
-  migrated automatically because tmpfs does not survive reboot; a snapshot
-  saved earlier with `snapshot --out` can be restored explicitly.
+  apply lock also live there. On upgrade, valid legacy
+  `/var/run/zirgozar-brain/state.json` and `apply-pending.json` are migrated
+  idempotently to `/etc/zirgozar/brain-state` when that is the configured
+  default state directory: symlinks are rejected, the legacy snapshot checksum
+  and journal JSON are validated, a newer valid current snapshot is kept (never
+  overwritten), any replaced current file is backed up as
+  `state.json.pre-migration`, writes are atomic and verified, the legacy files
+  stay untouched, and a sanitized `migration-v1.json` marker records the
+  outcome. The runtime `apply.lock` is not copied. `zgz-brain status` reports
+  `migration` and `recovery` records. A snapshot saved with `snapshot --out`
+  can still be restored explicitly.
 
 ## Migrating a future/legacy state file
 

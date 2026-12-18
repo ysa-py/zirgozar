@@ -542,7 +542,8 @@ return view.extend({
 		var oauthLabelIn = input('gt-oauth_label', '', 'text');
 		var provFields = [
 			[ 'provision_repo', _('Target repository name'), live.provision_repo ],
-			[ 'provision_branch', _('Target branch (empty = repository default)'), live.provision_branch ]
+			[ 'provision_branch', _('Target branch (empty = repository default)'), live.provision_branch ],
+			[ 'provision_visibility', _('Repository visibility (private or public; existing repositories are never changed automatically)'), live.provision_visibility || 'private' ]
 		];
 		var provRows = [
 			line(_('Authentication provider (github_app_device_flow or legacy_oauth_app)'), oauthProviderIn),
@@ -609,9 +610,15 @@ return view.extend({
 				}, 'github'),
 				' ',
 				pui.btn(_('Save provisioning settings'), 'soft-blue', function() {
+					var visibility = txt('gt-provision_visibility');
+					if (visibility !== 'private' && visibility !== 'public') {
+						say(message, _('Repository visibility must be private or public.'), true);
+						return null;
+					}
 					var writes = [
 						{ option: 'provision_repo', value: txt('gt-provision_repo') },
 						{ option: 'provision_branch', value: txt('gt-provision_branch') },
+						{ option: 'provision_visibility', value: visibility },
 						{ option: 'provision_enable_rotation', value: on('gt-provision_enable_rotation') },
 						{ option: 'provision_verify_run', value: on('gt-provision_verify_run') },
 						{ option: 'auto_provision', value: on('gt-auto_provision') }

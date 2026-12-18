@@ -342,6 +342,142 @@ fn write_atomic_inner(
     write_result
 }
 
+fn regular_file_bounded(path: &Path, max: usize) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot inspect {}: {e}", path.display())),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(format!("{} is not a regular file", path.display()));
+            }
+            if meta.len() as usize > max {
+                return Err(format!("{} is too large", path.display()));
+            }
+        }
+    }
+    let raw = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if raw.len() > max {
+        return Err(format!("{} is too large", path.display()));
+    }
+    Ok(Some(raw))
+}
+
+/// Safely migrate legacy tmpfs state from `/var/run/zirgozar-brain` to the
+/// persistent state directory. The legacy directory is kept untouched. A valid
+/// newer current snapshot is never overwritten; an older current snapshot is
+/// backed up first. Re-running is idempotent through a marker file. Only known
+/// validated files are copied: the checksummed snapshot and the pending apply
+/// journal. The runtime lock file is never migrated.
+pub fn migrate_legacy_state(legacy: &Path, current: &Path) -> Result<String, String> {
+    match std::fs::symlink_metadata(legacy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("none".into()),
+        Err(e) => return Err(format!("cannot inspect legacy state: {e}")),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err("legacy state path is not a real directory".into());
+            }
+        }
+    }
+    ensure_private_dir(current).map_err(|e| format!("cannot prepare state directory: {e}"))?;
+    let marker = current.join("migration-v1.json");
+    if let Ok(meta) = std::fs::symlink_metadata(&marker) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > 4096 {
+            return Err("migration marker is not a regular file".into());
+        }
+        return Ok("already_migrated".into());
+    }
+    let legacy_state = legacy.join("state.json");
+    let current_state = current.join("state.json");
+    let mut state_outcome = "absent";
+    if let Some(legacy_raw) = regular_file_bounded(&legacy_state, MAX_SNAPSHOT_BYTES)? {
+        let legacy_value = decode(
+            std::str::from_utf8(&legacy_raw)
+                .map_err(|_| "legacy snapshot is not UTF-8".to_string())?,
+        )
+        .map_err(|e| format!("legacy snapshot is invalid: {e}"))?;
+        let mut keep_current = false;
+        match std::fs::symlink_metadata(&current_state) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot inspect current snapshot: {e}")),
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    return Err("current snapshot is not a regular file".into());
+                }
+                if meta.len() as usize > MAX_SNAPSHOT_BYTES {
+                    return Err("current snapshot is too large to back up".into());
+                }
+                let current_raw = std::fs::read(&current_state)
+                    .map_err(|e| format!("cannot read current snapshot: {e}"))?;
+                // Keep a private backup of any existing current file before
+                // replacing it, including a corrupt one so nothing is lost.
+                write_atomic(&current.join("state.json.pre-migration"), &current_raw)
+                    .map_err(|e| format!("cannot back up current snapshot: {e}"))?;
+                if read_snapshot(&current_state).is_ok() {
+                    let cur_m = meta.modified().unwrap_or(UNIX_EPOCH);
+                    let src_m = std::fs::symlink_metadata(&legacy_state)
+                        .and_then(|m| m.modified())
+                        .unwrap_or(UNIX_EPOCH);
+                    if cur_m >= src_m {
+                        keep_current = true;
+                    }
+                }
+            }
+        }
+        if keep_current {
+            state_outcome = "kept_newer_current";
+        } else {
+            write_atomic(&current_state, &legacy_raw)
+                .map_err(|e| format!("cannot write migrated snapshot: {e}"))?;
+            let migrated = read_snapshot(&current_state)
+                .map_err(|e| format!("migrated snapshot failed verification: {e}"))?;
+            if migrated != legacy_value {
+                return Err("migrated snapshot differs from the validated source".into());
+            }
+            state_outcome = "migrated";
+        }
+    }
+    let legacy_journal = legacy.join("apply-pending.json");
+    let current_journal = current.join("apply-pending.json");
+    let mut journal_outcome = "absent";
+    if let Some(raw) = regular_file_bounded(&legacy_journal, MAX_SNAPSHOT_BYTES)? {
+        let text =
+            std::str::from_utf8(&raw).map_err(|_| "legacy journal is not UTF-8".to_string())?;
+        json::parse(text).map_err(|e| format!("legacy journal is invalid: {e}"))?;
+        match regular_file_bounded(&current_journal, MAX_SNAPSHOT_BYTES)? {
+            Some(_) => journal_outcome = "kept_existing_current",
+            None => {
+                write_atomic(&current_journal, &raw)
+                    .map_err(|e| format!("cannot write migrated journal: {e}"))?;
+                let verify = regular_file_bounded(&current_journal, MAX_SNAPSHOT_BYTES)?
+                    .ok_or_else(|| "migrated journal missing after write".to_string())?;
+                let verify_text = std::str::from_utf8(&verify)
+                    .map_err(|_| "migrated journal is not UTF-8".to_string())?;
+                json::parse(verify_text)
+                    .map_err(|e| format!("migrated journal failed verification: {e}"))?;
+                journal_outcome = "migrated";
+            }
+        }
+    }
+    let outcome = if state_outcome == "migrated" || journal_outcome == "migrated" {
+        "migrated"
+    } else {
+        "nothing_to_migrate"
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut marker_json = Value::obj();
+    marker_json.set("version", Value::Num(1.0));
+    marker_json.set("outcome", Value::Str(outcome.into()));
+    marker_json.set("state", Value::Str(state_outcome.into()));
+    marker_json.set("journal", Value::Str(journal_outcome.into()));
+    marker_json.set("updated_at", Value::Num(now as f64));
+    write_atomic(&marker, encode(&marker_json).as_bytes())
+        .map_err(|e| format!("cannot write migration marker: {e}"))?;
+    Ok(outcome.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +640,94 @@ mod tests {
             Err(StateError::TooLarge(MAX_SNAPSHOT_BYTES + 1))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_copies_valid_snapshot_and_journal_without_touching_legacy() {
+        let dir = temp_dir("migrate");
+        let legacy = dir.join("legacy");
+        let current = dir.join("current");
+        std::fs::create_dir_all(&legacy).unwrap();
+        let mut snap = Value::obj();
+        snap.set("regime", Value::Str("Normal".into()));
+        snap.set("safe_mode", Value::Bool(false));
+        let encoded = encode(&snap);
+        std::fs::write(legacy.join("state.json"), encoded.as_bytes()).unwrap();
+        std::fs::write(
+            legacy.join("apply-pending.json"),
+            br#"{"operation":"op-1"}"#,
+        )
+        .unwrap();
+        let outcome = migrate_legacy_state(&legacy, &current).unwrap();
+        assert_eq!(outcome, "migrated");
+        assert_eq!(read_snapshot(&current.join("state.json")).unwrap(), snap);
+        assert_eq!(
+            std::fs::read(current.join("apply-pending.json")).unwrap(),
+            br#"{"operation":"op-1"}"#
+        );
+        assert_eq!(
+            std::fs::read(legacy.join("state.json")).unwrap(),
+            encoded.as_bytes(),
+            "legacy snapshot must stay untouched"
+        );
+        assert_eq!(
+            migrate_legacy_state(&legacy, &current).unwrap(),
+            "already_migrated"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_keeps_newer_valid_current_and_backs_it_up() {
+        let dir = temp_dir("migratenewer");
+        let legacy = dir.join("legacy");
+        let current = dir.join("current");
+        std::fs::create_dir_all(&legacy).unwrap();
+        ensure_private_dir(&current).unwrap();
+        let mut old = Value::obj();
+        old.set("safe_mode", Value::Bool(false));
+        let mut newer = Value::obj();
+        newer.set("safe_mode", Value::Bool(true));
+        std::fs::write(legacy.join("state.json"), encode(&old)).unwrap();
+        std::fs::write(current.join("state.json"), encode(&newer)).unwrap();
+        // Ensure the current file has a strictly newer timestamp.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut refreshed = Value::obj();
+        refreshed.set("safe_mode", Value::Bool(true));
+        refreshed.set("marker", Value::Num(2.0));
+        write_atomic(&current.join("state.json"), encode(&refreshed).as_bytes()).unwrap();
+        assert_eq!(
+            migrate_legacy_state(&legacy, &current).unwrap(),
+            "nothing_to_migrate"
+        );
+        assert_eq!(
+            read_snapshot(&current.join("state.json")).unwrap(),
+            refreshed
+        );
+        assert!(current.join("state.json.pre-migration").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_rejects_corrupt_legacy_and_symlink() {
+        let dir = temp_dir("migratebad");
+        let legacy = dir.join("legacy");
+        let current = dir.join("current");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("state.json"), b"corrupt").unwrap();
+        assert!(migrate_legacy_state(&legacy, &current).is_err());
+        assert!(!current.join("migration-v1.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = temp_dir("migratesymlink");
+            let real = dir.join("real");
+            std::fs::create_dir_all(&real).unwrap();
+            let link = dir.join("legacy");
+            symlink(&real, &link).unwrap();
+            assert!(migrate_legacy_state(&link, &dir.join("current")).is_err());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

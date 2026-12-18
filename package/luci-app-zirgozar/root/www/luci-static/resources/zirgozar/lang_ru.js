@@ -1090,6 +1090,8 @@ return baseclass.extend({ strings: {
 	"No GitHub authorization is pending.": "Нет ожидающей авторизации GitHub.",
 	"OAuth client ID (public; no client secret is stored)": "ID клиента OAuth (публичный; секрет клиента не хранится)",
 	"Authentication provider (github_app_device_flow or legacy_oauth_app)": "Способ авторизации (github_app_device_flow или legacy_oauth_app)",
+	"Repository visibility (private or public; existing repositories are never changed automatically)": "Видимость репозитория (private или public; видимость существующих репозиториев не меняется автоматически)",
+	"Repository visibility must be private or public.": "Видимость репозитория должна быть private или public.",
 	"GitHub App client ID (public; scope offline_access only; no private key)": "ID клиента GitHub App (публичный; только offline_access; без приватного ключа)",
 	"Legacy OAuth App client ID (public; used only by legacy_oauth_app)": "ID клиента старого OAuth App (публичный; только для legacy_oauth_app)",
 	"Authentication provider must be github_app_device_flow or legacy_oauth_app.": "Способ авторизации должен быть github_app_device_flow или legacy_oauth_app.",

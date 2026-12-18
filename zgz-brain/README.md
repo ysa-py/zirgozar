@@ -95,6 +95,20 @@ LKG write failure is never reported as committed; a missing baseline is refused
 and a corrupt/unverifiable rollback enters safe mode. Concurrent CLI/daemon
 applies are serialized by an `flock` lock file (`<state_dir>/apply.lock`).
 
+## Legacy state migration and recovery status
+
+When the configured state directory is the default
+`/etc/zirgozar/brain-state` and `/var/run/zirgozar-brain` exists, startup
+migrates a validated checksummed `state.json` and valid `apply-pending.json`
+idempotently. Symlinks are rejected, a newer valid current snapshot is kept, an
+older/replaced current file is backed up as `state.json.pre-migration`, writes
+are atomic and verified, the legacy files stay untouched, and
+`migration-v1.json` records the sanitized outcome. The runtime `apply.lock` is
+not copied. The boot recovery init script records a private sanitized
+`recovery-status.json` (exit code, classified result/detail, recovery id,
+timestamp) and logs it; `zgz-brain status` and the support bundle include the
+`recovery` and `migration` records when present.
+
 ## What it does
 
 - **Probes** (`src/probe/`): bounded TCP connect timing, raw TLS 1.2

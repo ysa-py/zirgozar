@@ -241,6 +241,17 @@ O-107). Core adapters remain O-102 (not implemented; binaries unavailable), real
 GitHub remains O-101, router/QEMU/hardware remains O-104, live paths remain
 O-103 partial.
 
+## 2026-12-18 post-b55be7a follow-up
+
+GT-202..GT-207 fixed and locally tested: least-privilege permission preflight;
+fail-closed durable provisioning state with fault injection and symlink
+rejection; custom branch initialization/reconciliation; visibility policy with
+no automatic conversion; observable bounded boot recovery status; legacy brain
+state migration (O-108 closed). Multi-account isolation test proves one
+repository secret contains only its own account label and token. Real GitHub,
+OpenWrt/QEMU/procd/router, live paths, core adapters and security scanners
+remain blocked/open exactly as listed in `docs/BUG_LEDGER.md`.
+
 ## 2026-12-18 post-fa8615d follow-up
 
 Implemented and locally tested: GitHub App device-flow provider with

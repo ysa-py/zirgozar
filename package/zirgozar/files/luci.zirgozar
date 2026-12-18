@@ -1705,9 +1705,18 @@ gt_lock_busy() {
 # to [A-Za-z0-9_.-], so no escaping is needed; no credential is ever written.
 gt_write_queued_state() {
 	mkdir -p "$1" 2>/dev/null || return 1
+	[ -d "$1" ] && [ ! -L "$1" ] || return 1
+	_qout="$1/provision-$2.json"
+	if [ -e "$_qout" ] || [ -L "$_qout" ]; then
+		[ -f "$_qout" ] && [ ! -L "$_qout" ] || return 1
+	fi
 	_qf="$1/.provision-$2.tmp.$$"
-	printf '{"version":1,"label":"%s","status":"queued","step":"queued","updated_at":%s}\n' "$2" "$(date +%s)" >"$_qf" 2>/dev/null || return 1
-	mv -f "$_qf" "$1/provision-$2.json" 2>/dev/null || { rm -f "$_qf" 2>/dev/null; return 1; }
+	[ ! -e "$_qf" ] && [ ! -L "$_qf" ] || return 1
+	( umask 077; set -C; printf '{"version":1,"label":"%s","status":"queued","step":"queued","updated_at":%s}\n' "$2" "$(date +%s)" >"$_qf" 2>/dev/null ) || return 1
+	chmod 600 "$_qf" 2>/dev/null || { rm -f "$_qf" 2>/dev/null; return 1; }
+	sync 2>/dev/null || true
+	mv -f "$_qf" "$_qout" 2>/dev/null || { rm -f "$_qf" 2>/dev/null; return 1; }
+	sync 2>/dev/null || true
 	return 0
 }
 
@@ -1937,6 +1946,7 @@ method_gtrotate() {
 	json_add_boolean "auto_provision" "$([ "$(gt_opt rotation auto_provision 0)" = 1 ] && echo 1 || echo 0)"
 	json_add_string "provision_repo" "$(gt_opt rotation provision_repo gh-tunnel)"
 	json_add_string "provision_branch" "$(gt_opt rotation provision_branch '')"
+	json_add_string "provision_visibility" "$(gt_opt rotation provision_visibility private)"
 	json_add_boolean "provision_enable_rotation" "$([ "$(gt_opt rotation provision_enable_rotation 1)" != 0 ] && echo 1 || echo 0)"
 	json_add_boolean "provision_verify_run" "$([ "$(gt_opt rotation provision_verify_run 1)" != 0 ] && echo 1 || echo 0)"
 	json_add_string "oauth_provider" "$(gt_opt rotation oauth_provider github_app_device_flow)"
@@ -2240,6 +2250,12 @@ gt_check_setting() {
 						[ "${#_cv}" -le 120 ] || { GT_WHY="provision_branch is longer than 120 characters"; return 1; }
 					fi
 					GT_NORM="$_cv"
+					;;
+				provision_visibility)
+					case "$_cv" in
+						private|public) GT_NORM="$_cv" ;;
+						*) GT_WHY="provision_visibility must be private or public"; return 1 ;;
+					esac
 					;;
 				oauth_provider)
 					case "$_cv" in

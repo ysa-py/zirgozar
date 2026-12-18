@@ -1326,6 +1326,8 @@ var FA = {
 	'No GitHub authorization is pending.': 'هیچ مجوزدهی گیت‌هاب در انتظار نیست.',
 	'OAuth client ID (public; no client secret is stored)': 'شناسه کلاینت OAuth (عمومی؛ هیچ رمز محرمانه کلاینتی ذخیره نمی‌شود)',
 	'Authentication provider (github_app_device_flow or legacy_oauth_app)': 'روش احراز هویت (github_app_device_flow یا legacy_oauth_app)',
+	'Repository visibility (private or public; existing repositories are never changed automatically)': 'نمایش مخزن (خصوصی یا عمومی؛ نمایش مخزن موجود هرگز به‌طور خودکار تغییر نمی‌کند)',
+	'Repository visibility must be private or public.': 'نمایش مخزن باید private یا public باشد.',
 	'GitHub App client ID (public; scope offline_access only; no private key)': 'شناسه کلاینت GitHub App (عمومی؛ فقط دسترسی offline_access؛ بدون کلید خصوصی)',
 	'Legacy OAuth App client ID (public; used only by legacy_oauth_app)': 'شناسه کلاینت OAuth App قدیمی (عمومی؛ فقط برای legacy_oauth_app)',
 	'Authentication provider must be github_app_device_flow or legacy_oauth_app.': 'روش احراز هویت باید github_app_device_flow یا legacy_oauth_app باشد.',

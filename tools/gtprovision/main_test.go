@@ -68,6 +68,9 @@ type fakeGitHub struct {
 	repoPrivate       bool
 	repoBranch        string
 	branchHeadSHA     string
+	branches          map[string]string
+	branchCreateDeny  bool
+	repoVisibilitySet bool
 	files             map[string]string
 	fileSHAs          map[string]string
 	secrets           map[string]string
@@ -112,6 +115,10 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 		writeGH(w, 403, map[string]string{"message": "Resource not accessible by personal access token"})
 		return
 	}
+	if f.branchCreateDeny && r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/git/refs") {
+		writeGH(w, 403, map[string]string{"message": "Resource not accessible by integration"})
+		return
+	}
 	if f.denyScope != "" && strings.Contains(r.URL.Path, f.denyScope) {
 		switch f.denyScope {
 		case "/actions/secrets":
@@ -153,14 +160,20 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		private, _ := body["private"].(bool)
-		if !private {
-			f.t.Errorf("new repository must be private by default")
-		}
 		f.repoExists = true
 		f.repoCreates++
 		f.repoPrivate = private
+		f.repoVisibilitySet = true
 		if f.repoBranch == "" {
 			f.repoBranch = "main"
+		}
+		if f.branches == nil {
+			f.branches = map[string]string{}
+		}
+		if f.branchHeadSHA != "" {
+			f.branches[f.repoBranch] = f.branchHeadSHA
+		} else {
+			f.branches[f.repoBranch] = "sha-" + f.repoBranch
 		}
 		writeGH(w, 201, map[string]any{
 			"full_name": f.login + "/" + f.repoName, "default_branch": f.repoBranch,
@@ -168,19 +181,44 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 		})
 	case r.Method == "GET" && strings.HasPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/branches/"):
 		branch := strings.TrimPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/branches/")
-		if branch != f.repoBranch || f.repoBranch == "" {
+		if f.branches == nil && f.repoBranch != "" {
+			f.branches = map[string]string{}
+			if f.branchHeadSHA != "" {
+				f.branches[f.repoBranch] = f.branchHeadSHA
+			} else {
+				f.branches[f.repoBranch] = "sha-" + f.repoBranch
+			}
+		}
+		sha, ok := f.branches[branch]
+		if !ok || f.repoBranch == "" {
 			writeGH(w, 404, map[string]string{"message": "Branch not found"})
 			return
 		}
-		sha := f.branchHeadSHA
-		if sha == "" {
-			sha = "sha-" + branch
-		}
 		writeGH(w, 200, map[string]any{"name": branch, "commit": map[string]string{"sha": sha}})
+	case r.Method == "POST" && path == "/repos/"+f.login+"/"+f.repoName+"/git/refs":
+		body := readBody()
+		ref, _ := body["ref"].(string)
+		sha, _ := body["sha"].(string)
+		if !strings.HasPrefix(ref, "refs/heads/") || sha == "" {
+			writeGH(w, 422, map[string]string{"message": "Reference update failed"})
+			return
+		}
+		name := strings.TrimPrefix(ref, "refs/heads/")
+		if f.branches == nil {
+			f.branches = map[string]string{}
+		}
+		if _, exists := f.branches[name]; exists {
+			writeGH(w, 422, map[string]string{"message": "Reference already exists"})
+			return
+		}
+		f.branches[name] = sha
+		writeGH(w, 201, map[string]any{"ref": ref, "object": map[string]string{"sha": sha}})
 	case strings.HasPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/"):
 		dest := strings.TrimPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/")
 		if r.Method == "GET" {
-			if f.repoBranch == "" || r.URL.Query().Get("ref") != f.repoBranch {
+			ref := r.URL.Query().Get("ref")
+			_, branchOK := f.branches[ref]
+			if f.repoBranch == "" || (!branchOK && ref != f.repoBranch) {
 				writeGH(w, 404, map[string]string{"message": "Not Found"})
 				return
 			}

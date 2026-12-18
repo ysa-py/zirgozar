@@ -25,13 +25,19 @@ type State struct {
 	State                  string `json:"state,omitempty"`
 	Step                   string `json:"step"`
 	RequiredPermission     string `json:"required_permission,omitempty"`
+	AlternativePermission  string `json:"alternative_permission,omitempty"`
 	CorrectiveAction       string `json:"corrective_action,omitempty"`
 	Login                  string `json:"login,omitempty"`
 	UserID                 int64  `json:"user_id,omitempty"`
 	Repo                   string `json:"repo,omitempty"`
 	RepoURL                string `json:"repo_url,omitempty"`
+	RepoOwner              string `json:"repo_owner,omitempty"`
+	RepoName               string `json:"repo_name,omitempty"`
 	Branch                 string `json:"branch,omitempty"`
 	Private                *bool  `json:"private,omitempty"`
+	Visibility             string `json:"visibility,omitempty"`
+	VisibilityMatched      bool   `json:"visibility_matched"`
+	BranchInitialized      bool   `json:"branch_initialized"`
 	RepoCreated            bool   `json:"repo_created"`
 	RepoReused             bool   `json:"repo_reused"`
 	WorkflowDeployed       bool   `json:"workflow_deployed"`
@@ -120,6 +126,16 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("state directory is not a real directory")
+	}
+	if fi, err := os.Lstat(path); err == nil {
+		if !fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("state file is not a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".gt-tmp-*")
 	if err != nil {
 		return err
@@ -173,7 +189,15 @@ func writeJSONAtomic(path string, v any, mode os.FileMode) error {
 	return writeFileAtomic(path, raw, mode)
 }
 
+// stateWriteHook is a test-only fault-injection point for durable state writes.
+var stateWriteHook func(path string) error
+
 func saveState(path string, st *State) error {
+	if stateWriteHook != nil {
+		if err := stateWriteHook(path); err != nil {
+			return err
+		}
+	}
 	if st.Version == 0 {
 		st.Version = 1
 	}
@@ -181,6 +205,24 @@ func saveState(path string, st *State) error {
 	st.Error = oneLine(redact(st.Error, ""))
 	st.Warning = oneLine(redact(st.Warning, ""))
 	return writeJSONAtomic(path, st, 0o644)
+}
+
+// persistState saves a critical phase transition and fails closed. If the state
+// cannot be made durable, the in-memory state is marked failed so a caller can
+// never return success for a phase that was not stored.
+func persistState(path string, st *State, step string) error {
+	if err := saveState(path, st); err != nil {
+		st.Status = "failed"
+		st.State = StatePersistenceFailed
+		st.Step = step
+		st.ErrorCode = "state_persistence_failed"
+		st.Error = "cannot persist provisioning state; retry is safe and reconciles existing GitHub state"
+		st.RequiredPermission = ""
+		st.AlternativePermission = ""
+		st.CorrectiveAction = ""
+		return err
+	}
+	return nil
 }
 
 func saveOAuthStatus(path string, st *OAuthStatus) error {

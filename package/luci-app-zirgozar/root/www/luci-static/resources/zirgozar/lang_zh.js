@@ -1090,6 +1090,8 @@ return baseclass.extend({ strings: {
 	"No GitHub authorization is pending.": "没有待处理的 GitHub 授权。",
 	"OAuth client ID (public; no client secret is stored)": "OAuth 客户端 ID（公开；不存储客户端密钥）",
 	"Authentication provider (github_app_device_flow or legacy_oauth_app)": "认证方式（github_app_device_flow 或 legacy_oauth_app）",
+	"Repository visibility (private or public; existing repositories are never changed automatically)": "仓库可见性（private 或 public；不会自动更改现有仓库的可见性）",
+	"Repository visibility must be private or public.": "仓库可见性必须是 private 或 public。",
 	"GitHub App client ID (public; scope offline_access only; no private key)": "GitHub App 客户端 ID（公开；仅 offline_access；无私有密钥）",
 	"Legacy OAuth App client ID (public; used only by legacy_oauth_app)": "旧版 OAuth App 客户端 ID（公开；仅用于 legacy_oauth_app）",
 	"Authentication provider must be github_app_device_flow or legacy_oauth_app.": "认证方式必须是 github_app_device_flow 或 legacy_oauth_app。",

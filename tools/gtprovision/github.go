@@ -220,41 +220,56 @@ func decodeMessage(body []byte) string {
 // action for a step. GitHub App permissions come from the App registration and
 // the user's existing access; OAuth/PAT scopes are not used for GitHub Apps.
 type permissionRequirement struct {
-	Operation          string `json:"operation"`
-	RequiredPermission string `json:"required_permission"`
-	Granted            string `json:"granted"`
-	CorrectiveAction   string `json:"corrective_action"`
-	SafeRetry          bool   `json:"safe_retry"`
+	Operation             string `json:"operation"`
+	Endpoint              string `json:"endpoint"`
+	RequiredPermission    string `json:"required_permission"`
+	AlternativePermission string `json:"alternative_permission,omitempty"`
+	MetadataPermission    string `json:"metadata_permission,omitempty"`
+	Granted               string `json:"granted"`
+	CorrectiveAction      string `json:"corrective_action"`
+	SafeRetry             bool   `json:"safe_retry"`
 }
 
 func permissionPreflight(step, provider string) permissionRequirement {
 	p := permissionRequirement{Operation: step, Granted: "denied_or_not_granted"}
 	switch step {
 	case "identity":
+		p.Endpoint = "GET /user"
 		p.RequiredPermission = "Metadata: read"
 		p.CorrectiveAction = "Grant Metadata read on the GitHub App and authorize the account; retry is safe."
 		p.SafeRetry = true
 	case "repository":
-		p.RequiredPermission = "Administration: write (POST /user/repos), Metadata: read (GET /repos)"
-		p.CorrectiveAction = "Grant Administration write on the GitHub App in App settings, then retry; repository creation reconciles existing state first."
+		// POST /user/repos accepts either permission for a GitHub App user
+		// token. Prefer the narrower Repository creation permission and keep
+		// Administration as an explicit alternative; never demand both.
+		p.Endpoint = "POST /user/repos; GET /repos/{owner}/{repo}"
+		p.RequiredPermission = "Repository creation: write (POST /user/repos)"
+		p.AlternativePermission = "Administration: write (POST /user/repos)"
+		p.MetadataPermission = "Metadata: read (GET /repos/{owner}/{repo})"
+		p.CorrectiveAction = "Grant Repository creation: write on the GitHub App (Administration: write is the accepted alternative), keep Metadata: read, then retry; repository creation reconciles existing state first."
 		p.SafeRetry = true
 	case "contents":
+		p.Endpoint = "PUT /repos/{owner}/{repo}/contents/{path}"
 		p.RequiredPermission = "Contents: write and Workflows: write (workflow file)"
 		p.CorrectiveAction = "Grant Contents write and Workflows write on the GitHub App; file deployment is idempotent."
 		p.SafeRetry = true
 	case "secret":
+		p.Endpoint = "GET /repos/{owner}/{repo}/actions/secrets/public-key; PUT .../secrets/GT_TOKENS_JSON"
 		p.RequiredPermission = "Secrets: write (Actions secrets)"
 		p.CorrectiveAction = "Grant Secrets write on the GitHub App; the secret PUT is not blindly replayed (check sync marker first)."
 		p.SafeRetry = false
 	case "variable":
+		p.Endpoint = "POST/PATCH /repos/{owner}/{repo}/actions/variables"
 		p.RequiredPermission = "Variables: write (Actions variables)"
 		p.CorrectiveAction = "Grant Variables write on the GitHub App; the variable update is idempotent."
 		p.SafeRetry = true
 	case "workflow":
+		p.Endpoint = "GET /repos/{owner}/{repo}/actions/workflows"
 		p.RequiredPermission = "Actions: read (list workflows)"
 		p.CorrectiveAction = "Grant Actions read on the GitHub App and ensure the workflow is active."
 		p.SafeRetry = true
 	case "verification":
+		p.Endpoint = "POST .../actions/workflows/{id}/dispatches; GET .../runs"
 		p.RequiredPermission = "Actions: write (workflow dispatch) and Actions: read (run status)"
 		p.CorrectiveAction = "Grant Actions write on the GitHub App; do not redispatch until the prior run ID is reconciled."
 		p.SafeRetry = false
@@ -312,7 +327,11 @@ func apiFailure(step string, status int, body []byte) *apiError {
 		} else {
 			p := permissionPreflight(step, "")
 			base.Code = "missing_permission_" + permissionScope(step)
-			base.Message = fmt.Sprintf("GitHub refused the %s operation (needs %s): %s. %s", step, p.RequiredPermission, msg, p.CorrectiveAction)
+			alternative := ""
+			if p.AlternativePermission != "" {
+				alternative = " or " + p.AlternativePermission
+			}
+			base.Message = fmt.Sprintf("GitHub refused the %s operation (needs %s%s): %s. %s", step, p.RequiredPermission, alternative, msg, p.CorrectiveAction)
 		}
 	default:
 		base.Code = "github_api_error"

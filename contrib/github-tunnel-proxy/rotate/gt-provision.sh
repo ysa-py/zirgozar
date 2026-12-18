@@ -136,31 +136,50 @@ lock_release() {
 	[ "$_pid" = "$$" ] && rm -rf "$1" 2>/dev/null || true
 }
 
+state_dir_safe() { # state_dir_safe <dir> <statefile>: reject symlink dir/file
+	_dir_safe="$1"; _file_safe="$2"
+	[ -d "$_dir_safe" ] && [ ! -L "$_dir_safe" ] || return 1
+	if [ -e "$_file_safe" ] || [ -L "$_file_safe" ]; then
+		[ -f "$_file_safe" ] && [ ! -L "$_file_safe" ] || return 1
+	fi
+	return 0
+}
+
+write_atomic_shell_state() { # write_atomic_shell_state <dir> <file> <content>
+	_dir_w="$1"; _out_w="$2"; _body_w="$3"
+	state_dir_safe "$_dir_w" "$_out_w" || return 1
+	_tmp="$_dir_w/.state-${_out_w##*/}.tmp.$$"
+	if [ -e "$_tmp" ] || [ -L "$_tmp" ]; then return 1; fi
+	( umask 077; set -C; printf '%s\n' "$_body_w" >"$_tmp" 2>/dev/null ) || return 1
+	chmod 600 "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+	sync 2>/dev/null || true
+	mv -f "$_tmp" "$_out_w" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+	sync 2>/dev/null || true
+	return 0
+}
+
 write_failed_state() { # write_failed_state <state_dir> <label> <step> <code> <message>
 	_dir="$1"; _label="$2"; _step="$3"; _code="$4"; _msg="$5"
 	case "$_label" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
 	# Labels are restricted to [A-Za-z0-9_.-] and messages are fixed strings, so
 	# this hand-built JSON needs no escaping. No credential ever passes here.
-	_tmp="$_dir/.provision-$_label.tmp.$$"
-	printf '{"version":1,"label":"%s","status":"failed","step":"%s","error_code":"%s","error":"%s","updated_at":%s}\n' \
-		"$_label" "$_step" "$_code" "$_msg" "$(date +%s)" >"$_tmp" 2>/dev/null || return 1
-	mv -f "$_tmp" "$_dir/provision-$_label.json" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
-	return 0
+	_json="$(printf '{"version":1,"label":"%s","status":"failed","step":"%s","error_code":"%s","error":"%s","updated_at":%s}' \
+		"$_label" "$_step" "$_code" "$_msg" "$(date +%s)")"
+	write_atomic_shell_state "$_dir" "$_dir/provision-$_label.json" "$_json"
 }
 
 write_failed_oauth() { # write_failed_oauth <state_dir> <label> <code> <message>
 	_dir="$1"; _label="$2"; _code="$3"; _msg="$4"
 	case "$_label" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;; esac
-	_tmp="$_dir/.oauth-$_label.tmp.$$"
-	printf '{"version":1,"label":"%s","status":"failed","error_code":"%s","error":"%s","updated_at":%s}\n' \
-		"$_label" "$_code" "$_msg" "$(date +%s)" >"$_tmp" 2>/dev/null || return 1
-	mv -f "$_tmp" "$_dir/oauth-$_label.json" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
-	return 0
+	_json="$(printf '{"version":1,"label":"%s","status":"failed","error_code":"%s","error":"%s","updated_at":%s}' \
+		"$_label" "$_code" "$_msg" "$(date +%s)")"
+	write_atomic_shell_state "$_dir" "$_dir/oauth-$_label.json" "$_json"
 }
 
 provision_flags() { # provision_flags: prints the shared helper flags, one per line
 	printf '%s\n' "-repo" "$(opt provision_repo gh-tunnel)"
 	printf '%s\n' "-branch" "$(opt provision_branch '')"
+	printf '%s\n' "-visibility" "$(opt provision_visibility private)"
 	printf '%s\n' "-workflow" "$(prov_src)/gt-rotate-dispatch.yml"
 	printf '%s\n' "-rotator" "$(prov_src)/gh-account-rotator.mjs"
 	printf '%s\n' "-state-dir" "$(provision_state_dir)"

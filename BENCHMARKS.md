@@ -3,6 +3,12 @@
 All measurements below were taken in the cloud Linux VM used for development.
 They are **not** router measurements and not real network measurements.
 
+**No new benchmark or resource measurement was taken in the post-b55be7a
+changes (2026-12-18).** That pass changed permission/state/branch/visibility
+logic, boot-recovery status and legacy-state migration; no core runtime or
+router hardware was available. Existing numbers below remain historical
+host-VM measurements, not measurements of the final tree or of a router.
+
 ## Environment
 
 - Host: x86_64 Linux container, 2 vCPU, 4 GiB RAM (shared cloud VM).

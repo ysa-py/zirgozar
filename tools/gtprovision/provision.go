@@ -29,6 +29,7 @@ type provisionOptions struct {
 	TokenFile      string
 	Repo           string
 	Branch         string
+	Visibility     string
 	Workflow       string
 	Rotator        string
 	StateDir       string
@@ -65,6 +66,25 @@ func statePath(opts provisionOptions) string {
 	return filepath.Join(opts.StateDir, "provision-"+opts.Label+".json")
 }
 
+// readPriorState reads a bounded previous state record so an interrupted run
+// can reconcile a repository it already created. Invalid, symlinked or
+// oversized state is ignored and never replaces the new state.
+func readPriorState(path string) *State {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0 || fi.Size() > 64*1024 {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 64*1024 {
+		return nil
+	}
+	var prior State
+	if json.Unmarshal(raw, &prior) != nil || prior.Version < 0 || prior.Version > 1 {
+		return nil
+	}
+	return &prior
+}
+
 // State machine values. A workflow is never reported as verified unless GitHub
 // confirmed an active workflow and a completed verification run with the
 // conclusion "success" on the expected branch.
@@ -95,6 +115,7 @@ const (
 	StateVerificationFailed = "VERIFICATION_FAILED"
 	StateVerificationTimed  = "VERIFICATION_TIMED_OUT"
 	StateRecoveryRequired   = "RECOVERY_REQUIRED"
+	StatePersistenceFailed  = "STATE_PERSISTENCE_FAILED"
 )
 
 func failureStateFor(code string) string {
@@ -123,7 +144,11 @@ func failureStateFor(code string) string {
 		return StateFileDeployFailed
 	case code == "secret" || code == "seal_failed" || strings.HasPrefix(code, "secret_"):
 		return StateSecretFailed
-	case code == "repository" || code == "branch_not_found" || code == "duplicate_account":
+	case code == "state_persistence_failed":
+		return StatePersistenceFailed
+	case code == "repository" || code == "branch_not_found" || code == "duplicate_account" ||
+		code == "visibility_mismatch" || code == "invalid_visibility" || code == "branch_create_failed" ||
+		code == "branch_conflict" || code == "branch_permission_denied":
 		return StateRepositoryFailed
 	default:
 		return StateRecoveryRequired
@@ -139,12 +164,19 @@ func failState(st *State, path, step, code, message string) *State {
 	if strings.HasPrefix(code, "missing_permission") {
 		p := permissionPreflight(step, st.AuthProvider)
 		st.RequiredPermission = p.RequiredPermission
+		st.AlternativePermission = p.AlternativePermission
 		st.CorrectiveAction = p.CorrectiveAction
 	} else {
 		st.RequiredPermission = ""
+		st.AlternativePermission = ""
 		st.CorrectiveAction = ""
 	}
-	_ = saveState(path, st)
+	if saveErr := saveState(path, st); saveErr != nil {
+		st.Status = "failed"
+		st.State = StatePersistenceFailed
+		st.ErrorCode = "state_persistence_failed"
+		st.Error = "cannot persist provisioning failure state; retry is safe and reconciles existing GitHub state"
+	}
 	return st
 }
 
@@ -172,7 +204,16 @@ func runProvision(opts provisionOptions) (*State, error) {
 	if !validBranch(opts.Branch) {
 		return failState(st, path, "start", "invalid_branch", "the target branch name is not valid"), fmt.Errorf("invalid branch")
 	}
-	_ = saveState(path, st)
+	if opts.Visibility == "" {
+		opts.Visibility = "private"
+	}
+	if opts.Visibility != "private" && opts.Visibility != "public" {
+		return failState(st, path, "start", "invalid_visibility", "repository visibility must be private or public"), fmt.Errorf("invalid visibility")
+	}
+	prior := readPriorState(path)
+	if err := persistState(path, st, "start"); err != nil {
+		return st, err
+	}
 
 	token, err := readTokenFile(opts.TokenFile)
 	if errors.Is(err, errTokenExpired) {
@@ -216,13 +257,15 @@ func runProvision(opts provisionOptions) (*State, error) {
 	api.onRetry = func(attempt int, reason string) {
 		st.Step = "retry"
 		st.Warning = fmt.Sprintf("retrying GitHub request (%s), attempt %d", reason, attempt+1)
-		_ = saveState(path, st)
+		_ = persistState(path, st, "retry")
 	}
 
 	// 1. Identity: confirm which account owns the token.
 	st.Step = "identity"
 	st.State = StateAuthenticating
-	_ = saveState(path, st)
+	if err := persistState(path, st, "identity"); err != nil {
+		return st, err
+	}
 	status, body, _, err := api.do("GET", "/user", nil, true)
 	if err != nil {
 		code, msg := apiErrorCode(err)
@@ -239,6 +282,7 @@ func runProvision(opts provisionOptions) (*State, error) {
 	if err := json.Unmarshal(body, &user); err != nil || user.Login == "" || user.ID == 0 {
 		return failState(st, path, "identity", "invalid_identity", "GitHub returned an unexpected user identity"), fmt.Errorf("invalid identity response")
 	}
+	priorSameAccount := prior != nil && prior.RepoCreated && prior.UserID == user.ID
 	// Serialize provisioning for the same numeric GitHub account before
 	// recording the identity on disk. The lock is held across duplicate
 	// detection, repository creation and verification so two labels for one
@@ -257,7 +301,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 	st.UserID = user.ID
 	st.State = StateIdentityVerified
 	st.DuplicateAccountLabel = findDuplicateAccount(lockDir, opts.Label, user.ID)
-	_ = saveState(path, st)
+	if err := persistState(path, st, "identity"); err != nil {
+		return st, err
+	}
 	if st.DuplicateAccountLabel != "" {
 		return failState(st, path, "identity", "duplicate_account",
 				fmt.Sprintf("GitHub account %s (id %d) is already provisioned under label %q; reuse or remove that label instead of creating a duplicate", user.Login, user.ID, st.DuplicateAccountLabel)),
@@ -268,9 +314,12 @@ func runProvision(opts provisionOptions) (*State, error) {
 	ownerEsc := url.PathEscape(owner)
 	repoEsc := url.PathEscape(opts.Repo)
 
-	// 2. Repository: reuse an existing repository or create a new private one.
+	// 2. Repository: reuse an existing repository or create a new one with the
+	// configured visibility. Existing repository visibility is never changed.
 	st.Step = "repository"
-	_ = saveState(path, st)
+	if err := persistState(path, st, "repository"); err != nil {
+		return st, err
+	}
 	status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc, nil, true)
 	if err != nil {
 		code, msg := apiErrorCode(err)
@@ -293,7 +342,7 @@ func runProvision(opts provisionOptions) (*State, error) {
 		createBody := map[string]any{
 			"name":        opts.Repo,
 			"description": "GitHub Tunnel multi-account rotation control plane (managed by Zirgozar)",
-			"private":     true,
+			"private":     opts.Visibility == "private",
 			"auto_init":   true,
 		}
 		status, body, _, err = api.do("POST", "/user/repos", createBody, false)
@@ -314,7 +363,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 				ae := apiFailure("repository", status, body)
 				return failState(st, path, "repository", ae.Code, ae.Message), ae
 			}
-			_ = json.Unmarshal(body, &repoInfo)
+			if json.Unmarshal(body, &repoInfo) != nil {
+				return failState(st, path, "repository", "github_api_error", "GitHub returned an unexpected repository record"), fmt.Errorf("invalid repository response")
+			}
 			st.RepoReused = true
 		} else {
 			ae := apiFailure("repository", status, body)
@@ -324,53 +375,72 @@ func runProvision(opts provisionOptions) (*State, error) {
 		ae := apiFailure("repository", status, body)
 		return failState(st, path, "repository", ae.Code, ae.Message), ae
 	}
-	_ = created
+	st.RepoOwner = owner
+	st.RepoName = opts.Repo
 	st.Repo = owner + "/" + opts.Repo
 	if repoInfo.FullName != "" {
 		st.Repo = repoInfo.FullName
+		parts := strings.SplitN(repoInfo.FullName, "/", 2)
+		if len(parts) == 2 {
+			st.RepoOwner = parts[0]
+			st.RepoName = parts[1]
+		}
 	}
 	st.RepoURL = repoInfo.HTMLURL
 	if st.RepoURL == "" {
 		st.RepoURL = "https://github.com/" + st.Repo
+	}
+	// Visibility is a policy check, never an implicit mutation. An existing
+	// public repository is not silently accepted as a private deployment.
+	actualVisibility := "public"
+	if repoInfo.Private {
+		actualVisibility = "private"
+	}
+	st.Visibility = actualVisibility
+	st.VisibilityMatched = actualVisibility == opts.Visibility
+	st.Private = &repoInfo.Private
+	if !st.VisibilityMatched {
+		msg := fmt.Sprintf("the repository %s is %s but the configured policy requires %s; Zirgozar never changes existing repository visibility automatically", st.Repo, actualVisibility, opts.Visibility)
+		return failState(st, path, "repository", "visibility_mismatch", msg), fmt.Errorf("repository visibility mismatch")
+	}
+	// Preserve the fact that this run (or an interrupted run for the same
+	// account) created the repository before branch initialization, so a
+	// retry can finish creating the requested branch but an ordinary existing
+	// repository with a missing branch still fails.
+	priorThisRepo := priorSameAccount && prior.RepoCreated && (prior.Repo == "" || prior.Repo == st.Repo)
+	if created || priorThisRepo {
+		st.RepoCreated = true
+	}
+	branchMayCreate := st.RepoCreated
+	if err := persistState(path, st, "repository"); err != nil {
+		return st, err
 	}
 	branch := opts.Branch
 	if branch == "" {
 		branch = repoInfo.DefaultBranch
 	}
 	if branch == "" {
-		branch = "main"
+		return failState(st, path, "repository", "branch_not_found", "GitHub did not report a default branch for the repository"), fmt.Errorf("missing default branch")
+	}
+	if !validBranch(branch) {
+		return failState(st, path, "repository", "invalid_branch", "the target branch name is not valid"), fmt.Errorf("invalid branch")
+	}
+	if err := ensureTargetBranch(api, ownerEsc, repoEsc, branch, repoInfo.DefaultBranch, branchMayCreate); err != nil {
+		code, msg := apiErrorCode(err)
+		return failState(st, path, "repository", code, msg), err
 	}
 	st.Branch = branch
-	private := true
-	if status == 200 || repoInfo.Private {
-		private = repoInfo.Private
-	}
-	st.Private = &private
-	_ = saveState(path, st)
-
-	// An existing repository must actually have the target branch before files
-	// are written to it, otherwise the Contents API hides the real reason.
-	if !st.RepoCreated {
-		status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/branches/"+escapePath(branch), nil, true)
-		if err != nil {
-			code, msg := apiErrorCode(err)
-			return failState(st, path, "repository", code, msg), err
-		}
-		if status == 404 {
-			return failState(st, path, "repository", "branch_not_found", fmt.Sprintf("the repository %s has no branch %s; create it or choose an existing branch", st.Repo, branch)), fmt.Errorf("branch not found")
-		}
-		if status != 200 {
-			ae := apiFailure("repository", status, body)
-			return failState(st, path, "repository", ae.Code, ae.Message), ae
-		}
-	}
-
+	st.BranchInitialized = true
 	st.State = StateRepositoryReady
-	_ = saveState(path, st)
+	if err := persistState(path, st, "repository"); err != nil {
+		return st, err
+	}
 
 	// 3. Deploy only the minimal control-plane files through the Contents API.
 	st.Step = "contents"
-	_ = saveState(path, st)
+	if err := persistState(path, st, "contents"); err != nil {
+		return st, err
+	}
 	files := []struct {
 		source string
 		dest   string
@@ -387,11 +457,15 @@ func runProvision(opts provisionOptions) (*State, error) {
 	}
 	st.WorkflowDeployed = true
 	st.State = StateFilesDeployed
-	_ = saveState(path, st)
+	if err := persistState(path, st, "contents"); err != nil {
+		return st, err
+	}
 
 	// 4. Repository secret: one account per repository, sealed for GitHub.
 	st.Step = "secret"
-	_ = saveState(path, st)
+	if err := persistState(path, st, "secret"); err != nil {
+		return st, err
+	}
 	if err := updateRepoSecret(api, ownerEsc, repoEsc, opts.Label, token); err != nil {
 		code, msg := apiErrorCode(err)
 		return failState(st, path, "secret", code, msg), err
@@ -407,25 +481,33 @@ func runProvision(opts provisionOptions) (*State, error) {
 	recordSecretSynced(lockStateDir, opts.Label, gen)
 	st.SecretConfigured = true
 	st.State = StateSecretVerified
-	_ = saveState(path, st)
+	if err := persistState(path, st, "secret"); err != nil {
+		return st, err
+	}
 
 	// 5. Scheduled-execution opt-in variable, only when explicitly requested.
 	if opts.EnableRotation {
 		st.Step = "variable"
-		_ = saveState(path, st)
+		if err := persistState(path, st, "variable"); err != nil {
+			return st, err
+		}
 		if err := ensureVariable(api, ownerEsc, repoEsc, "GT_ROTATE_ENABLED", "true"); err != nil {
 			code, msg := apiErrorCode(err)
 			return failState(st, path, "variable", code, msg), err
 		}
 		st.VariableConfigured = true
 		st.State = StateVariablesVerified
-		_ = saveState(path, st)
+		if err := persistState(path, st, "variable"); err != nil {
+			return st, err
+		}
 	}
 
 	// 6. Confirm that GitHub lists the workflow AND reports it as active.
 	// A missing or disabled workflow is a hard failure, never a warning.
 	st.Step = "workflow"
-	_ = saveState(path, st)
+	if err := persistState(path, st, "workflow"); err != nil {
+		return st, err
+	}
 	workflowID, workflowState, err := findWorkflow(api, ownerEsc, repoEsc, ".github/workflows/gt-rotate-dispatch.yml")
 	if err != nil {
 		code, msg := apiErrorCode(err)
@@ -448,7 +530,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 	}
 	st.WorkflowVisible = true
 	st.State = StateWorkflowActive
-	_ = saveState(path, st)
+	if err := persistState(path, st, "workflow"); err != nil {
+		return st, err
+	}
 
 	// 7. Safe verification run: dry_run only, never a real rotation.
 	if !opts.VerifyRun {
@@ -458,12 +542,16 @@ func runProvision(opts provisionOptions) (*State, error) {
 		st.Warning = "verification run was not requested; the workflow is deployed but its execution was not verified"
 		st.ErrorCode = ""
 		st.Error = ""
-		_ = saveState(path, st)
+		if err := persistState(path, st, "done"); err != nil {
+			return st, err
+		}
 		return st, nil
 	}
 	st.Step = "verification"
 	st.State = StateVerificationRunning
-	_ = saveState(path, st)
+	if err := persistState(path, st, "verification"); err != nil {
+		return st, err
+	}
 	runID, conclusion, timedOut, err := verifyWorkflow(api, ownerEsc, repoEsc, workflowID, branch, opts.VerifyTimeout)
 	if err != nil {
 		code, msg := apiErrorCode(err)
@@ -481,7 +569,13 @@ func runProvision(opts provisionOptions) (*State, error) {
 		st.State = StateVerificationTimed
 		st.Step = "verification"
 		st.ErrorCode = "verification_timed_out"
-		_ = saveState(path, st)
+		if saveErr := saveState(path, st); saveErr != nil {
+			st.Status = "failed"
+			st.State = StatePersistenceFailed
+			st.ErrorCode = "state_persistence_failed"
+			st.Error = "cannot persist verification timeout state; inspect the GitHub Actions page before retrying"
+			return st, saveErr
+		}
 		return st, fmt.Errorf("verification timed out")
 	}
 	if conclusion != "success" {
@@ -493,7 +587,13 @@ func runProvision(opts provisionOptions) (*State, error) {
 		st.Step = "verification"
 		st.ErrorCode = "verification_failed"
 		st.Error = fmt.Sprintf("verification run %d finished with conclusion %q, not success", runID, conclusion)
-		_ = saveState(path, st)
+		if saveErr := saveState(path, st); saveErr != nil {
+			st.Status = "failed"
+			st.State = StatePersistenceFailed
+			st.ErrorCode = "state_persistence_failed"
+			st.Error = "cannot persist verification failure state; inspect the GitHub Actions page before retrying"
+			return st, saveErr
+		}
 		return st, fmt.Errorf("verification failed with conclusion %q", conclusion)
 	}
 	st.Status = "ok"
@@ -502,8 +602,99 @@ func runProvision(opts provisionOptions) (*State, error) {
 	st.ErrorCode = ""
 	st.Error = ""
 	st.Warning = ""
-	_ = saveState(path, st)
+	if err := persistState(path, st, "done"); err != nil {
+		return st, err
+	}
 	return st, nil
+}
+
+// ensureTargetBranch verifies the target branch and, only for a repository
+// this provisioning run created, creates a custom branch from the verified
+// default-branch commit. It never force-updates a branch and treats an
+// already-created branch as an idempotent retry.
+func ensureTargetBranch(api *apiClient, ownerEsc, repoEsc, branch, defaultBranch string, mayCreate bool) error {
+	branchPath := "/repos/" + ownerEsc + "/" + repoEsc + "/branches/" + escapePath(branch)
+	status, body, _, err := api.do("GET", branchPath, nil, true)
+	if err != nil {
+		return err
+	}
+	if status == 200 {
+		var info struct {
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}
+		if json.Unmarshal(body, &info) != nil || info.Commit.SHA == "" {
+			return &apiError{Code: "branch_conflict", Message: "GitHub did not report the target branch commit"}
+		}
+		return nil
+	}
+	if status != 404 {
+		return apiFailure("repository", status, body)
+	}
+	if !mayCreate {
+		return &apiError{Code: "branch_not_found", Message: fmt.Sprintf("the existing repository has no branch %s; create it or choose an existing branch", branch)}
+	}
+	if defaultBranch == "" || defaultBranch == branch {
+		return &apiError{Code: "branch_create_failed", Message: "cannot initialize the custom branch without a verified default branch"}
+	}
+	status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/branches/"+escapePath(defaultBranch), nil, true)
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return apiFailure("repository", status, body)
+	}
+	var source struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if json.Unmarshal(body, &source) != nil || source.Commit.SHA == "" {
+		return &apiError{Code: "branch_create_failed", Message: "GitHub did not report the default branch commit"}
+	}
+	status, body, _, err = api.do("POST", "/repos/"+ownerEsc+"/"+repoEsc+"/git/refs", map[string]string{
+		"ref": "refs/heads/" + branch,
+		"sha": source.Commit.SHA,
+	}, false)
+	if err != nil {
+		// Ambiguous create: reconcile before returning so a retry remains safe.
+		var verifyErr error
+		status, body, _, verifyErr = api.do("GET", branchPath, nil, true)
+		if verifyErr == nil && status == 200 {
+			return nil
+		}
+		return err
+	}
+	if status == 201 {
+		status, body, _, err = api.do("GET", branchPath, nil, true)
+		if err != nil {
+			return err
+		}
+		if status != 200 {
+			return apiFailure("repository", status, body)
+		}
+		var verified struct {
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}
+		if json.Unmarshal(body, &verified) != nil || verified.Commit.SHA != source.Commit.SHA {
+			return &apiError{Code: "branch_conflict", Message: "the created branch does not point at the verified default-branch commit"}
+		}
+		return nil
+	}
+	if status == 422 && strings.Contains(strings.ToLower(decodeMessage(body)), "already exists") {
+		status, body, _, err = api.do("GET", branchPath, nil, true)
+		if err == nil && status == 200 {
+			return nil
+		}
+		return &apiError{Code: "branch_conflict", Message: "branch creation conflicted with an existing branch that could not be verified"}
+	}
+	if status == 403 {
+		return &apiError{Code: "branch_permission_denied", Message: "GitHub refused branch initialization; grant Contents write (or Administration write) and retry"}
+	}
+	return apiFailure("repository", status, body)
 }
 
 // lockAccount takes an exclusive per-account flock under stateDir. It returns a

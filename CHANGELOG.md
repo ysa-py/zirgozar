@@ -21,6 +21,16 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 
 
+### Unreleased follow-up — least-privilege permissions, durable provisioning state, visibility and legacy migration (2026-12-18, post-b55be7a)
+
+- Repository creation preflight now prefers `Repository creation: write`, names `Administration: write` only as the accepted alternative, and lists `Metadata: read` separately (GT-202).
+- Provisioning state transitions now fail closed on persistence errors (`STATE_PERSISTENCE_FAILED`), check every phase write, reject symlinked state files/directories, and shell state writers use atomic fsynced temp files. A failed write never reports success; retry reconciles existing GitHub state (GT-203).
+- New repositories with a custom branch now create that branch from the verified default-branch commit, verify the ref and reconcile an already-created branch without force-updates; ordinary existing repositories with a missing branch still fail (GT-204).
+- Added `provision_visibility` (default `private`, explicit `public` opt-in) with CLI/UCI/LuCI validation and status fields. Existing repository visibility is never changed automatically; mismatch fails with `visibility_mismatch` (GT-205).
+- Boot recovery is bounded without requiring a `timeout` applet, records a private sanitized `recovery-status.json` plus system log entry, and exposes it in `zgz-brain status` and support bundle (GT-206).
+- Legacy `/var/run/zirgozar-brain` snapshot and pending journal migrate safely and idempotently to the persistent state directory, with checksum validation, symlink rejection, backup, no overwrite of newer current state and a sanitized marker (GT-207, O-108 closed).
+- Multi-account architecture is documented and tested for isolation: each provisioned repository receives only its own `{label: token}` secret; local lease/round-robin selects among local accounts and refresh tokens never enter repository secrets.
+
 ### Unreleased follow-up — true GitHub App flow, unified transport, secret sync marker and two-phase LKG (2026-12-18, post-fa8615d)
 
 - GitHub App device flow is now a separate authentication model (`github_app_device_flow`, default) that requests only `offline_access`; legacy OAuth App (`legacy_oauth_app`) remains explicitly selectable and stored per credential. UCI exposes `oauth_provider` and `github_app_client_id`; existing OAuth tokens without a provider stay legacy and are never relabeled.

@@ -55,11 +55,21 @@
 
 ## دسترسی‌های لازم برای PAT
 
-برای Fine-grained PAT: دسترسی **Repository creation: write** (یا
-**Administration: write** در حساب‌هایی که هنوز لازم دارند)، **Contents:
-read/write**، **Workflows: read/write**، **Secrets: read/write**، **Variables:
-read/write** فقط وقتی چرخش زمان‌بندی‌شده فعال است، **Actions: read/write** برای
-اجرای آزمایشی، و **Metadata: read**. برای Classic PAT: `repo` و `workflow`.
+برای GitHub App یا Fine-grained PAT: دسترسی **Repository creation: write**
+روش ترجیحی است و **Administration: write** جایگزین پذیرفته‌شده برای ساخت مخزن
+است؛ هر دو با هم لازم نیستند. همچنین **Contents: read/write**، **Workflows:
+read/write**، **Secrets: read/write**، **Variables: read/write** فقط وقتی چرخش
+زمان‌بندی‌شده فعال است، **Actions: read/write** برای اجرای آزمایشی، و **Metadata:
+read** برای خواندن مخزن. برای Classic PAT: `repo` و `workflow`.
+
+نمایش مخزن با گزینهٔ `provision_visibility` کنترل می‌شود (پیش‌فرض `private`،
+مقدار `public` فقط با انتخاب صریح مدیر). نمایش مخزن موجود هرگز خودکار تغییر
+نمی‌کند و اگر با سیاست نخواند، کار با خطای `visibility_mismatch` متوقف می‌شود.
+برای مخزن تازه با شاخهٔ سفارشی، شاخه از کامیت تأییدشدهٔ شاخهٔ پیش‌فرض ساخته و
+تأیید می‌شود. هر مخزن فقط توکن همان حساب را در secret خود دارد و توکن‌های حسابی
+دیگر یا refresh token در آن قرار نمی‌گیرند؛ انتخاب میان چند حساب در مدیر lease
+محلی و round-robin آفلاین روتر انجام می‌شود. خطای ذخیرهٔ وضعیت با
+`STATE_PERSISTENCE_FAILED` متوقف می‌شود و هرگز موفقیت جعلی گزارش نمی‌شود.
 
 ## خطاها و امنیت
 

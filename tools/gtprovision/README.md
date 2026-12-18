@@ -60,6 +60,28 @@ never disables TLS verification or inserts a public proxy.
 The router backend runs these in the detached, lock-protected
 `gt-provision.sh` worker; rpcd returns immediately.
 
+## Repository policy, branches and durable state
+
+* `-visibility private|public` (UCI `provision_visibility`) defaults to
+  `private`. Existing repositories are never converted: the helper reads the
+  real `private` field and fails with `visibility_mismatch` when it differs from
+  policy. State records actual owner, repository name, visibility, match result,
+  target branch, branch-initialized and created/reused flags.
+* For a newly created repository with a custom `-branch`, the helper reads the
+  verified default-branch commit and creates `refs/heads/<branch>` from it,
+  verifies the new ref, then deploys files. An already-created branch is
+  accepted idempotently and never force-updated. An ordinary existing
+  repository with a missing branch fails with `branch_not_found`.
+* Every provisioning phase transition is persisted atomically with file and
+  directory fsync. A state-write failure sets `STATE_PERSISTENCE_FAILED`; the
+  helper exits non-zero and a retry reconciles existing GitHub state instead of
+  claiming success. Symlinked state directories/files are rejected.
+* One repository receives only its own account credential (`{label: token}`).
+  Multiple authorized accounts use separate private repositories; the local
+  agent/offline round-robin selects among local tokens for the router lease,
+  while each repository's Actions secret never carries another account's token
+  and never carries a refresh token.
+
 ## Files and privacy
 
 * Public status is written atomically to `/etc/zirgozar/gt-provision/oauth-<label>.json`

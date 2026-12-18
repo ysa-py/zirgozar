@@ -1,5 +1,23 @@
 # Threat model (zgz-brain and its integration)
 
+## Post-b55be7a control-plane hardening
+
+- Permission preflight asks for Repository creation write first and treats
+  Administration write as an explicit alternative, avoiding unnecessary broad
+  repository administration.
+- Provisioning state writes fail closed; symlinked state files or state
+  directories are refused; shell queued/failed records use private noclobber
+  temp files, fsync and atomic replacement. A write failure cannot report a
+  successful phase.
+- Existing repository visibility is checked against policy and never changed
+  automatically; mismatch fails before file deployment.
+- Boot recovery writes only fixed, sanitized fields (timestamp, recovery id,
+  exit code, classified result/detail) to a private status file and system log;
+  it never stores command output, tokens or configuration.
+- Legacy state migration validates checksums, rejects symlinks, never
+  overwrites a newer valid current snapshot, keeps a pre-migration backup and
+  leaves the legacy directory untouched.
+
 ## Assets
 
 - Router configuration, LAN/SSH/LuCI management path, tunnel credentials and

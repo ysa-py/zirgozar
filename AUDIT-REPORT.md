@@ -1,5 +1,21 @@
 # Zirgozar forensic audit report
 
+## 2026-12-18 post-b55be7a pass
+
+New findings GT-202..GT-207 are in `docs/BUG_LEDGER.md`. Locally tested fixes:
+least-privilege repository permission preflight with accepted alternative and
+separate Metadata read; fail-closed provisioning state writes with fault
+injection and symlink rejection; verified custom branch initialization and
+interrupted-run reconciliation; configurable private/public visibility policy
+that never mutates an existing repository; observable bounded boot recovery
+status in the init script and `zgz-brain status`; and idempotent legacy
+`/var/run/zirgozar-brain` to `/etc/zirgozar/brain-state` migration with
+validation, backup and marker (closes O-108). Remaining items are unchanged and
+not claimed complete: real GitHub App provisioning (O-101), per-core adapters
+(O-102), OpenWrt/QEMU/procd/router runs (O-104/O-110/O-112), live paths/ISP
+(O-103/O-105), scanners (O-106), App installation tokens (O-109 partial), and
+secondary remote provider (O-111).
+
 ## 2026-12-18 pass (starting commit `fa8615d`)
 
 New findings GT-192..GT-200 and open items O-101..O-112 are in

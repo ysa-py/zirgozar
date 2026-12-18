@@ -1,7 +1,20 @@
 # Zirgozar status
 
 Branch: `freebuff/b8e12996595447d31dfc1ea7`
-Starting commit for this pass: `fa8615d38e8878b5adb0b8b87a9988799ea869dc`.
+Starting commit for the post-b55be7a pass: `b55be7a0703772de14bb5ff4edb2463ac7d27614`.
+
+## 2026-12-18 post-b55be7a pass
+
+- Fixed repository permission preflight (GT-202): `Repository creation: write` is preferred for `POST /user/repos`; `Administration: write` is an explicit accepted alternative; Metadata read is reported separately. No broad Administration requirement remains.
+- Made provisioning state writes fail closed (GT-203): every phase checks `persistState`, injectable state-write faults return `STATE_PERSISTENCE_FAILED`, symlinked state paths are rejected, and shell queued/error state writers use private noclobber temp files, fsync and atomic rename.
+- Added verified custom branch initialization from the default-branch commit (GT-204), private/public visibility policy with mismatch refusal and no automatic conversion (GT-205), observable bounded boot recovery status (GT-206), and idempotent legacy brain-state migration with backup and marker (GT-207/O-108 closed).
+- Local evidence on this runner: Go `tools/gtprovision` `gofmt` clean, `go vet` pass, `go test -race -count=1 ./...` pass (includes new permission, state-fault, branch, visibility and secret-isolation tests). Rust `zgz-brain` `cargo fmt`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` pass: **136 library + 15 CLI tests**. `test/test-brain-recover-init.sh` 13/13 checks pass; `test/test-package.sh` 346/346 pass; `test/test-i18n.js` pass; focused Node rotate/backend/policy suite 67/67 pass; full `contrib/github-tunnel-proxy` `npm test` 115/115 pass (exit 0); full repository `sh test/run.sh` **EXIT=0** in 18:26 on this runner; inventory `--check` pass (11 additive changes, 0 missing).
+- Remaining external blockers: no real GitHub App/account authorization (O-101), no OpenWrt/QEMU/procd runtime or physical router (O-104/O-112), no live network/ISP measurements (O-105), per-core runtime adapters not implemented (O-102), secondary remote provider not implemented (O-111), security scanners not installed (O-106). These are not reported as verified.
+
+## Earlier pass
+
+Branch: `freebuff/b8e12996595447d31dfc1ea7`
+Starting commit for the previous pass: `fa8615d38e8878b5adb0b8b87a9988799ea869dc`.
 
 ## 2026-12-18 pass
 
