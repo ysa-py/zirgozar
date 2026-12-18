@@ -27,3 +27,13 @@ Zirgozar publishes human-readable Persian and English release notes for users in
 - [v5.9.12-r10](https://github.com/dreamboxone/zirgozar/releases/tag/v5.9.12-r10) — 2026-12-03
 
 See the [complete release archive](https://github.com/dreamboxone/zirgozar/releases) for older versions and upgrade guidance. Security reporting: [SECURITY.md](SECURITY.md).
+
+
+## PR #23 production follow-up — 2026-12-19
+
+- Restore PR #21 multi-path GitHub API/OAuth transport with bounded direct/proxy/VPN/interface selection, independent path health, cooldown, hysteresis and recovery.
+- Add a constrained `zgz-gt-provision` compatibility executable alias over the existing hardened `zgz-gt-crypto` binary; support durable Device Flow start, account-scoped polling/local App refresh, safe PAT import and connectivity diagnostics.
+- Persist legacy job configuration and public App client ID across worker restart; preserve target repository default-branch behavior and clear pending device credentials on terminal failure.
+- Refuse legacy OAuth App credential conversion, unsafe custom workflow/API/state paths, forced early refresh and legacy `GT_TOKENS_JSON` Actions-secret refresh. GitHub App credentials remain local.
+- Add regression tests and update parity, migration, audit, production acceptance and release evidence documents.
+- Release remains `NOT_PRODUCTION_READY`: current-head CI was queued; no policy-permitted router-side session client or actual traffic data plane is present, and live GitHub/hardware verification remains unperformed.
