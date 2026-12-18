@@ -240,3 +240,19 @@ preservation, symlink-parent rejection and cross-process `flock` (closes
 O-107). Core adapters remain O-102 (not implemented; binaries unavailable), real
 GitHub remains O-101, router/QEMU/hardware remains O-104, live paths remain
 O-103 partial.
+
+## 2026-12-18 post-fa8615d follow-up
+
+Implemented and locally tested: GitHub App device-flow provider with
+`offline_access` only and explicit legacy OAuth compatibility; unified path
+transport for device-start/poll and refresh; real Linux `SO_BINDTODEVICE`
+interface binding with fail-closed behavior; refresh anti-replay; secret-sync
+generation marker with missing-secret repair; permission preflight; two-phase
+LKG commit with independent previous baseline; committed/rollback-verified
+journal finalization; tampered journal commands rejected; independent recovery
+CLI and boot init service; daemon recovery before enabled gates. New finding:
+secret update read the public provisioning state with a private-file helper and
+always failed; fixed and tested. Core adapters O-102, real GitHub O-101,
+OpenWrt/QEMU/hardware O-104/O-112, live paths O-103, secondary provider O-111
+and App installation tokens O-109 remain open/partial as recorded in
+`docs/BUG_LEDGER.md`.

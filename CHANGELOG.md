@@ -21,6 +21,15 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 
 
+### Unreleased follow-up — true GitHub App flow, unified transport, secret sync marker and two-phase LKG (2026-12-18, post-fa8615d)
+
+- GitHub App device flow is now a separate authentication model (`github_app_device_flow`, default) that requests only `offline_access`; legacy OAuth App (`legacy_oauth_app`) remains explicitly selectable and stored per credential. UCI exposes `oauth_provider` and `github_app_client_id`; existing OAuth tokens without a provider stay legacy and are never relabeled.
+- Device-start, device-poll and refresh now use the same explicit multi-path transport as REST provisioning. Invalid `GT_PATHS_JSON` fails closed before any OAuth/refresh request. Linux interface paths use real `SO_BINDTODEVICE` and fail closed when binding is unavailable.
+- Token refresh no longer replays an ambiguous transport failure. Secret synchronization uses a non-secret generation marker, avoids unchanged `GT_TOKENS_JSON` PUTs, repairs a missing secret, and keeps failed syncs pending. Fixed reading the public provisioning state file for secret updates.
+- `zgz-brain apply` now uses a two-phase transaction with an independent previous LKG baseline kept until durable commit. A failed `safety.confirm()` can roll back. Journal states distinguish commit-intent, committed and rollback-verified; cleanup failure never hides a durable committed journal, and startup finalizes committed/rollback-verified states without rolling back committed config. Unknown journal commands/paths fail closed.
+- Recovery is independent of `brain.enabled` and `apply_enabled`: `run_cycle` recovers first, CLI `recover` exists, and the package installs/enables the boot-time `zirgozar-brain-recover` service.
+- Permission failures now report endpoint-specific required permissions, corrective action and safe-retry guidance. Added tests for the new provider, transport, binding, refresh, secret marker, journal, recovery and CLI paths.
+
 ### Unreleased follow-up — token refresh, strict run correlation, connectivity and timed LKG (2026-12-17, post-11ba202)
 
 - feat(gtprovision): OAuth App device flow now requests `repo workflow offline_access`

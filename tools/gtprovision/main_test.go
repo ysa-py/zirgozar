@@ -638,7 +638,7 @@ func TestDeviceFlowStartPollAndProvision(t *testing.T) {
 	tokenDir := filepath.Join(dir, "tokens")
 	workflow, rotator := writeTempSource(t, dir)
 	start, err := runDeviceStart(deviceStartOptions{
-		Label: "alpha", ClientID: "Iv1.testclientid", StateDir: stateDir,
+		Provider: AuthProviderLegacy, Label: "alpha", ClientID: "Iv1.testclientid", StateDir: stateDir,
 		GitHubURL: deviceServer.URL, APIBase: apiServer.URL, TokenDir: tokenDir,
 		Repo: "gh-tunnel", Branch: "main", Workflow: workflow, Rotator: rotator,
 		Enable: true, VerifyRun: true,

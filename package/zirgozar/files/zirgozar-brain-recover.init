@@ -1,0 +1,26 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Independent startup recovery for zgz-brain LKG transactions. This service
+# runs one bounded `zgz-brain recover` pass at boot before ordinary daemon work.
+# It deliberately ignores brain.enabled, apply_enabled, probes, targets and
+# network state. No listener is opened and no network operation is performed.
+# The recovery command reads the pending journal, restores the last verified
+# baseline under the cross-process lock and enters safe mode if recovery cannot
+# be verified.
+
+# shellcheck disable=SC2034
+START=11
+
+BRAIN_BIN=/usr/libexec/zirgozar/zgz-brain
+BRAIN_CONFIG=/etc/config/zirgozar
+
+boot() {
+	[ -x "$BRAIN_BIN" ] || return 0
+	[ -f "$BRAIN_CONFIG" ] || return 0
+	"$BRAIN_BIN" recover --config "$BRAIN_CONFIG" >/dev/null 2>&1 || true
+}
+
+start() {
+	boot "$@"
+}

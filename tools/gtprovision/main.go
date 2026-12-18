@@ -65,7 +65,8 @@ func main() {
 		fs := flag.NewFlagSet("device-start", flag.ExitOnError)
 		var opts deviceStartOptions
 		fs.StringVar(&opts.Label, "label", "", "account label")
-		fs.StringVar(&opts.ClientID, "client-id", "", "OAuth app client ID (public identifier)")
+		fs.StringVar(&opts.ClientID, "client-id", "", "GitHub App client ID (or legacy OAuth App client ID); public identifier")
+		fs.StringVar(&opts.Provider, "provider", AuthProviderGitHubApp, "auth model: github_app_device_flow (default) or legacy_oauth_app")
 		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
 		fs.StringVar(&opts.GitHubURL, "github-base", "https://github.com", "GitHub web/device-flow base URL")
 		fs.StringVar(&opts.APIBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
@@ -122,7 +123,7 @@ func main() {
 		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
 		fs.StringVar(&opts.TokenDir, "token-dir", "/etc/zirgozar/gt-tokens", "token directory")
 		fs.StringVar(&opts.APIBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
-		fs.StringVar(&opts.ClientID, "client-id", "", "OAuth app public client ID (optional if stored with the token pair)")
+		fs.StringVar(&opts.ClientID, "client-id", "", "GitHub App/OAuth App public client ID (optional if stored with the token pair)")
 		fs.StringVar(&opts.TokenURL, "token-url", "", "OAuth token endpoint override")
 		fs.BoolVar(&opts.Force, "force", false, "refresh even if the access token is not near expiry")
 		fs.BoolVar(&opts.UpdateSecret, "update-secret", false, "update GT_TOKENS_JSON in the provisioned repository after refresh")

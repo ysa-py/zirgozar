@@ -50,6 +50,7 @@ type pathStatus struct {
 	Priority            int    `json:"priority"`
 	Family              string `json:"family,omitempty"`
 	Interface           string `json:"interface,omitempty"`
+	BoundInterface      string `json:"bound_interface,omitempty"`
 	Proxy               string `json:"proxy,omitempty"`
 	Successes           int    `json:"successes"`
 	Failures            int    `json:"failures"`
@@ -223,6 +224,17 @@ func pathDialer(p *managedPath) (*net.Dialer, error) {
 			return nil, fmt.Errorf("path interface %q has no usable address", p.cfg.Interface)
 		}
 		d.LocalAddr = &net.TCPAddr{IP: chosen}
+		// SO_BINDTODEVICE makes the interface binding real. A failed bind
+		// fails the dial closed; the default WAN is never used silently.
+		d.Control = bindToDevice(p.cfg.Interface)
+		// Resolve DNS through the same bound dialer where the resolver is used.
+		baseDial := d
+		d.Resolver = &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return baseDial.DialContext(ctx, network, address)
+			},
+		}
 	}
 	return d, nil
 }
@@ -373,6 +385,9 @@ func (m *pathManager) statusLocked(p *managedPath) pathStatus {
 	}
 	if p.cfg.Kind == "proxy" {
 		st.Proxy = safeProxy(p.cfg.ProxyURL)
+	}
+	if p.cfg.Interface != "" && p.transport != nil {
+		st.BoundInterface = p.cfg.Interface
 	}
 	if !p.cooldown.IsZero() {
 		st.CooldownUntil = p.cooldown.Unix()

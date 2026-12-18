@@ -6,10 +6,14 @@
 
 ## مراحل
 
-1. در صفحه، **OAuth client ID** عمومی یک OAuth App را که Device Flow آن فعال است
-   ذخیره کنید. فقط همین شناسهٔ عمومی در UCI ذخیره می‌شود
-   (`zirgozar_gt_rotate.rotation.oauth_client_id`). هیچ client secret روی روتر
-   ذخیره نمی‌شود.
+1. به‌صورت پیش‌فرض، یک **GitHub App** با Device Flow فعال ثبت کنید و
+   **GitHub App client ID** عمومی آن را ذخیره کنید
+   (`zirgozar_gt_rotate.rotation.github_app_client_id` و
+   `oauth_provider=github_app_device_flow`). در این حالت فقط scope برابر
+   `offline_access` درخواست می‌شود و مجوزها در ثبت GitHub App تنظیم می‌شوند؛
+   هیچ private key یا client secret روی روتر ذخیره نمی‌شود. حساب‌های قدیمی OAuth
+   App با انتخاب صریح `legacy_oauth_app` و `oauth_client_id` سازگار می‌مانند.
+   ثبت واقعی GitHub App و تأیید مالک حساب هنوز لازم است.
 2. نام مخزن مقصد (پیش‌فرض `gh-tunnel`، همیشه خصوصی)، نام شاخه (خالی یعنی شاخهٔ
    پیش‌فرض مخزن) و این‌که `GT_ROTATE_ENABLED=true` تنظیم شود و یک اجرای آزمایشی
    امن `dry_run=true` انجام شود یا نه را مشخص کنید.

@@ -111,6 +111,7 @@ stage_zgz() {
 	# Optional zgz-brain daemon service; not enabled by default and exits at once
 	# when the optional binary is absent or brain.enabled=0.
 	install -m 0755 "$f/zirgozar-brain.init" "$i/etc/init.d/zirgozar-brain"
+	install -m 0755 "$f/zirgozar-brain-recover.init" "$i/etc/init.d/zirgozar-brain-recover"
 	install -d "$i/etc/hotplug.d/firewall"
 	install -m 0755 "$f/zirgozar-killswitch.hotplug" "$i/etc/hotplug.d/firewall/90-zirgozar-killswitch"
 	install -m 0644 "$f/zgz-common.sh" "$i/usr/libexec/zgz-common.sh"
@@ -263,6 +264,8 @@ postinst_step 15 /etc/init.d/zirgozar-server enable
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 postinst_step 15 /etc/init.d/zirgozar-killswitch enable
+# Independent LKG recovery has no daemon setting gate; it runs once at boot.
+postinst_step 15 /etc/init.d/zirgozar-brain-recover enable
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 postinst_step 15 /usr/libexec/zgz-rules ks apply

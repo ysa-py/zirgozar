@@ -56,31 +56,30 @@ pub fn run_cycle(
     store: &mut StateStore,
     now: u64,
 ) -> CycleResult {
+    // Recover an unconfirmed apply transaction after a crash/reboot before any
+    // probe, new change or enabled check. Recovery is independent of
+    // brain.enabled, apply_enabled, probes and network availability. The
+    // persistent journal is the source of truth.
+    let acfg = cfg.apply_config();
+    if acfg.is_configured() && acfg.is_valid() {
+        let _ = ensure_private_dir(Path::new(&cfg.state_dir));
+        let mut backend = apply::FileBackend;
+        if let Some(recovery) = apply::recover_pending(&mut backend, &acfg, &mut engine.safety, now)
+        {
+            let save_error = store
+                .save_if_changed(&engine.to_json())
+                .err()
+                .map(|e| e.to_string());
+            return CycleResult {
+                probed: false,
+                save_error,
+                reason: format!("apply recovery: {}", recovery.as_str()),
+                stop: !cfg.enabled,
+            };
+        }
+    }
     if !cfg.enabled {
         return result(false, "brain.enabled=0; daemon stops", true);
-    }
-    // Recover an unconfirmed apply transaction after a crash/reboot before any
-    // probe or new change. The persistent journal is the source of truth.
-    if cfg.apply_enabled {
-        let acfg = cfg.apply_config();
-        if acfg.is_configured() && acfg.is_valid() {
-            let _ = ensure_private_dir(Path::new(&cfg.state_dir));
-            let mut backend = apply::FileBackend;
-            if let Some(recovery) =
-                apply::recover_pending(&mut backend, &acfg, &mut engine.safety, now)
-            {
-                let save_error = store
-                    .save_if_changed(&engine.to_json())
-                    .err()
-                    .map(|e| e.to_string());
-                return CycleResult {
-                    probed: false,
-                    save_error,
-                    reason: format!("apply recovery: {}", recovery.as_str()),
-                    stop: false,
-                };
-            }
-        }
     }
     if cfg.safe_mode || engine.safe_mode() {
         return result(

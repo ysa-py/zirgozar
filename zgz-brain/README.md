@@ -79,11 +79,19 @@ permissions are preserved. The candidate is written to `<config>.candidate` and
 validated there while the live configuration is unchanged. After validation it
 is activated atomically, the `apply` command runs, and a genuine timed
 confirmation window (`lkg_window_secs`, default 180 s) performs repeated
-independent health checks; one successful check never confirms. A persistent
-pending journal in the state directory recovers an unconfirmed transaction
-after crash/reboot. A failed validation leaves live config untouched; a failed
-apply, health check or confirmation restores and verifies the baseline. LKG
-write failure is never reported as committed; a missing baseline is refused
+independent health checks; one successful check never confirms. The transaction
+uses journal states `CANDIDATE_STAGED`, `CANDIDATE_ACTIVE`, `PENDING_CONFIRM`,
+`HEALTHY_READY`, `COMMIT_INTENT`, `COMMITTED`, `ROLLBACK_REQUIRED` and
+`ROLLBACK_VERIFIED`; a separate `<lkg>.prev` baseline stays valid until the
+commit is durable, so a failed `safety.confirm()` can still roll back. A
+durable `COMMITTED` or `ROLLBACK_VERIFIED` journal is finalized on startup
+without rolling back committed config; an unconfirmed journal restores the
+verified baseline. Recovery runs independently of `brain.enabled` and
+`apply_enabled` through `zgz-brain recover` and the boot-time
+`zirgozar-brain-recover` service. Journal commands/paths must match the current
+trusted configuration. A failed validation leaves live config untouched; a
+failed apply, health check or confirmation restores and verifies the baseline.
+LKG write failure is never reported as committed; a missing baseline is refused
 and a corrupt/unverifiable rollback enters safe mode. Concurrent CLI/daemon
 applies are serialized by an `flock` lock file (`<state_dir>/apply.lock`).
 

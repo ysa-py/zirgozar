@@ -197,9 +197,13 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	client := opts.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+	var paths *pathManager
+	if opts.HTTPClient == nil {
+		p, perr := pathManagerFromEnv()
+		if perr != nil {
+			return refreshErrorStatus(opts, "failed", "connectivity_config_invalid", "GT_PATHS_JSON is invalid; no refresh request was sent")
+		}
+		paths = p
 	}
 	release, err := acquireTokenLock(opts.TokenDir, opts.Label)
 	if err != nil {
@@ -246,7 +250,7 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 		st := &tokenRefreshStatus{Label: opts.Label, Status: "ok", Generation: pair.Generation,
 			TokenExpiresAt: pair.ExpiresAt, RefreshTokenExpiresAt: pair.RefreshExpiresAt}
 		if opts.UpdateSecret {
-			updated, uerr := updateProvisionedSecret(opts, pair.AccessToken)
+			updated, uerr := updateProvisionedSecret(opts, pair.AccessToken, pair.Generation)
 			st.SecretUpdated = updated
 			if uerr != nil {
 				st.Status = "failed"
@@ -295,8 +299,14 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 	var code int
 	var reqErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		code, body, reqErr = formRequest(client, tokenURL, form)
-		if reqErr == nil && code != http.StatusTooManyRequests && code < 500 {
+		// Token exchange is replay-sensitive. A transport error is ambiguous:
+		// do not replay the same refresh token in this process. Bound retries
+		// apply only to explicit HTTP 429/5xx responses.
+		code, body, reqErr = doFormRequest(paths, opts.HTTPClient, tokenURL, form, 1)
+		if reqErr != nil {
+			break
+		}
+		if code != http.StatusTooManyRequests && code < 500 {
 			break
 		}
 		if attempt < 3 {
@@ -367,7 +377,7 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 		_ = writeRefreshJournal(opts.TokenDir, opts.Label, "reauth_required", newGeneration)
 		return refreshErrorStatus(opts, "reauth_required", "invalid_refresh_lifetime", "GitHub returned an invalid token lifetime; authorize the account again")
 	}
-	meta := tokenPairMeta{ClientID: clientID, TokenURL: tokenURL, APIBase: opts.APIBase}
+	meta := tokenPairMeta{AuthProvider: pair.AuthProvider, ClientID: clientID, TokenURL: tokenURL, APIBase: opts.APIBase}
 	if meta.APIBase == "" {
 		meta.APIBase = pair.APIBase
 	}
@@ -382,7 +392,7 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 	st := &tokenRefreshStatus{Label: opts.Label, Status: "ok", Generation: newGeneration,
 		TokenExpiresAt: accessExpires, RefreshTokenExpiresAt: refreshExpires}
 	if opts.UpdateSecret {
-		updated, uerr := updateProvisionedSecret(opts, resp.AccessToken)
+		updated, uerr := updateProvisionedSecret(opts, resp.AccessToken, newGeneration)
 		st.SecretUpdated = updated
 		if uerr != nil {
 			st.Status = "failed"
@@ -396,14 +406,65 @@ func runTokenRefresh(opts tokenRefreshOptions) (*tokenRefreshStatus, error) {
 	return st, nil
 }
 
+// secretSyncMarker is a non-secret record of the token generation already
+// synchronized with GT_TOKENS_JSON. It prevents periodic refreshes from
+// writing the repository secret when nothing changed.
+type secretSyncMarker struct {
+	Version    int    `json:"version"`
+	Label      string `json:"label"`
+	Generation int64  `json:"generation"`
+	Pending    bool   `json:"pending,omitempty"`
+	Error      string `json:"error,omitempty"`
+	UpdatedAt  int64  `json:"updated_at"`
+}
+
+func secretSyncMarkerPath(stateDir, label string) string {
+	return filepath.Join(stateDir, "secret-sync-"+label+".json")
+}
+
+func writeSecretSyncMarker(stateDir, label string, generation int64, pending bool, errMsg string) {
+	if stateDir == "" {
+		return
+	}
+	m := &secretSyncMarker{Version: 1, Label: label, Generation: generation, Pending: pending,
+		Error: oneLine(redact(errMsg, "")), UpdatedAt: time.Now().Unix()}
+	_ = writeJSONAtomic(secretSyncMarkerPath(stateDir, label), m, 0o600)
+}
+
+func readSecretSyncMarker(stateDir, label string) (*secretSyncMarker, error) {
+	raw, err := readLegacyPrivate(secretSyncMarkerPath(stateDir, label), 4096)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var m secretSyncMarker
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || m.Label != label || m.Generation <= 0 {
+		return nil, fmt.Errorf("secret synchronization marker is malformed")
+	}
+	return &m, nil
+}
+
+func recordSecretSynced(stateDir, label string, generation int64) {
+	writeSecretSyncMarker(stateDir, label, generation, false, "")
+}
+
 // updateProvisionedSecret refreshes GT_TOKENS_JSON with the new access token
 // after the router has been offline. The repository is taken from the
 // persistent provisioning state; refresh tokens are never placed in a secret.
-func updateProvisionedSecret(opts tokenRefreshOptions, accessToken string) (bool, error) {
+// It skips the write when the marker matches the generation, the prior sync is
+// not pending, and GitHub still reports the secret.
+func updateProvisionedSecret(opts tokenRefreshOptions, accessToken string, generation int64) (bool, error) {
 	if opts.StateDir == "" {
 		return false, fmt.Errorf("state directory is required to update the repository secret")
 	}
-	raw, err := readLegacyPrivate(filepath.Join(opts.StateDir, "provision-"+opts.Label+".json"), 64*1024)
+	stateFile := filepath.Join(opts.StateDir, "provision-"+opts.Label+".json")
+	info, statErr := os.Lstat(stateFile)
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() > 64*1024 {
+		return false, fmt.Errorf("provisioning state is not readable")
+	}
+	raw, err := os.ReadFile(stateFile)
 	if err != nil {
 		return false, fmt.Errorf("provisioning state is not readable")
 	}
@@ -422,9 +483,28 @@ func updateProvisionedSecret(opts tokenRefreshOptions, accessToken string) (bool
 	api := newAPIClient(apiBase, accessToken, opts.Label)
 	ownerEsc := url.PathEscape(parts[0])
 	repoEsc := url.PathEscape(parts[1])
+	if generation <= 0 {
+		generation = 1
+	}
+	if marker, merr := readSecretSyncMarker(opts.StateDir, opts.Label); merr == nil && marker != nil &&
+		marker.Generation == generation && !marker.Pending {
+		// Confirm the secret is still present without rewriting it. Missing or
+		// stale metadata proceeds to a real update; a transport error does not.
+		status, _, _, gerr := api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/GT_TOKENS_JSON", nil, true)
+		if gerr == nil && status == http.StatusOK {
+			return false, nil
+		}
+		if gerr != nil {
+			writeSecretSyncMarker(opts.StateDir, opts.Label, generation, true, gerr.Error())
+			code, msg := apiErrorCode(gerr)
+			return false, fmt.Errorf("%s: %s", code, msg)
+		}
+	}
 	if err := updateRepoSecret(api, ownerEsc, repoEsc, opts.Label, accessToken); err != nil {
+		writeSecretSyncMarker(opts.StateDir, opts.Label, generation, true, err.Error())
 		code, msg := apiErrorCode(err)
 		return false, fmt.Errorf("%s: %s", code, msg)
 	}
+	writeSecretSyncMarker(opts.StateDir, opts.Label, generation, false, "")
 	return true, nil
 }

@@ -50,9 +50,14 @@ missing entirely, `zgz-brain` uses the same safe defaults.
 - `brain.apply_enabled=1` uses a separate staged candidate (`<config>.candidate`),
   a persistent pending journal in the state directory, a genuine timed
   confirmation window (`lkg_window_secs`, default 180) with repeated health
-  checks, and a cross-process `flock` (`.apply.lock`). A crash/reboot with an
-  unconfirmed journal is recovered by restoring the verified previous baseline
-  before the next probe or apply.
+  checks, and a cross-process `flock` (`.apply.lock`). The transaction keeps an
+  independent `<lkg>.prev` previous baseline until a durable `COMMITTED`
+  journal state exists; a failed confirmation can still roll back. Startup
+  finalizes durable `COMMITTED`/`ROLLBACK_VERIFIED` journals without undoing a
+  committed config, and rejects journal commands that differ from the current
+  trusted configuration. `zgz-brain recover` and the boot-time
+  `/etc/init.d/zirgozar-brain-recover` service run recovery regardless of
+  `brain.enabled` or `apply_enabled`.
 - `zgz-brain export` produces a redacted JSON document; it cannot be imported
   into `export` yet (import is a future additive feature).
 

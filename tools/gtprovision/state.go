@@ -15,14 +15,17 @@ import (
 // State is the public provisioning status written for LuCI. It never holds a
 // token, a device code, a refresh token or a repository secret value.
 type State struct {
-	Version int    `json:"version"`
-	Label   string `json:"label"`
-	Status  string `json:"status"`
+	Version      int    `json:"version"`
+	AuthProvider string `json:"auth_provider,omitempty"`
+	Label        string `json:"label"`
+	Status       string `json:"status"`
 	// State is the explicit provisioning state machine value (for example
 	// QUEUED, VERIFICATION_PASSED, PROVISIONED_UNVERIFIED or a failure state).
 	// Status stays backward-compatible: ok, unverified, failed or running.
 	State                  string `json:"state,omitempty"`
 	Step                   string `json:"step"`
+	RequiredPermission     string `json:"required_permission,omitempty"`
+	CorrectiveAction       string `json:"corrective_action,omitempty"`
 	Login                  string `json:"login,omitempty"`
 	UserID                 int64  `json:"user_id,omitempty"`
 	Repo                   string `json:"repo,omitempty"`
@@ -49,6 +52,7 @@ type State struct {
 // contains the device_code, the access token or a refresh token.
 type OAuthStatus struct {
 	Version               int    `json:"version"`
+	AuthProvider          string `json:"auth_provider,omitempty"`
 	Label                 string `json:"label"`
 	Status                string `json:"status"`
 	UserCode              string `json:"user_code,omitempty"`
@@ -68,6 +72,7 @@ type OAuthStatus struct {
 // a short-lived credential, so it is kept out of the public status file.
 type oauthSecret struct {
 	Version      int    `json:"version"`
+	AuthProvider string `json:"auth_provider,omitempty"`
 	Label        string `json:"label"`
 	ClientID     string `json:"client_id"`
 	DeviceCode   string `json:"device_code"`

@@ -504,6 +504,131 @@ fn concurrent_apply_processes_are_serialized_by_the_cross_process_lock() {
 }
 
 #[test]
+fn recover_restores_pending_transaction_even_when_brain_and_apply_are_disabled() {
+    let dir = temp_dir("recover-disabled");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let live = dir.join("desync.conf");
+    let lkg = dir.join("desync.conf.lkg");
+    let previous = "split_pos=32\n";
+    let candidate = "split_pos=36\n";
+    std::fs::write(&live, candidate).unwrap();
+    std::fs::write(&lkg, previous).unwrap();
+    let live_sha = sha256_hex(candidate.as_bytes());
+    let prev_sha = sha256_hex(previous.as_bytes());
+    let journal = format!(
+        "{{\"version\":1,\"state\":\"PENDING_CONFIRM\",\"operation\":\"desync:test\",\"backup_lkg_path\":\"{}.prev\",\"config_path\":\"{}\",\"lkg_path\":\"{}\",\"stage_path\":\"{}.candidate\",\"previous\":\"split_pos=32\\n\",\"previous_sha256\":\"{}\",\"candidate_sha256\":\"{}\",\"apply_cmd\":\"/bin/true\",\"health_cmd\":\"/bin/true\",\"rollback_cmd\":\"/bin/true\",\"timeout_ms\":5000,\"started_at\":100,\"deadline\":280,\"health_checks\":1,\"last_health_ok\":true}}",
+        lkg.display(), live.display(), lkg.display(), live.display(), prev_sha, live_sha
+    );
+    std::fs::write(state.join("apply-pending.json"), journal).unwrap();
+    let cfg = write_config(
+        &dir,
+        &format!(
+            "config brain 'brain'\n\toption enabled '0'\n\toption apply_enabled '0'\n\toption apply_config_path '{}'\n\toption apply_lkg_path '{}'\n\toption apply_apply_cmd '/bin/true'\n\toption apply_health_cmd '/bin/true'\n\toption apply_rollback_cmd '/bin/true'\n\toption apply_timeout_ms '5000'\n",
+            live.display(), lkg.display()
+        ),
+    );
+    let out = Command::new(bin())
+        .args([
+            "recover",
+            "--json",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--state-dir",
+            state.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"result\":\"rolled_back\""), "{text}");
+    assert_eq!(std::fs::read_to_string(&live).unwrap(), previous);
+    assert_eq!(std::fs::read_to_string(&lkg).unwrap(), previous);
+    assert!(!state.join("apply-pending.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut data = data.to_vec();
+    let bit_len = (data.len() as u64) * 8;
+    data.push(0x80);
+    while data.len() % 64 != 56 {
+        data.push(0);
+    }
+    data.extend_from_slice(&bit_len.to_be_bytes());
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    for chunk in data.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+#[test]
 fn apply_is_refused_until_apply_enabled_is_set() {
     let dir = temp_dir("applydisabled");
     let target = dir.join("desync.conf");

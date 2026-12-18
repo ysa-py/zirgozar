@@ -13,12 +13,20 @@ import (
 	"time"
 )
 
-// OAuth App device flow. `offline_access` opts this sign-in in to an expiring
-// access token plus a rotating refresh token. GitHub Apps do not accept scopes;
-// this helper explicitly uses the OAuth App device flow documented by GitHub.
-const deviceScope = "repo workflow offline_access"
+// Two distinct GitHub authorization models share the device grant. A GitHub
+// App uses only `offline_access` (permissions come from the App registration);
+// a legacy OAuth App uses the traditional scopes. They are never relabeled as
+// each other.
+const (
+	AuthProviderGitHubApp = "github_app_device_flow"
+	AuthProviderLegacy    = "legacy_oauth_app"
+)
+
+const deviceScopeLegacy = "repo workflow offline_access"
+const deviceScopeGitHubApp = "offline_access"
 
 type deviceStartOptions struct {
+	Provider  string
 	Label     string
 	ClientID  string
 	StateDir  string
@@ -41,6 +49,17 @@ func oauthSecretPath(stateDir, label string) string {
 	return filepath.Join(stateDir, "oauth-"+label+".secret.json")
 }
 
+func normalizeAuthProvider(p string) (string, error) {
+	switch strings.TrimSpace(p) {
+	case "", AuthProviderGitHubApp:
+		return AuthProviderGitHubApp, nil
+	case AuthProviderLegacy:
+		return AuthProviderLegacy, nil
+	default:
+		return "", fmt.Errorf("unsupported authentication provider")
+	}
+}
+
 func validClientID(id string) bool {
 	if id == "" || len(id) > 100 {
 		return false
@@ -57,8 +76,15 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 	if !validLabel(opts.Label) {
 		return nil, fmt.Errorf("invalid account label")
 	}
+	provider, providerErr := normalizeAuthProvider(opts.Provider)
+	if providerErr != nil {
+		return nil, providerErr
+	}
 	if !validClientID(opts.ClientID) {
-		return nil, fmt.Errorf("the OAuth client ID is missing or not valid")
+		if provider == AuthProviderGitHubApp {
+			return nil, fmt.Errorf("the GitHub App client ID is missing or not valid")
+		}
+		return nil, fmt.Errorf("the OAuth App client ID is missing or not valid")
 	}
 	if opts.StateDir == "" {
 		return nil, fmt.Errorf("state directory is required")
@@ -85,15 +111,26 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 		return nil, fmt.Errorf("invalid target branch")
 	}
 	publicPath := oauthPublicPath(opts.StateDir, opts.Label)
-	status := &OAuthStatus{Label: opts.Label, Status: "starting"}
+	status := &OAuthStatus{Label: opts.Label, Status: "starting", AuthProvider: provider}
 
 	deviceURL := githubBase + "/login/device/code"
 	tokenURL := githubBase + "/login/oauth/access_token"
-	client := &http.Client{Timeout: 20 * time.Second}
-	code, body, err := formRequest(client, deviceURL, url.Values{
+	paths, pathErr := pathManagerFromEnv()
+	if pathErr != nil {
+		status.Status = "failed"
+		status.ErrorCode = "connectivity_config_invalid"
+		status.Error = "GT_PATHS_JSON is invalid; no request was sent"
+		_ = saveOAuthStatus(publicPath, status)
+		return status, pathErr
+	}
+	scope := deviceScopeGitHubApp
+	if provider == AuthProviderLegacy {
+		scope = deviceScopeLegacy
+	}
+	code, body, err := doFormRequest(paths, nil, deviceURL, url.Values{
 		"client_id": {opts.ClientID},
-		"scope":     {deviceScope},
-	})
+		"scope":     {scope},
+	}, 2)
 	if err != nil {
 		c, msg := classifyTransport(err)
 		status.Status = "failed"
@@ -136,6 +173,7 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 	}
 	secret := &oauthSecret{
 		Version:      1,
+		AuthProvider: provider,
 		Label:        opts.Label,
 		ClientID:     opts.ClientID,
 		DeviceCode:   device.DeviceCode,
@@ -161,6 +199,7 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 		return status, err
 	}
 	status.Status = "pending"
+	status.AuthProvider = provider
 	status.UserCode = device.UserCode
 	status.VerificationURI = verifyURI
 	status.ExpiresIn = device.ExpiresIn
@@ -190,7 +229,18 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 	if err := json.Unmarshal(raw, &secret); err != nil || secret.DeviceCode == "" || secret.ClientID == "" {
 		return nil, fmt.Errorf("the pending authorization state is corrupt")
 	}
-	status := &OAuthStatus{Label: opts.Label, Status: "pending"}
+	// Pending OAuth App secrets written before the provider field existed are
+	// legacy accounts; they are not silently reinterpreted as GitHub Apps.
+	provider := secret.AuthProvider
+	if provider == "" {
+		provider = AuthProviderLegacy
+	}
+	provider, providerErr := normalizeAuthProvider(provider)
+	if providerErr != nil {
+		return nil, fmt.Errorf("the pending authorization provider is not supported")
+	}
+	secret.AuthProvider = provider
+	status := &OAuthStatus{Label: opts.Label, Status: "pending", AuthProvider: provider}
 	if existing, err := os.ReadFile(publicPath); err == nil {
 		var prev OAuthStatus
 		if json.Unmarshal(existing, &prev) == nil {
@@ -200,7 +250,14 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 			status.Interval = prev.Interval
 		}
 	}
-	client := &http.Client{Timeout: 20 * time.Second}
+	paths, pathErr := pathManagerFromEnv()
+	if pathErr != nil {
+		status.Status = "failed"
+		status.ErrorCode = "connectivity_config_invalid"
+		status.Error = "GT_PATHS_JSON is invalid; no request was sent"
+		_ = saveOAuthStatus(publicPath, status)
+		return status, pathErr
+	}
 	interval := secret.Interval
 	if interval <= 0 {
 		interval = 5
@@ -222,11 +279,11 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 			_ = saveOAuthStatus(publicPath, status)
 			return status, fmt.Errorf("poll window elapsed")
 		}
-		code, body, err := formRequest(client, secret.TokenURL, url.Values{
+		code, body, err := doFormRequest(paths, nil, secret.TokenURL, url.Values{
 			"client_id":   {secret.ClientID},
 			"device_code": {secret.DeviceCode},
 			"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
-		})
+		}, 1)
 		if err != nil {
 			c, msg := classifyTransport(err)
 			// A network failure is not an authorization failure: keep the
@@ -276,7 +333,7 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 				status.RefreshTokenExpiresAt = refreshExpiresAt
 			}
 			if err := storeOAuthTokenPairMeta(secret.TokenDir, opts.Label, tokenResp.AccessToken, refresh, expiresAt, refreshExpiresAt, tokenPairMeta{
-				ClientID: secret.ClientID, TokenURL: secret.TokenURL, APIBase: secret.APIBase,
+				AuthProvider: secret.AuthProvider, ClientID: secret.ClientID, TokenURL: secret.TokenURL, APIBase: secret.APIBase,
 			}); err != nil {
 				status.Status = "failed"
 				status.ErrorCode = "token_store_failed"
@@ -285,6 +342,7 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 				return status, err
 			}
 			status.Status = "authorized"
+			status.AuthProvider = secret.AuthProvider
 			// A fresh authorization clears any old reauthorization marker.
 			_ = os.Remove(journalPath(secret.TokenDir, opts.Label))
 			_ = os.Remove(filepath.Join(secret.StateDir, "token-"+opts.Label+".json"))
@@ -367,7 +425,11 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 		case "device_flow_disabled":
 			status.Status = "failed"
 			status.ErrorCode = "device_flow_disabled"
-			status.Error = "device flow is not enabled for this OAuth app"
+			if secret.AuthProvider == AuthProviderGitHubApp {
+				status.Error = "device flow is not enabled in this GitHub App registration; enable Device Flow in the App settings"
+			} else {
+				status.Error = "device flow is not enabled for this OAuth App"
+			}
 			_ = saveOAuthStatus(publicPath, status)
 			_ = os.Remove(secretPath)
 			return status, fmt.Errorf("device flow disabled")
@@ -436,9 +498,10 @@ func storeOAuthToken(tokenDir, label, token string) error {
 // tokenPairMeta is non-secret metadata needed to refresh a device-flow token
 // later. The token endpoint and public client ID are not credentials.
 type tokenPairMeta struct {
-	ClientID string `json:"client_id,omitempty"`
-	TokenURL string `json:"token_url,omitempty"`
-	APIBase  string `json:"api_base,omitempty"`
+	AuthProvider string `json:"auth_provider,omitempty"`
+	ClientID     string `json:"client_id,omitempty"`
+	TokenURL     string `json:"token_url,omitempty"`
+	APIBase      string `json:"api_base,omitempty"`
 }
 
 // tokenPair is the canonical, atomically replaced credential generation. The
@@ -446,6 +509,7 @@ type tokenPairMeta struct {
 // callers, but readers prefer this generation file.
 type tokenPair struct {
 	Version          int    `json:"version"`
+	AuthProvider     string `json:"auth_provider,omitempty"`
 	Label            string `json:"label"`
 	Generation       int64  `json:"generation"`
 	AccessToken      string `json:"access_token"`
@@ -573,6 +637,9 @@ func storeOAuthTokenPairLocked(tokenDir, label, token, refresh string, expiresAt
 	var generation int64 = 1
 	if old, err := readTokenPair(tokenDir, label); err == nil {
 		generation = old.Generation + 1
+		if meta.AuthProvider == "" {
+			meta.AuthProvider = old.AuthProvider
+		}
 		if meta.ClientID == "" {
 			meta.ClientID = old.ClientID
 		}
@@ -584,7 +651,7 @@ func storeOAuthTokenPairLocked(tokenDir, label, token, refresh string, expiresAt
 		}
 	}
 	pair := &tokenPair{
-		Version: 1, Label: label, Generation: generation, AccessToken: token,
+		Version: 1, AuthProvider: meta.AuthProvider, Label: label, Generation: generation, AccessToken: token,
 		RefreshToken: refresh, ExpiresAt: expiresAt, RefreshExpiresAt: refreshExpiresAt,
 		ClientID: meta.ClientID, TokenURL: meta.TokenURL, APIBase: meta.APIBase,
 	}

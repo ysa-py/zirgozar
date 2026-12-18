@@ -536,6 +536,8 @@ return view.extend({
 		/* OAuth device flow and automatic provisioning. The client ID is a public
 		 * identifier; no client secret is stored on the router and the access
 		 * token is never shown in this page. */
+		var oauthProviderIn = input('gt-oauth_provider', live.oauth_provider || 'github_app_device_flow', 'text');
+		var githubAppClientIn = input('gt-github_app_client_id', live.github_app_client_id || '', 'text');
 		var oauthClientIn = input('gt-oauth_client_id', live.oauth_client_id || '', 'text');
 		var oauthLabelIn = input('gt-oauth_label', '', 'text');
 		var provFields = [
@@ -543,7 +545,9 @@ return view.extend({
 			[ 'provision_branch', _('Target branch (empty = repository default)'), live.provision_branch ]
 		];
 		var provRows = [
-			line(_('OAuth client ID (public; no client secret is stored)'), oauthClientIn),
+			line(_('Authentication provider (github_app_device_flow or legacy_oauth_app)'), oauthProviderIn),
+			line(_('GitHub App client ID (public; scope offline_access only; no private key)'), githubAppClientIn),
+			line(_('Legacy OAuth App client ID (public; used only by legacy_oauth_app)'), oauthClientIn),
 			line(_('Account label for the new GitHub account'), oauthLabelIn)
 		];
 		provFields.forEach(function(f) {
@@ -573,8 +577,22 @@ return view.extend({
 						say(message, _('The label may only hold letters, digits, dots, - and _.'), true);
 						return null;
 					}
-					var clientId = txt('gt-oauth_client_id');
-					var chain = act('set', { section: 'rotation', option: 'oauth_client_id', value: clientId })
+					var provider = txt('gt-oauth_provider');
+					if (provider !== 'github_app_device_flow' && provider !== 'legacy_oauth_app') {
+						say(message, _('Authentication provider must be github_app_device_flow or legacy_oauth_app.'), true);
+						return null;
+					}
+					var appClientId = txt('gt-github_app_client_id');
+					var legacyClientId = txt('gt-oauth_client_id');
+					var chain = act('set', { section: 'rotation', option: 'oauth_provider', value: provider })
+						.then(function(r) {
+							if (!r || !truthy(r.ok)) throw new Error(errorText(r));
+							return act('set', { section: 'rotation', option: 'github_app_client_id', value: appClientId });
+						})
+						.then(function(r) {
+							if (!r || !truthy(r.ok)) throw new Error(errorText(r));
+							return act('set', { section: 'rotation', option: 'oauth_client_id', value: legacyClientId });
+						})
 						.then(function(r) {
 							if (!r || !truthy(r.ok)) throw new Error(errorText(r));
 							return act('oauth-start', { label: label });

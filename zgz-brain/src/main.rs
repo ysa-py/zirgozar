@@ -153,7 +153,10 @@ fn print_help() {
            reset             Reset learned state (classifier, bandit, tuner)\n  \
            export            Export a redacted JSON snapshot of current state\n  \
            safe-mode         Enter global safe mode (stops adaptive changes)\n  \
-           daemon            Opt-in probe loop (only when brain.enabled=1)\n  \
+                      recover           Independent startup LKG recovery (ignores brain.enabled/apply_enabled)\
+  \
+           daemon            Opt-in probe loop (only when brain.enabled=1)\
+n  \
            doctor            Local checks (use --fix or quick-fix for safe repairs)\n  \
            quick-fix         Safe local repairs: state dir, temp files, bad snapshot\n  \
            snapshot          Save a checksummed copy of current state (--out PATH)\n  \
@@ -262,20 +265,57 @@ fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     }
 }
 
+fn recover_transaction(cfg: &BrainConfig, engine: &mut Engine) -> Option<ApplyStatus> {
+    let acfg = cfg.apply_config();
+    if !acfg.is_configured() || !acfg.is_valid() {
+        return None;
+    }
+    let _ = zgz_brain::state::ensure_private_dir(Path::new(&cfg.state_dir));
+    let mut backend = apply::FileBackend;
+    apply::recover_pending(&mut backend, &acfg, &mut engine.safety, now_secs())
+}
+
+fn run_recover(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    let (mut engine, _) = load_engine(cfg)?;
+    // Recovery runs regardless of brain.enabled and apply_enabled, probes,
+    // targets or network state.
+    let status = recover_transaction(cfg, &mut engine);
+    let mut store = StateStore::new(state_path(cfg));
+    let save_error = store.save_if_changed(&engine.to_json()).err();
+    if opts.json {
+        let mut j = Value::obj();
+        j.set(
+            "result",
+            Value::Str(
+                status
+                    .as_ref()
+                    .map(|s| s.as_str().to_string())
+                    .unwrap_or_else(|| "none".into()),
+            ),
+        );
+        j.set("safe_mode", Value::Bool(engine.safe_mode()));
+        j.set(
+            "save_error",
+            save_error
+                .map(|e| Value::Str(e.to_string()))
+                .unwrap_or(Value::Null),
+        );
+        println!("{}", privacy::redact_json(&j).to_json_string());
+    } else if let Some(status) = status {
+        println!("recovery result: {}", status.as_str());
+    } else {
+        println!("recovery result: none");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     let (mut engine, restored) = load_engine(cfg)?;
     let acfg = cfg.apply_config();
-    if cfg.apply_enabled {
-        let _ = zgz_brain::state::ensure_private_dir(Path::new(&cfg.state_dir));
-    }
     // Recover any unconfirmed transaction from a crash or reboot before
-    // considering a new adaptive change.
-    let recovered = if cfg.apply_enabled && cfg.enabled {
-        let mut backend = apply::FileBackend;
-        apply::recover_pending(&mut backend, &acfg, &mut engine.safety, now_secs())
-    } else {
-        None
-    };
+    // considering a new adaptive change. This is independent of brain.enabled
+    // and apply_enabled.
+    let recovered = recover_transaction(cfg, &mut engine);
     let status = if let Some(status) = recovered {
         status
     } else if !cfg.apply_enabled {
@@ -293,7 +333,10 @@ fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
             now_secs(),
         )
     };
-    let committed = matches!(status, ApplyStatus::Committed { .. });
+    let committed = matches!(
+        status,
+        ApplyStatus::Committed { .. } | ApplyStatus::RecoveredCommitted { .. }
+    );
     let mut store = StateStore::new(state_path(cfg));
     let save_error = store.save_if_changed(&engine.to_json()).err();
     if opts.json {
@@ -321,6 +364,23 @@ fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
 }
 
 fn run_daemon(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
+    // Run independent startup recovery before the enabled gate.
+    {
+        let (mut engine, _) = load_engine(cfg)?;
+        let recovery = recover_transaction(cfg, &mut engine);
+        if let Some(status) = recovery {
+            let mut store = StateStore::new(state_path(cfg));
+            let _ = store.save_if_changed(&engine.to_json());
+            if opts.json {
+                let mut j = Value::obj();
+                j.set("recovery", Value::Str(status.as_str().to_string()));
+                j.set("safe_mode", Value::Bool(engine.safe_mode()));
+                println!("{}", privacy::redact_json(&j).to_json_string());
+            } else {
+                println!("startup recovery: {}", status.as_str());
+            }
+        }
+    }
     if !cfg.enabled {
         if opts.json {
             let mut j = Value::obj();
@@ -608,6 +668,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         "apply" => run_apply(&opts, &cfg),
+        "recover" => run_recover(&opts, &cfg),
         "daemon" => run_daemon(&opts, &cfg),
         "doctor" => run_doctor(&opts, &cfg),
         "snapshot" => run_snapshot(&opts, &cfg),

@@ -216,8 +216,62 @@ func decodeMessage(body []byte) string {
 	return text
 }
 
-// permissionScope maps a failed step to the GitHub permission that the
-// operation needs, so the error message names the exact missing permission.
+// permissionPreflight names the endpoint-specific permission and corrective
+// action for a step. GitHub App permissions come from the App registration and
+// the user's existing access; OAuth/PAT scopes are not used for GitHub Apps.
+type permissionRequirement struct {
+	Operation          string `json:"operation"`
+	RequiredPermission string `json:"required_permission"`
+	Granted            string `json:"granted"`
+	CorrectiveAction   string `json:"corrective_action"`
+	SafeRetry          bool   `json:"safe_retry"`
+}
+
+func permissionPreflight(step, provider string) permissionRequirement {
+	p := permissionRequirement{Operation: step, Granted: "denied_or_not_granted"}
+	switch step {
+	case "identity":
+		p.RequiredPermission = "Metadata: read"
+		p.CorrectiveAction = "Grant Metadata read on the GitHub App and authorize the account; retry is safe."
+		p.SafeRetry = true
+	case "repository":
+		p.RequiredPermission = "Administration: write (POST /user/repos), Metadata: read (GET /repos)"
+		p.CorrectiveAction = "Grant Administration write on the GitHub App in App settings, then retry; repository creation reconciles existing state first."
+		p.SafeRetry = true
+	case "contents":
+		p.RequiredPermission = "Contents: write and Workflows: write (workflow file)"
+		p.CorrectiveAction = "Grant Contents write and Workflows write on the GitHub App; file deployment is idempotent."
+		p.SafeRetry = true
+	case "secret":
+		p.RequiredPermission = "Secrets: write (Actions secrets)"
+		p.CorrectiveAction = "Grant Secrets write on the GitHub App; the secret PUT is not blindly replayed (check sync marker first)."
+		p.SafeRetry = false
+	case "variable":
+		p.RequiredPermission = "Variables: write (Actions variables)"
+		p.CorrectiveAction = "Grant Variables write on the GitHub App; the variable update is idempotent."
+		p.SafeRetry = true
+	case "workflow":
+		p.RequiredPermission = "Actions: read (list workflows)"
+		p.CorrectiveAction = "Grant Actions read on the GitHub App and ensure the workflow is active."
+		p.SafeRetry = true
+	case "verification":
+		p.RequiredPermission = "Actions: write (workflow dispatch) and Actions: read (run status)"
+		p.CorrectiveAction = "Grant Actions write on the GitHub App; do not redispatch until the prior run ID is reconciled."
+		p.SafeRetry = false
+	default:
+		p.RequiredPermission = step
+		p.CorrectiveAction = "Check the GitHub App registration and repository permissions."
+		p.SafeRetry = false
+	}
+	if provider == AuthProviderGitHubApp {
+		p.RequiredPermission = "GitHub App permission: " + p.RequiredPermission
+	}
+	return p
+}
+
+// permissionScope maps a failed step to the stable error-code suffix used by
+// existing tests and status values. The human-readable endpoint permission is
+// carried by permissionPreflight.
 func permissionScope(step string) string {
 	switch step {
 	case "identity":
@@ -256,8 +310,9 @@ func apiFailure(step string, status int, body []byte) *apiError {
 			base.Code = "organization_restricted"
 			base.Message = "the organization policy blocks this operation: " + msg
 		} else {
+			p := permissionPreflight(step, "")
 			base.Code = "missing_permission_" + permissionScope(step)
-			base.Message = fmt.Sprintf("GitHub refused the %s operation (needs the %s permission): %s", step, permissionScope(step), msg)
+			base.Message = fmt.Sprintf("GitHub refused the %s operation (needs %s): %s. %s", step, p.RequiredPermission, msg, p.CorrectiveAction)
 		}
 	default:
 		base.Code = "github_api_error"

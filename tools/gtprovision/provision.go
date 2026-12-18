@@ -136,6 +136,14 @@ func failState(st *State, path, step, code, message string) *State {
 	st.Step = step
 	st.ErrorCode = code
 	st.Error = message
+	if strings.HasPrefix(code, "missing_permission") {
+		p := permissionPreflight(step, st.AuthProvider)
+		st.RequiredPermission = p.RequiredPermission
+		st.CorrectiveAction = p.CorrectiveAction
+	} else {
+		st.RequiredPermission = ""
+		st.CorrectiveAction = ""
+	}
 	_ = saveState(path, st)
 	return st
 }
@@ -199,6 +207,11 @@ func runProvision(opts provisionOptions) (*State, error) {
 		return failState(st, path, "token", "token_file_invalid", msg), err
 	}
 
+	provider := AuthProviderLegacy
+	if pair, perr := readTokenPair(filepath.Dir(opts.TokenFile), opts.Label); perr == nil && pair.AuthProvider != "" {
+		provider = pair.AuthProvider
+	}
+	st.AuthProvider = provider
 	api := newAPIClient(opts.APIBase, token, opts.Label)
 	api.onRetry = func(attempt int, reason string) {
 		st.Step = "retry"
@@ -383,6 +396,15 @@ func runProvision(opts provisionOptions) (*State, error) {
 		code, msg := apiErrorCode(err)
 		return failState(st, path, "secret", code, msg), err
 	}
+	gen := int64(1)
+	if pair, perr := readTokenPair(filepath.Dir(opts.TokenFile), opts.Label); perr == nil {
+		gen = pair.Generation
+	}
+	lockStateDir := opts.StateDir
+	if lockStateDir == "" {
+		lockStateDir = filepath.Dir(path)
+	}
+	recordSecretSynced(lockStateDir, opts.Label, gen)
 	st.SecretConfigured = true
 	st.State = StateSecretVerified
 	_ = saveState(path, st)

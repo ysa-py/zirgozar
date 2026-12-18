@@ -3,9 +3,12 @@
 `zgz-gt-provision` is the small Go helper behind the LuCI **Connect GitHub
 account** and **automatic provisioning** flow. It has three jobs:
 
-1. **OAuth App device flow** (official GitHub flow, public client ID only, no
-   client secret on the router): request the device code with
-   `repo workflow offline_access`, show `user_code` and
+1. **GitHub App device flow by default** (`github_app_device_flow`; official
+   GitHub flow, public App client ID only, no App private key on the router).
+   It requests only `offline_access`; permissions come from the GitHub App
+   registration. The legacy `legacy_oauth_app` provider remains selectable and
+   requests `repo workflow offline_access` with a separate OAuth App client ID;
+   old pending state/tokens without a provider stay legacy. Show `user_code` and
    `https://github.com/login/device`, poll until the account owner approves, and
    store the access token, rotating refresh token and both expiry timestamps in
    `/etc/zirgozar/gt-tokens/<label>.pair` (canonical versioned generation, mode

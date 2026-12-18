@@ -115,6 +115,8 @@ set_default rotation.provision_repo gh-tunnel
 set_default rotation.provision_branch ''
 set_default rotation.provision_enable_rotation 1
 set_default rotation.provision_verify_run 1
+set_default rotation.oauth_provider github_app_device_flow
+set_default rotation.github_app_client_id ''
 set_default rotation.oauth_client_id ''
 set_default rotation.github_paths_json ''
 set_default rotation.local_rr "$BIN_DIR/gt-rotate-local-rr.sh"

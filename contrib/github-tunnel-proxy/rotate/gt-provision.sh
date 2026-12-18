@@ -252,12 +252,30 @@ run_device_worker() {
 	lock_acquire "$_lock" || { log "authorization already running for a label"; exit 0; }
 	trap 'lock_release "$_lock"' EXIT INT TERM
 	_bin="$(prov_bin)"
-	_client_id="$(opt oauth_client_id '')"
-	if [ -z "$_client_id" ]; then
-		write_failed_oauth "$_dir" "$_label" "oauth_client_not_configured" \
-			"the OAuth client ID is not configured; save it in the GitHub Tunnel page first" || true
-		exit 1
-	fi
+	_provider="$(opt oauth_provider github_app_device_flow)"
+	case "$_provider" in
+		github_app_device_flow)
+			_client_id="$(opt github_app_client_id '')"
+			if [ -z "$_client_id" ]; then
+				write_failed_oauth "$_dir" "$_label" "github_app_not_configured" \
+					"the GitHub App client ID is not configured; register a GitHub App with Device Flow and save its public client ID first" || true
+				exit 1
+			fi
+			;;
+		legacy_oauth_app)
+			_client_id="$(opt oauth_client_id '')"
+			if [ -z "$_client_id" ]; then
+				write_failed_oauth "$_dir" "$_label" "oauth_client_not_configured" \
+					"the OAuth App client ID is not configured; save it in the GitHub Tunnel page first" || true
+				exit 1
+			fi
+			;;
+		*)
+			write_failed_oauth "$_dir" "$_label" "invalid_auth_provider" \
+				"oauth_provider must be github_app_device_flow or legacy_oauth_app" || true
+			exit 1
+			;;
+	esac
 	if [ ! -x "$_bin" ]; then
 		write_failed_oauth "$_dir" "$_label" "provision_helper_missing" \
 			"the provisioning helper zgz-gt-provision is not installed; reinstall the zirgozar package" || true
@@ -275,7 +293,7 @@ run_device_worker() {
 	fi
 	if [ -z "$_exp" ] || [ "$_exp" -le "$_now" ]; then
 		# shellcheck disable=SC2086
-		"$_bin" device-start -label "$_label" -client-id "$_client_id" \
+		"$_bin" device-start -provider "$_provider" -label "$_label" -client-id "$_client_id" \
 			-state-dir "$_dir" -token-dir "$_tok" \
 			-github-base "$GITHUB_BASE" -api-base "$API_BASE" "$@" >/dev/null 2>&1 || exit 1
 	fi

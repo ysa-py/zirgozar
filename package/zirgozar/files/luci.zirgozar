@@ -1939,6 +1939,8 @@ method_gtrotate() {
 	json_add_string "provision_branch" "$(gt_opt rotation provision_branch '')"
 	json_add_boolean "provision_enable_rotation" "$([ "$(gt_opt rotation provision_enable_rotation 1)" != 0 ] && echo 1 || echo 0)"
 	json_add_boolean "provision_verify_run" "$([ "$(gt_opt rotation provision_verify_run 1)" != 0 ] && echo 1 || echo 0)"
+	json_add_string "oauth_provider" "$(gt_opt rotation oauth_provider github_app_device_flow)"
+	json_add_string "github_app_client_id" "$(gt_opt rotation github_app_client_id '')"
 	json_add_string "oauth_client_id" "$(gt_opt rotation oauth_client_id '')"
 	json_add_boolean "provision_present" "$([ -x "$GT_PROVISION" ] && echo 1 || echo 0)"
 
@@ -2239,10 +2241,16 @@ gt_check_setting() {
 					fi
 					GT_NORM="$_cv"
 					;;
-				oauth_client_id)
+				oauth_provider)
+					case "$_cv" in
+						github_app_device_flow|legacy_oauth_app) GT_NORM="$_cv" ;;
+						*) GT_WHY="oauth_provider must be github_app_device_flow or legacy_oauth_app"; return 1 ;;
+					esac
+					;;
+				github_app_client_id|oauth_client_id)
 					if [ -n "$_cv" ]; then
-						case "$_cv" in [!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) GT_WHY="oauth_client_id may hold only letters, digits, _, . and - (max 100)"; return 1 ;; esac
-						[ "${#_cv}" -le 100 ] || { GT_WHY="oauth_client_id is longer than 100 characters"; return 1; }
+						case "$_cv" in [!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) GT_WHY="$_co may hold only letters, digits, _, . and - (max 100)"; return 1 ;; esac
+						[ "${#_cv}" -le 100 ] || { GT_WHY="$_co is longer than 100 characters"; return 1; }
 					fi
 					GT_NORM="$_cv"
 					;;
@@ -2524,8 +2532,18 @@ method_gtrotate_action() {
 		oauth-start)
 			label="$(gt_trim "$label")"
 			gt_valid_label "$label" || { fail 'the label may only hold letters, digits, dots, - and _ and must start with a letter or digit'; return 0; }
-			_client_id="$(gt_opt rotation oauth_client_id '')"
-			[ -n "$_client_id" ] || { fail 'the OAuth client ID is not configured; save it below before connecting an account'; return 0; }
+			_provider="$(gt_opt rotation oauth_provider github_app_device_flow)"
+			case "$_provider" in
+				github_app_device_flow)
+					_client_id="$(gt_opt rotation github_app_client_id '')"
+					[ -n "$_client_id" ] || { fail 'the GitHub App client ID is not configured; register a GitHub App with Device Flow and save its public client ID below'; return 0; }
+					;;
+				legacy_oauth_app)
+					_client_id="$(gt_opt rotation oauth_client_id '')"
+					[ -n "$_client_id" ] || { fail 'the legacy OAuth App client ID is not configured; save it below before connecting an account'; return 0; }
+					;;
+				*) fail 'oauth_provider must be github_app_device_flow or legacy_oauth_app'; return 0 ;;
+			esac
 			[ -x "$GT_PROVISION" ] || { fail 'the provisioning worker is not installed'; return 0; }
 			if gt_lock_busy "$_state_dir/device-$label.lock"; then
 				fail 'authorization is already running for this label'

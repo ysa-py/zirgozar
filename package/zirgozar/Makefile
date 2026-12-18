@@ -88,6 +88,7 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/zirgozar-server.init $(1)/etc/init.d/zirgozar-server
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.init $(1)/etc/init.d/zirgozar-killswitch
 	$(INSTALL_BIN) ./files/zirgozar-brain.init $(1)/etc/init.d/zirgozar-brain
+	$(INSTALL_BIN) ./files/zirgozar-brain-recover.init $(1)/etc/init.d/zirgozar-brain-recover
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/firewall
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.hotplug $(1)/etc/hotplug.d/firewall/90-zirgozar-killswitch
 
@@ -317,6 +318,8 @@ bounded 15 /usr/libexec/zgz-router schedule sync >/dev/null 2>&1 || true
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 /etc/init.d/zirgozar-killswitch enable >/dev/null 2>&1
+# Independent startup LKG recovery runs regardless of brain.enabled.
+/etc/init.d/zirgozar-brain-recover enable >/dev/null 2>&1
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 /usr/libexec/zgz-rules ks apply >/dev/null 2>&1

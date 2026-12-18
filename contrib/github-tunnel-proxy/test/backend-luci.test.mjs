@@ -708,11 +708,23 @@ test("luci backend end-to-end: oauth-start requires a configured client id and r
   try {
     const noClient = rig.action({ action: "oauth-start", label: "alpha" });
     assert.equal(noClient.json && noClient.json.ok, false);
-    assert.match(noClient.json.error, /OAuth client ID is not configured/);
-    const set = rig.action({ action: "set", section: "rotation", option: "oauth_client_id", value: "Iv1.testclientid" });
+    assert.match(noClient.json.error, /GitHub App client ID is not configured/);
+    const set = rig.action({ action: "set", section: "rotation", option: "github_app_client_id", value: "Iv23appclientid" });
     assert.equal(set.json && set.json.ok, true, JSON.stringify(set.json));
-    const bad = rig.action({ action: "set", section: "rotation", option: "oauth_client_id", value: "bad id" });
+    const bad = rig.action({ action: "set", section: "rotation", option: "github_app_client_id", value: "bad id" });
     assert.equal(bad.json && bad.json.ok, false);
+    const badProvider = rig.action({ action: "set", section: "rotation", option: "oauth_provider", value: "oauth_app" });
+    assert.equal(badProvider.json && badProvider.json.ok, false);
+    // Legacy OAuth App remains selectable with its own client ID, never mixed.
+    const legacySet = rig.action({ action: "set", section: "rotation", option: "oauth_provider", value: "legacy_oauth_app" });
+    assert.equal(legacySet.json && legacySet.json.ok, true, JSON.stringify(legacySet.json));
+    const legacyNoClient = rig.action({ action: "oauth-start", label: "alpha" });
+    assert.equal(legacyNoClient.json && legacyNoClient.json.ok, false);
+    assert.match(legacyNoClient.json.error, /legacy OAuth App client ID is not configured/);
+    const legacyClient = rig.action({ action: "set", section: "rotation", option: "oauth_client_id", value: "Iv1.testclientid" });
+    assert.equal(legacyClient.json && legacyClient.json.ok, true, JSON.stringify(legacyClient.json));
+    const backToApp = rig.action({ action: "set", section: "rotation", option: "oauth_provider", value: "github_app_device_flow" });
+    assert.equal(backToApp.json && backToApp.json.ok, true, JSON.stringify(backToApp.json));
     const badRepo = rig.action({ action: "set", section: "rotation", option: "provision_repo", value: "../escape" });
     assert.equal(badRepo.json && badRepo.json.ok, false);
     const start = rig.action({ action: "oauth-start", label: "alpha" });
@@ -742,6 +754,8 @@ test("gt-provision worker: runs the helper without argv credentials, writes prec
     "zirgozar_gt_rotate.rotation.provision_branch": "main",
     "zirgozar_gt_rotate.rotation.provision_enable_rotation": "1",
     "zirgozar_gt_rotate.rotation.provision_verify_run": "1",
+    "zirgozar_gt_rotate.rotation.oauth_provider": "github_app_device_flow",
+    "zirgozar_gt_rotate.rotation.github_app_client_id": "Iv23appclientid",
     "zirgozar_gt_rotate.rotation.oauth_client_id": "Iv1.testclientid",
   })) writeFileSync(join(uciDir, k), v);
   const TOKEN = "unit-test-alpha-credential-0123456789";
@@ -791,7 +805,7 @@ exit 0
     assert.equal(dev.status, 0, dev.stderr);
     const path = join(provDir, "oauth-alpha.json");
     assert.equal(JSON.parse(readFileSync(path, "utf8")).status, "pending");
-    assert.ok(readFileSync(calls, "utf8").includes("device-start -label alpha -client-id Iv1.testclientid"));
+    assert.ok(readFileSync(calls, "utf8").includes("device-start -provider github_app_device_flow -label alpha -client-id Iv23appclientid"));
     assert.ok(existsSync(calls + ".poll"), "device-poll runs after device-start");
 
     // Missing helper gives an actionable state, not a silent success.

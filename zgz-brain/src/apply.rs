@@ -169,6 +169,7 @@ impl ApplyConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApplyStatus {
     Committed { candidate: DesyncParams },
+    RecoveredCommitted { reason: String },
     RolledBack { verified: bool, reason: String },
     ValidationFailed,
     ApplyFailed,
@@ -183,6 +184,7 @@ impl ApplyStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
             ApplyStatus::Committed { .. } => "committed",
+            ApplyStatus::RecoveredCommitted { .. } => "committed_recovered",
             ApplyStatus::RolledBack { verified: true, .. } => "rolled_back",
             ApplyStatus::RolledBack {
                 verified: false, ..
@@ -418,7 +420,9 @@ impl Drop for ApplyFileLock {
 #[derive(Debug, Clone)]
 struct PendingJournal {
     version: u64,
+    state: String,
     operation: String,
+    backup_lkg_path: String,
     config_path: String,
     lkg_path: String,
     stage_path: String,
@@ -439,7 +443,9 @@ impl PendingJournal {
     fn to_value(&self) -> Value {
         let mut o = Value::obj();
         o.set("version", Value::Num(self.version as f64));
+        o.set("state", Value::Str(self.state.clone()));
         o.set("operation", Value::Str(self.operation.clone()));
+        o.set("backup_lkg_path", Value::Str(self.backup_lkg_path.clone()));
         o.set("config_path", Value::Str(self.config_path.clone()));
         o.set("lkg_path", Value::Str(self.lkg_path.clone()));
         o.set("stage_path", Value::Str(self.stage_path.clone()));
@@ -476,11 +482,16 @@ impl PendingJournal {
         if sha256::hex_digest(previous.as_bytes()) != previous_sha256 {
             return None;
         }
+        let state = s("state").unwrap_or_else(|| "PENDING_CONFIRM".to_string());
+        let lkg_path = s("lkg_path")?;
+        let backup_lkg_path = s("backup_lkg_path").unwrap_or_else(|| format!("{lkg_path}.prev"));
         Some(PendingJournal {
             version,
+            state,
             operation: s("operation")?,
+            backup_lkg_path,
             config_path: s("config_path")?,
-            lkg_path: s("lkg_path")?,
+            lkg_path,
             stage_path: s("stage_path")?,
             previous,
             previous_sha256,
@@ -597,9 +608,21 @@ pub fn apply_tuned_clock<B: ApplyBackend>(
             return ApplyStatus::ReadFailed("baseline LKG verification failed".into());
         }
     }
+    // Keep an independent copy of the verified previous baseline until the
+    // commit outcome is durable. The commit-intent phase overwrites only the
+    // primary LKG, so a failed confirmation or crash can still roll back.
+    let backup_lkg_path = format!("{lkg_path}.prev");
+    if backend.write_atomic(&backup_lkg_path, &previous).is_err()
+        || backend.read(&backup_lkg_path).ok().flatten().as_deref() != Some(previous.as_str())
+    {
+        let _ = backend.remove(&backup_lkg_path);
+        clear_pending(safety);
+        return ApplyStatus::ReadFailed("cannot store independent previous LKG baseline".into());
+    }
 
     let next = candidate_text(&candidate);
     if let Err(e) = backend.write_atomic(&stage_path, &next) {
+        let _ = backend.remove(&backup_lkg_path);
         clear_pending(safety);
         return ApplyStatus::ReadFailed(format!("cannot stage candidate: {e}"));
     }
@@ -610,6 +633,7 @@ pub fn apply_tuned_clock<B: ApplyBackend>(
             || backend.read(&cfg.config_path).ok().flatten().as_deref() != Some(previous.as_str())
         {
             let _ = backend.remove(&stage_path);
+            let _ = backend.remove(&backup_lkg_path);
             clear_pending(safety);
             return ApplyStatus::ValidationFailed;
         }
@@ -617,7 +641,9 @@ pub fn apply_tuned_clock<B: ApplyBackend>(
 
     let mut journal = PendingJournal {
         version: 1,
+        state: "CANDIDATE_STAGED".into(),
         operation: id,
+        backup_lkg_path: backup_lkg_path.clone(),
         config_path: cfg.config_path.clone(),
         lkg_path: lkg_path.clone(),
         stage_path: stage_path.clone(),
@@ -637,35 +663,61 @@ pub fn apply_tuned_clock<B: ApplyBackend>(
     // here on is recovered by `recover_pending`.
     if let Err(e) = save_journal(backend, &journal_path, &journal) {
         let _ = backend.remove(&stage_path);
+        let _ = backend.remove(&backup_lkg_path);
         clear_pending(safety);
         return ApplyStatus::ReadFailed(format!("cannot write pending journal: {e}"));
     }
+
+    let rollback_now = |backend: &mut B,
+                        safety: &mut Safety,
+                        journal: &mut PendingJournal,
+                        allow_new_sha: Option<&str>,
+                        clock: &mut dyn ConfirmClock|
+     -> (bool, String) {
+        journal.state = "ROLLBACK_REQUIRED".into();
+        let _ = save_journal(backend, &journal_path, journal);
+        let verified = restore(backend, cfg, &previous, true, allow_new_sha);
+        if verified {
+            journal.state = "ROLLBACK_VERIFIED".into();
+            let _ = save_journal(backend, &journal_path, journal);
+        }
+        finish_transaction(
+            backend,
+            &journal_path,
+            &stage_path,
+            &backup_lkg_path,
+            verified,
+        );
+        safety.record_rollback(verified, clock.now());
+        let reason = if verified {
+            "rollback verified".into()
+        } else {
+            "rollback could not be verified; safe mode entered".into()
+        };
+        (verified, reason)
+    };
 
     // Atomic activation of the validated candidate.
     if backend.write_atomic(&cfg.config_path, &next).is_err()
         || backend.read(&cfg.config_path).ok().flatten().as_deref() != Some(next.as_str())
     {
-        let verified = restore(backend, cfg, &previous, false);
-        let _ = backend.remove(&journal_path);
-        let _ = backend.remove(&stage_path);
-        safety.record_rollback(verified, clock.now());
+        let _ = rollback_now(backend, safety, &mut journal, None, clock);
+        return ApplyStatus::ApplyFailed;
+    }
+    journal.state = "CANDIDATE_ACTIVE".into();
+    if let Err(_e) = save_journal(backend, &journal_path, &journal) {
+        let _ = rollback_now(backend, safety, &mut journal, None, clock);
         return ApplyStatus::ApplyFailed;
     }
 
     if backend.run(&cfg.apply_cmd, cfg.timeout_ms) != Ok(true) {
-        let verified = restore(backend, cfg, &previous, true);
-        finish_transaction(
-            backend,
-            &journal_path,
-            &stage_path,
-            verified && !safety.safe_mode,
-        );
-        safety.record_rollback(verified, clock.now());
+        let _ = rollback_now(backend, safety, &mut journal, None, clock);
         return ApplyStatus::ApplyFailed;
     }
 
     // Enter PENDING_CONFIRM with repeated independent health checks during the
     // configured window. One successful check is never enough.
+    journal.state = "PENDING_CONFIRM".into();
     let mut all_ok = true;
     let checks_result = confirm_health(backend, cfg, &next, deadline, clock, &mut journal);
     if checks_result.is_err() {
@@ -675,54 +727,121 @@ pub fn apply_tuned_clock<B: ApplyBackend>(
         all_ok = false;
     }
     if !all_ok {
-        let verified = restore(backend, cfg, &previous, true);
-        finish_transaction(backend, &journal_path, &stage_path, verified);
+        let (verified, _) = rollback_now(backend, safety, &mut journal, None, clock);
         let reason = if clock.now() >= deadline {
             "confirmation window expired without repeated healthy checks"
         } else {
             "health check failed inside the confirmation window"
         };
-        safety.record_rollback(verified, clock.now());
         return ApplyStatus::RolledBack {
             verified,
             reason: reason.into(),
         };
     }
 
-    // Persist the new LKG, verify it, and only then confirm. LKG write failure
-    // can never be reported as COMMITTED.
+    // Two-phase commit: HEALTHY_READY -> COMMIT_INTENT (prepare new LKG and
+    // confirm) -> COMMITTED journal. The independent previous baseline stays
+    // available until the committed journal state is durable.
+    for state in ["HEALTHY_READY", "COMMIT_INTENT"] {
+        journal.state = state.into();
+        if let Err(_e) = save_journal(backend, &journal_path, &journal) {
+            let (verified, _) = rollback_now(backend, safety, &mut journal, None, clock);
+            return ApplyStatus::RolledBack {
+                verified,
+                reason: format!("cannot record {state} journal state"),
+            };
+        }
+    }
+    let candidate_sha = journal.candidate_sha256.clone();
     let new_lkg_ok = backend.write_atomic(&lkg_path, &next).is_ok()
         && matches!(backend.read(&lkg_path), Ok(Some(v)) if v == next);
     if !new_lkg_ok {
-        let verified = restore(backend, cfg, &previous, true);
-        finish_transaction(backend, &journal_path, &stage_path, verified);
-        safety.record_rollback(verified, clock.now());
+        let (verified, _) = rollback_now(
+            backend,
+            safety,
+            &mut journal,
+            Some(candidate_sha.as_str()),
+            clock,
+        );
         return ApplyStatus::RolledBack {
             verified,
             reason: "could not durably store the new LKG".into(),
         };
     }
     if let Err(e) = safety.confirm(clock.now()) {
-        let verified = restore(backend, cfg, &previous, true);
-        finish_transaction(backend, &journal_path, &stage_path, verified);
-        safety.record_rollback(verified, clock.now());
+        let (verified, _) = rollback_now(
+            backend,
+            safety,
+            &mut journal,
+            Some(candidate_sha.as_str()),
+            clock,
+        );
         return ApplyStatus::RolledBack {
             verified,
             reason: format!("confirmation rejected: {e}"),
         };
     }
-    finish_transaction(backend, &journal_path, &stage_path, true);
+    journal.state = "COMMITTED".into();
+    if let Err(e) = save_journal(backend, &journal_path, &journal) {
+        let (verified, _) = rollback_now(
+            backend,
+            safety,
+            &mut journal,
+            Some(candidate_sha.as_str()),
+            clock,
+        );
+        return ApplyStatus::RolledBack {
+            verified,
+            reason: format!("cannot durably record committed journal state: {e}"),
+        };
+    }
+    // A delete failure must not silently become a commit: either the journal
+    // is gone or the durable COMMITTED journal remains readable for startup
+    // finalization. Only then can this report COMMITTED.
+    if !finish_committed(backend, &journal_path, &stage_path, &backup_lkg_path) {
+        let (verified, _) = rollback_now(
+            backend,
+            safety,
+            &mut journal,
+            Some(candidate_sha.as_str()),
+            clock,
+        );
+        return ApplyStatus::RolledBack {
+            verified,
+            reason: "committed journal finalization could not be proven durable".into(),
+        };
+    }
     ApplyStatus::Committed { candidate }
+}
+
+fn finish_committed<B: ApplyBackend>(
+    backend: &mut B,
+    journal_path: &str,
+    stage_path: &str,
+    backup_path: &str,
+) -> bool {
+    let removed = backend.remove(journal_path).is_ok();
+    let _ = backend.remove(stage_path);
+    let _ = backend.remove(backup_path);
+    if removed {
+        return true;
+    }
+    matches!(
+        backend.read(journal_path),
+        Ok(Some(raw)) if PendingJournal::from_text(&raw).map(|j| j.state == "COMMITTED").unwrap_or(false)
+    )
 }
 
 fn finish_transaction<B: ApplyBackend>(
     backend: &mut B,
     journal_path: &str,
     stage_path: &str,
+    backup_path: &str,
     verified: bool,
 ) {
     if verified {
         let _ = backend.remove(journal_path);
+        let _ = backend.remove(backup_path);
     }
     let _ = backend.remove(stage_path);
 }
@@ -761,18 +880,39 @@ fn confirm_health<B: ApplyBackend>(
 
 /// Restore and independently verify rollback proof. A missing/corrupt LKG or
 /// unreadable current configuration is never accepted as a verified rollback.
+/// `expected_new_sha` permits the exact new candidate written during commit
+/// intent to be replaced from the verified independent previous baseline; any
+/// other LKG content is corruption and fails closed. Commands are always taken
+/// from the current trusted ApplyConfig, never from the journal.
 fn restore<B: ApplyBackend>(
     backend: &mut B,
     cfg: &ApplyConfig,
     previous: &str,
     run_rollback_cmd: bool,
+    expected_new_sha: Option<&str>,
 ) -> bool {
     let lkg_path = cfg.lkg_path();
-    // The LKG file must already exist and match the previous baseline byte for
-    // byte. A missing or corrupted LKG is never repaired and accepted as proof
-    // of rollback: fail closed into safe mode instead.
-    if backend.read(&lkg_path).ok().flatten().as_deref() != Some(previous) {
-        return false;
+    let backup_path = format!("{lkg_path}.prev");
+    let backup = backend.read(&backup_path).ok().flatten();
+    if let Some(b) = backup.as_deref() {
+        if b != previous {
+            return false;
+        }
+    }
+    let lkg = backend.read(&lkg_path).ok().flatten();
+    if lkg.as_deref() != Some(previous) {
+        let is_our_new_lkg = match (lkg.as_deref(), expected_new_sha) {
+            (Some(current), Some(expected)) => sha256::hex_digest(current.as_bytes()) == expected,
+            _ => false,
+        };
+        if !(is_our_new_lkg && backup.as_deref() == Some(previous)) {
+            return false;
+        }
+        if backend.write_atomic(&lkg_path, previous).is_err()
+            || backend.read(&lkg_path).ok().flatten().as_deref() != Some(previous)
+        {
+            return false;
+        }
     }
     if backend.write_atomic(&cfg.config_path, previous).is_err() {
         return false;
@@ -789,12 +929,18 @@ fn restore<B: ApplyBackend>(
     if backend.read(&lkg_path).ok().flatten().as_deref() != Some(previous) {
         return false;
     }
+    if let Some(b) = backend.read(&backup_path).ok().flatten() {
+        if b != previous {
+            return false;
+        }
+    }
     matches!(backend.health(&cfg.health_cmd, cfg.timeout_ms), Ok(true))
 }
 
 /// Startup recovery for a pending journal left by a crash, power loss or
-/// router reboot. An unconfirmed transaction is always restored to its
-/// verified previous baseline before the journal is cleared.
+/// router reboot. An unconfirmed transaction is restored to its verified
+/// previous baseline; a transaction whose COMMITTED/ROLLBACK_VERIFIED journal
+/// is durable is finalized without rolling back a committed configuration.
 pub fn recover_pending<B: ApplyBackend>(
     backend: &mut B,
     cfg: &ApplyConfig,
@@ -817,12 +963,24 @@ pub fn recover_pending<B: ApplyBackend>(
         }
     };
     let journal = match PendingJournal::from_text(&raw) {
-        Some(j) if j.config_path == cfg.config_path && j.deadline >= j.started_at => j,
+        Some(j)
+            if j.config_path == cfg.config_path
+                && j.lkg_path == cfg.lkg_path()
+                && j.stage_path == cfg.stage_path()
+                && j.apply_cmd == cfg.apply_cmd
+                && j.health_cmd == cfg.health_cmd
+                && j.rollback_cmd == cfg.rollback_cmd
+                && j.timeout_ms == cfg.timeout_ms
+                && j.deadline >= j.started_at =>
+        {
+            j
+        }
         _ => {
             safety.enter_safe_mode();
             return Some(ApplyStatus::RolledBack {
                 verified: false,
-                reason: "pending journal is corrupt or does not match this configuration".into(),
+                reason: "pending journal is corrupt or does not match the trusted configuration"
+                    .into(),
             });
         }
     };
@@ -831,15 +989,100 @@ pub fn recover_pending<B: ApplyBackend>(
         Err(e) => return Some(ApplyStatus::SafetyBlocked(e)),
     };
     let _lock = lock;
-    let verified = restore(backend, cfg, &journal.previous, true);
-    finish_transaction(backend, &journal_path, &journal.stage_path, verified);
+    let lkg_path = cfg.lkg_path();
+    let backup_path = journal.backup_lkg_path.clone();
+    let candidate_matches = |backend: &mut B, path: &str| {
+        backend
+            .read(path)
+            .ok()
+            .flatten()
+            .map(|v| sha256::hex_digest(v.as_bytes()) == journal.candidate_sha256)
+            .unwrap_or(false)
+    };
+    if journal.state == "COMMITTED" {
+        if candidate_matches(backend, &cfg.config_path) && candidate_matches(backend, &lkg_path) {
+            finish_transaction(
+                backend,
+                &journal_path,
+                &journal.stage_path,
+                &backup_path,
+                true,
+            );
+            clear_pending(safety);
+            return Some(ApplyStatus::RecoveredCommitted {
+                reason: format!("finalized committed transaction {}", journal.operation),
+            });
+        }
+        safety.enter_safe_mode();
+        return Some(ApplyStatus::RolledBack {
+            verified: false,
+            reason: "committed journal does not match the committed configuration/LKG".into(),
+        });
+    }
+    if journal.state == "ROLLBACK_VERIFIED" {
+        let previous_ok = backend.read(&cfg.config_path).ok().flatten().as_deref()
+            == Some(journal.previous.as_str())
+            && backend.read(&lkg_path).ok().flatten().as_deref() == Some(journal.previous.as_str());
+        if previous_ok {
+            finish_transaction(
+                backend,
+                &journal_path,
+                &journal.stage_path,
+                &backup_path,
+                true,
+            );
+            clear_pending(safety);
+            safety.record_rollback(true, now);
+            return Some(ApplyStatus::RolledBack {
+                verified: true,
+                reason: format!("finalized verified rollback {}", journal.operation),
+            });
+        }
+        safety.enter_safe_mode();
+        return Some(ApplyStatus::RolledBack {
+            verified: false,
+            reason: "verified rollback journal does not match the restored configuration".into(),
+        });
+    }
+    let _ = save_journal(
+        backend,
+        &journal_path,
+        &PendingJournal {
+            state: "ROLLBACK_REQUIRED".into(),
+            ..journal.clone()
+        },
+    );
+    let verified = restore(
+        backend,
+        cfg,
+        &journal.previous,
+        true,
+        Some(journal.candidate_sha256.as_str()),
+    );
+    if verified {
+        let _ = save_journal(
+            backend,
+            &journal_path,
+            &PendingJournal {
+                state: "ROLLBACK_VERIFIED".into(),
+                ..journal.clone()
+            },
+        );
+    }
+    finish_transaction(
+        backend,
+        &journal_path,
+        &journal.stage_path,
+        &backup_path,
+        verified,
+    );
     clear_pending(safety);
     safety.record_rollback(verified, now);
     Some(ApplyStatus::RolledBack {
         verified,
         reason: format!(
-            "recovered unconfirmed transaction {} ({} health checks, deadline {})",
-            journal.operation, journal.health_checks, journal.deadline
+            "recovered unconfirmed transaction {} in state {} ({} health checks, deadline {})",
+            journal.operation, journal.state, journal.health_checks, journal.deadline
         ),
     })
 }
@@ -864,6 +1107,7 @@ mod tests {
         fail_health_after_apply: bool,
         fail_health_always: bool,
         fail_new_lkg: bool,
+        fail_remove_journal: bool,
         tamper_lkg_on_rollback: bool,
         applied: bool,
         seen_validate_content: Option<String>,
@@ -884,6 +1128,9 @@ mod tests {
             Ok(())
         }
         fn remove(&mut self, path: &str) -> Result<(), String> {
+            if self.fail_remove_journal && path.ends_with("pending.json") {
+                return Err("simulated journal remove failure".into());
+            }
             self.files.remove(path);
             Ok(())
         }
@@ -1244,6 +1491,8 @@ mod tests {
         let candidate = "split_pos=36\n".to_string();
         let journal = PendingJournal {
             version: 1,
+            state: "PENDING_CONFIRM".into(),
+            backup_lkg_path: format!("{}.prev", c.lkg_path()),
             operation: "desync:test".into(),
             config_path: c.config_path.clone(),
             lkg_path: c.lkg_path(),
@@ -1289,6 +1538,193 @@ mod tests {
             }
         ));
         assert!(s2.safe_mode);
+    }
+
+    struct OvershootClock {
+        t: u64,
+        over: u64,
+    }
+
+    impl ConfirmClock for OvershootClock {
+        fn now(&mut self) -> u64 {
+            self.t
+        }
+        fn sleep(&mut self, secs: u64) {
+            self.t = self.t.saturating_add(secs).saturating_add(self.over);
+        }
+    }
+
+    #[test]
+    fn failed_safety_confirm_rolls_back_with_independent_previous_lkg() {
+        let mut t = Tuner::new();
+        let mut s = safety();
+        let mut b = MemBackend::default();
+        b.files
+            .insert("/tmp/desync.conf".into(), "original\n".into());
+        let c = cfg();
+        // The clock overshoots the confirmation deadline, so safety.confirm
+        // must reject. Commit-intent already wrote the new LKG, but the
+        // independent previous baseline must still make rollback possible.
+        let mut clock = OvershootClock { t: 100, over: 1 };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
+        assert!(
+            matches!(out, ApplyStatus::RolledBack { verified: true, .. }),
+            "failed confirmation must roll back, got {out:?}"
+        );
+        assert_eq!(
+            b.files.get("/tmp/desync.conf").map(String::as_str),
+            Some("original\n")
+        );
+        assert_eq!(
+            b.files.get(&c.lkg_path()).map(String::as_str),
+            Some("original\n")
+        );
+        assert!(!s.safe_mode);
+        assert!(!b.files.contains_key(&c.journal_path()));
+        assert!(!b.files.contains_key(&format!("{}.prev", c.lkg_path())));
+    }
+
+    #[test]
+    fn journal_cleanup_failure_after_commit_is_finalized_not_rolled_back() {
+        let mut t = Tuner::new();
+        let mut s = safety();
+        let mut b = MemBackend {
+            fail_remove_journal: true,
+            ..Default::default()
+        };
+        b.files
+            .insert("/tmp/desync.conf".into(), "original\n".into());
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
+        assert!(matches!(out, ApplyStatus::Committed { .. }), "{out:?}");
+        let committed = b.files.get(&c.config_path).cloned().unwrap_or_default();
+        assert!(committed.contains("split_pos=36"));
+        assert!(
+            b.files.contains_key(&c.journal_path()),
+            "journal should remain committed"
+        );
+        // Simulated reboot: cleanup works now. Recovery must finalize the
+        // committed transaction, not roll it back.
+        b.fail_remove_journal = false;
+        let mut s2 = safety();
+        let out2 = recover_pending(&mut b, &c, &mut s2, 500).expect("committed recovery");
+        assert!(
+            matches!(out2, ApplyStatus::RecoveredCommitted { .. }),
+            "expected committed finalization, got {out2:?}"
+        );
+        assert_eq!(
+            b.files.get(&c.config_path).map(String::as_str),
+            Some(committed.as_str())
+        );
+        assert_eq!(
+            b.files.get(&c.lkg_path()).map(String::as_str),
+            Some(committed.as_str())
+        );
+        assert!(!b.files.contains_key(&c.journal_path()));
+        assert!(!s2.safe_mode);
+    }
+
+    #[test]
+    fn crash_during_commit_intent_rolls_back_from_independent_lkg() {
+        let c = cfg();
+        let previous = "original\n".to_string();
+        let candidate = "split_pos=36\n".to_string();
+        let backup = format!("{}.prev", c.lkg_path());
+        let journal = PendingJournal {
+            version: 1,
+            state: "COMMIT_INTENT".into(),
+            backup_lkg_path: backup.clone(),
+            operation: "desync:test".into(),
+            config_path: c.config_path.clone(),
+            lkg_path: c.lkg_path(),
+            stage_path: c.stage_path(),
+            previous: previous.clone(),
+            previous_sha256: sha256::hex_digest(previous.as_bytes()),
+            candidate_sha256: sha256::hex_digest(candidate.as_bytes()),
+            apply_cmd: c.apply_cmd.clone(),
+            health_cmd: c.health_cmd.clone(),
+            rollback_cmd: c.rollback_cmd.clone(),
+            timeout_ms: c.timeout_ms,
+            started_at: 100,
+            deadline: 280,
+            health_checks: 6,
+            last_health_ok: true,
+        };
+        let mut b = MemBackend::default();
+        b.files.insert(c.config_path.clone(), candidate.clone());
+        b.files.insert(c.lkg_path(), candidate);
+        b.files.insert(backup.clone(), previous.clone());
+        save_journal(&mut b, &c.journal_path(), &journal).unwrap();
+        let mut s = safety();
+        let out = recover_pending(&mut b, &c, &mut s, 500).expect("commit-intent recovery");
+        assert!(
+            matches!(out, ApplyStatus::RolledBack { verified: true, .. }),
+            "{out:?}"
+        );
+        assert_eq!(
+            b.files.get(&c.config_path).map(String::as_str),
+            Some(previous.as_str())
+        );
+        assert_eq!(
+            b.files.get(&c.lkg_path()).map(String::as_str),
+            Some(previous.as_str())
+        );
+        assert!(!b.files.contains_key(&backup));
+        assert!(!b.files.contains_key(&c.journal_path()));
+        assert!(!s.safe_mode);
+    }
+
+    #[test]
+    fn journal_with_tampered_commands_or_paths_fails_closed() {
+        let c = cfg();
+        let previous = "original\n";
+        let candidate = "split_pos=36\n";
+        let journal = PendingJournal {
+            version: 1,
+            state: "PENDING_CONFIRM".into(),
+            backup_lkg_path: format!("{}.prev", c.lkg_path()),
+            operation: "desync:test".into(),
+            config_path: c.config_path.clone(),
+            lkg_path: c.lkg_path(),
+            stage_path: c.stage_path(),
+            previous: previous.into(),
+            previous_sha256: sha256::hex_digest(previous.as_bytes()),
+            candidate_sha256: sha256::hex_digest(candidate.as_bytes()),
+            apply_cmd: "/bin/evil".into(),
+            health_cmd: c.health_cmd.clone(),
+            rollback_cmd: c.rollback_cmd.clone(),
+            timeout_ms: c.timeout_ms,
+            started_at: 100,
+            deadline: 280,
+            health_checks: 2,
+            last_health_ok: true,
+        };
+        let mut b = MemBackend::default();
+        b.files.insert(c.config_path.clone(), candidate.into());
+        b.files.insert(c.lkg_path(), previous.into());
+        save_journal(&mut b, &c.journal_path(), &journal).unwrap();
+        let mut s = safety();
+        let out = recover_pending(&mut b, &c, &mut s, 500).expect("tampered journal");
+        assert!(
+            matches!(
+                out,
+                ApplyStatus::RolledBack {
+                    verified: false,
+                    ..
+                }
+            ),
+            "{out:?}"
+        );
+        assert!(s.safe_mode);
+        assert!(b.commands.is_empty(), "untrusted journal command executed");
+        assert_eq!(
+            b.files.get(&c.config_path).map(String::as_str),
+            Some(candidate)
+        );
     }
 
     #[test]

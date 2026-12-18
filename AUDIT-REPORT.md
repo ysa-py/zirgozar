@@ -1,5 +1,23 @@
 # Zirgozar forensic audit report
 
+## 2026-12-18 pass (starting commit `fa8615d`)
+
+New findings GT-192..GT-200 and open items O-101..O-112 are in
+`docs/BUG_LEDGER.md`. Fixed and locally tested: GitHub App vs OAuth App device
+flow and legacy compatibility; unified OAuth/refresh path transport with
+fail-closed invalid paths; Linux `SO_BINDTODEVICE` interface binding; refresh
+anti-replay; secret-sync generation marker and public-state read fix; permission
+preflight; two-phase LKG commit with independent previous baseline; durable
+committed/rollback journal finalization; independent recovery CLI and boot init
+service. Still open and not represented as complete: real GitHub App
+registration/provisioning (O-101), per-core adapters O-102 NOT IMPLEMENTED,
+live router paths O-103 partial, OpenWrt/QEMU/physical/router verification
+O-104/O-112 blocked, live ISP probes O-105 blocked, scanners O-106 not run,
+legacy state migration O-108 not implemented, App installation-token
+architecture O-109 partial, secondary remote provider O-111 not implemented.
+
+## Earlier scope
+
 Scope of this report: changes on branch `freebuff/b8e12996595447d31dfc1ea7`
 (commit baseline `d685df5`), covering the adaptive engine (`zgz-brain`), its
 UCI/rpcd/LuCI integration, the GitHub Tunnel provisioning helper

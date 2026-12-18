@@ -1,6 +1,17 @@
 # Zirgozar status
 
 Branch: `freebuff/b8e12996595447d31dfc1ea7`
+Starting commit for this pass: `fa8615d38e8878b5adb0b8b87a9988799ea869dc`.
+
+## 2026-12-18 pass
+
+- Implemented GitHub App device-flow provider (`github_app_device_flow`, only `offline_access`), explicit legacy OAuth compatibility, unified OAuth/refresh path transport, `SO_BINDTODEVICE` interface binding, refresh anti-replay, secret-sync generation marker, permission preflight, two-phase LKG commit with independent previous baseline, committed/rollback journal finalization, independent CLI/boot recovery and package init service.
+- Local checks on this runner: `tools/gtprovision`: `gofmt -l .` clean, `go vet ./...`, `go test -race -count=1 ./...` pass (37 tests). `zgz-brain`: `cargo fmt`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` pass (133 library + 15 CLI tests). Node focused suite: `npm run check` and 67/67 tests in rotate, rotate-hardening, backend-luci and policy pass.
+- Full `contrib/github-tunnel-proxy` `npm test`: **115/115 passed, exit 0**. Full repository `sh test/run.sh`: **EXIT=0** (all suites; about 27 min on this runner; skipped only checks that require unavailable Xray/ucode/root/network-namespace/OpenWrt tools). No real GitHub App registration/approval, OpenWrt/QEMU/procd boot, live router interfaces or physical router were available. Core adapters remain O-102 NOT IMPLEMENTED; secondary remote provider remains O-111 NOT IMPLEMENTED.
+
+## Earlier verification notes
+
+Branch: `freebuff/b8e12996595447d31dfc1ea7`
 Last verified local commit before this change set: `d685df5`.
 
 ## Verified on real hardware
