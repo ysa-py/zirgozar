@@ -1064,7 +1064,7 @@ func (p *Provisioner) process(job *ProvisionJob) {
 	if job.RotateConfigured {
 		task.Config.Rotate = job.Rotate
 	}
-	if job.Branch != "" {
+	if job.BranchConfigured || job.Branch != "" {
 		task.Config.Branch = job.Branch
 	}
 	var failure *GitHubError
