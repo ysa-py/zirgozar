@@ -37,8 +37,15 @@ Follow-up branch `fix/zirgozar-pr22-production-completion` is based on PR #22 (s
 | github_paths_json | Parsed by the restored Go path manager; up to eight explicit direct/proxy/VPN/interface paths | REIMPLEMENTED | Probe, health, scoring, cooldown, hysteresis and recovery ported; latest Go CI still pending. |
 | Direct/proxy/VPN/interface path selection | Per-path transport, Linux interface binding, independent probe/state and scoring | IMPLEMENTED / CI PENDING | Regression tests added; real OpenWrt interface binding and network failover remain NOT_TESTED. |
 | Legacy UCI provisioning settings | Mapped into current backend and procd worker | REIMPLEMENTED | Node static wiring regression was added; CI result pending at time of update. |
-| Old zgz-gt-provision CLI | Current zgz-gt-crypto github family; new connectivity diagnostic | REPLACED / PARTIAL | Device-start, device-poll and refresh aliases remain absent; connectivity command is restored. |
+| Old zgz-gt-provision CLI | Packaged argv[0]-selected alias to current zgz-gt-crypto binary; durable account-scoped worker | REIMPLEMENTED (constrained) | Device-start, device-poll, refresh, provision, connectivity and version; tests added, latest Go CI queued. Unsafe overrides, OAuth App conversion and Actions-secret refresh are rejected. |
 | Remote OAuth/App revoke | Local state disconnect only | MISSING | Owner-managed GitHub authorized application revocation remains manual. |
 | Router data plane | No complete authenticated session-fetch/forwarding client | MISSING | Separate policy-permitted endpoint and end-to-end router client are required. |
 
 The full classification is in docs/PR21-PR23-FEATURE-PARITY.md. This table supersedes any broad claim in older matrix rows that PR #21 provisioning has full feature parity.
+
+
+## Compatibility and release evidence refresh — 2026-12-19
+
+The constrained legacy executable alias and account-scoped local refresh have been implemented in source and packaged through `package/zirgozar/Makefile`. The worker persists per-job configuration, and tests cover safe PAT import, source preservation, token overwrite refusal and rejected legacy secret synchronization. `REMOTE_APP_REVOKE` remains MISSING; the old Actions-secret refresh contract is INTENTIONALLY_RETIRED. The actual router-side tunnel data plane remains MISSING.
+
+Current branch/evidence head at review: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`. Relevant CI runs were queued, not passed: Go `50404855160`, runner `50404855206`, package `50404855128`, Rust `50404855151`, fuzz `50404855148`, coverage `50404855144`, CodeQL `50404855120`. See `docs/RELEASE-EVIDENCE.md` for exact ancestry and test classification.
