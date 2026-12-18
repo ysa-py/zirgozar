@@ -42,7 +42,7 @@ The current UCI section is zirgozar_gt_rotate.rotation. A minimal example is:
     uci commit zirgozar_gt_rotate
     /etc/init.d/zirgozar-gt-provision restart
 
-The current transport accepts one explicit trusted proxy or one bound interface. It does not implement PR #21's multi-path scoring and failover. If github_paths_json is nonempty, network commands fail closed with a migration diagnostic; the worker does not silently ignore the prior path policy.
+The current transport supports up to eight explicit direct/proxy/VPN/interface candidates through github_paths_json. Each path is independently probed and scored, with cooldown, hysteresis and recovery. github_proxy or github_interface may be added as the current high-priority path. Remote proxy URLs must use HTTPS; HTTP is permitted only for loopback. Linux interface/VPN paths use SO_BINDTODEVICE and fail closed if binding is unavailable. Invalid JSON, duplicate keys or more than eight paths are rejected. The zgz-gt-crypto github connectivity command probes and reports all configured paths.
 
 ## Device Flow and account identity
 
@@ -70,7 +70,7 @@ The final item is not implemented by this integration.
 
 ## Legacy configuration
 
-See MIGRATION.md and docs/PR21-PR23-FEATURE-PARITY.md. The implementation imports only legacy token pairs explicitly marked github_app_device_flow and preserves the source pair. legacy_oauth_app requires a new authorization. Prior repository, branch, visibility, auto-provision and state-directory settings are bridged to the current worker. Old multi-path JSON is forwarded and rejected safely because the current client is single-path.
+See MIGRATION.md and docs/PR21-PR23-FEATURE-PARITY.md. The implementation imports only legacy token pairs explicitly marked github_app_device_flow and preserves the source pair. legacy_oauth_app requires a new authorization. Prior repository, branch, visibility, auto-provision and state-directory settings are bridged to the current worker. Old multi-path JSON is parsed and actively used by the restored current path manager; see the path-selection limits and safety contract above.
 
 ## Secrets, disconnect and revocation
 

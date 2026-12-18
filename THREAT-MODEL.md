@@ -42,3 +42,10 @@ Scope: changes in `fix/zirgozar-pr22-production-completion` on top of PR #22; ex
 ## Security residual status
 
 The old standalone workstation propagator and its older Git credential behavior remain a separate opt-in legacy tool. The current router Go path does not call it, but that does not resolve its standalone risk. It must be hardened or explicitly deprecated in a separate reviewed change. Live permission testing, remote App revocation and target-device filesystem/race behavior remain unverified.
+
+
+## Multi-path transport safety update — 2026-12-19
+
+The earlier fail-closed-only behavior for GT_PATHS_JSON has been superseded by a path manager port. Controls include a maximum of eight explicitly configured candidates, duplicate-key/size validation, HTTPS-only remote proxies (plain HTTP only for loopback), masked proxy credentials, no automatic redirect following, per-path probe timeout, bounded GET/HEAD retries, and no automatic replay of API writes or OAuth/refresh POSTs. Linux interface/VPN paths use SO_BINDTODEVICE; unsupported platforms fail closed.
+
+The multi-path implementation has regression tests, but latest-head Go CI was queued after a syntax error was repaired in 984fb674d577516e3945154a129dc6ccd19861b4. Do not label it CI_VERIFIED until the exact tested head passes. Live path failover, proxy privacy, and interface binding on the target router remain NOT_TESTED.

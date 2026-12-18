@@ -109,3 +109,28 @@ No local shell/Go/Rust runtime was available through the GitHub connector in thi
 - PR #21 multi-path manager behavior remains missing; current helper is single-path and deliberately fails closed on legacy JSON.
 - Remote GitHub App grant revocation and direct legacy CLI aliases remain missing.
 - The router-side authenticated session client and end-to-end VPN data plane remain missing.
+
+
+## Multi-path GitHub transport port — 2026-12-19
+
+### Implementation changes
+- Ported PR #21 path selection, health, score, failure threshold, cooldown, hysteresis and recovery into tools/gtcrypto/connectivity.go.
+- Added Linux SO_BINDTODEVICE helper and a non-Linux fail-closed implementation.
+- Connected per-path transport selection to both GitHub API and OAuth.
+- Added safe bounded cross-path retry only for idempotent GET/HEAD API operations. Mutating API requests and OAuth/refresh POSTs are not replayed automatically.
+- Added zgz-gt-crypto github connectivity.
+- Restricted remote proxy URLs to HTTPS, permitting HTTP only on loopback; sanitize proxy credentials in public status/diagnostics.
+- Added regression coverage for TLS probes, proxy credentials, scoring/hysteresis/cooldown/recovery, path failover, API/OAuth transport and malformed path config.
+
+### CI failures observed and corrections
+- Migration-test CI initially failed the Go formatting gate; corrected in bad3878a779cf03b139d8a65ac48530c2c57cca7.
+- Go compile gate then found a missing os import in an interim guard; fixed in 7abd7f3b24e5b9b0f2ab589ac430d77e831959bf.
+- First multipath CI run failed Go parsing at connectivity.go because the safeProxy declaration was omitted during source insertion. The exact source location was fixed in 984fb674d577516e3945154a129dc6ccd19861b4.
+- At last check for 984fb674..., its Go and all other current commit workflows were queued. No final-head Go pass is claimed.
+
+### Classification
+- Multi-path source: IMPLEMENTED.
+- Multi-path regression suite: IMPLEMENTED / NOT_TESTED ON FINAL HEAD.
+- Multi-path CI: BLOCKED pending queued Go helper gate.
+- Router-side data plane: MISSING.
+- Real network and physical OpenWrt validation: NOT_TESTED.
