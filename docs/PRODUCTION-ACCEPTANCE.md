@@ -9,8 +9,8 @@ This document defines acceptance from evidence, not intent. A compiled binary, m
 
 | Gate | Required evidence | Current status | Reason / next proof |
 |---|---|---|---|
-| PR #22 history preservation | Live ancestry compare | IMPLEMENTED | PR #23 is six commits ahead and zero behind PR #22. |
-| PR #21 feature parity | Source-level matrix and regression tests | PARTIAL / BLOCKED | Multi-path manager and connectivity command have been reimplemented; remote revocation, old CLI aliases and old Actions-secret refresh behavior remain gaps. |
+| PR #22 history preservation | Live ancestry compare | IMPLEMENTED | Live comparison at evidence snapshot 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197: PR #23 is 71 commits ahead and zero behind PR #22; PR #22 HEAD is the merge base. |
+| PR #21 feature parity | Source-level matrix and regression tests | PARTIAL / BLOCKED | Multi-path manager and connectivity command are reimplemented. A constrained zgz-gt-provision compatibility shim now covers Device Flow start, account-scoped poll/refresh, PAT import, provisioning and connectivity. Remote authorization revocation remains missing; Actions-secret refresh is intentionally retired. |
 | GitHub App Device Flow | Device flow test plus explicit owner consent | MOCK_GITHUB_VERIFIED / REAL_GITHUB_VERIFIED: BLOCKED | Local fake-server tests pass historically; no live owner authorization was performed. |
 | Stable account identity | GitHub numeric ID check and duplicate prevention | MOCK_GITHUB_VERIFIED | Live owner/account identity has not been exercised. |
 | Private repository provisioning | Actual owner-authorized API create/discover, ownership and visibility proof | MOCK_GITHUB_VERIFIED / REAL_GITHUB_VERIFIED: BLOCKED | No live GitHub App authorization. |
@@ -18,7 +18,7 @@ This document defines acceptance from evidence, not intent. A compiled binary, m
 | Actions secret/variables | Correct per-repo encryption and preservation | MOCK_GITHUB_VERIFIED | App mode does not require legacy PAT pool secret; real permission scopes not exercised. |
 | Workflow correlation | Exact request ID, branch, run, jobs and named step | MOCK_GITHUB_VERIFIED | Real workflow dispatch/result not observed. |
 | Queue persistence/recovery | Locking, atomic writes, reboot/process restart tests on OpenWrt | UNIT_TESTED / MOCK_VERIFIED | Host tests exist; target filesystem/reboot lifecycle not tested. |
-| Multi-path GitHub API transport | Independent direct/proxy/VPN/interface health, scores, cooldown, hysteresis, recovery | IMPLEMENTED / NOT_TESTED ON FINAL HEAD | Restored in tools/gtcrypto/connectivity.go; regression tests are present but final Go CI after the syntax correction is queued. |
+| Multi-path GitHub API transport | Independent direct/proxy/VPN/interface health, scores, cooldown, hysteresis, recovery | IMPLEMENTED / NOT_TESTED ON FINAL HEAD | Restored in tools/gtcrypto/connectivity.go; regression tests are present. CI for the latest evidence head 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 was queued at the time of this update. |
 | Router session acquisition client | Authenticated TLS client, envelope retrieval, bounds, expiry, retries | NOT_TESTED / MISSING | No production router-side session-fetch client is present. |
 | Session cryptography | Independent X25519/HKDF/AES-GCM vector and negative tests | UNIT_TESTED | This validates envelope primitives only, not a tunnel. |
 | Durable replay state | Persistent nonce/request reservation and crash-safe state machine | NOT_TESTED / MISSING | No complete deployable client protocol exists. |
@@ -40,7 +40,7 @@ NOT_PRODUCTION_READY
 
 Why:
 1. The supported router-side traffic data plane is missing, not merely awaiting a credential.
-2. Remote App authorization revocation and some direct legacy CLI compatibility remain incomplete.
+2. Remote GitHub App authorization revocation remains absent; the legacy Actions-secret refresh contract is intentionally retired.
 3. The router-side session client and real traffic forwarding remain missing.
 4. Real GitHub, OpenWrt installation/QEMU system, physical router and real-network tests remain unperformed.
 
@@ -56,3 +56,14 @@ Owner authorization cannot substitute for the missing router-side session client
 
 Use only:
 IMPLEMENTED, UNIT_TESTED, INTEGRATION_TESTED, MOCK_VERIFIED, MOCK_GITHUB_VERIFIED, REAL_GITHUB_VERIFIED, CI_VERIFIED, REAL_TUNNEL_VERIFIED, REAL_NETWORK_VERIFIED, OPENWRT_QEMU_VERIFIED, PHYSICAL_ROUTER_VERIFIED, BLOCKED, NOT_TESTED.
+
+
+## Evidence snapshot update — 2026-12-19
+
+Live PR #23 head at this update: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197` (source changes through `e33433d6d63af7de86143c8ca5ee48aaea8797bd`; subsequent commits in this interval are documentation/evidence updates). PR #23 is open and unmerged. It is 71 commits ahead of PR #22 and zero behind, with PR #22 HEAD as merge base. PR #21 remains divergent: PR #23 is 77 ahead and 30 behind, merge base `master` (`dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`).
+
+Compatibility implementation added to `tools/gtcrypto`: argv[0]-selected `zgz-gt-provision` shim, persistent per-job repository/token-directory/branch/visibility/rotation and public App client-ID options, account-scoped poll and App refresh, absolute-path validation, PAT-source preservation and overwrite refusal, and terminal Device Flow credential cleanup. Regression tests were added in `tools/gtcrypto/legacy_cli_test.go`. These tests are `IMPLEMENTED`; not `CI_VERIFIED` until the latest CI completes.
+
+Latest HEAD 0c8a5ec... checks at capture were queued: PR test coverage `50404855144`, build/release `50404855128`, runner `50404855206`, Rust Brain matrix `50404855151`, parser fuzz `50404855148`, Go gates `50404855160`, CodeQL `50404855120`, and push build/release `50404851763`. All corresponding jobs were `queued`; this is not a pass. An earlier source snapshot `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` had successful package/security CI including an ARMv7 Cortex-A7 package-build job, but that result predates the new compatibility code.
+
+Release decision remains `NOT_PRODUCTION_READY`: no actual router session acquisition/data plane, permitted external transport endpoint, real traffic forwarding, live GitHub owner consent, system-QEMU test or physical Gale router validation is evidenced.
