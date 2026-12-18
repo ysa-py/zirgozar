@@ -83,3 +83,29 @@ Run in background (`/tmp/run-bg.log`); it ended with `######## something failed`
 - Real tunnel data path: needs a policy-compliant client/execution host not present in this bundle.
 - QEMU user/system validation, OpenWrt SDK/IPK build, ARM cross-builds and physical router/ISP tests.
 - New-branch CI after push.
+
+
+## PR #23 migration and UCI follow-up — 2026-12-19
+
+### Code changes and regression coverage added
+
+The follow-up branch adds:
+- Account.ClientID persistence and use of the stored client ID during refresh.
+- Safe import of old version-1 token pairs only when auth_provider is github_app_device_flow; source .pair is kept for rollback.
+- Explicit reauthorization for legacy_oauth_app pairs; they are not converted into PAT files.
+- A fail-closed error when old GT_PATHS_JSON is configured, preventing the current single-path client from silently ignoring a prior route policy.
+- Local status and disconnect remain available while network operations are blocked by old multipath settings.
+- Mapping of old UCI repo, branch, visibility, auto-provision, enable-rotation, state-dir and GitHub App client ID settings into both the LuCI command environment and persistent procd worker.
+- Regression tests for App pair migration, legacy OAuth refusal, multipath fail-closed behavior and UCI wiring.
+
+### New validation status
+
+These code changes were pushed as separate commits; see docs/RELEASE-EVIDENCE.md. At the time this report was edited, GitHub had created fresh push and pull-request workflows for the branch. Some jobs were queued or in progress; no such job is classified as passed until the final branch HEAD has completed all relevant checks.
+
+No local shell/Go/Rust runtime was available through the GitHub connector in this session. Therefore no claim is made that the newly added tests were executed locally. Historical Go/Node/Rust test counts and CI runs above apply to their recorded earlier commit only.
+
+### New findings not closed by this follow-up
+
+- PR #21 multi-path manager behavior remains missing; current helper is single-path and deliberately fails closed on legacy JSON.
+- Remote GitHub App grant revocation and direct legacy CLI aliases remain missing.
+- The router-side authenticated session client and end-to-end VPN data plane remain missing.
