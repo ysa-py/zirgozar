@@ -107,3 +107,24 @@ The initial fail-closed guard for legacy GT_PATHS_JSON has been superseded by a 
 The first multipath CI attempt found a syntax error where the safeProxy helper declaration was accidentally omitted; this was repaired in commit 984fb674d577516e3945154a129dc6ccd19861b4. The latest HEAD CI was queued when this addendum was written; this repair is not yet CI-verified.
 
 PR #21 feature parity is now improved but remains partial because remote GitHub App grant revocation, some direct legacy CLI aliases and the older optional Actions-secret refresh contract remain incomplete. The router-side authenticated session client and actual end-to-end traffic data plane are still missing. Release decision remains NOT_PRODUCTION_READY.
+
+
+## Source audit supersession — 2026-12-19
+
+The earlier paragraphs in this report that describe the current GitHub client as single-path, or state that PR #21's multi-path manager and direct legacy CLI aliases are missing, are superseded by later implementation commits on `fix/zirgozar-pr22-production-completion`.
+
+### Current source findings
+
+- PR #23 preserves PR #22 ancestry: at evidence snapshot `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, the branch is 71 commits ahead of PR #22 and zero behind; the PR #22 HEAD is the merge base.
+- PR #21 remains a divergent history: 77 commits ahead / 30 behind at the same snapshot, with `master` as merge base. Its capabilities are reconciled semantically, not inherited through commit ancestry.
+- `tools/gtcrypto/connectivity.go` contains the restored bounded multi-path manager and is used by the GitHub API/OAuth client. Up to eight direct/proxy/VPN/interface candidates have independent probes, scoring, cooldown, hysteresis and recovery. GET/HEAD safe reads may fail over; mutating writes and OAuth/refresh POSTs are not blindly replayed.
+- The package installs `zgz-gt-provision` as an argv[0]-selected alias to the same `zgz-gt-crypto` binary. The shim routes Device Flow start, account-scoped poll, PAT provisioning, local App refresh and connectivity to the current durable store/worker. It rejects legacy OAuth conversion, custom workflow/rotator files, unsafe paths, forced refresh and Actions-secret refresh.
+- Compatibility options (repository, token directory, target branch intent, visibility, rotation setting and public App client ID) are persisted in the job so the worker can resume after process restart or reboot. Secrets and one-time device codes are removed from status and cleared on terminal OAuth failures/disconnect.
+- Remote GitHub App grant revocation remains unavailable in the current helper. Local disconnect removes local state only; it is not remote revoke. The former Actions-secret refresh contract is intentionally retired; GitHub App refresh credentials stay local.
+- The router-side session fetcher, provider adapter for a policy-permitted endpoint, replay-state integration and real TCP/UDP/DNS forwarding still do not exist. This is a product implementation gap, not an external-only validation gap.
+
+### Current CI and residual status
+
+At evidence HEAD `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, Go run `50404855160`, runner run `50404855206`, package/security run `50404855128`, package push run `50404851763`, Rust run `50404855151`, fuzz run `50404855148`, coverage run `50404855144` and CodeQL run `50404855120` were queued. No current-head CI pass is claimed. Historical green package/security/matrix CI at `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` predates the new CLI compatibility source code.
+
+The standalone workstation propagator and its old Git credential behavior remain a separate opt-in legacy tool and are not fixed merely by the router-side Go changes. They remain a residual risk requiring a separate hardening/deprecation review. Remote App revocation and target-device filesystem/race behavior also remain unverified. Release decision: `NOT_PRODUCTION_READY`.
