@@ -211,6 +211,7 @@ func validatePathProxy(raw string) error {
 }
 
 // safeProxy hides proxy credentials from public status and diagnostics.
+func safeProxy(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "***"
