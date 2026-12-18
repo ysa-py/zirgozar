@@ -17,6 +17,7 @@ pub mod change_point;
 pub mod classifier;
 pub mod config;
 pub mod context;
+pub mod core_adapter;
 pub mod daemon;
 pub mod doctor;
 pub mod engine;

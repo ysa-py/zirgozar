@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zgz_brain::apply::{self, ApplyStatus};
 use zgz_brain::config::BrainConfig;
 use zgz_brain::context::Context;
+use zgz_brain::core_adapter;
 use zgz_brain::daemon;
 use zgz_brain::doctor;
 use zgz_brain::engine::Engine;
@@ -517,6 +518,7 @@ fn support_bundle(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String>
     bundle.set("snapshot_restored", Value::Bool(restored));
     bundle.set("status", engine.status_json());
     bundle.set("recovery", recovery_status(cfg));
+    bundle.set("core_adapters", core_adapter::manifest_json());
     bundle.set(
         "migration",
         read_local_status(&Path::new(&cfg.state_dir).join("migration-v1.json")),
@@ -574,6 +576,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 j.set("version", Value::Str(VERSION.to_string()));
                 j.set("snapshot_restored", Value::Bool(restored));
                 j.set("recovery", recovery_status(&cfg));
+                j.set("core_adapters", core_adapter::manifest_json());
                 j.set(
                     "migration",
                     read_local_status(&Path::new(&cfg.state_dir).join("migration-v1.json")),

@@ -208,3 +208,21 @@ unsupported target is reported as built.
   snapshot beside the original (mode 0600).
 - The classifier priors and simulator probabilities are engineering
   assumptions, not measurements of any real ISP or censorship system.
+
+## Core adapters (Version 6.0)
+
+`core_adapter` implements the runtime contract for the cores Zirgozar packages:
+Xray, sing-box, sing-box-lx, Mihomo, WireGuard, AmneziaWG and WARP. States are
+`INVENTORIED`, `AVAILABLE`, `VALIDATED`, `ACTIVE`, `HEALTHY`, `UNSUPPORTED`.
+Detection checks the executable, architecture (when configured), version probe
+and supported minimum. Validation runs the core's own CLI contract (for example
+`xray run -test -config <staged>` or `sing-box check -c <staged>`) against an
+atomically staged file while the live config is unchanged. Activation requires a
+previous baseline, checks reload, core health and end-to-end connectivity, and
+on any failure restores and health-verifies the baseline. Protected management
+paths, disabled brain and safe mode are refused; a cross-process lock prevents
+concurrent applies. WARP without an explicit validator is reported
+`UNSUPPORTED`. `status --json` and `support-bundle` include `core_adapters`.
+
+Host unit tests use mock executables through `SystemRunner`; real-core runtime
+validation on a router is still open (O-102).

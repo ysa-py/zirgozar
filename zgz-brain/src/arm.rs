@@ -2,6 +2,7 @@
 //! before it is enabled. An arm that cannot be verified stays unhealthy and is
 //! never selected.
 
+use crate::core_adapter::CoreKind;
 use crate::json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -78,6 +79,28 @@ impl ArmId {
     /// must confirm that the core is present before marking the arm healthy.
     pub fn needs_core(self) -> bool {
         !matches!(self, ArmId::DesyncPreset)
+    }
+
+    /// The real core adapter required by this arm, or `None` for the in-router
+    /// desync preset. An arm is never selected until its adapter is available.
+    pub fn core_kind(self) -> Option<CoreKind> {
+        match self {
+            ArmId::RealityVision | ArmId::Xhttp => Some(CoreKind::Xray),
+            ArmId::Hysteria2Salamander | ArmId::TuicV5 | ArmId::ShadowTlsV3 => {
+                Some(CoreKind::SingBox)
+            }
+            ArmId::AmneziaWgH1
+            | ArmId::AmneziaWgH2
+            | ArmId::AmneziaWgH3
+            | ArmId::AmneziaWgH4
+            | ArmId::AmneziaWgI1
+            | ArmId::AmneziaWgI2
+            | ArmId::AmneziaWgI3
+            | ArmId::AmneziaWgI4
+            | ArmId::AmneziaWgI5 => Some(CoreKind::AmneziaWg),
+            ArmId::WarpMasque => Some(CoreKind::Warp),
+            ArmId::DesyncPreset => None,
+        }
     }
 }
 
