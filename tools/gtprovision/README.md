@@ -122,3 +122,26 @@ This helper is a provisioning client, not a tunnel server and not a bypass for
 censorship, DPI or GitHub rate limits. If the GitHub endpoint is unreachable, the
 job stays queued/failed with a classified network error and can be retried when
 connectivity returns.
+
+## Version 6.0 behaviour (workflow prerequisite and visibility)
+
+- The managed workflow `.github/workflows/gt-rotate-dispatch.yml` and the
+  rotator helper are deployed to the repository default branch **and** to the
+  selected execution branch. Both files are verified against the local content
+  hash on both branches. GitHub accepts `workflow_dispatch` only when the
+  workflow exists on the default branch, so a missing or mismatched
+  default-branch workflow fails with `workflow_default_branch_missing` before
+  any dispatch. The verification run must finish `success` and every job must
+  be completed with `success` or `skipped`.
+- The workflow file carries `# managed-by: zirgozar-github-tunnel`. An existing
+  workflow that differs and does not carry the marker (and is not recorded as
+  previously deployed for the same account/repository) is user-owned: it is
+  refused with `workflow_owned_by_user` and never overwritten. Repeated runs
+  create no content commits; interrupted deployments resume idempotently.
+- `device-start` accepts `-visibility private|public` (default `private`). The
+  value is validated, stored in the private pending OAuth file, survives a
+  reboot, defaults to `private` for legacy pending files, and is passed to
+  `runProvision`. Existing repositories never change visibility; a mismatch
+  fails with `visibility_mismatch`.
+- Tests: `provision_branch_visibility_test.go` (workflow/branch/visibility/Device
+  Flow integration) and `multi_account_test.go` (three-identity isolation).

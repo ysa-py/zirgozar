@@ -130,8 +130,10 @@ func failureStateFor(code string) string {
 		return StateNetworkFailed
 	case code == "github_rate_limited":
 		return StateRateLimited
-	case code == "workflow_not_found":
+	case code == "workflow_not_found" || code == "workflow_default_branch_missing":
 		return StateWorkflowNotFound
+	case code == "workflow_owned_by_user":
+		return StateFileDeployFailed
 	case code == "workflow_disabled":
 		return StateWorkflowDisabled
 	case code == "verification_failed":
@@ -415,21 +417,23 @@ func runProvision(opts provisionOptions) (*State, error) {
 	if err := persistState(path, st, "repository"); err != nil {
 		return st, err
 	}
+	defaultBranch := repoInfo.DefaultBranch
+	if defaultBranch == "" || !validBranch(defaultBranch) {
+		return failState(st, path, "repository", "branch_not_found", "GitHub did not report a valid default branch for the repository"), fmt.Errorf("missing default branch")
+	}
 	branch := opts.Branch
 	if branch == "" {
-		branch = repoInfo.DefaultBranch
-	}
-	if branch == "" {
-		return failState(st, path, "repository", "branch_not_found", "GitHub did not report a default branch for the repository"), fmt.Errorf("missing default branch")
+		branch = defaultBranch
 	}
 	if !validBranch(branch) {
 		return failState(st, path, "repository", "invalid_branch", "the target branch name is not valid"), fmt.Errorf("invalid branch")
 	}
-	if err := ensureTargetBranch(api, ownerEsc, repoEsc, branch, repoInfo.DefaultBranch, branchMayCreate); err != nil {
+	if err := ensureTargetBranch(api, ownerEsc, repoEsc, branch, defaultBranch, branchMayCreate); err != nil {
 		code, msg := apiErrorCode(err)
 		return failState(st, path, "repository", code, msg), err
 	}
 	st.Branch = branch
+	st.DefaultBranch = defaultBranch
 	st.BranchInitialized = true
 	st.State = StateRepositoryReady
 	if err := persistState(path, st, "repository"); err != nil {
@@ -437,6 +441,11 @@ func runProvision(opts provisionOptions) (*State, error) {
 	}
 
 	// 3. Deploy only the minimal control-plane files through the Contents API.
+	// GitHub requires a workflow_dispatch workflow to exist on the default
+	// branch before it accepts a dispatch. The workflow therefore goes on the
+	// default branch AND on the selected execution branch, and so does the
+	// rotator helper that both branches need: the default branch for scheduled
+	// runs and the execution branch for the dispatched verification/rotation.
 	st.Step = "contents"
 	if err := persistState(path, st, "contents"); err != nil {
 		return st, err
@@ -449,13 +458,32 @@ func runProvision(opts provisionOptions) (*State, error) {
 		{opts.Workflow, ".github/workflows/gt-rotate-dispatch.yml", "workflow"},
 		{opts.Rotator, "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs", "rotator"},
 	}
-	for _, f := range files {
-		if err := deployFile(api, st, path, ownerEsc, repoEsc, branch, f.label, f.source, f.dest); err != nil {
-			code, msg := apiErrorCode(err)
-			return failState(st, path, "contents", code, msg), err
+	deployBranches := []string{defaultBranch}
+	if branch != defaultBranch {
+		deployBranches = append(deployBranches, branch)
+	}
+	allowOwnedUpdate := priorSameAccount && prior.WorkflowDeployed && (prior.Repo == "" || prior.Repo == st.Repo)
+	for _, db := range deployBranches {
+		for _, f := range files {
+			if err := deployFile(api, st, path, ownerEsc, repoEsc, db, f.label, f.source, f.dest, allowOwnedUpdate); err != nil {
+				code, msg := apiErrorCode(err)
+				return failState(st, path, "contents", code, msg), err
+			}
+		}
+	}
+	// Verify that the deployed default-branch workflow and every deployed
+	// helper exist on the branch where GitHub will read or execute them.
+	for _, db := range deployBranches {
+		for _, f := range files {
+			if err := verifyDeployedFile(api, ownerEsc, repoEsc, db, f.label, f.source, f.dest); err != nil {
+				code, msg := apiErrorCode(err)
+				return failState(st, path, "contents", code, msg), err
+			}
 		}
 	}
 	st.WorkflowDeployed = true
+	st.HelperDeployed = true
+	st.WorkflowDefaultBranchVerified = containsString(deployBranches, defaultBranch)
 	st.State = StateFilesDeployed
 	if err := persistState(path, st, "contents"); err != nil {
 		return st, err
@@ -766,7 +794,12 @@ func findDuplicateAccount(stateDir, label string, userID int64) string {
 	return ""
 }
 
-func deployFile(api *apiClient, st *State, stateFile, ownerEsc, repoEsc, branch, label, source, dest string) error {
+// managedWorkflowMarker identifies a workflow file owned by Zirgozar. A
+// repository workflow without this marker that differs from the local source
+// is user-owned and is never overwritten.
+const managedWorkflowMarker = "managed-by: zirgozar-github-tunnel"
+
+func deployFile(api *apiClient, st *State, stateFile, ownerEsc, repoEsc, branch, label, source, dest string, allowOwnedUpdate bool) error {
 	raw, err := os.ReadFile(source)
 	if err != nil {
 		code := "deploy_source_missing"
@@ -797,6 +830,12 @@ func deployFile(api *apiClient, st *State, stateFile, ownerEsc, repoEsc, branch,
 				remote := strings.ReplaceAll(existing.Content, "\n", "")
 				if remote == localB64 {
 					unchanged = true
+				} else if label == "workflow" && !allowOwnedUpdate {
+					remoteRaw, derr := base64.StdEncoding.DecodeString(remote)
+					if derr != nil || !strings.Contains(string(raw), managedWorkflowMarker) || !strings.Contains(string(remoteRaw), managedWorkflowMarker) {
+						return &apiError{Code: "workflow_owned_by_user",
+							Message: fmt.Sprintf("the repository already has a user-owned %s on branch %s; Zirgozar does not overwrite it", dest, branch)}
+					}
 				}
 			}
 		}
@@ -834,6 +873,55 @@ func deployFile(api *apiClient, st *State, stateFile, ownerEsc, repoEsc, branch,
 	}
 	if status != 200 && status != 201 {
 		return apiFailure(putStep, status, body)
+	}
+	return nil
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyDeployedFile reads the deployed file back from GitHub and checks its
+// exact content hash against the local managed source. The workflow must exist
+// on the default branch before any dispatch; a missing or different file is a
+// hard failure, never a warning.
+func verifyDeployedFile(api *apiClient, ownerEsc, repoEsc, branch, label, source, dest string) error {
+	raw, err := os.ReadFile(source)
+	if err != nil || len(raw) == 0 {
+		return &apiError{Code: "deploy_source_missing", Message: fmt.Sprintf("the %s source file is missing on the router", label)}
+	}
+	want := base64.StdEncoding.EncodeToString(raw)
+	contentsPath := "/repos/" + ownerEsc + "/" + repoEsc + "/contents/" + escapePath(dest)
+	status, body, _, err := api.do("GET", contentsPath+"?ref="+url.QueryEscape(branch), nil, true)
+	if err != nil {
+		return err
+	}
+	if status == 404 {
+		if label == "workflow" {
+			return &apiError{Code: "workflow_default_branch_missing",
+				Message: fmt.Sprintf("the workflow %s is missing on branch %s; GitHub accepts workflow_dispatch only when the workflow exists on the default branch", dest, branch)}
+		}
+		return &apiError{Code: "helper_missing", Message: fmt.Sprintf("the rotator helper %s is missing on branch %s", dest, branch)}
+	}
+	if status != 200 {
+		return apiFailure("contents", status, body)
+	}
+	var existing struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if json.Unmarshal(body, &existing) != nil || existing.Encoding != "base64" ||
+		strings.ReplaceAll(existing.Content, "\n", "") != want {
+		if label == "workflow" {
+			return &apiError{Code: "workflow_default_branch_missing",
+				Message: fmt.Sprintf("the workflow %s on branch %s does not match the verified managed content", dest, branch)}
+		}
+		return &apiError{Code: "helper_missing", Message: fmt.Sprintf("the rotator helper %s on branch %s does not match the verified managed content", dest, branch)}
 	}
 	return nil
 }
@@ -1035,6 +1123,15 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 				if run.Conclusion == "" {
 					return run.ID, "missing", false, nil
 				}
+				if run.Conclusion == "success" {
+					ok, jerr := verifyRunJobs(api, ownerEsc, repoEsc, run.ID)
+					if jerr != nil {
+						return run.ID, "", false, jerr
+					}
+					if !ok {
+						return run.ID, "jobs_failed", false, nil
+					}
+				}
 				return run.ID, run.Conclusion, false, nil
 			}
 			break
@@ -1044,6 +1141,41 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 		}
 		time.Sleep(interval)
 	}
+}
+
+// verifyRunJobs reads every job of the exact verification run and requires
+// that all jobs completed without a failing conclusion. A run-level success
+// alone is not enough evidence for the workflow verification.
+func verifyRunJobs(api *apiClient, ownerEsc, repoEsc string, runID int64) (bool, error) {
+	status, body, _, err := api.do("GET", fmt.Sprintf("/repos/%s/%s/actions/runs/%d/jobs?per_page=100", ownerEsc, repoEsc, runID), nil, true)
+	if err != nil {
+		return false, err
+	}
+	if status != 200 {
+		return false, apiFailure("verification", status, body)
+	}
+	var listed struct {
+		Jobs []struct {
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+		} `json:"jobs"`
+	}
+	if json.Unmarshal(body, &listed) != nil {
+		return false, &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected workflow job list"}
+	}
+	if len(listed.Jobs) == 0 {
+		return false, nil
+	}
+	for _, job := range listed.Jobs {
+		if job.Status != "completed" {
+			return false, nil
+		}
+		if job.Conclusion != "success" && job.Conclusion != "skipped" {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // updateRepoSecret seals the access-token map for GT_TOKENS_JSON and verifies

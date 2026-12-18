@@ -75,6 +75,7 @@ func main() {
 		fs.StringVar(&opts.TokenDir, "token-dir", "/etc/zirgozar/gt-tokens", "token directory")
 		fs.StringVar(&opts.Repo, "repo", "gh-tunnel", "target repository name")
 		fs.StringVar(&opts.Branch, "branch", "", "target branch")
+		fs.StringVar(&opts.Visibility, "visibility", "private", "target repository visibility: private (default) or public")
 		fs.StringVar(&opts.Workflow, "workflow", "", "local workflow file to deploy")
 		fs.StringVar(&opts.Rotator, "rotator", "", "local rotator helper to deploy")
 		fs.BoolVar(&opts.Enable, "enable-rotation", false, "set GT_ROTATE_ENABLED=true after deployment")

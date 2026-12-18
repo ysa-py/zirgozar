@@ -72,6 +72,11 @@ type fakeGitHub struct {
 	branchCreateDeny  bool
 	repoVisibilitySet bool
 	files             map[string]string
+	branchFiles       map[string]map[string]string
+	failPutBranch     string
+	failPutOnce       bool
+	jobsFailure       bool
+	skipDefaultWF     bool
 	fileSHAs          map[string]string
 	secrets           map[string]string
 	secretKeyID       string
@@ -215,15 +220,32 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 		writeGH(w, 201, map[string]any{"ref": ref, "object": map[string]string{"sha": sha}})
 	case strings.HasPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/"):
 		dest := strings.TrimPrefix(path, "/repos/"+f.login+"/"+f.repoName+"/contents/")
+		if f.branchFiles == nil {
+			f.branchFiles = map[string]map[string]string{}
+		}
 		if r.Method == "GET" {
 			ref := r.URL.Query().Get("ref")
+			if ref == "" {
+				ref = f.repoBranch
+			}
 			_, branchOK := f.branches[ref]
 			if f.repoBranch == "" || (!branchOK && ref != f.repoBranch) {
 				writeGH(w, 404, map[string]string{"message": "Not Found"})
 				return
 			}
-			if content, ok := f.files[dest]; ok {
-				writeGH(w, 200, map[string]any{"sha": f.fileSHAs[dest], "content": base64.StdEncoding.EncodeToString([]byte(content)) + "\n", "encoding": "base64"})
+			content, ok := "", false
+			if bf, exists := f.branchFiles[ref]; exists {
+				content, ok = bf[dest]
+			}
+			if !ok && (ref == f.repoBranch || ref == "") {
+				content, ok = f.files[dest]
+			}
+			if ok {
+				sha := f.fileSHAs[dest]
+				if sha == "" {
+					sha = "sha-" + dest
+				}
+				writeGH(w, 200, map[string]any{"sha": sha, "content": base64.StdEncoding.EncodeToString([]byte(content)) + "\n", "encoding": "base64"})
 				return
 			}
 			writeGH(w, 404, map[string]string{"message": "Not Found"})
@@ -235,17 +257,47 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			body := readBody()
+			branch, _ := body["branch"].(string)
+			if branch == "" {
+				branch = f.repoBranch
+			}
+			if _, branchOK := f.branches[branch]; !branchOK && branch != f.repoBranch {
+				writeGH(w, 404, map[string]string{"message": "Branch not found"})
+				return
+			}
+			if f.failPutBranch == branch && f.failPutOnce {
+				f.failPutOnce = false
+				writeGH(w, 422, map[string]string{"message": "injected content failure"})
+				return
+			}
 			encoded, _ := body["content"].(string)
 			raw, err := base64.StdEncoding.DecodeString(encoded)
 			if err != nil || len(raw) == 0 {
 				writeGH(w, 422, map[string]string{"message": "Invalid content"})
 				return
 			}
-			if _, exists := f.files[dest]; exists && body["sha"] == nil {
+			existing, exists := "", false
+			if bf, ok := f.branchFiles[branch]; ok {
+				existing, exists = bf[dest]
+			} else if branch == f.repoBranch {
+				existing, exists = f.files[dest]
+			}
+			_ = existing
+			if exists && body["sha"] == nil {
 				writeGH(w, 422, map[string]string{"message": "sha wasn't supplied"})
 				return
 			}
-			f.files[dest] = string(raw)
+			if f.skipDefaultWF && branch == f.repoBranch && strings.HasSuffix(dest, ".yml") {
+				writeGH(w, 201, map[string]any{"content": map[string]any{"path": dest}})
+				return
+			}
+			if f.branchFiles[branch] == nil {
+				f.branchFiles[branch] = map[string]string{}
+			}
+			f.branchFiles[branch][dest] = string(raw)
+			if branch == f.repoBranch {
+				f.files[dest] = string(raw)
+			}
 			f.fileSHAs[dest] = "sha-" + dest
 			writeGH(w, 201, map[string]any{"content": map[string]any{"path": dest}})
 			return
@@ -374,6 +426,17 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeGH(w, 200, map[string]any{"workflow_runs": runs})
+	case r.Method == "GET" && strings.Contains(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
+		conclusion := f.runConclusion
+		if f.jobsFailure {
+			conclusion = "failure"
+		}
+		if conclusion == "" {
+			conclusion = "success"
+		}
+		writeGH(w, 200, map[string]any{"total_count": 1, "jobs": []map[string]any{
+			{"name": "rotate", "status": "completed", "conclusion": conclusion},
+		}})
 	default:
 		writeGH(w, 404, map[string]string{"message": "Not Found: " + path})
 	}
@@ -399,7 +462,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	return &fakeGitHub{
 		t: t, token: "unit-test-alpha-credential-0123456789", login: "acct-alpha", userID: 424242,
 		repoName: "gh-tunnel", repoPrivate: true,
-		files: map[string]string{}, fileSHAs: map[string]string{},
+		files: map[string]string{}, branchFiles: map[string]map[string]string{}, fileSHAs: map[string]string{},
 		secrets: map[string]string{}, secretKeyID: "key-1", keyPair: pub, keyPriv: priv,
 		variables: map[string]string{}, workflowID: 77, workflowState: "active",
 		runID: 9001, runConclusion: "success", runStatus: "completed",
@@ -410,7 +473,7 @@ func writeTempSource(t *testing.T, dir string) (workflow, rotator string) {
 	t.Helper()
 	workflow = filepath.Join(dir, "workflow.yml")
 	rotator = filepath.Join(dir, "rotator.mjs")
-	if err := os.WriteFile(workflow, []byte("name: GitHub Tunnel rotation\n"), 0o644); err != nil {
+	if err := os.WriteFile(workflow, []byte("# managed-by: zirgozar-github-tunnel\nname: GitHub Tunnel rotation\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(rotator, []byte("export const version = 1;\n"), 0o644); err != nil {

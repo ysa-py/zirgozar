@@ -26,19 +26,20 @@ const deviceScopeLegacy = "repo workflow offline_access"
 const deviceScopeGitHubApp = "offline_access"
 
 type deviceStartOptions struct {
-	Provider  string
-	Label     string
-	ClientID  string
-	StateDir  string
-	GitHubURL string
-	APIBase   string
-	TokenDir  string
-	Repo      string
-	Branch    string
-	Workflow  string
-	Rotator   string
-	Enable    bool
-	VerifyRun bool
+	Provider   string
+	Label      string
+	ClientID   string
+	StateDir   string
+	GitHubURL  string
+	APIBase    string
+	TokenDir   string
+	Repo       string
+	Branch     string
+	Visibility string
+	Workflow   string
+	Rotator    string
+	Enable     bool
+	VerifyRun  bool
 }
 
 func oauthPublicPath(stateDir, label string) string {
@@ -109,6 +110,12 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 	}
 	if !validBranch(opts.Branch) {
 		return nil, fmt.Errorf("invalid target branch")
+	}
+	if opts.Visibility == "" {
+		opts.Visibility = "private"
+	}
+	if opts.Visibility != "private" && opts.Visibility != "public" {
+		return nil, fmt.Errorf("repository visibility must be private or public")
 	}
 	publicPath := oauthPublicPath(opts.StateDir, opts.Label)
 	status := &OAuthStatus{Label: opts.Label, Status: "starting", AuthProvider: provider}
@@ -183,6 +190,7 @@ func runDeviceStart(opts deviceStartOptions) (*OAuthStatus, error) {
 		TokenDir:     tokenDir,
 		Repo:         opts.Repo,
 		Branch:       opts.Branch,
+		Visibility:   opts.Visibility,
 		Workflow:     opts.Workflow,
 		Rotator:      opts.Rotator,
 		StateDir:     opts.StateDir,
@@ -240,6 +248,18 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 		return nil, fmt.Errorf("the pending authorization provider is not supported")
 	}
 	secret.AuthProvider = provider
+	// Visibility is persisted with the pending authorization so a reboot or
+	// service restart between Connect and approval keeps the administrator's
+	// choice. Older pending files default to the safe private policy.
+	if secret.Visibility == "" {
+		secret.Visibility = "private"
+	}
+	if secret.Visibility != "private" && secret.Visibility != "public" {
+		status := &OAuthStatus{Label: opts.Label, Status: "failed", AuthProvider: provider,
+			ErrorCode: "invalid_visibility", Error: "the pending authorization has an invalid repository visibility policy"}
+		_ = saveOAuthStatus(publicPath, status)
+		return status, fmt.Errorf("invalid pending visibility policy")
+	}
 	status := &OAuthStatus{Label: opts.Label, Status: "pending", AuthProvider: provider}
 	if existing, err := os.ReadFile(publicPath); err == nil {
 		var prev OAuthStatus
@@ -359,6 +379,7 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 					TokenFile:      filepath.Join(secret.TokenDir, opts.Label),
 					Repo:           secret.Repo,
 					Branch:         secret.Branch,
+					Visibility:     secret.Visibility,
 					Workflow:       secret.Workflow,
 					Rotator:        secret.Rotator,
 					StateDir:       secret.StateDir,

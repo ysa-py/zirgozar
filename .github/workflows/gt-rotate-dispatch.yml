@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# managed-by: zirgozar-github-tunnel
 #
 # One account per run, strict round-robin, cursor persisted between runs.
 #

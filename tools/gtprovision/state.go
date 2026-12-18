@@ -22,36 +22,39 @@ type State struct {
 	// State is the explicit provisioning state machine value (for example
 	// QUEUED, VERIFICATION_PASSED, PROVISIONED_UNVERIFIED or a failure state).
 	// Status stays backward-compatible: ok, unverified, failed or running.
-	State                  string `json:"state,omitempty"`
-	Step                   string `json:"step"`
-	RequiredPermission     string `json:"required_permission,omitempty"`
-	AlternativePermission  string `json:"alternative_permission,omitempty"`
-	CorrectiveAction       string `json:"corrective_action,omitempty"`
-	Login                  string `json:"login,omitempty"`
-	UserID                 int64  `json:"user_id,omitempty"`
-	Repo                   string `json:"repo,omitempty"`
-	RepoURL                string `json:"repo_url,omitempty"`
-	RepoOwner              string `json:"repo_owner,omitempty"`
-	RepoName               string `json:"repo_name,omitempty"`
-	Branch                 string `json:"branch,omitempty"`
-	Private                *bool  `json:"private,omitempty"`
-	Visibility             string `json:"visibility,omitempty"`
-	VisibilityMatched      bool   `json:"visibility_matched"`
-	BranchInitialized      bool   `json:"branch_initialized"`
-	RepoCreated            bool   `json:"repo_created"`
-	RepoReused             bool   `json:"repo_reused"`
-	WorkflowDeployed       bool   `json:"workflow_deployed"`
-	WorkflowVisible        bool   `json:"workflow_visible"`
-	SecretConfigured       bool   `json:"secret_configured"`
-	VariableConfigured     bool   `json:"variable_configured"`
-	VerificationRunID      int64  `json:"verification_run_id,omitempty"`
-	VerificationConclusion string `json:"verification_conclusion,omitempty"`
-	DuplicateAccountLabel  string `json:"duplicate_account_label,omitempty"`
-	ErrorCode              string `json:"error_code,omitempty"`
-	Error                  string `json:"error,omitempty"`
-	Warning                string `json:"warning,omitempty"`
-	Attempts               int    `json:"attempts,omitempty"`
-	UpdatedAt              int64  `json:"updated_at"`
+	State                         string `json:"state,omitempty"`
+	Step                          string `json:"step"`
+	RequiredPermission            string `json:"required_permission,omitempty"`
+	AlternativePermission         string `json:"alternative_permission,omitempty"`
+	CorrectiveAction              string `json:"corrective_action,omitempty"`
+	Login                         string `json:"login,omitempty"`
+	UserID                        int64  `json:"user_id,omitempty"`
+	Repo                          string `json:"repo,omitempty"`
+	RepoURL                       string `json:"repo_url,omitempty"`
+	RepoOwner                     string `json:"repo_owner,omitempty"`
+	RepoName                      string `json:"repo_name,omitempty"`
+	Branch                        string `json:"branch,omitempty"`
+	DefaultBranch                 string `json:"default_branch,omitempty"`
+	Private                       *bool  `json:"private,omitempty"`
+	Visibility                    string `json:"visibility,omitempty"`
+	VisibilityMatched             bool   `json:"visibility_matched"`
+	BranchInitialized             bool   `json:"branch_initialized"`
+	RepoCreated                   bool   `json:"repo_created"`
+	RepoReused                    bool   `json:"repo_reused"`
+	WorkflowDeployed              bool   `json:"workflow_deployed"`
+	WorkflowDefaultBranchVerified bool   `json:"workflow_default_branch_verified,omitempty"`
+	HelperDeployed                bool   `json:"helper_deployed,omitempty"`
+	WorkflowVisible               bool   `json:"workflow_visible"`
+	SecretConfigured              bool   `json:"secret_configured"`
+	VariableConfigured            bool   `json:"variable_configured"`
+	VerificationRunID             int64  `json:"verification_run_id,omitempty"`
+	VerificationConclusion        string `json:"verification_conclusion,omitempty"`
+	DuplicateAccountLabel         string `json:"duplicate_account_label,omitempty"`
+	ErrorCode                     string `json:"error_code,omitempty"`
+	Error                         string `json:"error,omitempty"`
+	Warning                       string `json:"warning,omitempty"`
+	Attempts                      int    `json:"attempts,omitempty"`
+	UpdatedAt                     int64  `json:"updated_at"`
 }
 
 // OAuthStatus is the public device-flow status written for LuCI. It never
@@ -88,6 +91,7 @@ type oauthSecret struct {
 	TokenDir     string `json:"token_dir"`
 	Repo         string `json:"repo"`
 	Branch       string `json:"branch"`
+	Visibility   string `json:"visibility,omitempty"`
 	Workflow     string `json:"workflow"`
 	Rotator      string `json:"rotator"`
 	StateDir     string `json:"state_dir"`

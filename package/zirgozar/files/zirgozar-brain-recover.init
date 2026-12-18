@@ -58,10 +58,22 @@ boot() {
 	fi
 	_out="/tmp/zirgozar-brain-recover.$$"
 	( umask 077; : >"$_out" ) 2>/dev/null || _out=/dev/null
-	# Stock OpenWrt has no `timeout` applet; use a small background watchdog.
+	# Stock OpenWrt BusyBox has no `timeout` applet. Enforce the deadline with a
+	# watchdog that sends SIGTERM, waits a documented grace interval, then sends
+	# SIGKILL to a child that ignores termination. The overrides exist for
+	# deterministic tests and keep the production defaults at 90 s + 5 s.
+	_timeout="${ZGZ_BRAIN_RECOVER_TIMEOUT:-90}"
+	_grace="${ZGZ_BRAIN_RECOVER_GRACE:-5}"
+	case "$_timeout" in ''|*[!0-9]*|0) _timeout=90 ;; esac
+	case "$_grace" in ''|*[!0-9]*) _grace=5 ;; esac
 	"$BRAIN_BIN" recover --config "$BRAIN_CONFIG" --json >"$_out" 2>/dev/null &
 	_pid=$!
-	( sleep 90; kill -TERM "$_pid" 2>/dev/null ) &
+	(
+		sleep "$_timeout"
+		kill -TERM "$_pid" 2>/dev/null || exit 0
+		sleep "$_grace"
+		kill -KILL "$_pid" 2>/dev/null || exit 0
+	) &
 	_wd=$!
 	wait "$_pid"
 	_rc=$?
@@ -72,10 +84,12 @@ boot() {
 		_result="$(sed -n 's/.*"result"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_.-]*\)".*/\1/p' "$_out" 2>/dev/null | head -1)"
 		rm -f "$_out" 2>/dev/null || true
 	fi
+	# 124 (timeout convention), 137 (SIGKILL after the grace interval) and
+	# 143 (SIGTERM at the deadline) are all bounded-timeout outcomes.
 	if [ "$_rc" -eq 0 ]; then
 		[ -n "$_result" ] || _result="completed"
 		record_recovery 0 "$_result" recovery_completed
-	elif [ "$_rc" -eq 124 ] || [ "$_rc" -eq 143 ]; then
+	elif [ "$_rc" -eq 124 ] || [ "$_rc" -eq 137 ] || [ "$_rc" -eq 143 ]; then
 		record_recovery "$_rc" failed recovery_timeout
 	else
 		record_recovery "$_rc" failed recovery_failed
