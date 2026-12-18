@@ -83,3 +83,10 @@ Local Disconnect deletes the local account state. It does not revoke the authori
 GitHub provisioning is covered by fake-server tests; real owner consent and live API provisioning have not been performed. The router-side transport/data plane, real traffic, DNS/firewall leak tests, OpenWrt system-QEMU boot and physical hardware acceptance remain BLOCKED or NOT_TESTED. The current release decision is NOT_PRODUCTION_READY.
 
 See docs/PRODUCTION-ACCEPTANCE.md for the full gate matrix.
+
+
+## Legacy command compatibility
+
+The package installs `zgz-gt-provision` as an argv[0]-selected compatibility alias to the same `zgz-gt-crypto` executable. Supported legacy commands are `device-start`, `device-poll LABEL`, `provision`, `refresh LABEL`, `connectivity` and `version`. Device Flow and provisioning are durable queued jobs; per-job repository, token-directory, branch, visibility, rotation and public App client-ID options are stored for worker recovery. `provision` imports only an absolute-path private mode-0600 PAT file, retains the source and refuses to overwrite a different destination token. `refresh` operates on GitHub App local state only.
+
+The shim intentionally rejects `legacy_oauth_app` conversion, custom workflow/rotator/API/state paths, blocking polling, forced early refresh and `refresh --update-secret`. Refreshed GitHub App tokens are never copied into Actions secrets. Remote GitHub App authorization revocation is still a manual owner action in GitHub settings. This compatibility does not implement a router data plane; this repository still has no supported session-fetch client or end-to-end traffic forwarder.
