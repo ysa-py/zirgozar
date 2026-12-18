@@ -23,12 +23,18 @@ func githubCommand(args []string) error {
 	if err != nil {
 		return errors.New("cannot prepare private GitHub provisioning state")
 	}
-	client, err := newGitHubClient(cfg.Proxy, cfg.Interface, time.Duration(cfg.Timeout)*time.Second)
-	if err != nil {
-		return err
-	}
-	p := &Provisioner{Store: store, Client: client, Config: cfg}
+	p := &Provisioner{Store: store, Config: cfg}
 	command := args[0]
+	// Status and local disconnect must remain usable while an old multi-path
+	// setting is awaiting migration. Network operations fail closed in the
+	// client constructor instead of silently ignoring GT_PATHS_JSON.
+	if command != "status" && command != "disconnect" {
+		client, err := newGitHubClient(cfg.Proxy, cfg.Interface, time.Duration(cfg.Timeout)*time.Second)
+		if err != nil {
+			return err
+		}
+		p.Client = client
+	}
 	switch command {
 	case "status":
 		status, err := store.status()
