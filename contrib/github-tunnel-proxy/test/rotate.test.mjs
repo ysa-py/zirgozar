@@ -442,3 +442,14 @@ esac
     assert.equal(readFileSync(join(target, "sentinel"), "utf8"), "untouched");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("rotation: provisioning worker bridges PR21 UCI settings and detects legacy paths", () => {
+  const provisionInit = readFileSync(join(ROTATE, "zirgozar-gt-provision.init"), "utf8");
+  const backend = readFileSync(join(HERE, "..", "..", "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
+  for (const key of ["provision_visibility", "provision_branch", "provision_repo", "github_paths_json", "github_app_client_id", "provision_state_dir"]) {
+    assert.ok(provisionInit.includes(key) || backend.includes(key), "legacy UCI key is not bridged: " + key);
+  }
+  assert.match(provisionInit, /GT_PATHS_JSON=/);
+  assert.match(backend, /GT_PROVISION_VISIBILITY=/);
+  assert.match(backend, /GT_PROVISION_BRANCH=/);
+});
