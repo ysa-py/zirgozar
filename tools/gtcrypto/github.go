@@ -13,11 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/curve25519"
@@ -160,15 +158,10 @@ type GitHubClient struct {
 	APIBase   string
 	OAuthBase string
 	Timeout   time.Duration
+	paths     *pathManager
 }
 
 func newGitHubClient(proxy, iface string, timeout time.Duration) (*GitHubClient, error) {
-	// PR #21 stored multiple, health-scored paths in GT_PATHS_JSON. The current
-	// client implements one explicitly configured proxy/interface only; fail
-	// closed rather than silently bypassing an existing multi-path policy.
-	if strings.TrimSpace(os.Getenv("GT_PATHS_JSON")) != "" {
-		return nil, errors.New("legacy GT_PATHS_JSON multi-path configuration is not supported by this client; migrate to one trusted github_proxy or github_interface before connecting")
-	}
 	if iface != "" && !interfacePattern.MatchString(iface) {
 		return nil, errors.New("invalid network interface name")
 	}
@@ -179,20 +172,39 @@ func newGitHubClient(proxy, iface string, timeout time.Duration) (*GitHubClient,
 	if timeout <= 0 || timeout > 60*time.Second {
 		timeout = 15 * time.Second
 	}
+	paths, err := pathManagerFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	if paths != nil {
+		paths.probeTimeout = timeout
+		paths.requestTimeout = timeout
+		// If a current single-path option is also configured, it is retained as
+		// the preferred candidate. Legacy explicit paths remain available for
+		// failover rather than being silently discarded.
+		if proxy != "" || iface != "" {
+			kind := "interface"
+			if proxy != "" {
+				kind = "proxy"
+			}
+			name := "current-config"
+			for suffix := 1; paths.byName[name] != nil; suffix++ {
+				name = fmt.Sprintf("current-config-%d", suffix)
+			}
+			current := pathConfig{Name: name, Kind: kind, Priority: 1000, ProxyURL: proxy, Interface: iface}
+			if err := validatePathConfig(current); err != nil {
+				return nil, err
+			}
+			mp := &managedPath{cfg: current, state: PathUnknown}
+			paths.paths = append([]*managedPath{mp}, paths.paths...)
+			paths.byName[name] = mp
+		}
+		return &GitHubClient{APIBase: githubAPI, OAuthBase: githubOAuth, Timeout: timeout, paths: paths}, nil
+	}
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
 	if iface != "" {
-		// Linux SO_BINDTODEVICE is 25 on the OpenWrt targets. It binds only
-		// this client's sockets; it never changes routing or management traffic.
-		const soBindToDevice = 25
-		dialer.Control = func(network, address string, conn syscall.RawConn) error {
-			var result error
-			if err := conn.Control(func(fd uintptr) {
-				result = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, soBindToDevice, iface)
-			}); err != nil {
-				return err
-			}
-			return result
-		}
+		// SO_BINDTODEVICE is enforced on Linux. Unsupported platforms fail closed.
+		dialer.Control = bindToDevice(iface)
 	}
 	transport := &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: timeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 4, MaxIdleConnsPerHost: 2, DisableCompression: true}
 	if proxyURL != nil {
@@ -213,45 +225,91 @@ func (c *GitHubClient) api(ctx context.Context, method, path, token, operation s
 	if base == "" {
 		base = githubAPI
 	}
-	var reader io.Reader
+	var encoded []byte
 	if body != nil {
-		encoded, err := json.Marshal(body)
+		var err error
+		encoded, err = json.Marshal(body)
 		if err != nil {
 			return nil, &GitHubError{Code: "invalid_request", Operation: operation}
 		}
-		reader = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, reader)
-	if err != nil {
-		return nil, &GitHubError{Code: "invalid_request", Operation: operation}
+	attempts := 1
+	// Only safe reads are automatically retried across paths. A failed write
+	// may have reached GitHub despite a dropped response and must be reconciled
+	// by the caller using its request identity before a retry.
+	if c.paths != nil && (method == http.MethodGet || method == http.MethodHead) {
+		attempts = 3
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
-	req.Header.Set("User-Agent", "Zirgozar-GitHub-Tunnel/1")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	response, err := c.client().Do(req)
-	if err != nil {
-		return nil, networkError(err, operation)
-	}
-	defer response.Body.Close()
-	limited, err := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024+1))
-	if err != nil || len(limited) > 2*1024*1024 {
-		return response.Header, &GitHubError{Code: "invalid_github_response", Operation: operation}
-	}
-	if failure := classifyGitHub(response.StatusCode, operation, response.Header, string(limited)); failure != nil {
-		return response.Header, failure
-	}
-	if result != nil && len(limited) > 0 {
-		if err := json.Unmarshal(limited, result); err != nil {
+	var lastNetworkFailure *GitHubError
+	for attempt := 1; attempt <= attempts; attempt++ {
+		var reader io.Reader
+		if encoded != nil {
+			reader = bytes.NewReader(encoded)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, base+path, reader)
+		if err != nil {
+			return nil, &GitHubError{Code: "invalid_request", Operation: operation}
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
+		req.Header.Set("User-Agent", "Zirgozar-GitHub-Tunnel/1")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if encoded != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		client := c.client()
+		pathName := ""
+		if c.paths != nil {
+			selected, name, _, selectErr := c.paths.SelectClient(time.Now())
+			if selectErr != nil {
+				if failure, ok := selectErr.(*GitHubError); ok {
+					return nil, failure
+				}
+				return nil, &GitHubError{Code: "network_path_unavailable", Operation: "transport"}
+			}
+			client, pathName = selected, name
+		}
+		started := time.Now()
+		response, err := client.Do(req)
+		elapsed := time.Since(started)
+		if err != nil {
+			if c.paths != nil && pathName != "" {
+				c.paths.Record(pathName, err, elapsed, 0)
+			}
+			lastNetworkFailure = networkError(err, operation)
+			if attempt < attempts {
+				continue
+			}
+			return nil, lastNetworkFailure
+		}
+		limited, readErr := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024+1))
+		_ = response.Body.Close()
+		if c.paths != nil && pathName != "" {
+			if readErr != nil {
+				c.paths.Record(pathName, readErr, elapsed, 0)
+			} else {
+				c.paths.Record(pathName, nil, elapsed, response.StatusCode)
+			}
+		}
+		if readErr != nil || len(limited) > 2*1024*1024 {
 			return response.Header, &GitHubError{Code: "invalid_github_response", Operation: operation}
 		}
+		if failure := classifyGitHub(response.StatusCode, operation, response.Header, string(limited)); failure != nil {
+			return response.Header, failure
+		}
+		if result != nil && len(limited) > 0 {
+			if err := json.Unmarshal(limited, result); err != nil {
+				return response.Header, &GitHubError{Code: "invalid_github_response", Operation: operation}
+			}
+		}
+		return response.Header, nil
 	}
-	return response.Header, nil
+	if lastNetworkFailure == nil {
+		lastNetworkFailure = &GitHubError{Code: "github_connectivity_failure", Operation: operation}
+	}
+	return nil, lastNetworkFailure
 }
 
 func networkError(err error, operation string) *GitHubError {
@@ -282,13 +340,37 @@ func (c *GitHubClient) oauth(ctx context.Context, path string, form url.Values) 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Zirgozar-GitHub-Tunnel/1")
-	response, err := c.client().Do(req)
+	client := c.client()
+	pathName := ""
+	if c.paths != nil {
+		selected, name, _, selectErr := c.paths.SelectClient(time.Now())
+		if selectErr != nil {
+			if failure, ok := selectErr.(*GitHubError); ok {
+				return nil, failure
+			}
+			return nil, &GitHubError{Code: "network_path_unavailable", Operation: "oauth"}
+		}
+		client, pathName = selected, name
+	}
+	started := time.Now()
+	response, err := client.Do(req)
+	elapsed := time.Since(started)
 	if err != nil {
+		if c.paths != nil && pathName != "" {
+			c.paths.Record(pathName, err, elapsed, 0)
+		}
 		return nil, networkError(err, "oauth")
 	}
-	defer response.Body.Close()
-	limited, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
-	if err != nil || len(limited) > 64*1024 {
+	limited, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	_ = response.Body.Close()
+	if c.paths != nil && pathName != "" {
+		if readErr != nil {
+			c.paths.Record(pathName, readErr, elapsed, 0)
+		} else {
+			c.paths.Record(pathName, nil, elapsed, response.StatusCode)
+		}
+	}
+	if readErr != nil || len(limited) > 64*1024 {
 		return nil, &GitHubError{Code: "invalid_oauth_response", Operation: "oauth"}
 	}
 	if failure := classifyGitHub(response.StatusCode, "oauth", response.Header, string(limited)); failure != nil {

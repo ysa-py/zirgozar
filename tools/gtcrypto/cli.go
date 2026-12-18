@@ -16,7 +16,7 @@ import (
 
 func githubCommand(args []string) error {
 	if len(args) == 0 {
-		return errors.New("github requires status, connect, provision, diagnose, retry, disconnect, once or worker")
+		return errors.New("github requires status, connect, provision, diagnose, connectivity, retry, disconnect, once or worker")
 	}
 	cfg := configFromEnv()
 	store, err := newProvisionStore(cfg.Root)
@@ -36,6 +36,37 @@ func githubCommand(args []string) error {
 		p.Client = client
 	}
 	switch command {
+	case "connectivity":
+		if len(args) != 1 {
+			return errors.New("connectivity takes no account label")
+		}
+		paths := p.Client.paths
+		if paths == nil {
+			kind := "direct"
+			if cfg.Proxy != "" {
+				kind = "proxy"
+			} else if cfg.Interface != "" {
+				kind = "interface"
+			}
+			paths, err = newPathManager([]pathConfig{{Name: "configured", Kind: kind, ProxyURL: cfg.Proxy, Interface: cfg.Interface}})
+			if err != nil {
+				return errors.New("configured connectivity path is invalid")
+			}
+		}
+		timeout := time.Duration(cfg.Timeout) * time.Second
+		if timeout <= 0 || timeout > 60*time.Second {
+			timeout = 15 * time.Second
+		}
+		paths.probeTimeout, paths.requestTimeout = timeout, timeout
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		paths.ProbeAll(ctx)
+		activePath, reason, ok := paths.Select(time.Now())
+		status := paths.Status()
+		if !ok {
+			status.WANOutage = true
+		}
+		return printJSON(map[string]any{"ok": ok, "active_path": activePath, "selection_reason": reason, "connectivity": status})
 	case "status":
 		status, err := store.status()
 		if err != nil {
@@ -177,5 +208,5 @@ func (p *Provisioner) refreshAccounts() {
 }
 
 func githubUsage() {
-	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|retry LABEL|disconnect LABEL|once|worker")
+	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|connectivity|retry LABEL|disconnect LABEL|once|worker")
 }

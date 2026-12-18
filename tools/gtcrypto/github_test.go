@@ -145,9 +145,63 @@ func TestGitHubAppTokenRequiresExplicitExpiries(t *testing.T) {
 	}
 }
 
-func TestNewGitHubClientFailsClosedOnLegacyMultiPathConfig(t *testing.T) {
-	t.Setenv("GT_PATHS_JSON", `[{"name":"direct","kind":"direct","probe_url":"https://api.github.com/"}]`)
-	if _, err := newGitHubClient("", "", time.Second); err == nil || !strings.Contains(err.Error(), "legacy GT_PATHS_JSON") {
-		t.Fatalf("legacy multi-path config must fail closed with a migration message: %v", err)
+func TestNewGitHubClientLoadsLegacyMultiPathConfig(t *testing.T) {
+	t.Setenv("GT_PATHS_JSON", `[{"name":"direct","kind":"direct","priority":5,"probe_url":"https://api.github.com/"},{"name":"local-proxy","kind":"proxy","priority":10,"proxy_url":"http://127.0.0.1:7890","probe_url":"https://api.github.com/"}]`)
+	client, err := newGitHubClient("", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.paths == nil || len(client.paths.paths) != 2 {
+		t.Fatalf("legacy multi-path configuration was not loaded: %#v", client.paths)
+	}
+	if client.paths.paths[0].cfg.Name != "local-proxy" {
+		t.Fatalf("configured priority was not preserved: %+v", client.paths.paths)
+	}
+}
+
+func TestNewGitHubClientAddsCurrentPathWithoutDiscardingLegacyPaths(t *testing.T) {
+	t.Setenv("GT_PATHS_JSON", `[{"name":"fallback","kind":"direct","priority":1,"probe_url":"https://api.github.com/"}]`)
+	client, err := newGitHubClient("http://127.0.0.1:7890", "", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.paths == nil || len(client.paths.paths) != 2 || client.paths.paths[0].cfg.Name != "current-config" {
+		t.Fatalf("current explicit proxy did not take priority while preserving legacy path: %#v", client.paths)
+	}
+}
+
+func TestNewGitHubClientRejectsMalformedMultiPathConfig(t *testing.T) {
+	t.Setenv("GT_PATHS_JSON", `[{"name":"direct","kind":"direct","name":"duplicate"}]`)
+	if _, err := newGitHubClient("", "", time.Second); err == nil {
+		t.Fatal("duplicate JSON keys must be rejected")
+	}
+}
+
+
+func TestOAuthUsesConfiguredMultiPathTransport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login/device/code" {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"device_code": strings.Repeat("d", 40),
+			"user_code": "ABCD-EFGH",
+			"verification_uri": githubVerificationURL,
+			"expires_in": 900,
+			"interval": 5,
+		})
+	}))
+	defer server.Close()
+	paths, err := newPathManager([]pathConfig{{Name:"oauth-test", Kind:"direct", ProbeURL:"https://api.github.com/"}})
+	if err != nil { t.Fatal(err) }
+	client := &GitHubClient{OAuthBase:server.URL, paths:paths, Timeout:time.Second}
+	device, failure := client.DeviceCode(context.Background(), "Iv1.test")
+	if failure != nil || device == nil || device.UserCode != "ABCD-EFGH" {
+		t.Fatalf("Device Flow did not use configured path transport: %#v %#v", device, failure)
+	}
+	status := paths.Status()
+	if len(status.Paths) != 1 || status.Paths[0].Successes != 1 || status.Paths[0].State != PathAvailable {
+		t.Fatalf("OAuth transport result was not recorded: %+v", status)
 	}
 }
