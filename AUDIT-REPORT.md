@@ -76,3 +76,25 @@ Starting state revalidated from live GitHub API: PR #21 open at `28ef3343c1b00d9
 Implemented: PR #21 complete modular Rust Brain imported at `zgz-brain/` with backward-compatible `analyze`, `lkg` and legacy `doctor` commands; PR #21 Brain init scripts, boot recovery test, LuCI Brain view/menu/ACL/i18n merged; package/build/workflow paths updated; `tools/zgz-brain` removed. Go provisioning hardened in canonical `tools/gtcrypto` with default-branch + target-branch managed workflow deployment/exact verification, user-owned workflow refusal, all-job completion checks, job-persisted visibility without repository conversion, and single-use refresh journal. `gt_capture` fixed for timely process-group termination. Docs and bootstrap script added.
 
 Evidence: `TEST-REPORT.md` (Rust 169 tests, Go race suite, Node 122/122, timestamp 100/100, LKG/recovery/i18n/package checks, actionlint); `BENCHMARKS.md` (825 KiB static musl binary, 52.5 ms cold status, 20.55 MiB peak RSS in container). Open boundaries: no real GitHub consent/provisioning, no CI for the new commit before push, no QEMU/OpenWrt SDK/ARM builds, no physical router/network, and no local tunnel data path exists in this policy-gated bundle. See `THREAT-MODEL.md`, `INTEGRATION-MATRIX.md`, `ADR-001-unified-integration.md`, `FEATURE-COMPATIBILITY.md`, `docs/BUG_LEDGER.md`.
+
+
+## PR #23 follow-up source audit — 2026-12-19 UTC
+
+The live GitHub API was re-queried for PR #21, #22 and #23. All three remained open/unmerged. PR #23 was six commits ahead of PR #22 and zero behind it; PR #22 head is the merge base. PR #21 is a divergent branch with master as the merge base. No PR was merged or closed, master was not modified, no branch was deleted, and no force-push was performed.
+
+### Newly discovered compatibility gaps
+
+- PR #21's tools/gtprovision/connectivity.go contains a complete multi-path pathManager with explicit direct/proxy/VPN/interface configurations, probe classification, scoring, cooldown, hysteresis and recovery. The current tools/gtcrypto GitHubClient only accepts one trusted proxy and one bound interface. This is a material missing feature, not documentation drift.
+- PR #21's old UCI github_paths_json and provisioning fields were not previously mapped into the current persistent procd worker environment. The follow-up bridges legacy repository, branch, visibility, auto-provision, enable-rotation, state-directory and GitHub App client-ID settings. It also forwards GT_PATHS_JSON, and the current client now refuses network operations with an explicit error rather than silently reverting to direct WAN. Local status and local disconnect remain usable.
+- PR #21's per-account token-pair format carried auth_provider and client_id metadata. The follow-up imports only explicit github_app_device_flow pair records, keeps the source file for rollback and persists ClientID with the new Account. legacy_oauth_app is intentionally not converted; it requires new authorization.
+- PR #21's optional refresh --update-secret path does not exist in the current GitHub App architecture; App refresh credentials remain local. The current implementation does not upload refreshed App credentials into GT_TOKENS_JSON.
+- Legacy direct CLI aliases device-start, device-poll, refresh and connectivity have not been restored. Current CLI uses zgz-gt-crypto github operations.
+- Local Disconnect is not a remote OAuth/App grant revocation.
+
+### Follow-up commits
+
+See docs/RELEASE-EVIDENCE.md for the exact ten commit identifiers. Source changes are accompanied by mock regression tests for safe App pair import, refusal to convert legacy OAuth pairs, fail-closed old path configuration, and legacy UCI worker wiring. These tests are triggered by the branch CI; do not mark them passed until the latest head checks complete.
+
+### Updated release decision
+
+NOT_PRODUCTION_READY. In addition to real GitHub and physical router validations not being available, current PR #21 multipath behavior is missing and a complete policy-compliant router-side tunnel data plane does not exist in the branch.
