@@ -60,6 +60,7 @@ type ProvisionJob struct {
 	RepoURL                 string `json:"repo_url,omitempty"`
 	RepoCreated             bool   `json:"repo_created,omitempty"`
 	RepoName                string `json:"repo_name,omitempty"`
+	TokenDir                string `json:"token_dir,omitempty"`
 	Branch                  string `json:"branch,omitempty"`
 	BranchConfigured        bool   `json:"branch_configured,omitempty"`
 	Visibility              string `json:"visibility,omitempty"`
