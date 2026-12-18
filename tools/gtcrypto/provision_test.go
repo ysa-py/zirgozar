@@ -949,3 +949,63 @@ func TestSkippedOrIncompleteUnmanagedWorkflowJobIsRejected(t *testing.T) {
 		t.Fatalf("neutral companion job accepted: %#v", failure)
 	}
 }
+
+func TestLegacyGitHubAppTokenPairMigratesWithoutDeletingSource(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected network request during valid unexpired token migration: %s %s", r.Method, r.URL.Path)
+	})
+	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil {
+		t.Fatal(err)
+	}
+	label := "legacy-app"
+	pair := map[string]any{
+		"version": 1, "auth_provider": "github_app_device_flow", "label": label,
+		"access_token": "fixture-legacy-access", "refresh_token": "fixture-legacy-refresh",
+		"expires_at": time.Now().Unix() + 3600, "refresh_token_expires_at": time.Now().Unix() + 7200,
+		"client_id": "Iv1.legacy",
+	}
+	raw, err := json.Marshal(pair)
+	if err != nil { t.Fatal(err) }
+	pairPath := filepath.Join(p.Config.TokenDir, label+".pair")
+	if err := os.WriteFile(pairPath, raw, 0600); err != nil { t.Fatal(err) }
+	p.Config.ClientID = ""
+	account, token, failure := p.token(context.Background(), &ProvisionJob{Label: label})
+	if failure != nil || account == nil || account.Kind != "app" || account.ClientID != "Iv1.legacy" || token != "fixture-legacy-access" {
+		t.Fatalf("legacy App pair was not safely imported: account=%#v token=%q failure=%#v", account, token, failure)
+	}
+	if _, err := os.Stat(pairPath); err != nil {
+		t.Fatalf("legacy source pair must remain for rollback: %v", err)
+	}
+	stored, err := p.Store.account(label)
+	if err != nil || stored == nil || stored.RefreshToken != "fixture-legacy-refresh" || stored.ClientID != "Iv1.legacy" {
+		t.Fatalf("migrated private account state is incomplete: %#v %v", stored, err)
+	}
+}
+
+func TestLegacyOAuthAppPairRequiresReauthorizationAndIsPreserved(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("legacy OAuth App credentials must not be used by the GitHub App client")
+	})
+	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil { t.Fatal(err) }
+	label := "legacy-oauth"
+	pair := map[string]any{
+		"version": 1, "auth_provider": "legacy_oauth_app", "label": label,
+		"access_token": "fixture-legacy-access", "refresh_token": "fixture-legacy-refresh",
+		"expires_at": time.Now().Unix() + 3600, "refresh_token_expires_at": time.Now().Unix() + 7200,
+		"client_id": "Iv1.legacy",
+	}
+	raw, err := json.Marshal(pair)
+	if err != nil { t.Fatal(err) }
+	pairPath := filepath.Join(p.Config.TokenDir, label+".pair")
+	if err := os.WriteFile(pairPath, raw, 0600); err != nil { t.Fatal(err) }
+	_, _, failure := p.token(context.Background(), &ProvisionJob{Label: label})
+	if failure == nil || failure.Code != "reauthorization_required" {
+		t.Fatalf("legacy OAuth App pair must require explicit new authorization: %#v", failure)
+	}
+	if _, err := os.Stat(pairPath); err != nil {
+		t.Fatalf("legacy OAuth source pair must remain untouched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, label)); !os.IsNotExist(err) {
+		t.Fatalf("legacy OAuth token must not be mirrored as a PAT: err=%v", err)
+	}
+}
