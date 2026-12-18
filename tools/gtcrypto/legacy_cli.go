@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const legacyGitHubAPI = "https://api.github.com"
@@ -197,6 +199,174 @@ func legacyDeviceStart(args []string) error {
 	return legacyQueueJob("connect", *label, *branch)
 }
 
+// legacyPendingOAuthSecret and legacyPendingOAuthStatus model only the
+// version-1 public/private files written by PR #21's device flow. These are
+// imported only when the provider is explicitly GitHub App Device Flow.
+type legacyPendingOAuthSecret struct {
+	Version      int    `json:"version"`
+	AuthProvider string `json:"auth_provider,omitempty"`
+	Label        string `json:"label"`
+	ClientID     string `json:"client_id"`
+	DeviceCode   string `json:"device_code"`
+	DeviceURL    string `json:"device_url"`
+	TokenURL     string `json:"token_url"`
+	APIBase      string `json:"api_base"`
+	TokenDir     string `json:"token_dir"`
+	Repo         string `json:"repo"`
+	Branch       string `json:"branch"`
+	Visibility   string `json:"visibility,omitempty"`
+	Workflow     string `json:"workflow"`
+	Rotator      string `json:"rotator"`
+	StateDir     string `json:"state_dir"`
+	EnableRotate bool   `json:"enable_rotation"`
+	VerifyRun    bool   `json:"verify_run"`
+	Interval     int64  `json:"interval"`
+	ExpiresAt    int64  `json:"expires_at"`
+}
+
+type legacyPendingOAuthStatus struct {
+	Version         int    `json:"version"`
+	AuthProvider    string `json:"auth_provider,omitempty"`
+	Label           string `json:"label"`
+	Status          string `json:"status"`
+	UserCode        string `json:"user_code,omitempty"`
+	VerificationURI string `json:"verification_uri,omitempty"`
+}
+
+// legacyImportPendingDeviceFlow safely moves an uncompleted PR #21 Device
+// Flow into the durable current worker queue. It preserves all legacy source
+// state until the new job is atomically saved and read back. OAuth App grants,
+// custom endpoints and custom workflow paths are never migrated.
+func legacyImportPendingDeviceFlow(stateDir, label string) error {
+	if !labelPattern.MatchString(label) || !filepath.IsAbs(stateDir) || strings.Contains(stateDir, "..") {
+		return errors.New("invalid legacy pending authorization location")
+	}
+	store, err := newProvisionStore(stateDir)
+	if err != nil {
+		return errors.New("cannot prepare private provisioning state")
+	}
+	lock, err := store.lock(label)
+	if err != nil {
+		return errors.New("another operation is running for this account")
+	}
+	defer unlock(lock)
+
+	if existing, err := store.job(label); err != nil {
+		return errors.New("cannot inspect current provisioning job")
+	} else if existing != nil {
+		return nil
+	}
+
+	secretPath := filepath.Join(stateDir, "oauth-"+label+".secret.json")
+	secretRaw, err := readPrivateFile(secretPath, 16*1024)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("legacy pending authorization is not a private regular file")
+	}
+	defer wipe(secretRaw)
+	if err := validateJSONNoDuplicateKeys(secretRaw); err != nil {
+		return errors.New("legacy pending authorization contains invalid JSON")
+	}
+	var secret legacyPendingOAuthSecret
+	if err := json.Unmarshal(secretRaw, &secret); err != nil {
+		return errors.New("legacy pending authorization is malformed")
+	}
+	if secret.Version != 1 || secret.Label != label || secret.AuthProvider != "github_app_device_flow" {
+		return errors.New("only an explicitly marked GitHub App Device Flow can be migrated; legacy OAuth App state is preserved")
+	}
+	if !clientIDPattern.MatchString(secret.ClientID) || len(secret.DeviceCode) < 16 ||
+		len(secret.DeviceCode) > 4096 || strings.ContainsAny(secret.DeviceCode, "
+	 ") {
+		return errors.New("legacy GitHub App device credentials are malformed")
+	}
+	if secret.DeviceURL != "https://github.com/login/device/code" ||
+		secret.TokenURL != "https://github.com/login/oauth/access_token" ||
+		secret.APIBase != legacyGitHubAPI {
+		return errors.New("legacy pending authorization uses a custom endpoint and is not migrated")
+	}
+	if !filepath.IsAbs(secret.TokenDir) || strings.Contains(secret.TokenDir, "..") ||
+		!filepath.IsAbs(secret.StateDir) || filepath.Clean(secret.StateDir) != filepath.Clean(stateDir) {
+		return errors.New("legacy pending authorization contains unsafe state or token paths")
+	}
+	if secret.ExpiresAt <= time.Now().Unix() {
+		return errors.New("legacy pending GitHub App device code has expired; source state was preserved")
+	}
+	interval := secret.Interval
+	if interval < 1 {
+		interval = 5
+	}
+	if interval > 60 {
+		interval = 60
+	}
+	repo := secret.Repo
+	if repo == "" {
+		repo = "gh-tunnel"
+	}
+	if !repoPattern.MatchString(repo) || strings.EqualFold(repo, "zirgozar") ||
+		(secret.Branch != "" && (!branchPattern.MatchString(secret.Branch) || strings.Contains(secret.Branch, "..") || strings.HasSuffix(secret.Branch, "/"))) {
+		return errors.New("legacy pending authorization contains invalid repository settings")
+	}
+	visibility := secret.Visibility
+	if visibility == "" {
+		visibility = "private"
+	}
+	if visibility != "private" && visibility != "public" {
+		return errors.New("legacy pending authorization contains invalid visibility")
+	}
+	if secret.Workflow != "" || secret.Rotator != "" || !secret.VerifyRun {
+		return errors.New("legacy custom workflow/rotator or disabled verification cannot be migrated")
+	}
+
+	statusPath := filepath.Join(stateDir, "oauth-"+label+".json")
+	statusInfo, err := os.Lstat(statusPath)
+	if err != nil || !statusInfo.Mode().IsRegular() || statusInfo.Mode()&os.ModeSymlink != 0 || statusInfo.Size() > 8*1024 {
+		return errors.New("legacy public authorization status is missing or unsafe")
+	}
+	statusRaw, err := os.ReadFile(statusPath)
+	if err != nil || validateJSONNoDuplicateKeys(statusRaw) != nil {
+		return errors.New("legacy public authorization status is unreadable or malformed")
+	}
+	var status legacyPendingOAuthStatus
+	if err := json.Unmarshal(statusRaw, &status); err != nil ||
+		status.Label != label || status.Status != "pending" ||
+		status.AuthProvider != "github_app_device_flow" ||
+		!userCodePattern.MatchString(status.UserCode) ||
+		status.VerificationURI != "https://github.com/login/device" {
+		return errors.New("legacy public authorization status does not match a pending GitHub App Device Flow")
+	}
+
+	job := &ProvisionJob{
+		ID: jobID(), Label: label, Kind: "connect",
+		State: "authorization_pending", Stage: "authorize_on_github",
+		DeviceSecret: secret.DeviceCode, DeviceClientID: secret.ClientID,
+		DeviceExpiresAt: secret.ExpiresAt, UserCode: status.UserCode,
+		VerificationURL: status.VerificationURI, Interval: int(interval),
+		NextAt: time.Now().Unix() + interval,
+		RepoName: repo, TokenDir: secret.TokenDir, Branch: secret.Branch,
+		BranchConfigured: true, Visibility: visibility,
+		RotateConfigured: true, Rotate: secret.EnableRotate,
+		LastAttempt: time.Now().Unix(),
+	}
+	if err := store.saveJob(job); err != nil {
+		return errors.New("cannot persist migrated pending authorization")
+	}
+	migrated, err := store.job(label)
+	if err != nil || migrated == nil || migrated.ID != job.ID ||
+		migrated.DeviceSecret != secret.DeviceCode ||
+		migrated.DeviceClientID != secret.ClientID ||
+		migrated.State != "authorization_pending" {
+		return errors.New("migrated authorization could not be verified; legacy source state was retained")
+	}
+	// The new durable job is verified. Now remove only the old private
+	// device-code file; keep the public status file for display/audit.
+	if _, err := checkPrivateRemoval(secretPath); err == nil {
+		_ = removePrivateFile(secretPath)
+	}
+	return nil
+}
+
 func legacyDevicePoll(args []string) error {
 	fs := legacyFlagSet("device-poll")
 	stateDir := fs.String("state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
@@ -218,6 +388,9 @@ func legacyDevicePoll(args []string) error {
 	}
 	if *maxWait != 0 {
 		return errors.New("blocking --max-wait is no longer supported; the persistent procd worker polls the account queue")
+	}
+	if err := legacyImportPendingDeviceFlow(*stateDir, *label); err != nil {
+		return err
 	}
 	if err := legacySetEnv("GT_PROVISION_ROOT", *stateDir); err != nil {
 		return err
