@@ -48,4 +48,7 @@ The full classification is in docs/PR21-PR23-FEATURE-PARITY.md. This table super
 
 The constrained legacy executable alias and account-scoped local refresh have been implemented in source and packaged through `package/zirgozar/Makefile`. The worker persists per-job configuration, and tests cover safe PAT import, source preservation, token overwrite refusal and rejected legacy secret synchronization. `REMOTE_APP_REVOKE` remains MISSING; the old Actions-secret refresh contract is INTENTIONALLY_RETIRED. The actual router-side tunnel data plane remains MISSING.
 
-Current branch/evidence head at review: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`. Relevant CI runs were queued, not passed: Go `50404855160`, runner `50404855206`, package `50404855128`, Rust `50404855151`, fuzz `50404855148`, coverage `50404855144`, CodeQL `50404855120`. See `docs/RELEASE-EVIDENCE.md` for exact ancestry and test classification.
+Current evidence snapshot: `81b25308e14edf5682692ba89df22d5ccb5a357e`. Relevant CI runs were queued, not passed: Go `50405859571`, runner `50405859416`, package PR `50405859595` and push `50405851117`, Rust `50405859534`, fuzz `50405859404`, coverage `50405859531`, CodeQL `50405859641`. See `docs/RELEASE-EVIDENCE.md` for exact ancestry and test classification.
+
+
+Pending legacy GitHub App Device Flow state migration is now source-implemented and covered by tests. It imports only a matching unexpired `github_app_device_flow` secret/public state pair using canonical GitHub endpoints; a new durable job must be read back successfully before the old private device-code file is removed. Legacy OAuth App, custom endpoints/workflows and expired states are rejected without deleting source. Per-job auto-provision intent is persisted.
