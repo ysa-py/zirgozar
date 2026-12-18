@@ -1519,14 +1519,36 @@ gt_opt() { # gt_opt <section> <option> <default>
 # stay in 0600 files and never appear in command arguments or logs.
 gt_github() {
 	[ -x "$GT_CRYPTO" ] || return 1
-	env GT_PROVISION_ROOT="${GT_PROVISION_ROOT:-/etc/zirgozar/gt-provision}" \
+	# Prefer current settings when present; otherwise retain PR #21 values.
+	_gt_client_id="$(uci -q get "$GT_CONFIG.rotation.github_client_id" 2>/dev/null)"
+	if [ -z "$_gt_client_id" ] && [ "$(gt_opt rotation oauth_provider github_app_device_flow)" = github_app_device_flow ]; then
+		_gt_client_id="$(uci -q get "$GT_CONFIG.rotation.github_app_client_id" 2>/dev/null)"
+	fi
+	_gt_auto="$(uci -q get "$GT_CONFIG.rotation.github_auto_provision" 2>/dev/null)"
+	[ -n "$_gt_auto" ] || _gt_auto="$(gt_opt rotation auto_provision 0)"
+	_gt_repo="$(uci -q get "$GT_CONFIG.rotation.github_repo" 2>/dev/null)"
+	[ -n "$_gt_repo" ] || _gt_repo="$(gt_opt rotation provision_repo gh-tunnel)"
+	_gt_branch="$(uci -q get "$GT_CONFIG.rotation.github_branch" 2>/dev/null)"
+	[ -n "$_gt_branch" ] || _gt_branch="$(gt_opt rotation provision_branch main)"
+	_gt_private="$(uci -q get "$GT_CONFIG.rotation.github_private" 2>/dev/null)"
+	_gt_visibility=""
+	if [ -z "$_gt_private" ]; then
+		_gt_visibility="$(gt_opt rotation provision_visibility '')"
+		[ -n "$_gt_visibility" ] || _gt_private=1
+	fi
+	_gt_rotate="$(uci -q get "$GT_CONFIG.rotation.github_rotate" 2>/dev/null)"
+	[ -n "$_gt_rotate" ] || _gt_rotate="$(gt_opt rotation provision_enable_rotation 0)"
+	env GT_PROVISION_ROOT="$(gt_opt rotation provision_state_dir /etc/zirgozar/gt-provision)" \
 		GT_TOKEN_DIR="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)" \
-		GT_PROVISION_SOURCE="${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
-		GT_GITHUB_CLIENT_ID="$(gt_opt rotation github_client_id '')" \
-		GT_PROVISION_AUTO="$(gt_opt rotation github_auto_provision 0)" \
-		GT_PROVISION_REPO="$(gt_opt rotation github_repo gh-tunnel)" \
-		GT_PROVISION_PRIVATE="$(gt_opt rotation github_private 1)" \
-		GT_PROVISION_ROTATE="$(gt_opt rotation github_rotate 0)" \
+		GT_PROVISION_SOURCE="\${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
+		GT_GITHUB_CLIENT_ID="$_gt_client_id" \
+		GT_PROVISION_AUTO="$_gt_auto" \
+		GT_PROVISION_REPO="$_gt_repo" \
+		GT_PROVISION_BRANCH="$_gt_branch" \
+		GT_PROVISION_VISIBILITY="$_gt_visibility" \
+		GT_PROVISION_PRIVATE="\${_gt_private:-1}" \
+		GT_PROVISION_ROTATE="$_gt_rotate" \
+		GT_PATHS_JSON="$(gt_opt rotation github_paths_json '')" \
 		GT_GITHUB_PROXY="$(gt_opt rotation github_proxy '')" \
 		GT_GITHUB_INTERFACE="$(gt_opt rotation github_interface '')" \
 		GT_GITHUB_TIMEOUT="$(gt_opt rotation github_timeout 15)" \
