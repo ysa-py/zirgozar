@@ -19,11 +19,11 @@ Development branch: fix/zirgozar-pr22-production-completion
 | Area | Status | Summary |
 |---|---|---|
 | PR #22 ancestry | PRESERVED | Live compare showed PR #23 includes all six PR #22 commits. |
-| PR #21 feature parity | BLOCKED / PARTIAL | Token migration and UCI compatibility are improved; multi-path health/scoring/hysteresis/recovery, remote revocation, legacy CLI aliases and some old secret-sync behavior are not equivalent. |
+| PR #21 feature parity | PARTIAL | Token migration, UCI compatibility, multi-path health/scoring/hysteresis/recovery and connectivity CLI are implemented; remote revocation, some legacy CLI aliases and old secret-sync behavior remain gaps. |
 | GitHub App control plane | IMPLEMENTED / MOCK_GITHUB_VERIFIED | Device Flow, account-ID checks, durable per-account jobs and repository/workflow verification exist; real owner consent/API verification is BLOCKED. |
 | Legacy App token-pair migration | IMPLEMENTED / regression tests added | Only explicit github_app_device_flow pairs migrate; source pair is retained and client ID is preserved. |
 | Legacy OAuth App pair | INTENTIONALLY_RETIRED | Not converted to PAT/App; requires owner reauthorization. |
-| Legacy multi-path config | BLOCKED / fail-closed | Old github_paths_json is forwarded and diagnosed; current client refuses network operations instead of silently ignoring old route policy. |
+| Legacy multi-path config | IMPLEMENTED / CI PENDING | Old github_paths_json is parsed by the restored path manager; direct/proxy/VPN/interface paths, per-path probes, scores, cooldown, hysteresis, recovery and safe-read failover are integrated. |
 | UCI provisioning compatibility | IMPLEMENTED / regression test added | Prior repo/branch/visibility/auto-provision/client-ID/state-dir options are bridged into the current worker; new options take precedence. |
 | Rust Brain | IMPLEMENTED / UNIT_TESTED | Prior evidence: 169 tests across supported CI Rust toolchains and successful optional Rust CI matrix. |
 | GitHub-hosted persistent user-traffic tunnel | INTENTIONALLY_RETIRED | Actions remain limited to repository CI/build/test/deploy/publish. |
@@ -44,6 +44,6 @@ The follow-up commits triggered new push and pull-request workflows. Queued or i
 
 NOT_PRODUCTION_READY.
 
-The missing router-side data plane and incomplete PR #21 path-manager parity are implementation gaps, not external test-only blockers. Live GitHub consent, OpenWrt system-QEMU, package lifecycle, physical router and real-network checks are also outstanding.
+The missing router-side data plane and remaining PR #21 gaps (remote App revocation and some legacy CLI/secret behavior) are implementation gaps, not external test-only blockers. Live GitHub consent, OpenWrt system-QEMU, package lifecycle, physical router and real-network checks are also outstanding.
 
 See docs/PRODUCTION-ACCEPTANCE.md for the exact acceptance matrix.

@@ -98,3 +98,12 @@ See docs/RELEASE-EVIDENCE.md for the exact ten commit identifiers. Source change
 ### Updated release decision
 
 NOT_PRODUCTION_READY. In addition to real GitHub and physical router validations not being available, current PR #21 multipath behavior is missing and a complete policy-compliant router-side tunnel data plane does not exist in the branch.
+
+
+## Multi-path parity restoration update — 2026-12-19 UTC
+
+The initial fail-closed guard for legacy GT_PATHS_JSON has been superseded by a full source-level port of PR #21's path manager into tools/gtcrypto/connectivity.go. It is used by GitHub REST API and OAuth requests. The client supports up to eight explicitly configured direct/proxy/VPN/interface paths, per-path health probes, scoring, cooldown, hysteresis, recovery and a connectivity CLI. Safe GET/HEAD API calls can move across paths with bounded retries; write and OAuth/refresh POST calls are not automatically replayed. Proxy restrictions and credential redaction are included.
+
+The first multipath CI attempt found a syntax error where the safeProxy helper declaration was accidentally omitted; this was repaired in commit 984fb674d577516e3945154a129dc6ccd19861b4. The latest HEAD CI was queued when this addendum was written; this repair is not yet CI-verified.
+
+PR #21 feature parity is now improved but remains partial because remote GitHub App grant revocation, some direct legacy CLI aliases and the older optional Actions-secret refresh contract remain incomplete. The router-side authenticated session client and actual end-to-end traffic data plane are still missing. Release decision remains NOT_PRODUCTION_READY.

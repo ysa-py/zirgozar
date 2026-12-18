@@ -38,13 +38,13 @@ Legacy OAuth client IDs are deliberately not reused for GitHub App authenticatio
 
 ### Important: multi-path configuration
 
-PR #21's GT_PATHS_JSON manager supports multiple direct/proxy/VPN/interface paths with individual probing, score, cooldown, hysteresis and recovery. That manager is not present in the current Go GitHub client. The current client supports one configured proxy or interface only.
+PR #21's GT_PATHS_JSON manager has now been ported into the current Go GitHub client. Up to eight explicit direct/proxy/VPN/interface paths are supported with independent probing, per-path diagnostics, scoring, cooldown, hysteresis and recovery. The current github_proxy or github_interface option is retained as a preferred additional path when configured alongside legacy JSON. A remote proxy must use HTTPS; HTTP is accepted only for loopback. VPN/interface paths require an explicit Linux interface binding and fail closed if SO_BINDTODEVICE is unavailable. Invalid JSON, duplicate keys and configurations exceeding limits are rejected.
 
-To prevent a dangerous silent bypass, a nonempty legacy GT_PATHS_JSON causes network operations to fail with a migration error. Local status and local disconnect remain available. Administrators must deliberately choose one trusted github_proxy or github_interface until a complete multi-path manager is implemented. Do not delete the legacy JSON before recording its intended route policy.
+GitHub API GET/HEAD operations can retry across paths with a bounded attempt count. Writes and OAuth/refresh POST operations are not automatically replayed after ambiguous network failures. The new zgz-gt-crypto github connectivity command runs probes and reports path state. The prior temporary fail-closed-only guard was superseded by the full path-manager port; do not remove github_paths_json from upgraded installations before verifying the effective path list.
 
 ## CLI migration
 
-The old standalone zgz-gt-provision commands device-start, device-poll, refresh and connectivity do not have direct binary aliases in the current package. The current entry point is zgz-gt-crypto github with connect, provision, status, diagnose, retry, disconnect, once and worker operations. Any local scripts that invoke the previous executable must be updated before removing it.
+The old standalone zgz-gt-provision commands device-start, device-poll and refresh do not have direct binary aliases in the current package. The former connectivity behavior is available through zgz-gt-crypto github connectivity. The current entry point is zgz-gt-crypto github with connect, provision, status, diagnose, connectivity, retry, disconnect, once and worker operations. Any local scripts that invoke the previous executable must be updated before removing it.
 
 The old optional refresh --update-secret behavior is not carried into the App Device Flow. App refresh credentials remain local; they are not automatically copied to GT_TOKENS_JSON. Existing PAT-mode repository secrets are preserved, not overwritten.
 

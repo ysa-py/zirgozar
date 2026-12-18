@@ -34,10 +34,10 @@ Follow-up branch `fix/zirgozar-pr22-production-completion` is based on PR #22 (s
 |---|---|---|---|
 | Device Flow token-pair persistence | Explicit GitHub App token pair import into Account store; source pair retained | REIMPLEMENTED | New Go regression tests; still requires live authorization. |
 | legacy_oauth_app | No silent provider conversion; new authorization required | INTENTIONALLY_RETIRED | Regression test. |
-| github_paths_json | Passed through to current worker, but nonempty legacy multipath policy blocks network operations | MISSING / FAIL-CLOSED | Complete multi-path manager remains required. |
-| Direct/proxy/VPN/interface path selection | Single direct/proxy/interface transport only | MISSING / PARTIAL | Port health probes, scoring, cooldown, hysteresis, recovery and per-path diagnostics. |
+| github_paths_json | Parsed by the restored Go path manager; up to eight explicit direct/proxy/VPN/interface paths | REIMPLEMENTED | Probe, health, scoring, cooldown, hysteresis and recovery ported; latest Go CI still pending. |
+| Direct/proxy/VPN/interface path selection | Per-path transport, Linux interface binding, independent probe/state and scoring | IMPLEMENTED / CI PENDING | Regression tests added; real OpenWrt interface binding and network failover remain NOT_TESTED. |
 | Legacy UCI provisioning settings | Mapped into current backend and procd worker | REIMPLEMENTED | Node static wiring regression was added; CI result pending at time of update. |
-| Old zgz-gt-provision CLI | Current zgz-gt-crypto github command family | REPLACED, aliases MISSING | Migrate external scripts explicitly. |
+| Old zgz-gt-provision CLI | Current zgz-gt-crypto github family; new connectivity diagnostic | REPLACED / PARTIAL | Device-start, device-poll and refresh aliases remain absent; connectivity command is restored. |
 | Remote OAuth/App revoke | Local state disconnect only | MISSING | Owner-managed GitHub authorized application revocation remains manual. |
 | Router data plane | No complete authenticated session-fetch/forwarding client | MISSING | Separate policy-permitted endpoint and end-to-end router client are required. |
 

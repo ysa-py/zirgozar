@@ -35,3 +35,12 @@ The feature matrix in docs/PR21-PR23-FEATURE-PARITY.md is the authoritative sour
 The follow-up migrates only explicitly marked GitHub App Device Flow .pair records, preserves the source pair, stores the original public client ID, and requires reauthorization for legacy OAuth App pairs. Legacy UCI repository/branch/visibility/auto-provision/state settings are bridged into the current worker. Direct legacy zgz-gt-provision CLI aliases and remote App authorization revocation remain missing.
 
 Do not interpret the existing Brain parity or Go mock provisioning results as complete PR #21 provisioning parity. The supported router-side tunnel data plane remains missing.
+
+
+## Multi-path transport implementation update — 2026-12-19
+
+The former statement that github_paths_json is rejected fail-closed has been superseded. The current tools/gtcrypto implementation restores the source-level path manager from PR #21 and binds it to GitHub API and OAuth requests. It supports up to eight direct/proxy/VPN/interface candidates, per-path probing and health, scored selection, cooldown, hysteresis and recovery. It also exposes zgz-gt-crypto github connectivity.
+
+Only GET/HEAD API calls use bounded cross-path retries. Writes and OAuth/refresh POST operations are not blindly retried. Remote cleartext HTTP proxies are rejected except loopback; proxy credentials are sanitized. Interface/VPN binding uses Linux SO_BINDTODEVICE and fails closed if unavailable. Final-head CI is still pending; real router/network behavior has not been tested.
+
+Remaining known gaps: remote GitHub App authorization revoke, some direct legacy CLI aliases, legacy Actions-secret refresh behavior and the router-side VPN data plane.
