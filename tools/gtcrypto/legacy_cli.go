@@ -86,6 +86,54 @@ func legacySetCommon(stateDir, tokenDir, repo, branch, visibility string, rotati
 	return legacySetEnv("GT_PROVISION_ROTATE", rotationValue)
 }
 
+func legacyQueueJob(kind, label, branch string) error {
+	if kind != "connect" && kind != "provision" {
+		return errors.New("unsupported legacy queue operation")
+	}
+	cfg := configFromEnv()
+	validator := &Provisioner{Config: cfg}
+	if err := validator.validateConfig(); err != nil {
+		return err
+	}
+	if kind == "connect" && !clientIDPattern.MatchString(cfg.ClientID) {
+		return errors.New("GitHub App client ID is required")
+	}
+	store, err := newProvisionStore(cfg.Root)
+	if err != nil {
+		return errors.New("cannot prepare private provisioning state")
+	}
+	var existing *ProvisionJob
+	if label != "" {
+		existing, err = store.job(label)
+		if err != nil {
+			return errors.New("cannot inspect existing provisioning job")
+		}
+	}
+	job, err := store.enqueue(label, kind, false)
+	if err != nil {
+		return err
+	}
+	if existing != nil && (existing.State == "queued" || existing.State == "running" || existing.State == "retry" || existing.State == "authorization_pending") {
+		return printJSON(safeJob(*job))
+	}
+	job.RepoName = cfg.Repo
+	job.TokenDir = cfg.TokenDir
+	job.Branch = branch
+	job.BranchConfigured = true
+	job.Visibility = cfg.Visibility
+	job.RotateConfigured = true
+	job.Rotate = cfg.Rotate
+	if kind == "connect" {
+		// Store the public App client ID with the durable device-flow state so
+		// a reboot or a later UCI edit cannot make polling use another client.
+		job.DeviceClientID = cfg.ClientID
+	}
+	if err := store.saveJob(job); err != nil {
+		return errors.New("cannot persist legacy provisioning options")
+	}
+	return printJSON(safeJob(*job))
+}
+
 func legacyValidateEndpoints(apiBase, githubBase string) error {
 	if apiBase != legacyGitHubAPI || (githubBase != "" && githubBase != legacyGitHubWeb) {
 		return errors.New("custom GitHub endpoints are not supported by the compatibility shim")
@@ -103,7 +151,7 @@ func legacyDeviceStart(args []string) error {
 	apiBase := fs.String("api-base", legacyGitHubAPI, "GitHub API base URL")
 	tokenDir := fs.String("token-dir", "/etc/zirgozar/gt-tokens", "private token directory")
 	repo := fs.String("repo", "gh-tunnel", "managed repository name")
-	branch := fs.String("branch", "main", "target branch")
+	branch := fs.String("branch", "", "target branch; empty follows the repository default")
 	visibility := fs.String("visibility", "private", "repository visibility")
 	workflow := fs.String("workflow", "", "legacy custom workflow path (unsupported)")
 	rotator := fs.String("rotator", "", "legacy custom rotator path (unsupported)")
@@ -142,7 +190,7 @@ func legacyDeviceStart(args []string) error {
 	if err := legacySetEnv("GT_GITHUB_CLIENT_ID", *clientID); err != nil {
 		return err
 	}
-	return githubCommand([]string{"connect", *label})
+	return legacyQueueJob("connect", *label, *branch)
 }
 
 func legacyDevicePoll(args []string) error {
@@ -267,7 +315,7 @@ func legacyProvision(args []string) error {
 	if err := legacyImportPAT(*stateDir, *tokenDir, *label, *tokenFile); err != nil {
 		return err
 	}
-	return githubCommand([]string{"provision", *label})
+	return legacyQueueJob("provision", *label, *branch)
 }
 
 // legacyImportPAT copies only a validated private token file into the current
