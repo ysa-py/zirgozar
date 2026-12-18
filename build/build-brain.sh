@@ -29,8 +29,23 @@ fi
 # Cargo wants a linker per target: a wrapper that runs `zig cc` for it.
 wrapper_dir="$root/tools/zgz-brain/target/zig-linkers"
 mkdir -p "$wrapper_dir"
+# rustc passes its own musl startup objects. zig cc supplies its own, and
+# passing both fails with "duplicate symbol: _start", so the wrapper drops
+# rustc's copies from the argument list before handing over to zig.
 wrapper="$wrapper_dir/$zig-cc"
-printf '#!/bin/sh\nexec "%s" -m ziglang cc -target %s "$@"\n' "$python" "$zig" > "$wrapper"
+cat > "$wrapper" <<WRAP
+#!/bin/sh
+n=\$#
+i=0
+while [ \$i -lt \$n ]; do
+	a=\$1; shift; i=\$((i + 1))
+	case "\$a" in
+		*/rcrt1.o|*/crt1.o|*/crti.o|*/crtn.o|*/crtbegin.o|*/crtbeginS.o|*/crtend.o|*/crtendS.o) continue ;;
+	esac
+	set -- "\$@" "\$a"
+done
+exec "$python" -m ziglang cc -target $zig "\$@"
+WRAP
 chmod 755 "$wrapper"
 env_name="CARGO_TARGET_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')_LINKER"
 
