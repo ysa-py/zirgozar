@@ -41,17 +41,18 @@ fi
 echo "== a fresh LuCI install brings its own web server and ubus bridge"
 _ZGZ_DEPS=" $ZGZ_DEPS "
 _MAKE_DEPS="$(sed -n 's/^[[:space:]]*DEPENDS:=//p' "$ROOT/package/zirgozar/Makefile")"
+_DEP_MISSING=0
 for _dep in uhttpd uhttpd-mod-ubus; do
 	case "$_ZGZ_DEPS" in
 		*" $_dep "*) : ;;
-		*) bad "standalone package is missing $_dep dependency" ;;
+		*) bad "standalone package is missing $_dep dependency"; _DEP_MISSING=1 ;;
 	esac
 	case " $_MAKE_DEPS " in
 		*" +$_dep "*) : ;;
-		*) bad "OpenWrt Makefile package is missing +$_dep dependency" ;;
+		*) bad "OpenWrt Makefile package is missing +$_dep dependency"; _DEP_MISSING=1 ;;
 	esac
 done
-ok "both package definitions declare uhttpd and uhttpd-mod-ubus"
+[ "$_DEP_MISSING" -ne 0 ] || ok "both package definitions declare uhttpd and uhttpd-mod-ubus"
 
 echo "== upgrading preserves saved DNS, server and client settings"
 (
