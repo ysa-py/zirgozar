@@ -212,6 +212,10 @@ func legacyDevicePoll(args []string) error {
 	if !labelPattern.MatchString(*label) {
 		return errors.New("device-poll requires a valid account label to preserve account isolation")
 	}
+	if !filepath.IsAbs(*stateDir) || strings.Contains(*stateDir, "..") ||
+		!filepath.IsAbs(*tokenDir) || strings.Contains(*tokenDir, "..") {
+		return errors.New("state and token directories must be absolute paths without dot-dot components")
+	}
 	if *maxWait != 0 {
 		return errors.New("blocking --max-wait is no longer supported; the persistent procd worker polls the account queue")
 	}
@@ -243,6 +247,10 @@ func legacyRefresh(args []string) error {
 	}
 	if !labelPattern.MatchString(*label) {
 		return errors.New("refresh requires a valid account label")
+	}
+	if !filepath.IsAbs(*stateDir) || strings.Contains(*stateDir, "..") ||
+		!filepath.IsAbs(*tokenDir) || strings.Contains(*tokenDir, "..") {
+		return errors.New("state and token directories must be absolute paths without dot-dot components")
 	}
 	if *updateSecret {
 		return errors.New("GT_TOKENS_JSON refresh is retired; GitHub App credentials remain local and are never copied into Actions secrets")
