@@ -45,6 +45,10 @@ func TestLegacyDeviceStartQueuesCurrentDeviceFlowWithoutTokenOutput(t *testing.T
 	if job.Kind != "connect" || job.State != "queued" {
 		t.Fatalf("legacy command did not enqueue a Device Flow job: %#v", job)
 	}
+	if job.DeviceClientID != "Iv1.fixture" || job.RepoName != "gh-tunnel" || job.TokenDir != tokenDir ||
+		!job.BranchConfigured || job.Branch != "" || job.Visibility != "private" || !job.RotateConfigured || job.Rotate {
+		t.Fatalf("legacy options were not persisted for the worker: %#v", job)
+	}
 }
 
 func TestLegacyDeviceStartRefusesLegacyOAuthAppConversion(t *testing.T) {
@@ -101,6 +105,10 @@ func TestLegacyProvisionImportsPrivatePATAndPreservesSource(t *testing.T) {
 	job, err := store.job("alpha")
 	if err != nil || job == nil || job.Kind != "provision" {
 		t.Fatalf("provision job was not queued: %#v %v", job, err)
+	}
+	if job.RepoName != "gh-tunnel" || job.TokenDir != tokenDir || !job.BranchConfigured || job.Branch != "" ||
+		job.Visibility != "private" || !job.RotateConfigured || job.Rotate {
+		t.Fatalf("provision options were not persisted for the worker: %#v", job)
 	}
 }
 
