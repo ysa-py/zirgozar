@@ -49,7 +49,10 @@ zgz_private_dir() {
 			case "$_zd_mode" in ?????w*|????????w*) case "$_zd_mode" in ?????????[tT]*) ;; *) return 1 ;; esac ;; esac
 		fi
 	done
-	[ -d "$_zd_path" ] && [ ! -L "$_zd_path" ]
+	# Explicit status: a bare `[ ... ] && [ ... ]` as the last command returns
+	# 1 for a symlink, which kills any caller running under set -e.
+	if [ -d "$_zd_path" ] && [ ! -L "$_zd_path" ]; then return 0; fi
+	return 1
 }
 
 # Where the pieces live. Kept in one place so that no two scripts can

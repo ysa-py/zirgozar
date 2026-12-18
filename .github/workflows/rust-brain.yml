@@ -63,9 +63,14 @@ jobs:
           cargo +1.85.1 test --offline
       - name: Test shell LKG fallback and offline doctor
         run: sh test/test-lkg.sh
+      - name: Install the pinned Zig cross linker
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: ziglang==0.14.1
       - name: Build optional static binary
         env:
           RUSTUP_TOOLCHAIN: '1.85.1'
+          ZGZ_ZIG_PYTHON: ${{ runner.temp }}/zig/bin/python
         run: sh build/build-brain.sh '${{ matrix.arch }}'
       - name: Test native shell-to-Rust integration
         if: ${{ matrix.arch == 'x86_64' }}

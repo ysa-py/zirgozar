@@ -209,11 +209,18 @@ echo "== no function ends in a bare && test"
 # Such a function returns non-zero and, called unguarded from a script under
 # set -e, takes the whole script down. It is the single most common way this
 # codebase has broken.
-FOUND=$(awk '
+# One file at a time, regular files only: mawk stops reading altogether at a
+# directory argument ("read error (Is a directory)") and gawk carries on, so the
+# same glob found nothing on one machine and the real function on another.
+FOUND=""
+for _f in "$ROOT"/package/zirgozar/files/*; do
+	[ -f "$_f" ] || continue
+	FOUND="$FOUND$(awk '
 	/^[a-z_0-9]+\(\) \{/ { fn = $1; last = "" }
 	/^\}/ { if (fn != "" && last ~ /^\[.*\][ \t]*&&/) print FILENAME ": " fn; fn = "" }
 	{ if ($0 !~ /^[[:space:]]*(#|$)/) { last = $0; sub(/^[[:space:]]+/, "", last) } }
-' "$ROOT"/package/zirgozar/files/* 2>/dev/null)
+' "$_f" 2>/dev/null)"
+done
 if [ -z "$FOUND" ]; then
 	ok "none"
 else
