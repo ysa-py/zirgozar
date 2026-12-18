@@ -40,7 +40,7 @@
     uci commit zirgozar_gt_rotate
     /etc/init.d/zirgozar-gt-provision restart
 
-برای استفاده از proxy مجاز و مورداعتماد، فقط نشانی آن را در github_proxy قرار دهید. برای bind کردن درخواست‌های GitHub به یک interface مشخص از github_interface استفاده کنید. در این نسخه این دو گزینه یک انتخاب تک‌مسیره می‌سازند؛ failover هوشمند چند مسیر در Go client وجود ندارد.
+برای استفاده از proxy مجاز و مورداعتماد، فقط نشانی آن را در github_proxy قرار دهید. برای bind کردن درخواست‌های GitHub به یک interface مشخص از github_interface استفاده کنید. در کنار این دو گزینه، کلاینت جدید می‌تواند تا ۸ مسیر صریح را از گزینهٔ github_paths_json دریافت کند. نوع مسیرها direct، proxy، vpn و interface هستند و هر مسیر probe و وضعیت مستقل، امتیاز، cooldown، hysteresis و recovery دارد. مسیر proxy دوردست باید HTTPS باشد؛ HTTP فقط برای proxy روی loopback مجاز است. مسیر VPN/interface روی Linux با SO_BINDTODEVICE مقید می‌شود و در صورت نبود قابلیت لازم fail-closed عمل می‌کند.
 
 ## ۴. Device Flow و اقدامات مالک حساب
 
@@ -78,11 +78,11 @@
 - provision_enable_rotation → github_rotate
 - provision_state_dir → GT_PROVISION_ROOT
 - github_app_client_id فقط وقتی oauth_provider برابر github_app_device_flow باشد → github_client_id
-- github_paths_json به worker منتقل می‌شود، اما چون چندمسیرهٔ قدیمی در کلاینت جدید پیاده‌سازی نشده، عملیات شبکه با پیام خطای روشن متوقف می‌شود. برای ادامه باید مدیر یک proxy یا interface واحد را به‌صورت صریح انتخاب کند.
+- github_paths_json به worker منتقل و در path-manager جدید parse می‌شود؛ حداکثر ۸ مسیر صریح مستقیم/proxy/VPN/interface پشتیبانی می‌شود. مسیر proxy یا interface جدید می‌تواند به‌عنوان گزینهٔ اولویت‌دار به فهرست اضافه شود. JSON نامعتبر، کلید تکراری، proxy ناامن یا تعداد بیشتر از سقف رد می‌شود.
 
 فایل توکن قدیمی با پسوند .pair فقط وقتی وارد می‌شود که auth_provider آن صراحتاً github_app_device_flow باشد. شناسهٔ Client ID همراه حساب حفظ می‌شود. فایل مبدا حذف نمی‌شود تا امکان بازگشت وجود داشته باشد. فایل‌های مشخص‌شده به‌عنوان legacy_oauth_app به‌صورت PAT یا GitHub App استفاده نمی‌شوند و برای ادامه باید حساب از Device Flow جدید دوباره مجوزدهی شود.
 
-دستورهای قدیمی zgz-gt-provision device-start، device-poll، refresh و connectivity alias مستقیم در باینری جدید ندارند؛ رابط فعلی از zgz-gt-crypto github ... استفاده می‌کند. قبل از حذف اسکریپت‌ها یا فایل‌های قدیمی، مسیرهای استفادهٔ محلی خود را بررسی کنید.
+دستورهای قدیمی zgz-gt-provision device-start، device-poll و refresh alias مستقیم در باینری جدید ندارند؛ رابط فعلی از zgz-gt-crypto github ... استفاده می‌کند. دستور zgz-gt-crypto github connectivity مسیرهای پیکربندی‌شده را probe و مسیر فعال و جزئیات sanitized را گزارش می‌کند. قبل از حذف اسکریپت‌ها یا فایل‌های قدیمی، مسیرهای استفادهٔ محلی خود را بررسی کنید.
 
 ## ۷. ذخیره، قطع ارتباط و ابطال دسترسی
 
@@ -91,7 +91,7 @@
 ## ۸. محدودیت‌های تأیید
 
 - Device Flow و provisioning در تست‌های mock بررسی شده‌اند؛ رضایت واقعی مالک حساب و API زنده هنوز BLOCKED است.
-- چندمسیرهٔ قدیمی PR #21 هنوز بازسازی نشده است.
+- path-manager چندمسیره در کد بازسازی شده است؛ CI نهایی روی آخرین commit هنوز باید موفق شود و رفتار واقعی روی OpenWrt و شبکهٔ سخت‌افزاری آزمایش نشده است.
 - مسیر دادهٔ کامل و کلاینت نشست سمت روتر در این bundle وجود ندارد.
 - QEMU system boot، نصب/ارتقای واقعی package روی OpenWrt و تست سخت‌افزار فیزیکی انجام نشده‌اند.
 - بنابراین وضعیت فعلی NOT_PRODUCTION_READY است.

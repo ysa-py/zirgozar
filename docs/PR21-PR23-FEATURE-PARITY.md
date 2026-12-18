@@ -39,23 +39,23 @@ Live GitHub comparison showed PR #23 was six commits ahead of PR #22 and zero co
 | Legacy OAuth pair | Supported under legacy OAuth App | Not converted to PAT or GitHub App; reauthorization is required | INTENTIONALLY_RETIRED | New regression test proves no legacy OAuth token is mirrored as PAT. |
 | Local disconnect | Legacy command/state cleanup | Current local account disconnect and token removal | REPLACED | Does not revoke authorization at GitHub. Remote revocation remains MISSING. |
 | Remote token revocation | Provider-specific revoke workflow / local cleanup | No verified remote GitHub App authorization revocation implementation | MISSING | User must revoke the App authorization through GitHub account settings. |
-| Direct GitHub path | One direct path among multiple path choices | Default direct HTTPS client | REPLACED | Current client supports a single configured path, not old path scoring. |
-| Proxy path | Per-path trusted HTTP CONNECT proxy | One configured trusted proxy | REPLACED | Single proxy settings remain supported; no independent health pool. |
-| VPN path | Explicit path type in path manager | No distinct VPN path manager in current Go helper | MISSING | Can potentially be represented through an explicitly bound interface, but equivalence is not proven. |
-| Interface-bound path | Per-path interface/family and SO_BINDTODEVICE | One configured interface binding | REPLACED | Only one path; no per-path choice or scoring. |
-| GT_PATHS_JSON / github_paths_json | JSON list of direct/proxy/VPN/interface paths | Follow-up transports legacy setting to the helper and rejects network operations with an explicit migration error; does not parse or execute the path list | MISSING | Fail-closed guard added so old policies are not silently ignored. Admin must migrate to one trusted proxy or interface until multi-path implementation exists. |
-| Independent path health | Per-path probes and classification | No multiple path health records | MISSING | Needs multi-path manager and tests. |
-| DNS/TCP/TLS/HTTP failure separation | Distinct diagnostic classes | Current single-path API classifies transport/API failures but not a per-path score/health portfolio | REPLACED | Does not provide parity with path manager. |
-| Path cooldown | Per-path failure cooldown | No per-path cooldown | MISSING | Must be implemented before claiming old behavior is restored. |
-| Hysteresis / anti-flap | Score margin and stable active-path selection | No multi-path selector | MISSING | Must be implemented with deterministic simulations. |
-| Path recovery | Probe after cooldown and recover state | No per-path recovery state machine | MISSING | Current HTTP retries are not path recovery. |
+| Direct GitHub path | One direct path among multiple path choices | Direct HTTPS is a selectable path candidate in the restored path manager | REIMPLEMENTED | Independent HTTPS probe, health score and per-path transport; final-head CI is pending. |
+| Proxy path | Per-path trusted HTTP CONNECT proxy | Per-path HTTPS proxy; HTTP is allowed only for loopback; optional proxy credentials are redacted | REIMPLEMENTED | Independent TLS probe and proxy transport; remote cleartext HTTP proxies are rejected. |
+| VPN path | Explicit path type in path manager | VPN paths require an explicit Linux interface and SO_BINDTODEVICE; unsupported platforms fail closed | REIMPLEMENTED | Interface binding is source-reviewed; real router/kernel behavior remains NOT_TESTED. |
+| Interface-bound path | Per-path interface/family and SO_BINDTODEVICE | Each configured path can bind its own interface and IP family | REIMPLEMENTED | Linux SO_BINDTODEVICE; no silent direct-WAN fallback when binding fails. |
+| GT_PATHS_JSON / github_paths_json | JSON list of direct/proxy/VPN/interface paths | Parsed by current Go path manager; up to eight explicit candidates; current proxy/interface can be added as preferred candidate | REIMPLEMENTED | Invalid JSON, duplicate keys, unsafe proxy URLs and excessive path counts are rejected. |
+| Independent path health | Per-path probes and classification | Per-path state, TLS probe results, latency and failure classification | REIMPLEMENTED | ProbeAll and independent status; current final-head CI pending. |
+| DNS/TCP/TLS/HTTP failure separation | Distinct diagnostic classes | Restored path manager separates DNS, dial/TCP, TLS, timeout and HTTP/API outcomes | REIMPLEMENTED | Probe code and error classification are in tools/gtcrypto/connectivity.go. |
+| Path cooldown | Per-path failure cooldown | Per-path failure threshold and cooldown/recovery transition restored | REIMPLEMENTED | Deterministic cooldown/recovery tests were ported; final CI pending. |
+| Hysteresis / anti-flap | Score margin and stable active-path selection | Scored path selection keeps current path within a configured hysteresis margin | REIMPLEMENTED | Deterministic no-flapping tests ported. |
+| Path recovery | Probe after cooldown and recover state | Failed paths transition through cooldown/recovering and can become available after successful probes | REIMPLEMENTED | Probe and recovery tests ported; real network behavior NOT_TESTED. |
 | GT_TOKENS_JSON secret | Optional refresh command could update repository secret | GitHub App flow does not need this secret; existing PAT secret is not overwritten and may be explicitly acknowledged | REPLACED | Remote secret refresh from PR #21 is not present in the App path. |
 | Legacy refresh --update-secret | Opt-in synchronization after refresh | No equivalent command/flag | INTENTIONALLY_RETIRED | App credentials remain local; do not copy refreshed tokens into Actions secrets without a separate justified contract. |
 | Repository provisioning | Private/public repo, target branch, content deploy, workflow validation | Go API provisioner, owner ID checks, visibility checks, two managed allowlisted files, content SHA checks | REIMPLEMENTED | Fake GitHub tests only; real repository provisioning BLOCKED pending consent. |
 | Workflow run correlation | Dry-run verification | Request ID, expected branch/event and run/job/step validation | REIMPLEMENTED | Mock GitHub tests; live workflow not triggered. |
 | Legacy CLI device-start/device-poll | zgz-gt-provision commands | Replaced by zgz-gt-crypto github connect/provision/status/worker commands | REPLACED | Direct legacy binary/command aliases do not exist; callers must migrate. |
 | Legacy CLI refresh | zgz-gt-provision refresh | Worker-managed GitHub App refresh | REPLACED | No standalone refresh alias. |
-| Legacy CLI connectivity | zgz-gt-provision connectivity | Single configured API transport; status/diagnose do not reproduce the old path inventory | MISSING | No multi-path connectivity report. |
+| Legacy CLI connectivity | zgz-gt-provision connectivity | zgz-gt-crypto github connectivity probes all configured paths and reports active path and sanitized status | REIMPLEMENTED | Command implemented; final CI pending. |
 | UCI provision_repo | Existing configurable repo name | Bridged to GT_PROVISION_REPO when current github_repo is absent | REIMPLEMENTED | Follow-up backend/init mapping. |
 | UCI provision_branch | Empty meant follow repository default | Current github_branch maps to GT_PROVISION_BRANCH; current implementation uses configured/default branch rules | REPLACED | Verify actual repository default branch during live API run. |
 | UCI provision_visibility | private/public | Legacy value passed through as GT_PROVISION_VISIBILITY when current github_private is not configured | REIMPLEMENTED | Existing visibility is never silently converted. |
@@ -72,13 +72,15 @@ The canonical branch now includes:
 - Safe import of PR #21 App Device Flow token-pairs without deleting the source pair.
 - Explicit reauthorization for legacy OAuth App pairs.
 - Persistence of each account's original public App client ID for refresh.
-- Fail-closed behavior when old GT_PATHS_JSON is present, rather than silently bypassing its routing policy.
-- status and local disconnect remain available during that migration.
+- Restoration of the PR #21 path manager in tools/gtcrypto/connectivity.go, including direct/proxy/VPN/interface candidates, bounded probes, per-path health, scoring, cooldown, hysteresis and recovery.
+- GitHub API and OAuth calls use the selected path; only idempotent GET/HEAD API requests may retry across paths, while write and OAuth POST operations are not automatically replayed.
+- zgz-gt-crypto github connectivity exposes per-path health and current selection.
+- Local status and disconnect remain available without constructing a network client.
 - LuCI backend and procd worker bridge legacy UCI settings to the current Go worker.
 - A current github_branch option and regression coverage for the UCI bridge.
 
-The changes above do not implement the missing multi-path manager, remote revocation, old standalone CLI aliases, or data plane.
+The multipath transport and connectivity CLI are now implemented in the follow-up. Remaining PR #21 gaps include remote App authorization revocation, direct aliases for some old CLI commands, and the old optional Actions-secret refresh workflow. The router-side tunnel data plane remains missing.
 
 ## Release conclusion
 
-PR #21 feature parity is PARTIAL, not complete. PR #22 ancestry is preserved. The missing multi-path transport, remote revocation, legacy CLI aliases and real tunnel data plane remain explicit gaps. Do not mark the project production-ready on the basis of control-plane mocks or package CI.
+PR #21 feature parity is PARTIAL, not complete. PR #22 ancestry is preserved and the multi-path transport is now REIMPLEMENTED. Remote App authorization revocation, some legacy CLI aliases, and the old optional Actions-secret refresh behavior remain unreconciled; the real router-side tunnel data plane remains missing. Do not mark the project production-ready on the basis of control-plane mocks or package CI.

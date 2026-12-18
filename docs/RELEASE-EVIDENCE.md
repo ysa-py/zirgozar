@@ -14,7 +14,7 @@ Development branch: fix/zirgozar-pr22-production-completion
 | PR #23 initial head | 9fff9e78840d03a5f26ece9242b038abd487ae65 | SOURCE_REVIEWED |
 | PR #22 → PR #23 ancestry | PR #23 was ahead 6, behind 0; PR #22 head was merge base | SOURCE_REVIEWED |
 | PR #21 → PR #23 ancestry | Separate history, merge base master | SOURCE_REVIEWED |
-| Latest follow-up HEAD | 224cad414be07c5ff13eda868f3e3b263e4810b9 at initial evidence capture; verify live before release | IMPLEMENTED |
+| Latest follow-up HEAD | 984fb674d577516e3945154a129dc6ccd19861b4 | IMPLEMENTED |
 | Merge/close/delete/force-push | None performed | VERIFIED |
 
 ## Follow-up commits
@@ -84,3 +84,36 @@ CI was triggered for the follow-up commits. Record current run IDs and conclusio
 NOT_PRODUCTION_READY
 
 The branch preserves PR #22 ancestry and adds safe migration behavior, but it does not restore all PR #21 path-manager features and it does not contain a complete supported router-side tunnel data plane. Neither successful mock tests nor historical package CI can close these blockers.
+
+
+## Multi-path transport restoration commits
+
+| Commit | Message | Main purpose |
+|---|---|---|
+| dd2874f6151c87b41b7009e4884123ea87e76fba | feat: restore secure multi-path GitHub transport and diagnostics | Port PR #21 path manager into gtcrypto, bind it to GitHub API/OAuth clients, add connectivity CLI and bounded safe-read failover. |
+| bf1c88447046a981c8b3daa7686f00918d288652 | fix: secure multipath proxy validation and path-selection fallback | Restrict proxy trust, sanitize proxy credentials, and bound local path-selection fallback. |
+| 76ef651c9699c620f8fd216839f136c1fb7d1f06 | test: import errors for proxy redaction regression | Fix missing test import for proxy diagnostic regression. |
+| 188ac83a5532e448c6def74ea4ba7870f6dd2fca | fix: tighten multipath client integration and normalize Go tests | Add path-count guard, keep API/OAuth path selection shared and normalize Go imports. |
+| 984fb674d577516e3945154a129dc6ccd19861b4 | fix: restore proxy redaction helper declaration | Fix syntax error found by the Go CI parser. |
+
+### Multi-path safety contract
+
+- Up to eight explicitly configured direct/proxy/VPN/interface paths.
+- Each path has its own probe status, score, failure count, cooldown and recovery.
+- Proxy URLs are HTTPS unless the proxy is loopback; plain HTTP only for loopback.
+- Interface/VPN paths bind using Linux SO_BINDTODEVICE and fail closed where unsupported.
+- GitHub GET/HEAD requests may perform a bounded retry across available paths.
+- API writes and OAuth/refresh POSTs are not automatically replayed after ambiguous network failures.
+- Credentials in proxy URL user-info are masked in status and sanitized diagnostics.
+
+## CI history for follow-up commits
+
+- The first migration-test run failed the Go formatting gate; the new tests were formatted in bad3878a779cf03b139d8a65ac48530c2c57cca7.
+- The next Go run found a missing os import for the interim fail-closed policy; fixed in 7abd7f3b24e5b9b0f2ab589ac430d77e831959bf.
+- The first multipath port CI run failed parsing connectivity.go because the safeProxy function declaration was omitted during code insertion. Fixed in 984fb674d577516e3945154a129dc6ccd19861b4.
+- At evidence capture for 984fb674d577516e3945154a129dc6ccd19861b4, its Go, CodeQL, Rust, runner, fuzzing, coverage and package workflows were created but queued. These are not PASS until the exact final commit has completed checks.
+- Earlier, on commit bf1c88447046a981c8b3daa7686f00918d288652, CodeQL, Optional Rust gates, runner tests and parser fuzzing completed successfully; Go helper gates failed on the later-diagnosed source parse defect. This does not substitute for validation of 984fb674....
+
+## Updated remaining limitations
+
+PR #21's multi-path manager has now been ported into the current GitHub client, but final CI verification is pending. The GitHub App remote-grant revoke operation and some direct legacy CLI aliases remain incomplete. The complete router-side session fetcher, replay-safe command protocol integration, policy-permitted endpoint adapter and actual TCP/UDP/DNS forwarding remain missing.
