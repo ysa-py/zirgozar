@@ -180,3 +180,13 @@ func TestLegacyRefreshUsesScopedLocalAppState(t *testing.T) {
 	}
 	wipe(mirror)
 }
+
+
+func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "state")
+	tokenDir := filepath.Join(t.TempDir(), "tokens")
+	err := legacyImportPAT(root, tokenDir, "alpha", "relative-token")
+	if err == nil || !strings.Contains(err.Error(), "must be absolute") {
+		t.Fatalf("expected relative token path rejection, got %v", err)
+	}
+}
