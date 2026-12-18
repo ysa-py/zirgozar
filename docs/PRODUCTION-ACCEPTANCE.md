@@ -9,8 +9,8 @@ This document defines acceptance from evidence, not intent. A compiled binary, m
 
 | Gate | Required evidence | Current status | Reason / next proof |
 |---|---|---|---|
-| PR #22 history preservation | Live ancestry compare | IMPLEMENTED | Live comparison at evidence snapshot 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197: PR #23 is 71 commits ahead and zero behind PR #22; PR #22 HEAD is the merge base. |
-| PR #21 feature parity | Source-level matrix and regression tests | PARTIAL / BLOCKED | Multi-path manager and connectivity command are reimplemented. A constrained zgz-gt-provision compatibility shim now covers Device Flow start, account-scoped poll/refresh, PAT import, provisioning and connectivity. Remote authorization revocation remains missing; Actions-secret refresh is intentionally retired. |
+| PR #22 history preservation | Live ancestry compare | IMPLEMENTED | Live comparison at evidence snapshot 81b25308e14edf5682692ba89df22d5ccb5a357e: PR #23 is 92 commits ahead and zero behind PR #22; PR #22 HEAD is the merge base. |
+| PR #21 feature parity | Source-level matrix and regression tests | PARTIAL / BLOCKED | Multi-path manager and connectivity command are reimplemented. A constrained zgz-gt-provision compatibility shim now covers Device Flow start, migration of valid pending GitHub App Device Flow state, account-scoped poll/refresh, PAT import, provisioning and connectivity. Remote authorization revocation remains missing; Actions-secret refresh is intentionally retired. |
 | GitHub App Device Flow | Device flow test plus explicit owner consent | MOCK_GITHUB_VERIFIED / REAL_GITHUB_VERIFIED: BLOCKED | Local fake-server tests pass historically; no live owner authorization was performed. |
 | Stable account identity | GitHub numeric ID check and duplicate prevention | MOCK_GITHUB_VERIFIED | Live owner/account identity has not been exercised. |
 | Private repository provisioning | Actual owner-authorized API create/discover, ownership and visibility proof | MOCK_GITHUB_VERIFIED / REAL_GITHUB_VERIFIED: BLOCKED | No live GitHub App authorization. |
@@ -60,10 +60,13 @@ IMPLEMENTED, UNIT_TESTED, INTEGRATION_TESTED, MOCK_VERIFIED, MOCK_GITHUB_VERIFIE
 
 ## Evidence snapshot update — 2026-12-19
 
-Live PR #23 head at this update: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197` (source changes through `e33433d6d63af7de86143c8ca5ee48aaea8797bd`; subsequent commits in this interval are documentation/evidence updates). PR #23 is open and unmerged. It is 71 commits ahead of PR #22 and zero behind, with PR #22 HEAD as merge base. PR #21 remains divergent: PR #23 is 77 ahead and 30 behind, merge base `master` (`dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`).
+Evidence snapshot: `81b25308e14edf5682692ba89df22d5ccb5a357e` (source implementation through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`; subsequent commits in the interval update docs). PR #23 is open and unmerged. It is 92 commits ahead of PR #22 and zero behind, with PR #22 HEAD as merge base. PR #21 remains divergent: PR #23 is 98 ahead and 30 behind, merge base `master` (`dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`).
 
 Compatibility implementation added to `tools/gtcrypto`: argv[0]-selected `zgz-gt-provision` shim, persistent per-job repository/token-directory/branch/visibility/rotation and public App client-ID options, account-scoped poll and App refresh, absolute-path validation, PAT-source preservation and overwrite refusal, and terminal Device Flow credential cleanup. Regression tests were added in `tools/gtcrypto/legacy_cli_test.go`. These tests are `IMPLEMENTED`; not `CI_VERIFIED` until the latest CI completes.
 
-Latest HEAD 0c8a5ec... checks at capture were queued: PR test coverage `50404855144`, build/release `50404855128`, runner `50404855206`, Rust Brain matrix `50404855151`, parser fuzz `50404855148`, Go gates `50404855160`, CodeQL `50404855120`, and push build/release `50404851763`. All corresponding jobs were `queued`; this is not a pass. An earlier source snapshot `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` had successful package/security CI including an ARMv7 Cortex-A7 package-build job, but that result predates the new compatibility code.
+Latest HEAD 81b25308... checks at capture were queued: PR test coverage `50405859531`, build/release `50405859595`, runner `50405859416`, Rust Brain matrix `50405859534`, parser fuzz `50405859404`, Go gates `50405859571`, CodeQL `50405859641`, and push build/release `50405851117`. All corresponding jobs were `queued`; this is not a pass. An earlier source snapshot `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` had successful package/security CI including an ARMv7 Cortex-A7 package-build job, but that result predates the new compatibility code.
 
 Release decision remains `NOT_PRODUCTION_READY`: no actual router session acquisition/data plane, permitted external transport endpoint, real traffic forwarding, live GitHub owner consent, system-QEMU test or physical Gale router validation is evidenced.
+
+
+The legacy pending-Device-Flow migration and per-job auto-provision policy have implementation and regression tests in source commit `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`. These tests remain `IMPLEMENTED`, not `CI_VERIFIED`, until the queued latest-head runs complete.
