@@ -40,7 +40,10 @@ IMAGES = {
         "kernel": "8f70595f3a6eec3112e007450a1a600153904deffa52ab368712342583cb387c",
     },
 }
-PROMPT = re.compile(r"root@OpenWrt:[^\r\n]*# ?")
+# Official release images may boot with the default hostname "(none)" until
+# UCI system configuration is applied. Match the root shell independently of
+# the hostname so the serial harness does not wait forever for "OpenWrt".
+PROMPT = re.compile(r"root@[^:\\r\\n]+:[^\\r\\n]*# ?")
 def log(message: str) -> None:
     print(message, flush=True)
 
