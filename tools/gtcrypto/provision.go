@@ -1064,6 +1064,9 @@ func (p *Provisioner) process(job *ProvisionJob) {
 		task.Config.Visibility = job.Visibility
 		task.Config.Private = job.Visibility == "private"
 	}
+	if job.AutoProvisionConfigured {
+		task.Config.AutoProvision = job.AutoProvision
+	}
 	if job.RotateConfigured {
 		task.Config.Rotate = job.Rotate
 	}
