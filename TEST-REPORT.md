@@ -139,3 +139,36 @@ No local shell/Go/Rust runtime was available through the GitHub connector in thi
 ## Final multipath Go formatting follow-up — 2026-12-19
 
 Go helper gates on the earlier port reported gofmt differences in connectivity.go, connectivity_test.go, github.go and github_test.go. The current head 89a5483ffde6c38991583c1dc622ab330471b85d applies those exact formatting-only changes without changing tests or assertions. On that exact head, Go helper run 50399240430 remains queued, so it is not counted as passed. The test families are committed but final execution is pending.
+
+
+## Compatibility shim and current CI status — 2026-12-19
+
+### Added implementation and tests
+
+- Added `zgz-gt-provision` as a packaged argv[0]-selected alias of the same `zgz-gt-crypto` executable; no second legacy implementation or GitHub-hosted data plane was restored.
+- Added account-scoped `github poll LABEL` and `github refresh LABEL`. The refresh command uses the GitHub App local refresh journal and does not upload tokens to Actions secrets.
+- The compatibility shim supports `device-start`, `device-poll`, `refresh`, `provision`, `connectivity` and `version`; queued options survive worker restarts (repository, token directory, branch intent, visibility, rotation choice and public App client ID).
+- PAT migration accepts an absolute source path to a private regular file, retains the source and refuses to overwrite a different destination token. Custom workflow/rotator/API/state paths, legacy OAuth App conversion, blocking max-wait, forced early refresh and `--update-secret` are rejected.
+- Added `tools/gtcrypto/legacy_cli_test.go` coverage for Device Flow job queueing, explicit legacy OAuth refusal, private PAT import/source preservation, overwrite collision refusal, local App refresh, Actions-secret sync refusal, absolute source validation and persisted worker options.
+
+### CI evidence for latest recorded branch head
+
+Evidence snapshot: `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`; latest source implementation snapshot: `e33433d6d63af7de86143c8ca5ee48aaea8797bd`. All latest-head jobs were queued at the time checked, not passed:
+- Go helper gates: run `50404855160` (both helper jobs queued).
+- Test coverage: run `50404855144` (coverage job queued).
+- Build and release packages: run `50404855128` (test and source-security jobs queued); push run `50404851763` (test and source-security jobs queued).
+- Runner tests: run `50404855206` (runner-tests job queued).
+- Rust Brain matrix: run `50404855151` (ARMv7, AArch64 and x86_64 jobs queued).
+- Parser fuzzing: run `50404855148` (fuzz job queued).
+- CodeQL: run `50404855120` (Python, Actions and JavaScript/TypeScript jobs queued).
+
+Do not classify the new Go compatibility tests as passed until the latest Go gate completes. Prior successful CI at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` included package build/security tests and an ARM Cortex-A7 package build, but predates the compatibility-shim source changes. It is historical CI evidence only, not current-head CI and not physical hardware validation.
+
+### Outstanding verification
+
+- Real GitHub App owner consent, real repository provisioning and workflow execution: `BLOCKED`.
+- Real policy-permitted endpoint, router-side session acquisition, replay-safe command integration and traffic forwarding: `NOT_TESTED / MISSING`.
+- OpenWrt system-QEMU boot, real package lifecycle and physical Gale/IPQ4019 router test: `NOT_TESTED`.
+- Real network, DNS, IPv4/IPv6 leak and transport failover tests: `NOT_TESTED`.
+
+This addendum supersedes earlier statements in this report that direct `zgz-gt-provision` command aliases were absent, and it supersedes the earlier single-path/fail-closed-only description of `GT_PATHS_JSON`. The current release decision remains `NOT_PRODUCTION_READY`.
