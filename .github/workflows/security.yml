@@ -107,11 +107,11 @@ jobs:
           binary="$work/shellcheck-v0.11.0/shellcheck"
           "$binary" --version
           # Check the supported ash constructs explicitly, without running any router code.
-          busybox ash -c 'f() { local value=ok; [ "$value" = ok ]; }; f'
+          busybox ash -c "f() { local value=ok; [ \"\$value\" = ok ]; }; f"
           touch "$work/older"
           sleep 1
           touch "$work/newer"
-          busybox ash -c '[ "$1" -nt "$2" ]' ash "$work/newer" "$work/older"
+          busybox ash -c "[ \"\$1\" -nt \"\$2\" ]" ash "$work/newer" "$work/older"
           python3 build/check-shell-warnings.py "$WARNING_BASE" "$RUNNER_TEMP/zirgozar-busybox-warnings.json" --busybox-shellcheck "$binary"
       - name: Upload BusyBox warning inventory
         if: ${{ !cancelled() }}

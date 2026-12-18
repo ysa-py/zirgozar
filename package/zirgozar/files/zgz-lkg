@@ -1,0 +1,119 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Last Known Good route snapshot and a 180-second failure window. No network.
+set -eu
+. "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
+
+DIR="${ZGZ_LKG_DIR:-$ZGZ_ETC/lkg}"
+BRAIN="${ZGZ_BRAIN_BIN:-$ZGZ_LIB/zirgozar/zgz-brain}"
+THRESHOLD=180
+
+safe_dir() { zgz_private_dir "$DIR"; }
+
+key_valid() { case "$1" in ''|*[!A-Fa-f0-9]*) return 1 ;; esac; [ "${#1}" -eq 64 ]; }
+
+snapshot() {
+	_key="$1"
+	key_valid "$_key" || return 1
+	[ -s "$ZGZ_BEST" ] && [ -s "$ZGZ_BEST_META" ] || return 1
+	[ "$(route_key)" = "$_key" ] || return 1
+	for _name in best.json best.meta bridge.json; do
+		_src="$ZGZ_ETC/$_name"
+		_dst="$DIR/$_name"
+		[ ! -L "$_src" ] && [ ! -L "$_dst" ] || return 1
+		if [ -s "$_src" ]; then
+			if [ -f "$_dst" ] && cmp -s "$_src" "$_dst"; then continue; fi
+			_tmp="$(mktemp "$DIR/.$_name.XXXXXX")" || return 1
+			( umask 077; cp "$_src" "$_tmp" ) || { rm -f "$_tmp"; return 1; }
+			chmod 600 "$_tmp" && mv -f "$_tmp" "$_dst" || { rm -f "$_tmp"; return 1; }
+		elif [ "$_name" = bridge.json ]; then
+			rm -f "$_dst" 2>/dev/null || return 1
+		else
+			return 1
+		fi
+	done
+	[ ! -L "$DIR/key" ] || return 1
+	_tmp="$(mktemp "$DIR/.key.XXXXXX")" || return 1
+	( umask 077; printf '%s\n' "$_key" > "$_tmp" ) && chmod 600 "$_tmp" && mv -f "$_tmp" "$DIR/key" || { rm -f "$_tmp"; return 1; }
+}
+
+snapshot_key() {
+	[ -s "$DIR/best.json" ] && [ ! -L "$DIR/best.json" ] || return 1
+	[ ! -L "$DIR/bridge.json" ] || return 1
+	cat "$DIR/best.json" "$DIR/bridge.json" 2>/dev/null | sha256sum | cut -d' ' -f1
+}
+
+restore() {
+	[ ! -L "$DIR/key" ] && [ ! -L "$DIR/best.meta" ] || return 1
+	_key="$(cat "$DIR/key" 2>/dev/null || true)"
+	key_valid "$_key" || return 1
+	[ "$(snapshot_key)" = "$_key" ] || return 1
+	[ -s "$DIR/best.meta" ] || return 1
+	for _name in best.json best.meta; do
+		[ ! -L "$ZGZ_ETC/$_name" ] && [ ! -L "$DIR/$_name" ] || return 1
+		_tmp="$(mktemp "$ZGZ_ETC/.$_name.lkg.XXXXXX")" || return 1
+		( umask 077; cp "$DIR/$_name" "$_tmp" ) && chmod 600 "$_tmp" && mv -f "$_tmp" "$ZGZ_ETC/$_name" || { rm -f "$_tmp"; return 1; }
+	done
+	if [ -s "$DIR/bridge.json" ]; then
+		[ ! -L "$ZGZ_ETC/bridge.json" ] || return 1
+		_tmp="$(mktemp "$ZGZ_ETC/.bridge.json.lkg.XXXXXX")" || return 1
+		( umask 077; cp "$DIR/bridge.json" "$_tmp" ) && chmod 600 "$_tmp" && mv -f "$_tmp" "$ZGZ_ETC/bridge.json" || { rm -f "$_tmp"; return 1; }
+	else
+		[ ! -L "$ZGZ_ETC/bridge.json" ] || return 1
+		rm -f "$ZGZ_ETC/bridge.json" 2>/dev/null || return 1
+	fi
+	[ "$(route_key)" = "$_key" ]
+}
+
+state() {
+	_good=''; _good_at=0; _failed=''; _failed_at=0; _restored=0
+	if [ -s "$DIR/lkg.state" ]; then
+		[ ! -L "$DIR/lkg.state" ] || return 1
+		IFS='|' read -r _good _good_at _failed _failed_at _restored < "$DIR/lkg.state" || return 1
+		[ "$_good" != - ] || _good=''; [ "$_failed" != - ] || _failed=''
+		case "$_good_at" in ''|*[!0-9]*) return 1 ;; esac
+		case "$_failed_at" in ''|*[!0-9]*) return 1 ;; esac
+		case "$_restored" in 0|1) ;; *) return 1 ;; esac
+	fi
+}
+
+save_state() {
+	_tmp="$(mktemp "$DIR/.state.XXXXXX")" || return 1
+	( umask 077; printf '%s|%s|%s|%s|%s\n' "${_good:--}" "$_good_at" "${_failed:--}" "$_failed_at" "$_restored" > "$_tmp" ) && chmod 600 "$_tmp" && mv -f "$_tmp" "$DIR/lkg.state" || { rm -f "$_tmp"; return 1; }
+}
+
+output() {
+	_elapsed=0
+	if [ "$_failed_at" -gt 0 ] && [ "$NOW" -ge "$_failed_at" ]; then _elapsed=$((NOW - _failed_at)); fi
+	_restore=false
+	if [ -n "$_good" ] && [ -n "$_failed" ] && [ "$_failed" != "$_good" ] && [ "$_elapsed" -ge "$THRESHOLD" ] && [ "$_restored" = 0 ]; then _restore=true; fi
+	printf '{"ok":true,"route":"%s","good_at":%s,"failed":"%s","elapsed":%s,"restore":%s,"restored":%s}\n' "$_good" "$_good_at" "$_failed" "$_elapsed" "$_restore" "$([ "$_restored" = 1 ] && echo true || echo false)"
+}
+
+NOW="${ZGZ_LKG_NOW:-$(date +%s)}"
+case "$NOW" in ''|*[!0-9]*) NOW=0 ;; esac
+safe_dir || { echo 'LKG state directory is unsafe' >&2; exit 2; }
+ACTION="${1:-status}"
+KEY="${2:-}"
+case "$ACTION" in
+	status) state || exit 2; output ;;
+	mark)
+		key_valid "$KEY" || exit 2
+		snapshot "$KEY" || exit 2
+		if [ "$(cfg_bool brain_enabled 0)" = 1 ] && [ -x "$BRAIN" ]; then "$BRAIN" lkg mark "$DIR" "$KEY" 1 "$NOW"; exit $?; fi
+		state || exit 2; _good="$KEY"; _good_at="$NOW"; _failed=''; _failed_at=0; _restored=0; save_state; output ;;
+	observe)
+		key_valid "$KEY" || exit 2
+		HEALTHY="${3:-0}"
+		case "$HEALTHY" in 0|1) ;; *) exit 2 ;; esac
+		if [ "$HEALTHY" = 1 ]; then snapshot "$KEY" || exit 2; fi
+		if [ "$(cfg_bool brain_enabled 0)" = 1 ] && [ -x "$BRAIN" ]; then "$BRAIN" lkg observe "$DIR" "$KEY" "$HEALTHY" "$NOW"; exit $?; fi
+		state || exit 2
+		if [ "$HEALTHY" = 1 ]; then _good="$KEY"; _good_at="$NOW"; _failed=''; _failed_at=0; _restored=0
+		elif [ -z "$_good" ] || [ "$KEY" = "$_good" ]; then _failed=''; _failed_at=0; _restored=0
+		elif [ "$_failed" != "$KEY" ]; then _failed="$KEY"; _failed_at="$NOW"; _restored=0; fi
+		save_state; output
+		if [ "$_restore" = true ]; then _restored=1; save_state; fi ;;
+	restore) restore ;;
+	*) echo 'usage: zgz-lkg status|mark KEY|observe KEY 0|1|restore' >&2; exit 2 ;;
+esac

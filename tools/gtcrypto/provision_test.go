@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixtureProvisioner(t *testing.T, handler http.HandlerFunc) (*Provisioner, *httptest.Server) {
+	t.Helper()
+	root := t.TempDir()
+	store, err := newProvisionStore(filepath.Join(root, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"gh-account-rotator.mjs", "gt-rotate-dispatch.yml"} {
+		if err := os.WriteFile(filepath.Join(source, name), []byte("# Zirgozar managed file\nfixture "+name+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := &GitHubClient{HTTP: server.Client(), APIBase: server.URL, OAuthBase: server.URL, Timeout: time.Second}
+	return &Provisioner{Store: store, Client: client, Config: ProvisionConfig{Root: store.Root, TokenDir: filepath.Join(root, "tokens"), SourceDir: source, ClientID: "Iv1.fixture", AutoProvision: true, Repo: "gh-tunnel", Branch: "main", Private: true, Timeout: 2}}, server
+}
+
+func fixtureAccount(t *testing.T, p *Provisioner, label string) {
+	t.Helper()
+	if err := p.Store.saveAccount(&Account{Label: label, Kind: "app", ID: 42, Login: "fixture", AccessToken: "fixture-access", RefreshToken: "fixture-refresh", ExpiresAt: time.Now().Unix() + 3600, RefreshExpiresAt: time.Now().Unix() + 7200}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvisionAppRepositoryWorkflowAndRetry(t *testing.T) {
+	created := false
+	files := map[string][]byte{}
+	workflowReads, dispatches, variableWrites := 0, 0, 0
+	workflowActive := false
+	var secretRequests int
+	var requestID string
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+			return
+		}
+		if r.URL.Path == "/repos/fixture/gh-tunnel" && r.Method == "GET" {
+			if !created {
+				w.WriteHeader(404)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "full_name": "fixture/gh-tunnel", "private": true, "default_branch": "main", "html_url": "https://github.com/fixture/gh-tunnel", "owner": map[string]any{"id": 42, "login": "fixture"}})
+			return
+		}
+		if r.URL.Path == "/user/repos" && r.Method == "POST" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["private"] != true || body["name"] != "gh-tunnel" || body["auto_init"] != false {
+				t.Fatalf("unsafe repository creation: %#v", body)
+			}
+			created = true
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": true, "default_branch": "main", "html_url": "https://github.com/fixture/gh-tunnel", "owner": map[string]any{"id": 42, "login": "fixture"}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/git/ref/heads/main") {
+			json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "fixture-ref"}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/contents/") {
+			path := strings.SplitN(r.URL.Path, "/contents/", 2)[1]
+			if path != helperPath && path != workflowPath {
+				t.Fatalf("unmanaged path: %s", path)
+			}
+			if r.Method == "GET" {
+				if data, ok := files[path]; ok {
+					json.NewEncoder(w).Encode(map[string]any{"sha": gitBlobSHA(data), "content": base64.StdEncoding.EncodeToString(data), "encoding": "base64", "type": "file"})
+					return
+				}
+				w.WriteHeader(404)
+				return
+			}
+			if r.Method == "PUT" {
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				data, err := base64.StdEncoding.DecodeString(body["content"])
+				if err != nil || !strings.Contains(string(data), managedMarker) {
+					t.Fatalf("unmarked data: %q %v", data, err)
+				}
+				files[path] = data
+				w.WriteHeader(201)
+				return
+			}
+		}
+		if strings.Contains(r.URL.Path, "/actions/secrets") {
+			secretRequests++
+			w.WriteHeader(500)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/actions/variables") {
+			if r.Method == "GET" && variableWrites == 0 {
+				w.WriteHeader(404)
+				return
+			}
+			if r.Method == "POST" {
+				variableWrites++
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if body["name"] != "GT_CONTROL_MODE" || body["value"] != "github-app" {
+					t.Fatalf("wrong variable: %#v", body)
+				}
+				w.WriteHeader(201)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"name": "GT_CONTROL_MODE", "value": "github-app"})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/actions/workflows/gt-rotate-dispatch.yml") {
+			workflowReads++
+			if workflowReads == 1 {
+				w.WriteHeader(404)
+				return
+			}
+			state := "disabled_inactivity"
+			if workflowActive {
+				state = "active"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": 7, "state": state, "path": workflowPath})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/enable") {
+			workflowActive = true
+			w.WriteHeader(204)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/dispatches") {
+			dispatches++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			requestID, _ = body["inputs"].(map[string]any)["request_id"].(string)
+			if body["ref"] != "main" || body["inputs"].(map[string]any)["dry_run"] != "true" || body["inputs"].(map[string]any)["account"] != "alpha" || body["inputs"].(map[string]any)["control_mode"] != "github-app" || !strings.HasPrefix(requestID, "gt-") {
+				t.Fatalf("unsafe dispatch: %#v", body)
+			}
+			w.WriteHeader(204)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/runs") {
+			json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []any{map[string]any{"id": 98, "display_title": "GitHub Tunnel rotation", "head_branch": "main", "event": "workflow_dispatch"}, map[string]any{"id": 99, "status": "queued", "display_title": workflowRequestTitle(requestID), "html_url": "https://github.com/fixture/gh-tunnel/actions/runs/99", "head_branch": "main", "event": "workflow_dispatch", "created_at": time.Now().UTC().Format(time.RFC3339)}}})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/actions/runs/99/jobs") {
+			json.NewEncoder(w).Encode(map[string]any{"jobs": []any{map[string]any{"id": 1, "name": "rotate", "status": "completed", "conclusion": "success", "steps": []any{map[string]any{"name": "Verify GitHub App control plane (no user token)", "status": "completed", "conclusion": "success"}}}}})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/actions/runs/99") {
+			json.NewEncoder(w).Encode(map[string]any{"id": 99, "status": "completed", "conclusion": "success", "html_url": "https://github.com/fixture/gh-tunnel/actions/runs/99"})
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	fixtureAccount(t, p, "alpha")
+	job, err := p.Store.enqueue("alpha", "provision", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.State != "retry" || job.Error != "workflow_not_recognized" {
+		t.Fatalf("first pass: %#v", job)
+	}
+	job.NextAt = 0
+	if err := p.Store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.State != "complete" || job.RunID != 99 || job.FilesState != "verified" || job.SecretState != "not_required_github_token" || job.WorkflowState != "active" {
+		t.Fatalf("final: %#v", job)
+	}
+	if len(files) != 2 || dispatches != 1 || secretRequests != 0 || variableWrites != 1 || job.DispatchRequestID != requestID || !job.DispatchAccepted {
+		t.Fatalf("managed scope: files=%d dispatch=%d secrets=%d vars=%d request=%s accepted=%v", len(files), dispatches, secretRequests, variableWrites, requestID, job.DispatchAccepted)
+	}
+}
+
+func TestProvisionStateIsPrivateAndDeduplicatesIdentity(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+	})
+	fixtureAccount(t, p, "alpha")
+	job, _ := p.Store.enqueue("bravo", "diagnose", false)
+	account := &Account{Label: "bravo", Kind: "app", AccessToken: "fixture-other"}
+	failure := p.identify(context.Background(), job, account, "fixture-other")
+	if failure == nil || !strings.HasPrefix(failure.Code, "duplicate_account_identity:") {
+		t.Fatalf("dedupe: %#v", failure)
+	}
+	job.DeviceSecret = "private-device-secret"
+	if err := p.Store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	status, err := p.Store.status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(status)
+	if strings.Contains(string(data), "fixture-access") || strings.Contains(string(data), "fixture-refresh") || strings.Contains(string(data), "private-device-secret") {
+		t.Fatalf("credential leaked: %s", data)
+	}
+	info, err := os.Stat(filepath.Join(p.Store.Root, "accounts", "alpha.json"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("unsafe state: %v %v", info, err)
+	}
+}
+
+func TestProvisionRefreshRotatesAndPersists(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/login/oauth/access_token" {
+			t.Fatalf("wrong path %s", r.URL.Path)
+		}
+		_ = r.ParseForm()
+		if r.Form.Get("refresh_token") != "fixture-refresh" || r.Form.Get("client_secret") != "" {
+			t.Fatal("refresh form unsafe")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "fixture-new", "refresh_token": "fixture-new-refresh", "expires_in": 28800, "refresh_token_expires_in": 15552000})
+	})
+	fixtureAccount(t, p, "alpha")
+	account, _ := p.Store.account("alpha")
+	account.ExpiresAt = time.Now().Unix() + 10
+	_ = p.Store.saveAccount(account)
+	_, token, failure := p.token(context.Background(), &ProvisionJob{Label: "alpha"})
+	if failure != nil || token != "fixture-new" {
+		t.Fatalf("refresh: %s %v", token, failure)
+	}
+	account, _ = p.Store.account("alpha")
+	if account.RefreshToken != "fixture-new-refresh" {
+		t.Fatalf("not persisted: %#v", account)
+	}
+	data, err := os.ReadFile(filepath.Join(p.Config.TokenDir, "alpha"))
+	if err != nil || string(data) != "fixture-new" {
+		t.Fatalf("mirror: %q %v", data, err)
+	}
+}
+
+func TestManagedConflictAndExistingSecretAreNeverOverwritten(t *testing.T) {
+	puts := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/contents/") && r.Method == "GET" {
+			data := []byte("user-owned content")
+			json.NewEncoder(w).Encode(map[string]any{"sha": gitBlobSHA(data), "content": base64.StdEncoding.EncodeToString(data), "type": "file"})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/actions/secrets/") && r.Method == "GET" {
+			json.NewEncoder(w).Encode(map[string]string{"name": "GT_TOKENS_JSON"})
+			return
+		}
+		if r.Method == "PUT" {
+			puts++
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(404)
+	})
+	if failure := p.file(context.Background(), "fixture", "fixture", "main", helperPath); failure == nil || failure.Code != "managed_file_conflict" {
+		t.Fatalf("conflict: %#v", failure)
+	}
+	job := &ProvisionJob{Label: "alpha"}
+	if failure := p.secret(context.Background(), "fixture", "fixture", "alpha", &Account{Kind: "pat"}, job); failure == nil || failure.Code != "existing_secret_unmodified" {
+		t.Fatalf("existing secret: %#v", failure)
+	}
+	if puts != 0 {
+		t.Fatalf("overwrote user content: %d", puts)
+	}
+}
+
+func TestEmptyRepositoryRefCanBootstrapDefaultBranch(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/git/ref/heads/main") {
+			w.WriteHeader(409)
+			json.NewEncoder(w).Encode(map[string]string{"message": "Git Repository is empty."})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/contents/") && r.Method == "GET" {
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(map[string]string{"message": "This repository is empty."})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/contents/") && r.Method == "PUT" {
+			w.WriteHeader(201)
+			return
+		}
+		w.WriteHeader(500)
+	})
+	if failure := p.branch(context.Background(), "fixture", "fixture", "main", "main", false); failure != nil {
+		t.Fatalf("empty default ref refused: %#v", failure)
+	}
+}
+
+func TestWorkflowRequiresManagedJobAndVerificationStep(t *testing.T) {
+	steps := []GitHubStep{{Name: "Verify GitHub App control plane (no user token)", Status: "completed", Conclusion: "skipped"}}
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/jobs") {
+			json.NewEncoder(w).Encode(map[string]any{"jobs": []GitHubJob{{Name: "rotate", Status: "completed", Conclusion: "success", Steps: steps}}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": 99, "status": "completed", "conclusion": "success"})
+	})
+	fixtureAccount(t, p, "alpha")
+	job := &ProvisionJob{Label: "alpha", RunID: 99}
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_verification_step_skipped" {
+		t.Fatalf("skipped step accepted: %#v", failure)
+	}
+	steps[0].Conclusion = "success"
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
+		t.Fatalf("managed step refused: %#v", failure)
+	}
+}
+
+func TestPrivateDirectoryAncestorsAndTrailingSlash(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateDirectory(filepath.Join(link, "state")); err == nil {
+		t.Fatal("symlink ancestor accepted")
+	}
+	if _, err := os.Stat(filepath.Join(target, "state")); !os.IsNotExist(err) {
+		t.Fatalf("symlink target changed: %v", err)
+	}
+	unsafe := filepath.Join(root, "unsafe")
+	if err := os.Mkdir(unsafe, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafe, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateDirectory(filepath.Join(unsafe, "state")); err == nil {
+		t.Fatal("writable nonsticky ancestor accepted")
+	}
+	if _, err := os.Stat(filepath.Join(unsafe, "state")); !os.IsNotExist(err) {
+		t.Fatalf("unsafe ancestor changed: %v", err)
+	}
+	leaf := filepath.Join(root, "leaf")
+	if err := os.Mkdir(leaf, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateDirectory(leaf + string(filepath.Separator)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(leaf)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("leaf mode: %v %v", info, err)
+	}
+}
+
+func TestConnectResumesProvisioningAfterAuthorization(t *testing.T) {
+	deviceCodes, polls, repoReads, fileReads := 0, 0, 0, 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			deviceCodes++
+			json.NewEncoder(w).Encode(map[string]any{"device_code": strings.Repeat("d", 40), "user_code": "ABCD-EFGH", "verification_uri": githubVerificationURL, "expires_in": 900, "interval": 5})
+		case "/login/oauth/access_token":
+			polls++
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "fixture-access", "refresh_token": "fixture-refresh", "expires_in": 28800, "refresh_token_expires_in": 15552000})
+		case "/user":
+			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+		case "/repos/fixture/gh-tunnel":
+			repoReads++
+			if repoReads == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": true, "default_branch": "main", "owner": map[string]any{"id": 42, "login": "fixture"}})
+		case "/repos/fixture/gh-tunnel/git/ref/heads/main":
+			json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "fixture-ref"}})
+		default:
+			if strings.Contains(r.URL.Path, "/contents/") {
+				fileReads++
+				w.WriteHeader(403)
+				return
+			}
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(500)
+		}
+	})
+	job, err := p.Store.enqueue("alpha", "connect", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.State != "authorization_pending" || job.DeviceSecret == "" {
+		t.Fatalf("device: %#v", job)
+	}
+	job.NextAt = 0
+	if err := p.Store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.State != "retry" || job.Stage != "repository" || !job.IdentityVerified || job.DeviceSecret != "" || job.AccountID != 42 {
+		t.Fatalf("first provisioning attempt: %#v", job)
+	}
+	if err := os.Remove(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	job.NextAt = 0
+	if err := p.Store.saveJob(job); err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.State != "failed" || job.Stage != "files" || job.Error != "missing_contents_permission" {
+		t.Fatalf("retry did not resume: %#v", job)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatalf("credential mirror not restored: %v", err)
+	}
+	job, err = p.Store.enqueue("alpha", "connect", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Stage != "files" || !job.IdentityVerified {
+		t.Fatalf("forced retry lost authorization: %#v", job)
+	}
+	p.process(job)
+	if deviceCodes != 1 || polls != 1 || repoReads != 3 || fileReads != 2 {
+		t.Fatalf("OAuth restarted: devices=%d polls=%d repos=%d files=%d", deviceCodes, polls, repoReads, fileReads)
+	}
+}
+
+func TestConnectPersistsOAuthPairWhileIdentityIsRetrying(t *testing.T) {
+	polls, identities := 0, 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login/device/code":
+			json.NewEncoder(w).Encode(map[string]any{"device_code": strings.Repeat("d", 40), "user_code": "ABCD-EFGH", "verification_uri": githubVerificationURL, "expires_in": 900, "interval": 5})
+		case "/login/oauth/access_token":
+			polls++
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "private-pending-access", "refresh_token": "private-pending-refresh", "expires_in": 28800, "refresh_token_expires_in": 15552000})
+		case "/user":
+			identities++
+			if identities == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(500)
+		}
+	})
+	p.Config.AutoProvision = false
+	job, _ := p.Store.enqueue("alpha", "connect", false)
+	p.process(job)
+	job.NextAt = 0
+	_ = p.Store.saveJob(job)
+	p.process(job)
+	if job.State != "retry" || job.PendingAccessToken == "" || job.PendingRefreshToken == "" {
+		t.Fatalf("pair not persisted: %#v", job)
+	}
+	status, err := p.Store.status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(status)
+	if strings.Contains(string(data), "private-pending") {
+		t.Fatalf("pending tokens leaked: %s", data)
+	}
+	job.NextAt = 0
+	_ = p.Store.saveJob(job)
+	p.process(job)
+	if job.State != "complete" || !job.IdentityVerified || job.PendingAccessToken != "" || job.PendingRefreshToken != "" || polls != 1 || identities != 2 {
+		t.Fatalf("identity retry: %#v polls=%d identities=%d", job, polls, identities)
+	}
+}
+
+func TestDispatchResendsRejectedPostAndNeverAttributesUnrelatedRuns(t *testing.T) {
+	posts, lists := 0, 0
+	var requestID string
+	showMine := false
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/dispatches") {
+			posts++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id, _ := body["inputs"].(map[string]any)["request_id"].(string)
+			if requestID != "" && requestID != id {
+				t.Fatalf("request ID changed: %s vs %s", requestID, id)
+			}
+			requestID = id
+			if posts == 1 {
+				w.WriteHeader(429)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/runs") {
+			lists++
+			runs := []GitHubRun{{ID: 80, DisplayTitle: "GitHub Tunnel rotation", HeadBranch: "main", Event: "workflow_dispatch"}}
+			if showMine {
+				runs = append(runs, GitHubRun{ID: 99, DisplayTitle: workflowRequestTitle(requestID), HeadBranch: "main", Event: "workflow_dispatch"})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	job, _ := p.Store.enqueue("alpha", "provision", false)
+	job.Branch = "main"
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "rate_limited" {
+		t.Fatalf("first dispatch: %#v", failure)
+	}
+	if job.DispatchAt != 0 || job.DispatchAccepted || job.RunID != 0 {
+		t.Fatalf("rejected dispatch recorded as accepted: %#v", job)
+	}
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_run_pending" {
+		t.Fatalf("unrelated run attributed: %#v", failure)
+	}
+	if job.RunID != 0 || !job.DispatchAccepted || posts != 2 {
+		t.Fatalf("retry: %#v posts=%d", job, posts)
+	}
+	showMine = true
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure != nil || job.RunID != 99 || posts != 2 || lists != 2 {
+		t.Fatalf("correlation: %#v job=%#v posts=%d lists=%d", failure, job, posts, lists)
+	}
+}
+
+func TestDispatchAmbiguousFailureResendsAfterLookingForItsRequest(t *testing.T) {
+	posts, lists := 0, 0
+	var requestID string
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/dispatches") {
+			posts++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id, _ := body["inputs"].(map[string]any)["request_id"].(string)
+			if requestID != "" && requestID != id {
+				t.Fatalf("request ID changed: %s vs %s", requestID, id)
+			}
+			requestID = id
+			if posts == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/runs") {
+			lists++
+			json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []GitHubRun{{ID: 80, DisplayTitle: "GitHub Tunnel rotation", HeadBranch: "main", Event: "workflow_dispatch"}}})
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	job, _ := p.Store.enqueue("alpha", "provision", false)
+	job.Branch = "main"
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "github_temporary_failure" {
+		t.Fatalf("first dispatch: %#v", failure)
+	}
+	if job.DispatchAt == 0 || job.DispatchAccepted {
+		t.Fatalf("ambiguous attempt not retained: %#v", job)
+	}
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_run_pending" || posts != 1 {
+		t.Fatalf("early resend: %#v posts=%d", failure, posts)
+	}
+	job.DispatchAt = time.Now().Unix() - 31
+	_ = p.Store.saveJob(job)
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_run_pending" || posts != 2 || lists != 3 || job.RunID != 0 || !job.DispatchAccepted {
+		t.Fatalf("ambiguous retry: %#v job=%#v posts=%d lists=%d", failure, job, posts, lists)
+	}
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_run_pending" || posts != 2 {
+		t.Fatalf("accepted dispatch resent: %#v posts=%d", failure, posts)
+	}
+}
+
+func TestExistingSecretRequiresExplicitAcknowledgment(t *testing.T) {
+	puts := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PUT" {
+			puts++
+			w.WriteHeader(500)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]string{"name": "GT_TOKENS_JSON"})
+	})
+	job, _ := p.Store.enqueue("alpha", "provision", false)
+	if failure := p.secret(context.Background(), "fixture", "fixture", "alpha", &Account{Kind: "pat"}, job); failure == nil || failure.Code != "existing_secret_unmodified" {
+		t.Fatalf("existing secret: %#v", failure)
+	}
+	job.State, job.Stage, job.Error = "failed", "secrets", "existing_secret_unmodified"
+	_ = p.Store.saveJob(job)
+	job, _ = p.Store.enqueue("alpha", "provision", true)
+	if !job.SecretAcknowledged || job.SecretState != "existing_unmodified" {
+		t.Fatalf("retry did not acknowledge: %#v", job)
+	}
+	if failure := p.secret(context.Background(), "fixture", "fixture", "alpha", &Account{Kind: "pat"}, job); failure != nil || puts != 0 {
+		t.Fatalf("acknowledged secret changed: %#v puts=%d", failure, puts)
+	}
+}
+
+func TestDisconnectRefusesUnsafeTokenWithoutRemovingAccount(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	fixtureAccount(t, p, "alpha")
+	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(filepath.Dir(p.Config.TokenDir), "outside")
+	if err := os.WriteFile(outside, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.disconnect("alpha"); err == nil {
+		t.Fatal("unsafe token removal accepted")
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account == nil {
+		t.Fatalf("account removed before validation: %#v %v", account, err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "untouched" {
+		t.Fatalf("outside file changed: %q %v", data, err)
+	}
+	if err := os.Remove(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.disconnect("alpha"); err != nil {
+		t.Fatalf("safe disconnect failed: %v", err)
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account != nil {
+		t.Fatalf("account remains: %#v %v", account, err)
+	}
+}
+
+func TestProvisionKeepsRepositoryDefaultBranchPerJob(t *testing.T) {
+	refs := map[string]string{}
+	alphaRepoReads := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			owner, id := "alpha", int64(41)
+			if r.Header.Get("Authorization") == "Bearer bravo-access" {
+				owner, id = "bravo", 42
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": id, "login": owner, "type": "User"})
+			return
+		}
+		for _, owner := range []string{"alpha", "bravo"} {
+			if r.URL.Path == "/repos/"+owner+"/gh-tunnel" {
+				branch, id := "master", int64(41)
+				if owner == "bravo" {
+					branch, id = "main", 42
+				} else {
+					alphaRepoReads++
+					if alphaRepoReads == 2 {
+						branch = ""
+					}
+				}
+				json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": true, "default_branch": branch, "owner": map[string]any{"id": id, "login": owner}})
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/repos/"+owner+"/gh-tunnel/git/ref/heads/") {
+				json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "fixture-ref"}})
+				return
+			}
+			if strings.Contains(r.URL.Path, "/repos/"+owner+"/gh-tunnel/contents/") {
+				refs[owner] = r.URL.Query().Get("ref")
+				w.WriteHeader(403)
+				return
+			}
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	for _, label := range []string{"alpha", "bravo"} {
+		if err := p.Store.saveAccount(&Account{Label: label, Kind: "app", AccessToken: label + "-access", RefreshToken: label + "-refresh", ExpiresAt: time.Now().Unix() + 3600, RefreshExpiresAt: time.Now().Unix() + 7200}); err != nil {
+			t.Fatal(err)
+		}
+		job, _ := p.Store.enqueue(label, "provision", false)
+		p.process(job)
+		if job.State != "failed" || job.Stage != "files" {
+			t.Fatalf("%s: %#v", label, job)
+		}
+	}
+	if refs["alpha"] != "master" || refs["bravo"] != "main" || p.Config.Branch != "main" {
+		t.Fatalf("branch leaked between jobs: refs=%#v config=%s", refs, p.Config.Branch)
+	}
+	job, _ := p.Store.enqueue("alpha", "provision", true)
+	p.process(job)
+	if job.Branch != "master" || refs["alpha"] != "master" {
+		t.Fatalf("missing default branch clobbered prior selection: %#v refs=%#v", job, refs)
+	}
+}
+
+func TestRefreshDoesNotClobberAnActiveReconnect(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	fixtureAccount(t, p, "alpha")
+	account, _ := p.Store.account("alpha")
+	account.Reauthorize = true
+	_ = p.Store.saveAccount(account)
+	job, _ := p.Store.enqueue("alpha", "connect", false)
+	job.State, job.Stage = "authorization_pending", "authorize_on_github"
+	_ = p.Store.saveJob(job)
+	p.refreshAccounts()
+	job, _ = p.Store.job("alpha")
+	if job.State != "authorization_pending" || job.Stage != "authorize_on_github" {
+		t.Fatalf("active OAuth clobbered: %#v", job)
+	}
+	job.State, job.Stage = "queued", "queued"
+	_ = p.Store.saveJob(job)
+	p.refreshAccounts()
+	job, _ = p.Store.job("alpha")
+	if job.State != "queued" || job.Stage != "queued" {
+		t.Fatalf("freshly queued OAuth clobbered: %#v", job)
+	}
+}
+
+func TestForcedRetryAfterFailedRunStartsNewVerification(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	job, _ := p.Store.enqueue("alpha", "provision", false)
+	job.State, job.Error, job.RunID, job.RunConclusion = "failed", "workflow_run_failure", 99, "failure"
+	job.DispatchAt, job.DispatchAccepted, job.DispatchRequestID = 1, true, "gt-old"
+	_ = p.Store.saveJob(job)
+	retried, err := p.Store.enqueue("alpha", "provision", true)
+	if err != nil {
+		t.Fatalf("forced retry: %v", err)
+	}
+	if retried.RunID != 0 || retried.RunConclusion != "" || retried.DispatchAt != 0 || retried.DispatchAccepted || retried.DispatchRequestID != "" {
+		t.Fatalf("forced retry kept terminal run state: %#v", retried)
+	}
+}

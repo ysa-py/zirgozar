@@ -507,6 +507,7 @@ method_lan() {
 # Xray tab, but without what belongs to this router: the firewall's mark and
 # the way the tunnel resolves a server's name.
 method_nodeconfig() {
+	# shellcheck disable=SC2034 # dynamic scope consumed by decorate
 	local input sid rec proto out chains config compiled rc=0 ZGZ_OUT_MARK=""
 	read -r input
 	[ -n "$input" ] || input='{}'
@@ -1504,11 +1505,58 @@ GT_AGENT="$GT_ROTATE_DIR/gt-rotate-agent.sh"
 GT_LOCAL_RR="$GT_ROTATE_DIR/gt-rotate-local-rr.sh"
 GT_INIT=/etc/init.d/zirgozar-gt-rotate
 GT_CONFIG=zirgozar_gt_rotate
+GT_CRYPTO="${GT_CRYPTO:-$GT_ROTATE_DIR/zgz-gt-crypto}"
+GT_PROVISION_INIT=/etc/init.d/zirgozar-gt-provision
 
 gt_opt() { # gt_opt <section> <option> <default>
 	_v="$(uci -q get "$GT_CONFIG.$1.$2" 2>/dev/null)"
 	[ -n "$_v" ] || _v="$3"
 	printf '%s' "$_v"
+}
+
+# The GitHub helper is deliberately separate from the local tunnel and control
+# plane. This shell only passes public UCI settings and account labels; tokens
+# stay in 0600 files and never appear in command arguments or logs.
+gt_github() {
+	[ -x "$GT_CRYPTO" ] || return 1
+	env GT_PROVISION_ROOT="${GT_PROVISION_ROOT:-/etc/zirgozar/gt-provision}" \
+		GT_TOKEN_DIR="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)" \
+		GT_PROVISION_SOURCE="${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
+		GT_GITHUB_CLIENT_ID="$(gt_opt rotation github_client_id '')" \
+		GT_PROVISION_AUTO="$(gt_opt rotation github_auto_provision 0)" \
+		GT_PROVISION_REPO="$(gt_opt rotation github_repo gh-tunnel)" \
+		GT_PROVISION_PRIVATE="$(gt_opt rotation github_private 1)" \
+		GT_PROVISION_ROTATE="$(gt_opt rotation github_rotate 0)" \
+		GT_GITHUB_PROXY="$(gt_opt rotation github_proxy '')" \
+		GT_GITHUB_INTERFACE="$(gt_opt rotation github_interface '')" \
+		GT_GITHUB_TIMEOUT="$(gt_opt rotation github_timeout 15)" \
+		"$GT_CRYPTO" github "$@"
+}
+
+gt_github_start() {
+	if [ -x "$GT_PROVISION_INIT" ]; then
+		"$GT_PROVISION_INIT" enable >/dev/null 2>&1 || true
+		if "$GT_PROVISION_INIT" start >/dev/null 2>&1; then return 0; fi
+	fi
+	detach "$0" github-worker 2>/dev/null || true
+}
+
+method_doctor() {
+	if [ -x "$ZGZ_LIB/zgz-doctor" ]; then
+		if _gt_doc="$(gt_capture 8 "$ZGZ_LIB/zgz-doctor")" && [ -n "$_gt_doc" ] && json_load "$_gt_doc" 2>/dev/null; then
+			_gt_doc_ok=''; _gt_doc_status=''
+			json_get_var _gt_doc_ok ok 2>/dev/null || true
+			json_get_var _gt_doc_status status 2>/dev/null || true
+			case "$_gt_doc_ok" in 1|true) if [ -n "$_gt_doc_status" ]; then printf '%s\n' "$_gt_doc"; return 0; fi ;; esac
+		fi
+	fi
+	fail 'router diagnostics are unavailable'
+}
+
+method_gtgithub() {
+	if ! gt_github status; then
+		fail 'GitHub provisioning helper is not installed or its state is unavailable'
+	fi
 }
 
 gt_trim() { # <text>; prints the text without leading/trailing blanks
@@ -1567,23 +1615,78 @@ gt_running() { # gt_running <pattern> -> 1 (running) or 0
 # (or a user supplied health_cmd) would block: the helper runs in the
 # background, a watchdog kills it after <seconds>, and output is collected
 # through a file so a surviving descendant cannot hold the request open.
+# Linux/OpenWrt exposes task children even when pgrep is not installed. This
+# fallback snapshots descendants before signaling a helper without setsid.
+gt_process_ids() (
+	_gpi_pid="$1"; _gpi_depth="$2"
+	case "$_gpi_pid" in ''|0|*[!0-9]*) exit 0 ;; esac
+	[ "$_gpi_depth" -lt 8 ] || exit 0
+	if [ -r "/proc/$_gpi_pid/task/$_gpi_pid/children" ]; then
+		_gpi_children="$(cat "/proc/$_gpi_pid/task/$_gpi_pid/children" 2>/dev/null | head -c 4096)"
+		for _gpi_child in $_gpi_children; do
+			gt_process_ids "$_gpi_child" "$((_gpi_depth + 1))"
+		done
+	fi
+	printf '%s\n' "$_gpi_pid"
+)
+
+gt_signal_ids() {
+	for _gsi_pid in $1; do
+		case "$_gsi_pid" in ''|0|*[!0-9]*) continue ;; esac
+		kill -"$2" "$_gsi_pid" 2>/dev/null || true
+	done
+}
+
 gt_capture() {
-	_cp_secs="$1"
+	# shellcheck disable=SC3043 # BusyBox ash supports local
+	local _cp_secs="$1" _cp_base _cp_dir _cp_file _cp_pid _cp_watch _cp_group=0 _cp_rc=0
 	shift
-	_cp_dir="${TMPDIR:-/tmp}"
-	[ -d "$_cp_dir" ] || _cp_dir=/tmp
-	_cp_file="$_cp_dir/zgz-gt-cap.$$"
-	rm -f "$_cp_file" 2>/dev/null
-	"$@" >"$_cp_file" 2>/dev/null &
+	case "$_cp_secs" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$_cp_secs" -gt 0 ] || return 1
+	_cp_base="${TMPDIR:-/tmp}"
+	[ -d "$_cp_base" ] || _cp_base=/tmp
+	_cp_dir="$(mktemp -d "$_cp_base/zgz-gt-cap.XXXXXX")" || return 1
+	_cp_file="$_cp_dir/out"
+	: > "$_cp_file" || { rmdir "$_cp_dir" 2>/dev/null || true; return 1; }
+	if command -v setsid >/dev/null 2>&1; then
+		_cp_group=1
+		setsid "$@" </dev/null >"$_cp_file" 2>/dev/null &
+	else
+		"$@" </dev/null >"$_cp_file" 2>/dev/null &
+	fi
 	_cp_pid=$!
-	( sleep "$_cp_secs"; kill "$_cp_pid" 2>/dev/null ) >/dev/null 2>&1 &
+	(
+		_cp_n=0; _cp_sleep=''
+		trap 'if [ -n "$_cp_sleep" ]; then kill "$_cp_sleep" 2>/dev/null || true; fi; exit 0' TERM
+		while [ "$_cp_n" -lt "$_cp_secs" ]; do
+			[ -d "$_cp_dir" ] && [ ! -e "$_cp_dir/done" ] || exit 0
+			sleep 1 & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
+			_cp_n=$((_cp_n + 1))
+			kill -0 "$_cp_pid" 2>/dev/null || exit 0
+		done
+		[ -d "$_cp_dir" ] && [ ! -e "$_cp_dir/done" ] || exit 0
+		: > "$_cp_dir/timedout" 2>/dev/null || exit 0
+		_cp_ids="$(gt_process_ids "$_cp_pid" 0)"
+		if [ "$_cp_group" != 1 ] || ! kill -TERM -"$_cp_pid" 2>/dev/null; then gt_signal_ids "$_cp_ids" TERM; fi
+		sleep 1 & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
+		if [ "$_cp_group" != 1 ] || ! kill -KILL -"$_cp_pid" 2>/dev/null; then gt_signal_ids "$_cp_ids" KILL; fi
+	) >/dev/null 2>&1 &
 	_cp_watch=$!
-	wait "$_cp_pid" 2>/dev/null
-	kill "$_cp_watch" 2>/dev/null
-	wait "$_cp_watch" 2>/dev/null
-	cat "$_cp_file" 2>/dev/null
-	rm -f "$_cp_file" 2>/dev/null
-	return 0
+	wait "$_cp_pid" 2>/dev/null || _cp_rc=$?
+	: > "$_cp_dir/done" 2>/dev/null || true
+	if [ -e "$_cp_dir/timedout" ]; then
+		_cp_rc=124
+		wait "$_cp_watch" 2>/dev/null || true
+	else
+		kill "$_cp_watch" 2>/dev/null || true
+		wait "$_cp_watch" 2>/dev/null || true
+	fi
+	# A status helper that forks then exits must not leave its own process group.
+	if [ "$_cp_group" = 1 ]; then kill -TERM -"$_cp_pid" 2>/dev/null || true; fi
+	if [ "$_cp_rc" = 0 ]; then cat "$_cp_file" 2>/dev/null || _cp_rc=$?; fi
+	rm -f "$_cp_file" "$_cp_dir/done" "$_cp_dir/timedout" 2>/dev/null || true
+	rmdir "$_cp_dir" 2>/dev/null || true
+	return "$_cp_rc"
 }
 
 gt_is_on() {
@@ -1729,6 +1832,14 @@ method_gtrotate() {
 	json_add_string "overlap_ms" "$(gt_opt rotation overlap_ms 500)"
 	json_add_string "local_fallback" "$(gt_opt rotation local_fallback 1)"
 	json_add_string "token_dir" "$_tok"
+	json_add_string "github_client_id" "$(gt_opt rotation github_client_id '')"
+	json_add_string "github_auto_provision" "$(gt_opt rotation github_auto_provision 0)"
+	json_add_string "github_repo" "$(gt_opt rotation github_repo gh-tunnel)"
+	json_add_string "github_private" "$(gt_opt rotation github_private 1)"
+	json_add_string "github_rotate" "$(gt_opt rotation github_rotate 0)"
+	json_add_string "github_proxy" "$(gt_opt rotation github_proxy '')"
+	json_add_string "github_interface" "$(gt_opt rotation github_interface '')"
+	json_add_string "github_timeout" "$(gt_opt rotation github_timeout 15)"
 	json_add_boolean "key_set" "$([ -n "$(gt_opt rotation agent_key '')" ] && echo 1 || echo 0)"
 	json_add_string "wd_enabled" "$(gt_opt watchdog enabled 1)"
 	json_add_string "wd_adaptive" "$(gt_opt watchdog adaptive 1)"
@@ -1993,8 +2104,35 @@ gt_check_setting() {
 	case "$_cs" in
 		rotation)
 			case "$_co" in
-				enabled|local_fallback)
+				enabled|local_fallback|github_auto_provision|github_private|github_rotate)
 					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					;;
+				github_client_id)
+					case "$_cv" in ''|*[!A-Za-z0-9_.-]*) [ -z "$_cv" ] || { GT_WHY="invalid public GitHub App client ID"; return 1; } ;; esac
+					[ "${#_cv}" -le 100 ] || { GT_WHY="GitHub App client ID is too long"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				github_repo)
+					case "$_cv" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) GT_WHY="invalid GitHub control repository"; return 1 ;; esac
+					[ "$(printf '%s' "$_cv" | tr 'A-Z' 'a-z')" != zirgozar ] || { GT_WHY="the main Zirgozar repository is reserved"; return 1; }
+					[ "${#_cv}" -le 100 ] || { GT_WHY="GitHub repository name is too long"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				github_interface)
+					case "$_cv" in ''|*[!A-Za-z0-9_.:-]*) [ -z "$_cv" ] || { GT_WHY="invalid interface name"; return 1; } ;; esac
+					[ "${#_cv}" -le 15 ] || { GT_WHY="interface name is too long"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				github_proxy)
+					case "$_cv" in ''|https://*|http://127.0.0.1:*|http://localhost:*|http://[::1]:*) ;; *) GT_WHY="proxy must be HTTPS or an explicit HTTP loopback proxy"; return 1 ;; esac
+					case "$_cv" in *@*|*' '*|*'?'*|*'#'*) GT_WHY="proxy must not contain credentials, query or fragment"; return 1 ;; esac
+					case "${_cv#*://}" in */*) GT_WHY="proxy must not contain a path"; return 1 ;; esac
+					[ "${#_cv}" -le 512 ] || { GT_WHY="proxy URL is too long"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				github_timeout)
+					gt_valid_uint "$_cv" 2 60 || { GT_WHY="GitHub timeout must be between 2 and 60 seconds"; return 1; }
+					GT_NORM="$_cv"
 					;;
 				control_url)
 					if [ -z "$_cv" ]; then
@@ -2175,6 +2313,17 @@ method_gtrotate_action() {
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
 
 	case "$_act" in
+		github-connect|github-provision|github-diagnose|github-retry|github-disconnect)
+			_gh_cmd="${_act#github-}"
+			if [ "$_gh_cmd" != connect ] || [ -n "$label" ]; then
+				gt_valid_label "$label" || { fail 'bad account label'; return 0; }
+			fi
+			if ! gt_github "$_gh_cmd" "$label"; then
+				fail 'GitHub operation could not be queued; check the public App client ID and account label'
+				return 0
+			fi
+			if [ "$_gh_cmd" != disconnect ]; then gt_github_start; fi
+			;;
 		start)
 			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
 			gt_has_tokens "$_tok" || { fail 'no account token has been stored'; return 0; }
@@ -2239,10 +2388,9 @@ method_gtrotate_action() {
 			case "$token" in ''|*[!A-Za-z0-9_.-]*) fail 'the token contains unsupported characters'; return 0 ;; esac
 			[ "${#token}" -ge 20 ] && [ "${#token}" -le 4096 ] || { fail 'the token length is not plausible'; return 0; }
 			gt_path_ok "$_tok" || { fail 'token_dir must be an absolute path without .. or spaces'; return 0; }
-			[ -L "$_tok" ] && { fail 'the token directory must not be a symlink'; return 0; }
-			mkdir -p "$_tok" 2>/dev/null && chmod 700 "$_tok" 2>/dev/null || { fail 'cannot prepare the token directory'; return 0; }
-			_tmp="$_tok/.${label}.tmp.$$"
-			rm -f "$_tmp" 2>/dev/null
+			zgz_private_dir "$_tok" || { fail 'the token directory must be private and must not contain symlinks'; return 0; }
+			[ ! -L "$_tok/$label" ] || { fail 'the token file must not be a symlink'; return 0; }
+			_tmp="$(mktemp "$_tok/.${label}.XXXXXX")" || { fail 'cannot prepare a private token file'; return 0; }
 			if ( umask 077; printf '%s' "$token" >"$_tmp" ) 2>/dev/null && chmod 600 "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_tok/$label" 2>/dev/null; then
 				chmod 600 "$_tok/$label" 2>/dev/null || true
 			else
@@ -2261,16 +2409,25 @@ method_gtrotate_action() {
 				gt_wait_running || true
 				_started="$(gt_running gt-rotate-agent.sh)"
 			fi
+			if [ "$(gt_opt rotation github_auto_provision 0)" = 1 ] && [ -x "$GT_CRYPTO" ]; then
+				gt_github provision "$label" >/dev/null 2>&1 || true
+				gt_github_start
+			fi
 			gt_reply action token-add label "$label" started "$_started"
 			;;
 		token-remove)
 			gt_valid_label "$label" || { fail 'bad label'; return 0; }
 			_removed=0
 			_stopped=0
-			if [ -e "$_tok/$label" ]; then
-				if rm -f "$_tok/$label" 2>/dev/null; then
-					_removed=1
-				else
+			if [ -e "$_tok/$label" ]; then _removed=1; fi
+			if [ -x "$GT_CRYPTO" ]; then
+				if ! gt_github disconnect "$label" >/dev/null 2>&1; then
+					fail 'cannot safely remove the GitHub account and token'
+					return 0
+				fi
+				_removed=1
+			elif [ "$_removed" = 1 ]; then
+				if ! rm -f "$_tok/$label" 2>/dev/null; then
 					fail 'cannot remove the token file'
 					return 0
 				fi
@@ -2303,6 +2460,7 @@ method_gtrotate_action() {
 
 
 case "$1" in
+	github-worker) gt_github worker >/dev/null 2>&1 ;;
 	list)
 		json_init
 		json_add_object "health"; json_close_object
@@ -2339,6 +2497,8 @@ case "$1" in
 		json_add_object "nodeorigins"
 			json_add_string "tags" ""
 		json_close_object
+		json_add_object "doctor"; json_close_object
+		json_add_object "gtgithub"; json_close_object
 		json_add_object "gtrotate"; json_close_object
 		json_add_object "gtrotate_action"
 			json_add_string "action" ""
@@ -2393,6 +2553,8 @@ case "$1" in
 			profile) method_profile ;;
 			server)  method_server ;;
 			action)  method_action ;;
+			doctor) method_doctor ;;
+			gtgithub) method_gtgithub ;;
 			gtrotate) method_gtrotate ;;
 			gtrotate_action) method_gtrotate_action ;;
 		esac

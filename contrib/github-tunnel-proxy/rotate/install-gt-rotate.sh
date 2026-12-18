@@ -43,9 +43,8 @@ copy_file() { # copy_file <mode> <source> <destination>
 	_mode="$1"
 	_src="$2"
 	_dst="$3"
-	_tmp="${_dst}.tmp.$$"
 	mkdir -p "$(dirname "$_dst")" || die "cannot create the directory for $_dst"
-	rm -f "$_tmp" 2>/dev/null
+	_tmp="$(mktemp "${_dst}.XXXXXX")" || die "cannot prepare $_dst"
 	if ! cp "$_src" "$_tmp" 2>/dev/null; then
 		rm -f "$_tmp" 2>/dev/null
 		die "cannot copy $_src"
@@ -62,10 +61,49 @@ copy_file 0755 "$SRC_DIR/gt-rotate-agent.sh" "$BIN_DIR/gt-rotate-agent.sh"
 copy_file 0755 "$SRC_DIR/gt-rotate-watchdog.sh" "$BIN_DIR/gt-rotate-watchdog.sh"
 copy_file 0755 "$SRC_DIR/gt-rotate-local-rr.sh" "$BIN_DIR/gt-rotate-local-rr.sh"
 copy_file 0755 "$SRC_DIR/zirgozar-gt-rotate.init" "$INIT"
+if [ -r "$SRC_DIR/zirgozar-gt-provision.init" ]; then
+	copy_file 0755 "$SRC_DIR/zirgozar-gt-provision.init" /etc/init.d/zirgozar-gt-provision
+fi
+if [ -n "${GT_CRYPTO_BIN:-}" ] && [ -x "$GT_CRYPTO_BIN" ]; then
+	copy_file 0755 "$GT_CRYPTO_BIN" "$BIN_DIR/zgz-gt-crypto"
+else
+	[ -x "$BIN_DIR/zgz-gt-crypto" ] || log 'GitHub App helper is not installed; install the main Zirgozar package or provide GT_CRYPTO_BIN'
+fi
+if [ -r "$SRC_DIR/gh-account-rotator.mjs" ]; then
+	copy_file 0644 "$SRC_DIR/gh-account-rotator.mjs" /usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
+fi
+_workflow="${GT_WORKFLOW_SOURCE:-$SRC_DIR/../../../.github/workflows/gt-rotate-dispatch.yml}"
+if [ -r "$_workflow" ]; then
+	copy_file 0644 "$_workflow" /usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
+else
+	log 'managed workflow not found; provide GT_WORKFLOW_SOURCE for standalone GitHub App provisioning'
+fi
 
+private_dir() {
+	_pd_path="$1"; _pd_rest="${_pd_path#/}"; _pd_current=''
+	while [ -n "$_pd_rest" ]; do
+		case "$_pd_rest" in */*) _pd_part="${_pd_rest%%/*}"; _pd_rest="${_pd_rest#*/}" ;; *) _pd_part="$_pd_rest"; _pd_rest='' ;; esac
+		_pd_current="$_pd_current/$_pd_part"
+		[ ! -L "$_pd_current" ] || die "refusing symlink in $_pd_path"
+		if [ ! -e "$_pd_current" ]; then mkdir -m 700 "$_pd_current" || die "cannot create $_pd_current"; fi
+		[ -d "$_pd_current" ] || die "$_pd_current is not a directory"
+		_pd_meta="$(ls -ldn "$_pd_current")" || die "cannot inspect $_pd_current"
+		_pd_mode="$(printf '%s' "$_pd_meta" | awk '{ print $1 }')"
+		_pd_owner="$(printf '%s' "$_pd_meta" | awk '{ print $3 }')"
+		case "$_pd_mode" in ?????w*|????????w*)
+			if [ -z "$_pd_rest" ]; then die "$_pd_current is writable by another user"; fi
+			case "$_pd_mode" in ?????????[tT]*) ;; *) die "$_pd_current is writable without sticky protection" ;; esac ;;
+		esac
+		if [ -z "$_pd_rest" ]; then
+			[ "$_pd_owner" = "$(id -u)" ] || die "$_pd_current belongs to another user"
+			chmod 0700 "$_pd_current" || die "cannot secure $_pd_current"
+		fi
+	done
+}
 log 'preparing state and token directories'
-mkdir -p "$STATE_DIR/sessions" "$TOKEN_DIR"
-chmod 0700 "$STATE_DIR" "$TOKEN_DIR"
+private_dir "$STATE_DIR"
+private_dir "$STATE_DIR/sessions"
+private_dir "$TOKEN_DIR"
 
 if [ ! -s "$STATE_DIR/accounts.list" ]; then
 	printf '%s\n' \
@@ -111,6 +149,14 @@ set_default watchdog.interval_max 60
 set_default watchdog.high_latency_cs 150
 set_default watchdog.grace 8
 set_default watchdog.service zirgozar-gt-rotate
+set_default rotation.github_client_id ""
+set_default rotation.github_auto_provision 0
+set_default rotation.github_repo gh-tunnel
+set_default rotation.github_private 1
+set_default rotation.github_rotate 0
+set_default rotation.github_timeout 15
+set_default rotation.github_proxy ""
+set_default rotation.github_interface ""
 if [ -n "$CONTROL_URL" ]; then
 	uci set "zirgozar_gt_rotate.rotation.control_url=$CONTROL_URL"
 fi
@@ -119,6 +165,10 @@ uci commit zirgozar_gt_rotate
 log 'enabling and starting the service'
 "$INIT" enable
 "$INIT" restart
+if [ -x /etc/init.d/zirgozar-gt-provision ]; then
+	/etc/init.d/zirgozar-gt-provision enable || true
+	/etc/init.d/zirgozar-gt-provision start || true
+fi
 
 cat >&2 <<'EOF'
 

@@ -4,10 +4,26 @@ on:
   push:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'package/zirgozar/files/luci.zirgozar'
+      - 'package/zirgozar/files/zgz-common.sh'
+      - 'package/zirgozar/files/zgz-doctor'
+      - 'package/zirgozar/Makefile'
+      - 'package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js'
+      - 'package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json'
+      - 'tools/gtcrypto/**'
+      - '.github/workflows/gt-rotate-dispatch.yml'
       - '.github/workflows/test-github-tunnel-runner.yml'
   pull_request:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'package/zirgozar/files/luci.zirgozar'
+      - 'package/zirgozar/files/zgz-common.sh'
+      - 'package/zirgozar/files/zgz-doctor'
+      - 'package/zirgozar/Makefile'
+      - 'package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js'
+      - 'package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json'
+      - 'tools/gtcrypto/**'
+      - '.github/workflows/gt-rotate-dispatch.yml'
       - '.github/workflows/test-github-tunnel-runner.yml'
 
 permissions:

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# Zirgozar managed file: auto-provisioning owns this path; preserve other files.
 #
 # One account per run, strict round-robin, cursor persisted between runs.
 #
@@ -9,7 +10,7 @@
 # contrib/github-tunnel-proxy/README.md) and the GitHub Actions terms restrict
 # hosted runners to work related to the project's own software.
 #
-# Required repository secret:
+# Optional repository secret (legacy PAT mode only):
 #   GT_TOKENS_JSON = {"alpha":"<token>","bravo":"<token>","charlie":"<token>"}
 # Optional repository variable:
 #   GT_ACCOUNTS = [{"label":"alpha","login":"acct-alpha","priority":30,
@@ -19,8 +20,9 @@
 # Optional repository variable (required for scheduled runs):
 #   GT_ROTATE_ENABLED = true    opt this repository into scheduled runs; set by
 #                               propagate-github-tunnel.sh --enable-rotation
-# Without the secret the workflow is a no-op (it reports a notice and exits 0),
-# so the schedule cannot produce failing runs on a fork that has no pool yet.
+# GitHub App mode is selected by GT_CONTROL_MODE=github-app. It verifies this
+# repository using the built-in read-only token and never accepts a user token.
+# Without a secret or App mode the workflow is a no-op (notice, exits 0).
 #
 # State: .gt-rotate/state.json (cursor, uses, cooldowns, failure streaks) is
 # restored from and saved to the Actions cache, so the rotation continues where
@@ -52,12 +54,21 @@
 # the pool step refuses it with a notice. Cache keys include the run attempt so a
 # re-run of the same run can persist the state it just advanced.
 name: GitHub Tunnel rotation
+run-name: ${{ inputs.request_id && format('GitHub Tunnel rotation [{0}]', inputs.request_id) || 'GitHub Tunnel rotation' }}
 
 on:
   workflow_dispatch:
     inputs:
       account:
         description: 'Force one account label instead of following the cursor'
+        required: false
+        default: ''
+      request_id:
+        description: 'Optional public correlation ID for a router-initiated dry run'
+        required: false
+        default: ''
+      control_mode:
+        description: 'Optional router verification mode: github-app or pat'
         required: false
         default: ''
       dry_run:
@@ -111,6 +122,7 @@ jobs:
         id: pool
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_CONTROL_MODE: ${{ inputs.control_mode || vars.GT_CONTROL_MODE }}
           GT_REF_NAME: ${{ github.ref_name }}
           GT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -124,12 +136,26 @@ jobs:
             echo 'configured=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -z "${GT_TOKENS_JSON:-}" ]; then
+          if [ "${GT_CONTROL_MODE:-}" = "github-app" ]; then
+            echo 'mode=github-app' >> "$GITHUB_OUTPUT"
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          elif [ -z "${GT_TOKENS_JSON:-}" ]; then
             echo '::notice::GT_TOKENS_JSON is not configured; nothing to rotate'
             echo 'configured=false' >> "$GITHUB_OUTPUT"
           else
             echo 'configured=true' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Verify GitHub App control plane (no user token)
+        if: ${{ steps.pool.outputs.mode == 'github-app' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          actual="$(gh api "repos/${GH_REPO}" --jq .full_name)"
+          test "$actual" = "$GH_REPO"
+          echo 'GitHub App control-plane repository verified; no user token used.'
 
       - name: Preview the next account (dry run, no state change)
         id: preview

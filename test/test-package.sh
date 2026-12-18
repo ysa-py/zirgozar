@@ -17,6 +17,7 @@
 . "$(dirname "$0")/rig.sh"
 
 ROOT="$RIG_SRC"
+. "$ROOT/build/packages.inc.sh"
 
 echo "== every shell script parses"
 for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
@@ -83,6 +84,32 @@ else
 	printf '%s\n' "$INC" > "$RIG/inc.list"
 	diff "$RIG/mk.list" "$RIG/inc.list" || true
 fi
+
+echo "== optional Rust package is separate from the shell fallback"
+_stage_brain="$RIG/brain-stage"
+mkdir -p "$RIG/brain-fixture"
+printf 'fixture\n' > "$RIG/brain-fixture/zgz-brain"
+if stage_brain "$_stage_brain/missing" "$ROOT" "$RIG/brain-fixture/missing" 2>/dev/null; then
+	bad "missing optional binary was accepted"
+else
+	ok "missing optional binary is not required by the main package"
+fi
+stage_brain "$_stage_brain" "$ROOT" "$RIG/brain-fixture/zgz-brain" || exit 1
+check "$(stat -c %a "$_stage_brain/zgz-brain/usr/libexec/zirgozar/zgz-brain")" 755 "optional Rust helper is executable"
+cmp -s "$ROOT/LICENSE" "$_stage_brain/zgz-brain/usr/share/doc/zgz-brain/LICENSE" && ok "optional package includes its license" || bad "optional package license missing"
+
+# Both package formats must build the optional package from the same stage.
+# Structural, because building a real .apk needs an OpenWrt SDK: the release
+# workflow verifies dist/zgz-brain-*.apk and dist/zgz-brain_*.ipk and fails
+# if a builder drops the package.
+for _b in build-apk.sh build-ipk.sh; do
+	if grep -q 'stage_brain "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-brain"' "$ROOT/build/$_b" \
+		&& grep -q 'finalize zgz-brain "$ARCH"' "$ROOT/build/$_b"; then
+		ok "$_b builds zgz-brain when its binary exists"
+	else
+		bad "$_b does not build the optional zgz-brain package"
+	fi
+done
 
 echo "== every helper named actually exists"
 for s in $MK; do
@@ -156,7 +183,7 @@ done
 echo "== the versions agree"
 V_INC=$(sed -n 's/^VERSION=//p' "$ROOT/build/packages.inc.sh")
 R_INC=$(sed -n 's/^RELEASE=//p' "$ROOT/build/packages.inc.sh")
-for mk in package/zirgozar/Makefile package/luci-app-zirgozar/Makefile; do
+for mk in package/zirgozar/Makefile package/luci-app-zirgozar/Makefile package/zgz-brain/Makefile; do
 	V=$(sed -n 's/^PKG_VERSION:=//p' "$ROOT/$mk")
 	R=$(sed -n 's/^PKG_RELEASE:=//p' "$ROOT/$mk")
 	if [ "$V" = "$V_INC" ] && [ "$R" = "$R_INC" ]; then
@@ -195,11 +222,18 @@ echo "== no function ends in a bare && test"
 # Such a function returns non-zero and, called unguarded from a script under
 # set -e, takes the whole script down. It is the single most common way this
 # codebase has broken.
-FOUND=$(awk '
+# One file at a time, regular files only: mawk stops reading altogether at a
+# directory argument ("read error (Is a directory)") and gawk carries on, so the
+# same glob found nothing on one machine and the real function on another.
+FOUND=""
+for _f in "$ROOT"/package/zirgozar/files/*; do
+	[ -f "$_f" ] || continue
+	FOUND="$FOUND$(awk '
 	/^[a-z_0-9]+\(\) \{/ { fn = $1; last = "" }
 	/^\}/ { if (fn != "" && last ~ /^\[.*\][ \t]*&&/) print FILENAME ": " fn; fn = "" }
 	{ if ($0 !~ /^[[:space:]]*(#|$)/) { last = $0; sub(/^[[:space:]]+/, "", last) } }
-' "$ROOT"/package/zirgozar/files/* 2>/dev/null)
+' "$_f" 2>/dev/null)"
+done
 if [ -z "$FOUND" ]; then
 	ok "none"
 else

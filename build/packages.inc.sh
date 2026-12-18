@@ -50,7 +50,7 @@ LUCI_DESC="Compatibility package for older updaters; the web interface is includ
 CRON_LIST='*/15 * * * * /usr/libexec/zgz-refresh >/dev/null 2>&1'
 CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 
-ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth"
+ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth zgz-lkg zgz-doctor"
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() {
@@ -80,6 +80,19 @@ publish_archive() (
 )
 
 # stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary>
+# stage_brain <staging-root> <source-root> <zgz-brain-binary>
+# Optional Rust helper package. It is separate from the shell fallback: a
+# missing binary is an error for this package only, never for zirgozar itself.
+stage_brain() {
+	work="$1"; root="$2"; brain="$3"
+	[ -f "$brain" ] && [ -s "$brain" ] || return 1
+	[ -f "$root/LICENSE" ] || return 1
+	i="$work/zgz-brain"
+	install -d "$i/usr/libexec/zirgozar" "$i/usr/share/doc/zgz-brain"
+	install -m 0755 "$brain" "$i/usr/libexec/zirgozar/zgz-brain"
+	install -m 0644 "$root/LICENSE" "$i/usr/share/doc/zgz-brain/LICENSE"
+}
+
 stage_zgz() {
 	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"
 	f="$root/package/zirgozar/files"

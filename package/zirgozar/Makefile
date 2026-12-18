@@ -16,7 +16,7 @@ include $(INCLUDE_DIR)/package.mk
 # Kept in step with build/packages.inc.sh, which is what the release builds
 # use. A helper that reaches one of them and not the other is a helper that
 # is missing on exactly half of the installations.
-ZGZ_SCRIPTS:=zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth
+ZGZ_SCRIPTS:=zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth zgz-lkg zgz-doctor
 
 define Package/zirgozar
   SECTION:=net
@@ -53,6 +53,10 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh $(1)/usr/libexec/zirgozar/gt-rotate-watchdog.sh
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh $(1)/usr/libexec/zirgozar/gt-rotate-local-rr.sh
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision
+	$(INSTALL_DIR) $(1)/usr/share/zirgozar/github-tunnel
+	$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
+	$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
 	$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
@@ -90,6 +94,9 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/luci.zirgozar_clients $(1)/usr/libexec/rpcd/luci.zirgozar_clients
 	$(INSTALL_DIR) $(1)/usr/share/zirgozar/client-manager
 	$(INSTALL_DATA) ./files/client-manager/LICENSE ./files/client-manager/NOTICE $(1)/usr/share/zirgozar/client-manager/
+	$(INSTALL_DIR) $(1)/usr/share/doc/zirgozar
+	$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE $(1)/usr/share/doc/zirgozar/golang-x-crypto.LICENSE
+	$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE $(1)/usr/share/doc/zirgozar/golang-x-sys.LICENSE
 
 	$(INSTALL_DIR) $(1)/etc/zirgozar/geo
 	echo "$(PKG_VERSION)-r$(PKG_RELEASE)" > $(1)/etc/zirgozar/version
@@ -301,7 +308,9 @@ bounded 15 /usr/libexec/zgz-router schedule sync >/dev/null 2>&1 || true
 /etc/init.d/zirgozar-clients start >/dev/null 2>&1
 /etc/init.d/zirgozar-led enable >/dev/null 2>&1
 /etc/init.d/zirgozar-led restart >/dev/null 2>&1
-/etc/init.d/zirgozar-server enable >/dev/null 2>&1
+/etc/init.d/zirgozar-server enable
+/etc/init.d/zirgozar-gt-provision enable || true
+/etc/init.d/zirgozar-gt-provision start || true >/dev/null 2>&1
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 /etc/init.d/zirgozar-killswitch enable >/dev/null 2>&1

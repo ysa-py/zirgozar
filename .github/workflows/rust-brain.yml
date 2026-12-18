@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Optional Rust brain gates
+on:
+  push:
+    paths:
+      - 'tools/zgz-brain/**'
+      - 'package/zgz-brain/**'
+      - 'build/build-brain.sh'
+      - 'build/packages.inc.sh'
+      - 'build/build-apk.sh'
+      - 'build/build-ipk.sh'
+      - 'package/zirgozar/files/zgz-probe'
+      - 'package/zirgozar/files/zgz-refresh'
+      - 'package/zirgozar/files/zgz-lkg'
+      - 'package/zirgozar/files/zgz-doctor'
+      - 'test/test-lkg.sh'
+      - 'test/test-package.sh'
+      - '.github/workflows/rust-brain.yml'
+  pull_request:
+    paths:
+      - 'tools/zgz-brain/**'
+      - 'package/zgz-brain/**'
+      - 'build/build-brain.sh'
+      - 'build/packages.inc.sh'
+      - 'build/build-apk.sh'
+      - 'build/build-ipk.sh'
+      - 'package/zirgozar/files/zgz-probe'
+      - 'package/zirgozar/files/zgz-refresh'
+      - 'package/zirgozar/files/zgz-lkg'
+      - 'package/zirgozar/files/zgz-doctor'
+      - 'test/test-lkg.sh'
+      - 'test/test-package.sh'
+      - '.github/workflows/rust-brain.yml'
+permissions:
+  contents: read
+jobs:
+  brain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+          - arch: arm_cortex-a7_neon-vfpv4
+            target: armv7-unknown-linux-musleabi
+          - arch: aarch64_cortex-a53
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust 1.85.1 and target
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain 1.85.1 '${{ matrix.target }}'
+      - name: Format, lint and test
+        working-directory: tools/zgz-brain
+        run: |
+          cargo +1.85.1 fmt --check
+          cargo +1.85.1 clippy --offline --all-targets -- -D warnings
+          cargo +1.85.1 test --offline
+      - name: Test shell LKG fallback and offline doctor
+        run: sh test/test-lkg.sh
+      - name: Install the pinned Zig cross linker
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: ziglang==0.14.1
+      - name: Build optional static binary
+        env:
+          RUSTUP_TOOLCHAIN: '1.85.1'
+          ZGZ_ZIG_PYTHON: ${{ runner.temp }}/zig/bin/python
+        run: sh build/build-brain.sh '${{ matrix.arch }}'
+      - name: Test native shell-to-Rust integration
+        if: ${{ matrix.arch == 'x86_64' }}
+        env:
+          ZGZ_BRAIN_BIN: ${{ github.workspace }}/prebuilt/x86_64/zgz-brain
+        run: sh test/test-lkg.sh
+      - name: Execute ARM targets with QEMU user mode
+        if: ${{ matrix.arch != 'x86_64' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+          case '${{ matrix.arch }}' in
+            arm_cortex-a7_neon-vfpv4) qemu-arm -cpu cortex-a7 prebuilt/${{ matrix.arch }}/zgz-brain doctor /etc/zirgozar ;;
+            aarch64_cortex-a53) qemu-aarch64 -cpu cortex-a53 prebuilt/${{ matrix.arch }}/zgz-brain doctor /etc/zirgozar ;;
+          esac
+      - name: Upload optional binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zgz-brain-${{ matrix.arch }}
+          path: prebuilt/${{ matrix.arch }}/zgz-brain
+          if-no-files-found: error
+          retention-days: 7
