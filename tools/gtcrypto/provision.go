@@ -21,6 +21,7 @@ import (
 const workflowPath = ".github/workflows/gt-rotate-dispatch.yml"
 const helperPath = "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
 const managedMarker = "Zirgozar managed file"
+const managedWorkflowMarker = "managed-by: zirgozar-github-tunnel"
 
 var managedPaths = []string{helperPath, workflowPath}
 
@@ -136,11 +137,22 @@ func (p *Provisioner) token(ctx context.Context, job *ProvisionJob) (*Account, s
 		if account.RefreshToken == "" {
 			return account, "", &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
 		}
+		if p.Store.refreshInterrupted(job.Label) {
+			account.AccessToken, account.RefreshToken = "", ""
+			account.Reauthorize = true
+			_ = p.Store.saveAccount(account)
+			_ = p.Store.clearRefresh(job.Label)
+			return account, "", &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
+		}
+		if err := p.Store.beginRefresh(job.Label); err != nil {
+			return account, "", &GitHubError{Code: "refresh_journal_failed", Operation: "credentials"}
+		}
 		pair, failure := p.Client.Refresh(ctx, p.Config.ClientID, account.RefreshToken)
 		if failure != nil {
 			if failure.Code == "bad_refresh_token" || failure.Code == "invalid_grant" || failure.Code == "access_denied" || failure.Code == "incorrect_client_credentials" || failure.Code == "github_app_expiring_tokens_required" {
 				account.Reauthorize = true
 				_ = p.Store.saveAccount(account)
+				_ = p.Store.clearRefresh(job.Label)
 				return account, "", &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
 			}
 			return account, "", failure
@@ -150,6 +162,9 @@ func (p *Provisioner) token(ctx context.Context, job *ProvisionJob) (*Account, s
 		account.Reauthorize = false
 		if err := p.Store.saveAccount(account); err != nil {
 			return account, "", &GitHubError{Code: "credential_state_write_failed", Operation: "credentials"}
+		}
+		if err := p.Store.clearRefresh(job.Label); err != nil {
+			return account, "", &GitHubError{Code: "refresh_journal_failed", Operation: "credentials"}
 		}
 		if err := p.mirrorToken(job.Label, account.AccessToken); err != nil {
 			return account, "", &GitHubError{Code: "credential_mirror_failed", Operation: "credentials"}
@@ -212,7 +227,7 @@ func (p *Provisioner) identify(ctx context.Context, job *ProvisionJob, account *
 	return nil
 }
 
-func (p *Provisioner) repo(ctx context.Context, token, owner string) (*GitHubRepo, bool, *GitHubError) {
+func (p *Provisioner) repo(ctx context.Context, token, owner, visibility string) (*GitHubRepo, bool, *GitHubError) {
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(p.Config.Repo)
 	var repo GitHubRepo
 	_, failure := p.Client.api(ctx, http.MethodGet, path, token, "metadata", nil, &repo)
@@ -225,7 +240,7 @@ func (p *Provisioner) repo(ctx context.Context, token, owner string) (*GitHubRep
 	if failure.Status != 404 {
 		return nil, false, failure
 	}
-	_, failure = p.Client.api(ctx, http.MethodPost, "/user/repos", token, "repository creation", map[string]any{"name": p.Config.Repo, "private": p.Config.Private, "auto_init": false, "description": "Zirgozar GitHub Tunnel control plane"}, &repo)
+	_, failure = p.Client.api(ctx, http.MethodPost, "/user/repos", token, "repository creation", map[string]any{"name": p.Config.Repo, "private": visibility != "public", "auto_init": false, "description": "Zirgozar GitHub Tunnel control plane"}, &repo)
 	if failure != nil {
 		return nil, false, failure
 	}
@@ -285,7 +300,7 @@ func gitBlobSHA(data []byte) string {
 
 func (p *Provisioner) file(ctx context.Context, token, owner, branch, path string) *GitHubError {
 	data, err := os.ReadFile(filepath.Join(p.Config.SourceDir, filepath.Base(path)))
-	if err != nil || len(data) == 0 || len(data) > 256*1024 || !bytes.Contains(data, []byte(managedMarker)) {
+	if err != nil || len(data) == 0 || len(data) > 256*1024 || !bytes.Contains(data, []byte(managedMarker)) || (path == workflowPath && !bytes.Contains(data, []byte(managedWorkflowMarker))) {
 		return &GitHubError{Code: "managed_source_missing_or_unmarked", Operation: "contents"}
 	}
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(p.Config.Repo) + "/contents/" + path
@@ -302,7 +317,10 @@ func (p *Provisioner) file(ctx context.Context, token, owner, branch, path strin
 		if err == nil && bytes.Equal(decoded, data) {
 			return nil
 		}
-		if err != nil || !bytes.Contains(decoded, []byte(managedMarker)) {
+		if err != nil || !bytes.Contains(decoded, []byte(managedMarker)) || (path == workflowPath && !bytes.Contains(decoded, []byte(managedWorkflowMarker))) {
+			if path == workflowPath {
+				return &GitHubError{Code: "workflow_owned_by_user", Operation: "workflows"}
+			}
 			return &GitHubError{Code: "managed_file_conflict", Operation: "contents"}
 		}
 	}
@@ -329,13 +347,49 @@ func (p *Provisioner) file(ctx context.Context, token, owner, branch, path strin
 	return nil
 }
 
+// verifyDefaultWorkflow proves that the managed workflow exists on the
+// repository default branch with the exact local content. GitHub only accepts
+// workflow_dispatch when the workflow is present on the default branch.
+func (p *Provisioner) verifyDefaultWorkflow(ctx context.Context, token, owner, defaultBranch string) *GitHubError {
+	data, err := os.ReadFile(filepath.Join(p.Config.SourceDir, filepath.Base(workflowPath)))
+	if err != nil || len(data) == 0 || !bytes.Contains(data, []byte(managedWorkflowMarker)) {
+		return &GitHubError{Code: "managed_source_missing_or_unmarked", Operation: "workflows"}
+	}
+	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(p.Config.Repo) + "/contents/" + workflowPath
+	var existing GitHubContent
+	_, failure := p.Client.api(ctx, http.MethodGet, base+"?ref="+url.QueryEscape(defaultBranch), token, "contents", nil, &existing)
+	if failure != nil {
+		if failure.Status == 404 || failure.Code == "repository_empty" {
+			return &GitHubError{Code: "workflow_default_branch_missing", Operation: "workflows"}
+		}
+		return failure
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(existing.Content, "\n", ""))
+	if err != nil || !bytes.Equal(decoded, data) || existing.SHA != gitBlobSHA(data) {
+		return &GitHubError{Code: "workflow_default_branch_missing", Operation: "workflows"}
+	}
+	return nil
+}
+
 func (p *Provisioner) files(ctx context.Context, token, owner, branch string, repo *GitHubRepo, created bool) *GitHubError {
-	if created && branch != repo.DefaultBranch {
-		if failure := p.file(ctx, token, owner, repo.DefaultBranch, helperPath); failure != nil {
+	defaultBranch := repo.DefaultBranch
+	if defaultBranch == "" {
+		return &GitHubError{Code: "repository_default_branch_unknown", Operation: "contents"}
+	}
+	// The control plane lives on the default branch so workflow_dispatch works.
+	// Preserve every unrelated file; each managed path is verified after write.
+	for _, path := range managedPaths {
+		if failure := p.file(ctx, token, owner, defaultBranch, path); failure != nil {
 			return failure
 		}
 	}
-	if failure := p.branch(ctx, token, owner, branch, repo.DefaultBranch, created); failure != nil {
+	if failure := p.verifyDefaultWorkflow(ctx, token, owner, defaultBranch); failure != nil {
+		return failure
+	}
+	if branch == defaultBranch {
+		return nil
+	}
+	if failure := p.branch(ctx, token, owner, branch, defaultBranch, created); failure != nil {
 		return failure
 	}
 	for _, path := range managedPaths {
@@ -601,8 +655,14 @@ func (p *Provisioner) run(ctx context.Context, token, owner string, job *Provisi
 		return &GitHubError{Code: "workflow_jobs_not_found", Operation: "actions"}
 	}
 	for _, item := range jobs.Jobs {
+		if item.Status != "completed" {
+			return &GitHubError{Code: "workflow_run_pending", Operation: "actions"}
+		}
 		if item.Conclusion == "failure" || item.Conclusion == "cancelled" || item.Conclusion == "timed_out" {
 			return &GitHubError{Code: "workflow_job_failed:" + redact(item.Name), Operation: "actions"}
+		}
+		if item.Conclusion != "success" && item.Conclusion != "skipped" {
+			return &GitHubError{Code: "workflow_job_unconfirmed", Operation: "actions"}
 		}
 	}
 	if run.Conclusion != "success" {
@@ -640,6 +700,22 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 	if failure := p.identify(ctx, job, account, token); failure != nil {
 		return failure
 	}
+	if job.Visibility == "" {
+		job.Visibility = p.Config.Visibility
+		if job.Visibility == "" {
+			if p.Config.Private {
+				job.Visibility = "private"
+			} else {
+				job.Visibility = "public"
+			}
+		}
+		if failure := p.Store.saveJobError(job); failure != nil {
+			return failure
+		}
+	}
+	if job.Visibility != "private" && job.Visibility != "public" {
+		return &GitHubError{Code: "invalid_visibility", Operation: "configuration"}
+	}
 	if job.Kind == "diagnose" {
 		job.Stage = "identity_verified"
 		job.State = "complete"
@@ -653,14 +729,16 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 	}
 	job.Stage = "repository"
 	_ = p.Store.saveJob(job)
-	repo, created, failure := p.repo(ctx, token, account.Login)
+	repo, created, failure := p.repo(ctx, token, account.Login, job.Visibility)
 	if failure != nil {
 		return failure
 	}
 	if repo.Owner.ID != account.ID {
 		return &GitHubError{Code: "repository_owner_mismatch", Operation: "repository"}
 	}
-	if p.Config.Private && !repo.Private {
+	// Existing repositories are never converted. A private request must use a
+	// private repository; a public request may safely reuse a private one.
+	if job.Visibility == "private" && !repo.Private {
 		return &GitHubError{Code: "target_repository_is_not_private", Operation: "repository"}
 	}
 	job.RepoURL = repo.HTMLURL
@@ -875,6 +953,16 @@ func (p *Provisioner) process(job *ProvisionJob) {
 	if job.State == "complete" || job.State == "failed" || job.State == "reauthorization_required" || job.State == "cancelled" || job.NextAt > time.Now().Unix() {
 		return
 	}
+	if job.Visibility == "" {
+		job.Visibility = p.Config.Visibility
+		if job.Visibility == "" {
+			if p.Config.Private {
+				job.Visibility = "private"
+			} else {
+				job.Visibility = "public"
+			}
+		}
+	}
 	job.State = "running"
 	job.LastAttempt = time.Now().Unix()
 	_ = p.Store.saveJob(job)
@@ -979,6 +1067,9 @@ func (p *Provisioner) validateConfig() error {
 	}
 	if !branchPattern.MatchString(p.Config.Branch) || strings.Contains(p.Config.Branch, "..") || strings.HasSuffix(p.Config.Branch, "/") {
 		return errors.New("invalid target branch")
+	}
+	if p.Config.Visibility != "" && p.Config.Visibility != "private" && p.Config.Visibility != "public" {
+		return errors.New("invalid repository visibility")
 	}
 	return nil
 }

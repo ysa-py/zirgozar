@@ -26,7 +26,11 @@ func fixtureProvisioner(t *testing.T, handler http.HandlerFunc) (*Provisioner, *
 		t.Fatal(err)
 	}
 	for _, name := range []string{"gh-account-rotator.mjs", "gt-rotate-dispatch.yml"} {
-		if err := os.WriteFile(filepath.Join(source, name), []byte("# Zirgozar managed file\nfixture "+name+"\n"), 0600); err != nil {
+		contents := "# Zirgozar managed file\nfixture " + name + "\n"
+		if name == "gt-rotate-dispatch.yml" {
+			contents = "# Zirgozar managed file\n# managed-by: zirgozar-github-tunnel\nfixture " + name + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(source, name), []byte(contents), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -746,5 +750,202 @@ func TestForcedRetryAfterFailedRunStartsNewVerification(t *testing.T) {
 	}
 	if retried.RunID != 0 || retried.RunConclusion != "" || retried.DispatchAt != 0 || retried.DispatchAccepted || retried.DispatchRequestID != "" {
 		t.Fatalf("forced retry kept terminal run state: %#v", retried)
+	}
+}
+
+func TestManagedFilesDeployAndVerifyDefaultAndTargetBranches(t *testing.T) {
+	files := map[string][]byte{}
+	branchCreated := false
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		base := "/repos/fixture/gh-tunnel"
+		if strings.HasPrefix(r.URL.Path, base+"/git/ref/heads/") {
+			name := strings.TrimPrefix(r.URL.Path, base+"/git/ref/heads/")
+			if name == "feature" && !branchCreated {
+				w.WriteHeader(404)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"object": map[string]string{"sha": "ref-" + name}})
+			return
+		}
+		if r.URL.Path == base+"/git/refs" && r.Method == "POST" {
+			branchCreated = true
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/feature"})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, base+"/contents/") && r.Method == "GET" {
+			key := r.URL.Query().Get("ref") + ":" + strings.TrimPrefix(r.URL.Path, base+"/contents/")
+			data, ok := files[key]
+			if !ok {
+				w.WriteHeader(404)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"sha": gitBlobSHA(data), "content": base64.StdEncoding.EncodeToString(data), "type": "file"})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, base+"/contents/") && r.Method == "PUT" {
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			raw, _ := base64.StdEncoding.DecodeString(body["content"])
+			if body["branch"] != "main" && !branchCreated {
+				t.Errorf("wrote target branch before creating it: %#v", body)
+			}
+			files[body["branch"]+":"+strings.TrimPrefix(r.URL.Path, base+"/contents/")] = raw
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]any{"content": map[string]string{"sha": gitBlobSHA(raw)}})
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	repo := &GitHubRepo{DefaultBranch: "main", Private: true}
+	if failure := p.files(context.Background(), "token", "fixture", "feature", repo, true); failure != nil {
+		t.Fatalf("deploy: %#v", failure)
+	}
+	for _, branch := range []string{"main", "feature"} {
+		for _, name := range []string{".github/workflows/gt-rotate-dispatch.yml", "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"} {
+			if _, ok := files[branch+":"+name]; !ok {
+				t.Fatalf("missing %s on %s; files=%#v", name, branch, files)
+			}
+		}
+	}
+}
+
+func TestDefaultBranchWorkflowMustMatchAndUserOwnedWorkflowIsRefused(t *testing.T) {
+	userOwned := false
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		data := []byte("# Zirgozar managed file\n# managed-by: zirgozar-github-tunnel\ndifferent managed content\n")
+		if userOwned {
+			data = []byte("user-owned workflow\n")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"sha": gitBlobSHA(data), "content": base64.StdEncoding.EncodeToString(data), "type": "file"})
+	})
+	if failure := p.verifyDefaultWorkflow(context.Background(), "token", "fixture", "main"); failure == nil || failure.Code != "workflow_default_branch_missing" {
+		t.Fatalf("mismatched managed workflow accepted: %#v", failure)
+	}
+	userOwned = true
+	if failure := p.file(context.Background(), "token", "fixture", "main", workflowPath); failure == nil || failure.Code != "workflow_owned_by_user" {
+		t.Fatalf("user workflow accepted: %#v", failure)
+	}
+}
+
+func TestInterruptedRefreshJournalForcesReauthorizationWithoutNetwork(t *testing.T) {
+	calls := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(500)
+	})
+	fixtureAccount(t, p, "alpha")
+	account, _ := p.Store.account("alpha")
+	account.ExpiresAt = time.Now().Unix() - 10
+	if err := p.Store.saveAccount(account); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Store.beginRefresh("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	job, _ := p.Store.enqueue("alpha", "connect", false)
+	_, _, failure := p.token(context.Background(), job)
+	if failure == nil || failure.Code != "reauthorization_required" {
+		t.Fatalf("interrupted journal not detected: %#v", failure)
+	}
+	if calls != 0 {
+		t.Fatalf("old refresh token was replayed after interrupted rotation: %d calls", calls)
+	}
+	after, _ := p.Store.account("alpha")
+	if !after.Reauthorize || after.RefreshToken != "" || after.AccessToken != "" {
+		t.Fatalf("unsafe account after interrupted refresh: %#v", after)
+	}
+	if p.Store.refreshInterrupted("alpha") {
+		t.Fatal("journal was not cleared after marking reauthorization")
+	}
+}
+
+func TestVisibilityPersistsInJobAndNeverConvertsExistingRepository(t *testing.T) {
+	createdPrivate := false
+	var createdBody map[string]any
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+			return
+		}
+		if r.URL.Path == "/repos/fixture/gh-tunnel" && r.Method == "GET" {
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": true, "default_branch": "main", "owner": map[string]any{"id": 42, "login": "fixture"}})
+			return
+		}
+		if r.URL.Path == "/user/repos" && r.Method == "POST" {
+			_ = json.NewDecoder(r.Body).Decode(&createdBody)
+			createdPrivate, _ = createdBody["private"].(bool)
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": createdPrivate, "default_branch": "main", "owner": map[string]any{"id": 42, "login": "fixture"}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/contents/") && r.Method == "GET" {
+			w.WriteHeader(404)
+			return
+		}
+		w.WriteHeader(500)
+	})
+	fixtureAccount(t, p, "alpha")
+	p.Config.Visibility = "public"
+	p.Config.Private = false
+	job, _ := p.Store.enqueue("alpha", "provision", false)
+	job.Visibility = "public"
+	job.RunID = 0
+	p.process(job)
+	if job.Visibility != "public" {
+		t.Fatalf("visibility not retained: %#v", job)
+	}
+	if createdBody != nil || createdPrivate {
+		t.Fatalf("existing private repo was converted or recreated: body=%#v job=%#v", createdBody, job)
+	}
+	// A private request against an existing public repository must fail closed.
+	p.Config.Visibility = "private"
+	p.Config.Private = true
+	pub, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			json.NewEncoder(w).Encode(map[string]any{"id": 42, "login": "fixture", "type": "User"})
+			return
+		}
+		if r.URL.Path == "/repos/fixture/gh-tunnel" {
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": false, "default_branch": "main", "owner": map[string]any{"id": 42, "login": "fixture"}})
+			return
+		}
+		w.WriteHeader(500)
+	})
+	fixtureAccount(t, pub, "beta")
+	pjob, _ := pub.Store.enqueue("beta", "provision", false)
+	pub.process(pjob)
+	if pjob.State != "failed" || pjob.Error != "target_repository_is_not_private" {
+		t.Fatalf("public repository accepted for private request: %#v", pjob)
+	}
+}
+
+func TestSkippedOrIncompleteUnmanagedWorkflowJobIsRejected(t *testing.T) {
+	jobs := []GitHubJob{{Name: "rotate", Status: "completed", Conclusion: "success", Steps: []GitHubStep{{Name: "Verify GitHub App control plane (no user token)", Status: "completed", Conclusion: "success"}}}, {Name: "extra", Status: "completed", Conclusion: "skipped"}}
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/jobs") {
+			json.NewEncoder(w).Encode(map[string]any{"jobs": jobs})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": 99, "status": "completed", "conclusion": "success"})
+	})
+	fixtureAccount(t, p, "alpha")
+	job := &ProvisionJob{Label: "alpha", RunID: 99}
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
+		t.Fatalf("completed skipped companion job refused: %#v", failure)
+	}
+	jobs[1] = GitHubJob{Name: "extra", Status: "in_progress", Conclusion: ""}
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_run_pending" {
+		t.Fatalf("running companion job accepted: %#v", failure)
+	}
+	jobs[1] = GitHubJob{Name: "extra", Status: "completed", Conclusion: "neutral"}
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_job_unconfirmed" {
+		t.Fatalf("neutral companion job accepted: %#v", failure)
 	}
 }

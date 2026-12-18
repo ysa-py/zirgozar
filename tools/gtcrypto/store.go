@@ -24,6 +24,7 @@ type ProvisionConfig struct {
 	Repo          string `json:"repo"`
 	Branch        string `json:"branch"`
 	Private       bool   `json:"private"`
+	Visibility    string `json:"visibility,omitempty"`
 	Rotate        bool   `json:"rotate"`
 	Proxy         string `json:"proxy,omitempty"`
 	Interface     string `json:"interface,omitempty"`
@@ -58,6 +59,7 @@ type ProvisionJob struct {
 	RepoURL                 string `json:"repo_url,omitempty"`
 	RepoCreated             bool   `json:"repo_created,omitempty"`
 	Branch                  string `json:"branch,omitempty"`
+	Visibility              string `json:"visibility,omitempty"`
 	FilesState              string `json:"files_state,omitempty"`
 	SecretState             string `json:"secret_state,omitempty"`
 	SecretAcknowledged      bool   `json:"secret_acknowledged,omitempty"`
@@ -105,6 +107,14 @@ func envOr(name, fallback string) string {
 
 func configFromEnv() ProvisionConfig {
 	cfg := ProvisionConfig{Root: envOr("GT_PROVISION_ROOT", "/etc/zirgozar/gt-provision"), TokenDir: envOr("GT_TOKEN_DIR", "/etc/zirgozar/gt-tokens"), SourceDir: envOr("GT_PROVISION_SOURCE", "/usr/share/zirgozar/github-tunnel"), ClientID: os.Getenv("GT_GITHUB_CLIENT_ID"), AutoProvision: boolEnv(os.Getenv("GT_PROVISION_AUTO"), false), Repo: envOr("GT_PROVISION_REPO", "gh-tunnel"), Branch: envOr("GT_PROVISION_BRANCH", "main"), Private: boolEnv(os.Getenv("GT_PROVISION_PRIVATE"), true), Rotate: boolEnv(os.Getenv("GT_PROVISION_ROTATE"), false), Proxy: os.Getenv("GT_GITHUB_PROXY"), Interface: os.Getenv("GT_GITHUB_INTERFACE"), Timeout: 15}
+	cfg.Visibility = strings.ToLower(strings.TrimSpace(os.Getenv("GT_PROVISION_VISIBILITY")))
+	if cfg.Visibility == "" {
+		if cfg.Private {
+			cfg.Visibility = "private"
+		} else {
+			cfg.Visibility = "public"
+		}
+	}
 	if value := os.Getenv("GT_GITHUB_TIMEOUT"); value != "" {
 		if n, err := strconvSafe(value); err == nil && n >= 2 && n <= 60 {
 			cfg.Timeout = n
@@ -247,6 +257,31 @@ func (s *ProvisionStore) saveAccount(account *Account) error {
 		return errors.New("invalid account")
 	}
 	return s.save(filepath.Join(s.Root, "accounts", account.Label+".json"), account)
+}
+
+// A refresh exchange is single-use. This marker is written before the request
+// and removed only after the replacement access/refresh pair is persisted, so
+// a crash can never leave the old, possibly consumed refresh token looking
+// safe to use again.
+func (s *ProvisionStore) refreshJournalPath(label string) string {
+	return filepath.Join(s.Root, "accounts", label+".refresh-pending")
+}
+
+func (s *ProvisionStore) beginRefresh(label string) error {
+	return atomicPrivateWrite(s.refreshJournalPath(label), []byte("rotating\n"))
+}
+
+func (s *ProvisionStore) clearRefresh(label string) error {
+	path := s.refreshJournalPath(label)
+	if _, err := checkPrivateRemoval(path); err != nil {
+		return err
+	}
+	return removePrivateFile(path)
+}
+
+func (s *ProvisionStore) refreshInterrupted(label string) bool {
+	_, err := os.Lstat(s.refreshJournalPath(label))
+	return err == nil
 }
 
 func (s *ProvisionStore) accounts() ([]Account, error) {
