@@ -19,7 +19,6 @@ import shlex
 import shutil
 import socket
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -42,9 +41,6 @@ IMAGES = {
     },
 }
 PROMPT = re.compile(r"root@OpenWrt:[^\r\n]*# ?")
-HTTP_PORT = 18080
-
-
 def log(message: str) -> None:
     print(message, flush=True)
 
@@ -52,6 +48,12 @@ def log(message: str) -> None:
 def require_tool(name: str) -> None:
     if shutil.which(name) is None:
         raise RuntimeError(f"required host executable not found: {name}")
+
+
+def available_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
 
 
 def run_host(command: list[str], *, timeout: int = 180) -> None:
@@ -215,6 +217,7 @@ def main() -> int:
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     asset_port = server.server_address[1]
+    http_port = available_tcp_port()
 
     qemu_log_path = work / f"openwrt-{args.release}-serial.log"
     qemu_log = qemu_log_path.open("w", encoding="utf-8", errors="replace")
@@ -235,7 +238,7 @@ def main() -> int:
         # is the default LAN (192.168.1.1), the second is a DHCP WAN.
         "-netdev",
         f"user,id=lan,net=192.168.1.0/24,host=192.168.1.2,"
-        f"hostfwd=tcp:127.0.0.1:{HTTP_PORT}-192.168.1.1:80",
+        f"hostfwd=tcp:127.0.0.1:{http_port}-192.168.1.1:80",
         "-device", "virtio-net-pci,id=devlan,netdev=lan,mac=52:54:00:12:34:01",
         "-netdev", "user,id=wan",
         "-device", "virtio-net-pci,id=devwan,netdev=wan,mac=52:54:00:12:34:02",
@@ -327,7 +330,8 @@ def main() -> int:
             )
             guest_command(
                 child,
-                "apk info -e zirgozar && apk info -e luci-app-zirgozar",
+                "apk info -e zirgozar && apk info -e luci-app-zirgozar && "
+                "apk info -e uhttpd && apk info -e uhttpd-mod-ubus",
                 timeout=30,
             )
         else:
@@ -339,7 +343,8 @@ def main() -> int:
             )
             guest_command(
                 child,
-                "opkg status zirgozar && opkg status luci-app-zirgozar",
+                "opkg status zirgozar && opkg status luci-app-zirgozar && "
+                "opkg status uhttpd && opkg status uhttpd-mod-ubus",
                 timeout=30,
             )
         log(f"Both {args.format.upper()} packages installed successfully inside OpenWrt")
@@ -348,6 +353,8 @@ def main() -> int:
             child,
             "set -e; "
             "test -x /etc/init.d/zirgozar; "
+            "test -x /etc/init.d/uhttpd; "
+            "test -s /etc/config/uhttpd; "
             "test -x /usr/libexec/rpcd/luci.zirgozar; "
             "test -x /usr/libexec/zirgozar/zgz-gt-crypto; "
             "test -s /etc/config/zirgozar; "
@@ -366,8 +373,8 @@ def main() -> int:
             timeout=60,
         )
         static_path = "/luci-static/resources/view/zirgozar/github_tunnel.js"
-        static_body = wait_for_http(f"http://127.0.0.1:{HTTP_PORT}{static_path}")
-        luci_body = wait_for_http(f"http://127.0.0.1:{HTTP_PORT}/cgi-bin/luci", allow_access_denied=True)
+        static_body = wait_for_http(f"http://127.0.0.1:{http_port}{static_path}")
+        luci_body = wait_for_http(f"http://127.0.0.1:{http_port}/cgi-bin/luci", allow_access_denied=True)
         if b"GitHub" not in static_body and b"github" not in static_body:
             raise RuntimeError("served GitHub Tunnel LuCI asset did not match expected view")
         if not luci_body:
