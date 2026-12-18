@@ -34,9 +34,17 @@ die() {
 
 [ "$(id -u)" = '0' ] || die 'must be run as root'
 
-for f in gt-rotate-agent.sh gt-rotate-watchdog.sh gt-rotate-local-rr.sh zirgozar-gt-rotate.init; do
+for f in gt-rotate-agent.sh gt-rotate-watchdog.sh gt-rotate-local-rr.sh gt-provision.sh zirgozar-gt-rotate.init; do
 	[ -r "$SRC_DIR/$f" ] || die "missing $SRC_DIR/$f"
 done
+# The provisioning worker deploys these two control-plane files through the
+# GitHub Contents API; the source tree keeps them at their canonical paths.
+PROVISION_SRC=/usr/share/zirgozar/gt-provision
+WF_SRC="$SRC_DIR/../../../.github/workflows/gt-rotate-dispatch.yml"
+[ -r "$WF_SRC" ] || WF_SRC="$SRC_DIR/gt-rotate-dispatch.yml"
+ROT_SRC="$SRC_DIR/gh-account-rotator.mjs"
+[ -r "$WF_SRC" ] || WF_SRC=''
+[ -r "$ROT_SRC" ] || ROT_SRC=''
 [ -x /sbin/procd ] || die 'procd not found: this service is for OpenWrt'
 
 copy_file() { # copy_file <mode> <source> <destination>
@@ -61,7 +69,14 @@ log "installing scripts into $BIN_DIR"
 copy_file 0755 "$SRC_DIR/gt-rotate-agent.sh" "$BIN_DIR/gt-rotate-agent.sh"
 copy_file 0755 "$SRC_DIR/gt-rotate-watchdog.sh" "$BIN_DIR/gt-rotate-watchdog.sh"
 copy_file 0755 "$SRC_DIR/gt-rotate-local-rr.sh" "$BIN_DIR/gt-rotate-local-rr.sh"
+copy_file 0755 "$SRC_DIR/gt-provision.sh" "$BIN_DIR/gt-provision.sh"
 copy_file 0755 "$SRC_DIR/zirgozar-gt-rotate.init" "$INIT"
+if [ -n "$WF_SRC" ] && [ -n "$ROT_SRC" ]; then
+	copy_file 0644 "$WF_SRC" "$PROVISION_SRC/gt-rotate-dispatch.yml"
+	copy_file 0644 "$ROT_SRC" "$PROVISION_SRC/gh-account-rotator.mjs"
+else
+	log 'warning: control-plane sources not found beside the installer; automatic provisioning needs them in /usr/share/zirgozar/gt-provision'
+fi
 
 log 'preparing state and token directories'
 mkdir -p "$STATE_DIR/sessions" "$TOKEN_DIR"
@@ -95,6 +110,15 @@ set_default rotation.health_interval 20
 set_default rotation.health_fail_limit 2
 set_default rotation.switch_cmd '/etc/init.d/zirgozar reload'
 set_default rotation.local_fallback 1
+set_default rotation.auto_provision 0
+set_default rotation.provision_repo gh-tunnel
+set_default rotation.provision_branch ''
+set_default rotation.provision_enable_rotation 1
+set_default rotation.provision_verify_run 1
+set_default rotation.oauth_provider github_app_device_flow
+set_default rotation.github_app_client_id ''
+set_default rotation.oauth_client_id ''
+set_default rotation.github_paths_json ''
 set_default rotation.local_rr "$BIN_DIR/gt-rotate-local-rr.sh"
 set_default rotation.token_dir "$TOKEN_DIR"
 set_default rotation.session_dir "$STATE_DIR"

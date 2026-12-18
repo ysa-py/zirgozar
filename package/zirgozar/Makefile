@@ -55,7 +55,16 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
 	$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-provision.sh $(1)/usr/libexec/zirgozar/gt-provision.sh
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
+	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-provision $(1)/usr/libexec/zirgozar/zgz-gt-provision
+	# Optional: the adaptive engine binary is only shipped for targets with a
+	# static musl Rust build. When it is absent the package and UI still work.
+	[ ! -s ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-brain ] || \
+		$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-brain $(1)/usr/libexec/zirgozar/zgz-brain
+	$(INSTALL_DIR) $(1)/usr/share/zirgozar/gt-provision
+	$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml
+	$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/gt-provision/gh-account-rotator.mjs
 
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_DATA) ./files/zirgozar.config $(1)/etc/config/zirgozar
@@ -78,6 +87,8 @@ define Package/zirgozar/install
 	$(INSTALL_BIN) ./files/zirgozar-dns.init $(1)/etc/init.d/zirgozar-dns
 	$(INSTALL_BIN) ./files/zirgozar-server.init $(1)/etc/init.d/zirgozar-server
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.init $(1)/etc/init.d/zirgozar-killswitch
+	$(INSTALL_BIN) ./files/zirgozar-brain.init $(1)/etc/init.d/zirgozar-brain
+	$(INSTALL_BIN) ./files/zirgozar-brain-recover.init $(1)/etc/init.d/zirgozar-brain-recover
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/firewall
 	$(INSTALL_BIN) ./files/zirgozar-killswitch.hotplug $(1)/etc/hotplug.d/firewall/90-zirgozar-killswitch
 
@@ -128,6 +139,8 @@ define Package/zirgozar/install
 		$(1)/www/luci-static/resources/view/zirgozar/server.js
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js \
 		$(1)/www/luci-static/resources/view/zirgozar/github_tunnel.js
+	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/brain.js \
+		$(1)/www/luci-static/resources/view/zirgozar/brain.js
 
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/zirgozar
 	$(INSTALL_DATA) ./../luci-app-zirgozar/root/www/luci-static/resources/zirgozar/clients.js \
@@ -305,6 +318,8 @@ bounded 15 /usr/libexec/zgz-router schedule sync >/dev/null 2>&1 || true
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 /etc/init.d/zirgozar-killswitch enable >/dev/null 2>&1
+# Independent startup LKG recovery runs regardless of brain.enabled.
+/etc/init.d/zirgozar-brain-recover enable >/dev/null 2>&1
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 /usr/libexec/zgz-rules ks apply >/dev/null 2>&1

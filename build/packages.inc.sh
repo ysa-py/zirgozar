@@ -79,9 +79,9 @@ publish_archive() (
 	fi
 )
 
-# stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary>
+# stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary> <gt-provision-binary> [zgz-brain-binary]
 stage_zgz() {
-	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"
+	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"; gt_provision="$5"; zgz_brain="${6:-}"
 	f="$root/package/zirgozar/files"
 	i="$work/zirgozar"
 
@@ -108,6 +108,10 @@ stage_zgz() {
 	install -m 0755 "$f/zirgozar-dns.init" "$i/etc/init.d/zirgozar-dns"
 	install -m 0755 "$f/zirgozar-server.init" "$i/etc/init.d/zirgozar-server"
 	install -m 0755 "$f/zirgozar-killswitch.init" "$i/etc/init.d/zirgozar-killswitch"
+	# Optional zgz-brain daemon service; not enabled by default and exits at once
+	# when the optional binary is absent or brain.enabled=0.
+	install -m 0755 "$f/zirgozar-brain.init" "$i/etc/init.d/zirgozar-brain"
+	install -m 0755 "$f/zirgozar-brain-recover.init" "$i/etc/init.d/zirgozar-brain-recover"
 	install -d "$i/etc/hotplug.d/firewall"
 	install -m 0755 "$f/zirgozar-killswitch.hotplug" "$i/etc/hotplug.d/firewall/90-zirgozar-killswitch"
 	install -m 0644 "$f/zgz-common.sh" "$i/usr/libexec/zgz-common.sh"
@@ -127,8 +131,18 @@ stage_zgz() {
 	install -m 0755 "$rot/gt-rotate-agent.sh" "$i/usr/libexec/zirgozar/gt-rotate-agent.sh"
 	install -m 0755 "$rot/gt-rotate-watchdog.sh" "$i/usr/libexec/zirgozar/gt-rotate-watchdog.sh"
 	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
+	install -m 0755 "$rot/gt-provision.sh" "$i/usr/libexec/zirgozar/gt-provision.sh"
 	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
 	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
+	install -m 0755 "$gt_provision" "$i/usr/libexec/zirgozar/zgz-gt-provision"
+	# Optional: the adaptive engine is only built for targets with a static musl
+	# Rust toolchain. Absent binary leaves package and UI fully functional.
+	if [ -n "$zgz_brain" ] && [ -s "$zgz_brain" ]; then
+		install -m 0755 "$zgz_brain" "$i/usr/libexec/zirgozar/zgz-brain"
+	fi
+	install -d "$i/usr/share/zirgozar/gt-provision"
+	install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/gt-provision/gt-rotate-dispatch.yml"
+	install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/gt-provision/gh-account-rotator.mjs"
 
 	# One place the version is written down, read back by the web interface.
 	# Two places would eventually disagree, and the one people look at would
@@ -250,6 +264,8 @@ postinst_step 15 /etc/init.d/zirgozar-server enable
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 postinst_step 15 /etc/init.d/zirgozar-killswitch enable
+# Independent LKG recovery has no daemon setting gate; it runs once at boot.
+postinst_step 15 /etc/init.d/zirgozar-brain-recover enable
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 postinst_step 15 /usr/libexec/zgz-rules ks apply
@@ -322,7 +338,7 @@ stage_luci_assets() {
 	install -d "$i/www/luci-static/resources/view/zirgozar" \
 	           "$i/www/luci-static/resources/zirgozar" \
 	           "$i/usr/share/luci/menu.d" "$i/usr/share/rpcd/acl.d"
-	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel; do
+	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel brain; do
 		install -m 0644 "$l/www/luci-static/resources/view/zirgozar/$v.js" \
 			"$i/www/luci-static/resources/view/zirgozar/$v.js"
 	done

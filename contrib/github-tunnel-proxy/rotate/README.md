@@ -11,8 +11,10 @@ Nothing in this directory stores or transmits a GitHub token.
 | `gt-rotate-local-rr.sh` | `/usr/libexec/zirgozar/gt-rotate-local-rr.sh` | offline persisted round-robin fallback when the control plane is unreachable |
 | `zirgozar-gt-rotate.init` | `/etc/init.d/zirgozar-gt-rotate` | procd service supervising both instances |
 | `zirgozar_gt_rotate.config` | `/etc/config/zirgozar_gt_rotate` | UCI defaults |
+| `gt-provision.sh` | `/usr/libexec/zirgozar/gt-provision.sh` | bounded, lock-protected background worker that runs the Go provisioning helper and resumes queued jobs after reboot |
 | `install-gt-rotate.sh` | run on the router | idempotent installer |
 | `gh-account-rotator.mjs` | `.github/` workflow helper | Actions side: one account per run, masked token |
+| `../../../tools/gtprovision/` | `zgz-gt-provision` | OAuth device flow and idempotent repository provisioning helper (Go) |
 | `propagate-github-tunnel.sh` | workstation | installs the workflow in a repository owned by every account |
 | `../../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point |
 | `../../../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
@@ -321,6 +323,45 @@ failure is reported per account. Tokens do not need any organisation or SSO
 grant unless the target repositories belong to an organization. A token with
 only read access can still be used by `gh-account-rotator.mjs` to verify an
 identity, but it cannot be provisioned by this script.
+
+## Automatic provisioning from LuCI
+
+The **Zirgozar -> GitHub Tunnel** page can create the target repository for a
+new account without a terminal, a manual `GT_TOKENS_JSON`, or a manual
+`propagate-github-tunnel.sh --apply` run:
+
+1. Save the public **OAuth client ID** of an OAuth app with device flow enabled
+   (no client secret is stored on the router).
+2. Choose the target repository name (default `gh-tunnel`, private), the branch
+   (empty follows the repository default) and whether scheduled rotation and a
+   safe dry-run verification should be enabled.
+3. Click **Connect GitHub account**, enter the label, and open
+   `https://github.com/login/device` with the short code shown on the page.
+4. After approval a detached worker runs `zgz-gt-provision`: it validates the
+   token with `GET /user`, creates or reuses the repository, deploys only
+   `.github/workflows/gt-rotate-dispatch.yml` and
+   `contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs`, seals the account
+   token into the repository secret `GT_TOKENS_JSON`, optionally sets
+   `GT_ROTATE_ENABLED=true`, confirms GitHub lists the workflow, and dispatches a
+   `dry_run=true` verification run whose conclusion is shown on the page.
+
+The administrator opts in once with **Automatic provisioning when a token is
+stored** (`auto_provision=1`, off by default). After that, saving any new
+account token in LuCI queues the same worker automatically. One live lock per
+label prevents duplicate jobs; queued and pending jobs resume from the init
+script after a reboot. The full Zirgozar project is never cloned or forked into
+the account repository, and an existing repository is updated only at the two
+managed paths.
+
+Permissions for a fine-grained PAT fallback: Repository creation write (or
+Administration write where required), Contents read/write, Workflows
+read/write, Secrets read/write, Variables read/write, Actions read/write, and
+Metadata read. Every permission failure names the missing scope
+(`missing_permission_<scope>`); invalid, expired or revoked tokens, rate limits,
+DNS, TCP and TLS failures have separate error codes. A token is never printed,
+logged, returned to the browser or passed on argv. If GitHub is unreachable the
+job fails with a network error code and can be retried later; no token can
+bypass filtering or DPI.
 
 ## Tests
 

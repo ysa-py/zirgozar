@@ -1599,7 +1599,19 @@ write_if_changed() {
 		return 1
 	fi
 	mkdir -p "$(dirname "$_dst")" 2>/dev/null || true
-	cp -f "$_src" "$_dst" || return 1
+	# Write beside the destination and rename it into place, so a full disk
+	# or a power cut leaves the old file whole instead of a truncated one.
+	# Same directory, so the rename is on one filesystem and atomic.
+	_wic_tmp="$_dst.new.$$"
+	rm -f "$_wic_tmp"
+	if ! cp -f "$_src" "$_wic_tmp" 2>/dev/null; then
+		rm -f "$_wic_tmp"
+		return 1
+	fi
+	if ! mv -f "$_wic_tmp" "$_dst" 2>/dev/null; then
+		rm -f "$_wic_tmp"
+		return 1
+	fi
 	return 0
 }
 

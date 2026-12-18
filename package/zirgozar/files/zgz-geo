@@ -8,6 +8,9 @@
 #
 #   zgz-geo update [geoip|geosite|all]
 #   zgz-geo status
+#   zgz-geo verify
+#   zgz-geo view lookup|extract ...
+#   zgz-geo extra [force]
 #
 # Both addresses are settings, shown in the web interface and editable there.
 # Pressing Update always downloads again, whether or not the file is already
@@ -76,6 +79,119 @@ url_for() {
 	return 0
 }
 
+# Optional expected SHA-256 (64 hex characters, case-insensitive) for each
+# downloaded file. Empty means "not configured": behaviour is then exactly as
+# before. When configured, a download is verified before it can replace the
+# installed file, and a mismatch leaves the last good file in place.
+expected_sha() {
+	case "$1" in
+		geoip)   cfg geoip_sha256 '' ;;
+		geosite) cfg geosite_sha256 '' ;;
+	esac
+	return 0
+}
+
+# Print the lowercase SHA-256 of a file. Fails when the file is missing or no
+# sha256sum is available, so a configured checksum is never silently skipped.
+file_sha256() {
+	[ -s "$1" ] || return 1
+	_cs_sum="$(sha256sum "$1" 2>/dev/null | cut -d ' ' -f1)" || return 1
+	[ -n "$_cs_sum" ] || return 1
+	printf '%s\n' "$_cs_sum" | tr 'A-F' 'a-f'
+}
+
+# verify_sha <geoip|geosite> <file>; returns 0 when no checksum is configured or
+# the file matches it, 1 on mismatch or missing tool/file.
+verify_sha() {
+	_cs_want="$(expected_sha "$1" | tr 'A-F' 'a-f')"
+	[ -n "$_cs_want" ] || return 0
+	_cs_got="$(file_sha256 "$2")" || {
+		warn "$1: cannot compute sha256 (missing file or sha256sum) - refusing to trust it"
+		return 1
+	}
+	if [ "$_cs_got" != "$_cs_want" ]; then
+		warn "$1: checksum mismatch (got $_cs_got)"
+		return 1
+	fi
+	return 0
+}
+
+# Optional detached OpenWrt usign signature for each geo file. When
+# geo_sign_key names a usign public key, every update and `zgz-geo verify`
+# must also prove the file with geoip_sig_url/geosite_sig_url. Empty key
+# means "not checked": behaviour is exactly as before. When set, a missing
+# usign tool, missing key or signature, disabled signature URL, or a bad
+# signature keeps the last good file in place and removes the new one.
+sig_url_for() {
+	case "$1" in
+		geoip)   cfg geoip_sig_url '' ;;
+		geosite) cfg geosite_sig_url '' ;;
+	esac
+	return 0
+}
+
+sign_key() {
+	cfg geo_sign_key ''
+}
+
+sign_required() {
+	[ -n "$(sign_key)" ]
+}
+
+# verify_sig <geoip|geosite> <file> <signature file>; returns 0 when no
+# signature key is configured or the signature verifies against that key.
+verify_sig() {
+	_sg_key="$(sign_key)"
+	[ -n "$_sg_key" ] || return 0
+	if ! command -v usign >/dev/null 2>&1; then
+		warn "$1: usign is not installed - cannot check its signature, refusing to trust it"
+		return 1
+	fi
+	if [ ! -r "$_sg_key" ]; then
+		warn "$1: signature public key is not readable - refusing to trust it"
+		return 1
+	fi
+	if [ ! -s "$3" ]; then
+		warn "$1: signature file is missing - refusing to trust it"
+		return 1
+	fi
+	if ! usign -V -q -p "$_sg_key" -m "$2" -x "$3" >/dev/null 2>&1; then
+		warn "$1: signature mismatch"
+		return 1
+	fi
+	return 0
+}
+
+# Download the detached signature to a bounded temporary file. Signatures
+# are a few hundred bytes, so the cap stays small and HTTPS-only.
+fetch_sig() {
+	_sg_what="$1"
+	_sg_dest="$2"
+	_sg_url="$(sig_url_for "$_sg_what")"
+	if [ -z "$_sg_url" ]; then
+		warn "$_sg_what: signature URL is not configured while geo_sign_key is set"
+		return 1
+	fi
+	case "$_sg_url" in
+		https://*) : ;;
+		*) warn "$_sg_what: signature URL must be https"; return 1 ;;
+	esac
+	rm -f "$_sg_dest"
+	if ! curl -fsSL --connect-timeout 15 --max-time 30 --max-filesize 4096 \
+		--proto '=https' --proto-redir '=https' --tlsv1.2 -o "$_sg_dest" "$_sg_url" >/dev/null 2>&1; then
+		rm -f "$_sg_dest"
+		warn "$_sg_what: could not download the signature"
+		return 1
+	fi
+	_sg_size="$(wc -c < "$_sg_dest" 2>/dev/null)" || _sg_size=0
+	if [ "$_sg_size" -lt 1 ] || [ "$_sg_size" -gt 4096 ]; then
+		rm -f "$_sg_dest"
+		warn "$_sg_what: signature file has an invalid size"
+		return 1
+	fi
+	return 0
+}
+
 # Ask the core to read the pair, one of which is the newcomer.
 #
 # `geoip:ir` and `geosite:ir` are the two categories the split actually uses,
@@ -136,6 +252,33 @@ fetch_one() {
 	mkdir -p "$DIR"
 	download_checked "$_url" "$_new" "$_size" || return 1
 
+	# Checksum gate (when geoip_sha256/geosite_sha256 is configured). The old
+	# file is not touched until the new one passes, so a failed check falls
+	# back to the last known good file.
+	if ! verify_sha "$_what" "$_new"; then
+		rm -f "$_new"
+		say_message "The $_what file failed its checksum check - the old file has been kept."
+		return 1
+	fi
+
+	# Signature gate (when geo_sign_key is configured). The old file and its
+	# old signature stay untouched until the new pair passes, so a failed check
+	# falls back to the last known good pair.
+	_sig_new="$DIR/$_what.dat.sig.new"
+	rm -f "$_sig_new"
+	if sign_required; then
+		if ! fetch_sig "$_what" "$_sig_new"; then
+			rm -f "$_new" "$_sig_new"
+			say_message "The $_what signature could not be checked - the old file has been kept."
+			return 1
+		fi
+		if ! verify_sig "$_what" "$_new" "$_sig_new"; then
+			rm -f "$_new" "$_sig_new"
+			say_message "The $_what file failed its signature check - the old file has been kept."
+			return 1
+		fi
+	fi
+
 	# The partner file: whichever is not being replaced this time round.
 	if [ "$_what" = "geoip" ]; then
 		_a="$_new"; _b="$DIR/geosite.dat"
@@ -145,13 +288,19 @@ fetch_one() {
 
 	if [ -s "$_a" ] && [ -s "$_b" ]; then
 		if ! verify_pair "$_a" "$_b"; then
-			rm -f "$_new"
+			rm -f "$_new" "$_sig_new"
 			say_message "The $_what file that came back is not readable routing data - the old one has been kept. Check the address."
 			return 1
 		fi
 	fi
 
 	mv -f "$_new" "$DIR/$_what.dat" || return 1
+	if [ -f "$_sig_new" ]; then
+		if ! mv -f "$_sig_new" "$DIR/$_what.dat.sig"; then
+			rm -f "$_sig_new"
+			return 1
+		fi
+	fi
 	date -u +%s > "$DIR/$_what.stamp" 2>/dev/null || true
 	log "$_what updated ($(human_size "$(wc -c < "$DIR/$_what.dat")"))"
 	return 0
@@ -270,6 +419,38 @@ cmd_status() {
 	return 0
 }
 
+# Check installed files against the configured checksums and signatures.
+# No network traffic.
+cmd_verify() {
+	_v_rc=0
+	for _v_what in geoip geosite; do
+		_v_sha="$(expected_sha "$_v_what")"
+		if [ -z "$_v_sha" ] && ! sign_required; then
+			printf '%s: checksum not configured\n' "$_v_what"
+			continue
+		fi
+		if [ ! -s "$DIR/$_v_what.dat" ]; then
+			printf '%s: file missing\n' "$_v_what"
+			_v_rc=1
+			continue
+		fi
+		_v_ok=1
+		if [ -n "$_v_sha" ]; then
+			verify_sha "$_v_what" "$DIR/$_v_what.dat" || _v_ok=0
+		fi
+		if sign_required; then
+			verify_sig "$_v_what" "$DIR/$_v_what.dat" "$DIR/$_v_what.dat.sig" || _v_ok=0
+		fi
+		if [ "$_v_ok" = 1 ]; then
+			printf '%s: ok\n' "$_v_what"
+		else
+			printf '%s: mismatch\n' "$_v_what"
+			_v_rc=1
+		fi
+	done
+	return "$_v_rc"
+}
+
 # The Geo View, with its tool.
 #
 #   view lookup <name or address>   which lists hold it - and which shunt
@@ -330,8 +511,9 @@ cmd_view() {
 case "${1:-status}" in
 	update)   cmd_update "${2:-all}" ;;
 	status)   cmd_status ;;
+	verify)   cmd_verify ;;
 	view)     cmd_view "${2:-}" "${3:-}" ;;
 	extra)    fetch_extra "${2:-}" ;;
 	migrate-sources) cmd_migrate_sources ;;
-	*) echo "usage: $0 update [geoip|geosite|all]|status|view|extra" >&2; exit 1 ;;
+	*) echo "usage: $0 update [geoip|geosite|all]|status|verify|view|extra" >&2; exit 1 ;;
 esac

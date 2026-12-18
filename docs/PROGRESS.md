@@ -209,3 +209,71 @@ Do not resume feature implementation on GitHub-hosted Actions as a long-lived us
 - Fixed a new audit finding: `zgz-gt-auth` previously called `stdin.read('all')` and only then checked the 4 KiB body limit. It now reads at most 4097 bytes, rejecting the extra sentinel byte. The host Ucode integration test includes a 4 MiB input case.
 - Fresh pinned-local-Ucode + digest module test: independent HMAC vector and **11 fail-closed cases passed**. Fresh full local suite before documentation-only updates: `sh test/run.sh` exited 0 with **58 summary blocks, 2,131 assertions passed, 0 failed**. It skipped package migration without supplied APK/dist inputs; UCI/jshn; real nft/netlink/kernel validation; dnsmasq; Xray/OpenVPN live checks; and root/network-namespace checks. The split-policy generator used a test-only `nft list tables` stub where kernel validation was unavailable.
 - Fresh standalone checks: Node runner **47/47**, package checks **333/333**, kill-switch failure-injection **21/21**, Python compilation, shell parsing and `git diff --check` passed. Go tooling is absent locally. Remote CI for commit `6f36ab9` completed successfully: workflow run [49271808907](https://github.com/ysa-py/zirgozar/actions/runs/49271808907) passed all 30 jobs, including Go race/vet/gofmt, security, live smoke, package migration and all 27 architecture builds; CodeQL, runner tests, coverage and fuzzing also passed. Release was skipped because PR #14 is Draft. No target OpenWrt device, live provider, egress country/IP, DNS/WebRTC end-to-end or client session lifecycle was tested.
+
+
+## 2026-12-17 follow-up
+
+Implemented and locally verified: provisioning state machine and strict
+verification (no false success), duplicate identity refusal, expired token and
+refresh-token pair storage, persistent provisioning state directory, stale
+lock PID-reuse detection, pending device-code resume, zgz-brain real staged
+apply with LKG/rollback, daemon arm selection, complete AmneziaWG preset list,
+persistent brain state default. Second audit pass fixed GT-178..GT-184:
+persistent worker state flag, per-account duplicate lock, exact workflow run
+matching, strict expiry metadata, canonical apply protection, candidate
+validation, corrupt-LKG rollback handling, CLI apply gating and lock races.
+Remaining gaps from that pass: real GitHub, OpenWrt/QEMU or hardware
+verification, per-core adapters, multi-path connectivity manager and
+cross-process apply locking (O-107).
+
+## 2026-12-17 post-11ba202 follow-up
+
+Implemented and locally verified: OAuth App device flow with `offline_access`
+and real refresh-token rotation (crash journal, both expiries, reauth on
+invalid grant, periodic supervised refresh updating `GT_TOKENS_JSON`); strict
+workflow verification with unique `operation_id` and pre-dispatch run snapshot;
+explicit multi-path GitHub transport with direct/trusted-proxy/VPN/interface and
+IPv4/IPv6 paths, scoring/hysteresis/cooldown and failover tests; zgz-brain
+staged candidate validation, genuine timed confirmation window with repeated
+health checks, persistent pending journal and recovery, parent-permission
+preservation, symlink-parent rejection and cross-process `flock` (closes
+O-107). Core adapters remain O-102 (not implemented; binaries unavailable), real
+GitHub remains O-101, router/QEMU/hardware remains O-104, live paths remain
+O-103 partial.
+
+## 2026-12-18 post-b55be7a follow-up
+
+GT-202..GT-207 fixed and locally tested: least-privilege permission preflight;
+fail-closed durable provisioning state with fault injection and symlink
+rejection; custom branch initialization/reconciliation; visibility policy with
+no automatic conversion; observable bounded boot recovery status; legacy brain
+state migration (O-108 closed). Multi-account isolation test proves one
+repository secret contains only its own account label and token. Real GitHub,
+OpenWrt/QEMU/procd/router, live paths, core adapters and security scanners
+remain blocked/open exactly as listed in `docs/BUG_LEDGER.md`.
+
+## 2026-12-18 post-fa8615d follow-up
+
+Implemented and locally tested: GitHub App device-flow provider with
+`offline_access` only and explicit legacy OAuth compatibility; unified path
+transport for device-start/poll and refresh; real Linux `SO_BINDTODEVICE`
+interface binding with fail-closed behavior; refresh anti-replay; secret-sync
+generation marker with missing-secret repair; permission preflight; two-phase
+LKG commit with independent previous baseline; committed/rollback-verified
+journal finalization; tampered journal commands rejected; independent recovery
+CLI and boot init service; daemon recovery before enabled gates. New finding:
+secret update read the public provisioning state with a private-file helper and
+always failed; fixed and tested. Core adapters O-102, real GitHub O-101,
+OpenWrt/QEMU/hardware O-104/O-112, live paths O-103, secondary provider O-111
+and App installation tokens O-109 remain open/partial as recorded in
+`docs/BUG_LEDGER.md`.
+
+## 2026-12-18 Version 6.0 pass
+
+Fixed GT-208 (workflow default-branch requirement, managed ownership, all-job
+checks, idempotent resume), GT-209 (visibility through Device Flow pending
+state), GT-210 (hard recovery timeout via SIGTERM+grace+SIGKILL), GT-211 (real
+`zgz-brain` core adapter contract; mock-executable host tests only) and GT-212
+(three-identity multi-account harness). No real GitHub, core binary, QEMU,
+OpenWrt or router runtime was available; those remain open as listed in
+`docs/BUG_LEDGER.md`.

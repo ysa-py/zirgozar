@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# managed-by: zirgozar-github-tunnel
 #
 # One account per run, strict round-robin, cursor persisted between runs.
 #
@@ -52,10 +53,15 @@
 # the pool step refuses it with a notice. Cache keys include the run attempt so a
 # re-run of the same run can persist the state it just advanced.
 name: GitHub Tunnel rotation
+run-name: GitHub Tunnel rotation [${{ inputs.operation_id || github.run_id }}]
 
 on:
   workflow_dispatch:
     inputs:
+      operation_id:
+        description: 'Unique provisioning verification operation ID (run correlation only)'
+        required: false
+        default: ''
       account:
         description: 'Force one account label instead of following the cursor'
         required: false

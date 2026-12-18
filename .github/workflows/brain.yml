@@ -1,0 +1,105 @@
+name: Adaptive engine (zgz-brain) and inventory
+
+on:
+  push:
+    paths:
+      - 'zgz-brain/**'
+      - 'compat/**'
+      - 'tools/feature-inventory/**'
+      - '.github/workflows/brain.yml'
+  pull_request:
+    paths:
+      - 'zgz-brain/**'
+      - 'compat/**'
+      - 'tools/feature-inventory/**'
+      - '.github/workflows/brain.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rust-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+      - name: Formatting gate
+        working-directory: zgz-brain
+        run: cargo fmt --check
+      - name: Clippy (warnings are errors)
+        working-directory: zgz-brain
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        working-directory: zgz-brain
+        run: cargo test --locked
+      - name: Static musl release build and size budget
+        working-directory: zgz-brain
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          bin=target/x86_64-unknown-linux-musl/release/zgz-brain
+          size=$(stat -c %s "$bin")
+          gz=$(gzip -9 -c "$bin" | wc -c)
+          echo "stripped=$size bytes, gzip=$gz bytes"
+          printf '%s\n' "$size" > stripped-size.txt
+          printf '%s\n' "$gz" > gzip-size.txt
+          test "$size" -le 2621440
+          test "$gz" -le 1258291
+      - name: Deterministic regime-shift simulation (50 seeds)
+        working-directory: zgz-brain
+        run: ./target/x86_64-unknown-linux-musl/release/zgz-brain simulate --seeds 50
+
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+      - name: Cross-build static musl binary and check the size budget
+        working-directory: zgz-brain
+        shell: bash
+        env:
+          # rustup's self-contained musl libc needs rust-lld for these targets;
+          # the host GNU ld rejects the aarch64 linker flags.
+          RUSTFLAGS: '-C linker=rust-lld'
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target "${{ matrix.target }}"
+          bin="target/${{ matrix.target }}/release/zgz-brain"
+          size=$(stat -c %s "$bin")
+          echo "${{ matrix.target }}: stripped=$size bytes"
+          test "$size" -le 3145728
+
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compatibility inventory (zero-deletion gate)
+        run: python3 tools/feature-inventory/gen_inventory.py --check compat/feature-inventory.json

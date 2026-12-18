@@ -29,3 +29,5 @@ cd "$root/tools/amnezia" || exit 1
 go build -trimpath -ldflags='-s -w' -o "$root/prebuilt/$target/zgz-amnezia" .
 cd "$root/tools/gtcrypto" || exit 1
 go build -trimpath -ldflags='-s -w' -o "$root/prebuilt/$target/zgz-gt-crypto" .
+cd "$root/tools/gtprovision" || exit 1
+go build -trimpath -ldflags='-s -w' -o "$root/prebuilt/$target/zgz-gt-provision" .

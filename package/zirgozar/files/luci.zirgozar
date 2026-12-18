@@ -1503,6 +1503,7 @@ GT_ROTATE_DIR="$ZGZ_LIB/zirgozar"
 GT_AGENT="$GT_ROTATE_DIR/gt-rotate-agent.sh"
 GT_LOCAL_RR="$GT_ROTATE_DIR/gt-rotate-local-rr.sh"
 GT_INIT=/etc/init.d/zirgozar-gt-rotate
+GT_PROVISION="$GT_ROTATE_DIR/gt-provision.sh"
 GT_CONFIG=zirgozar_gt_rotate
 
 gt_opt() { # gt_opt <section> <option> <default>
@@ -1653,6 +1654,208 @@ gt_has_tokens() { # gt_has_tokens <dir>
 	return 1
 }
 
+# gt_prov_state_dir - persistent directory for provisioning jobs and OAuth
+# device state. /var/run is tmpfs on OpenWrt, so the shipped default maps to
+# /etc/zirgozar/gt-provision; an explicitly customised state_dir is honoured.
+gt_prov_state_dir() {
+	_pd="$(gt_opt rotation provision_state_dir '')"
+	if [ -n "$_pd" ]; then printf '%s' "$_pd"; return 0; fi
+	_sd="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	if [ "$_sd" = "/var/run/zirgozar-gt" ]; then
+		printf '%s' "/etc/zirgozar/gt-provision"
+	else
+		printf '%s' "$_sd"
+	fi
+}
+
+# gt_lock_busy <lockdir> - the provisioning worker uses an atomic mkdir lock
+# with the owner pid inside; a dead owner means the lock is stale. A live pid
+# that started AFTER the lock was created is a recycled pid (for example after
+# a reboot) and must not keep a stale lock busy forever.
+gt_lock_busy() {
+	[ -d "$1" ] || return 1
+	_lpid="$(cat "$1/pid" 2>/dev/null || true)"
+	case "$_lpid" in
+		''|*[!0-9]*)
+			# A fresh lock without its pid is in the mkdir->write window.
+			[ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] && return 1
+			return 0
+			;;
+	esac
+	kill -0 "$_lpid" 2>/dev/null || return 1
+	[ -r "/proc/$_lpid/stat" ] || return 0
+	_lt="$(sed -n 's/.*) [A-Za-z] \([0-9]*\) .*/\1/p' "/proc/$_lpid/stat" 2>/dev/null | head -1)"
+	_lup="$(awk '{print int($1)}' /proc/uptime 2>/dev/null)"
+	_lle="$(stat -c %Y "$1" 2>/dev/null || echo 0)"
+	case "$_lt" in ''|*[!0-9]*) return 0 ;; esac
+	case "$_lup" in ''|*[!0-9]*) return 0 ;; esac
+	case "$_lle" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$_lle" -gt 0 ] || return 0
+	_lbs="$(date +%s 2>/dev/null || echo 0)"
+	case "$_lbs" in ''|*[!0-9]*) return 0 ;; esac
+	_lpe=$((_lbs - _lup + _lt / 100))
+	if [ "$_lpe" -gt $((_lle + 3)) ]; then
+		return 1
+	fi
+	return 0
+}
+
+# gt_write_queued_state <state_dir> <label> - a queued provisioning record the
+# worker replaces with the helper's real state. The label is already validated
+# to [A-Za-z0-9_.-], so no escaping is needed; no credential is ever written.
+gt_write_queued_state() {
+	mkdir -p "$1" 2>/dev/null || return 1
+	[ -d "$1" ] && [ ! -L "$1" ] || return 1
+	_qout="$1/provision-$2.json"
+	if [ -e "$_qout" ] || [ -L "$_qout" ]; then
+		[ -f "$_qout" ] && [ ! -L "$_qout" ] || return 1
+	fi
+	_qf="$1/.provision-$2.tmp.$$"
+	[ ! -e "$_qf" ] && [ ! -L "$_qf" ] || return 1
+	( umask 077; set -C; printf '{"version":1,"label":"%s","status":"queued","step":"queued","updated_at":%s}\n' "$2" "$(date +%s)" >"$_qf" 2>/dev/null ) || return 1
+	chmod 600 "$_qf" 2>/dev/null || { rm -f "$_qf" 2>/dev/null; return 1; }
+	sync 2>/dev/null || true
+	mv -f "$_qf" "$_qout" 2>/dev/null || { rm -f "$_qf" 2>/dev/null; return 1; }
+	sync 2>/dev/null || true
+	return 0
+}
+
+# gt_state_dump <json-file> <key>... - print key=value lines for a small,
+# regular state file. jshn runs in a subshell so the caller's JSON state stays
+# intact while the outer reply is being built.
+gt_state_dump() {
+	_dumpfile="$1"
+	shift
+	[ -f "$_dumpfile" ] && [ ! -L "$_dumpfile" ] || return 1
+	_sz="$(wc -c <"$_dumpfile" 2>/dev/null | tr -d ' ')"
+	case "$_sz" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$_sz" -ge 2 ] && [ "$_sz" -le 32768 ] || return 1
+	# Run jshn in a subshell with its own state so the outer reply is intact.
+	# (The stock jshn keeps state in shell variables; the test shim keeps it in
+	# JSHN_STATE, so the subshell points that variable at a private file.)
+	( JSHN_STATE="${JSHN_STATE:-/tmp/jshn}.dump.$$"
+		json_init; json_load "$(cat "$_dumpfile")" >/dev/null 2>&1 || { rm -f "$JSHN_STATE"; exit 1; }
+		for _k in "$@"; do
+			json_get_var _v "$_k" 2>/dev/null || _v=""
+			printf '%s=%s\n' "$_k" "$_v"
+		done
+		rm -f "$JSHN_STATE" ) 2>/dev/null
+}
+
+# gt_add_provision_object <state_dir> <label> - add the public provisioning
+# status of one account to the current JSON reply. No token or secret value is
+# stored in the state file; every string comes from a sanitized single line.
+gt_add_provision_object() {
+	_ppfile="$1/provision-$2.json"
+	[ -f "$_ppfile" ] && [ ! -L "$_ppfile" ] || return 0
+	_dump="$(gt_state_dump "$_ppfile" status step login repo repo_url branch error_code error warning verification_conclusion verification_run_id workflow_visible secret_configured variable_configured repo_created repo_reused updated_at)" || return 0
+	[ -n "$_dump" ] || return 0
+	pp_status=''; pp_step=''; pp_login=''; pp_repo=''; pp_repo_url=''; pp_branch=''; pp_code=''; pp_error=''; pp_warn=''; pp_conc=''; pp_run='0'; pp_wf='0'; pp_sec='0'; pp_var='0'; pp_rc='0'; pp_rr='0'; pp_updated='0'
+	while IFS= read -r _line; do
+		_k="${_line%%=*}"
+		_v="${_line#*=}"
+		case "$_k" in
+			status) pp_status="$_v" ;;
+			step) pp_step="$_v" ;;
+			login) pp_login="$_v" ;;
+			repo) pp_repo="$_v" ;;
+			repo_url) pp_repo_url="$_v" ;;
+			branch) pp_branch="$_v" ;;
+			error_code) pp_code="$_v" ;;
+			error) pp_error="$_v" ;;
+			warning) pp_warn="$_v" ;;
+			verification_conclusion) pp_conc="$_v" ;;
+			verification_run_id) pp_run="$_v" ;;
+			workflow_visible) pp_wf="$_v" ;;
+			secret_configured) pp_sec="$_v" ;;
+			variable_configured) pp_var="$_v" ;;
+			repo_created) pp_rc="$_v" ;;
+			repo_reused) pp_rr="$_v" ;;
+			updated_at) pp_updated="$_v" ;;
+		esac
+	done <<EOF
+$_dump
+EOF
+	_nv=''
+	for _num in pp_run pp_updated; do
+		eval "_nv=\$$_num"
+		case "$_nv" in ''|*[!0-9]*) eval "$_num=0" ;; esac
+	done
+	json_add_object "provision"
+	json_add_string "status" "$pp_status"
+	json_add_string "step" "$pp_step"
+	json_add_string "login" "$pp_login"
+	json_add_string "repo" "$pp_repo"
+	json_add_string "repo_url" "$pp_repo_url"
+	json_add_string "branch" "$pp_branch"
+	json_add_string "error_code" "$pp_code"
+	json_add_string "error" "$pp_error"
+	json_add_string "warning" "$pp_warn"
+	json_add_string "verification_conclusion" "$pp_conc"
+	json_add_int "verification_run_id" "$pp_run"
+	json_add_boolean "workflow_visible" "$([ "$pp_wf" = 1 ] || [ "$pp_wf" = true ] && echo 1 || echo 0)"
+	json_add_boolean "secret_configured" "$([ "$pp_sec" = 1 ] || [ "$pp_sec" = true ] && echo 1 || echo 0)"
+	json_add_boolean "variable_configured" "$([ "$pp_var" = 1 ] || [ "$pp_var" = true ] && echo 1 || echo 0)"
+	json_add_boolean "repo_created" "$([ "$pp_rc" = 1 ] || [ "$pp_rc" = true ] && echo 1 || echo 0)"
+	json_add_boolean "repo_reused" "$([ "$pp_rr" = 1 ] || [ "$pp_rr" = true ] && echo 1 || echo 0)"
+	json_add_int "updated_at" "$pp_updated"
+	json_close_object
+}
+
+# gt_add_oauth_objects <state_dir> - add one entry per public device-flow
+# status file under "oauth". Pending labels have no token file yet, so this is
+# a separate top-level object and not part of "accounts".
+gt_add_oauth_objects() {
+	json_add_object "oauth"
+	for _of in "$1"/oauth-*.json; do
+		[ -f "$_of" ] && [ ! -L "$_of" ] || continue
+		_ob="${_of##*/}"
+		case "$_ob" in *.secret.json) continue ;; esac
+		_ol="${_ob#oauth-}"
+		_ol="${_ol%.json}"
+		gt_valid_label "$_ol" || continue
+		_dump="$(gt_state_dump "$_of" status user_code verification_uri expires_in interval login repo_url error_code error updated_at)" || continue
+		[ -n "$_dump" ] || continue
+		o_status=''; o_code=''; o_uri=''; o_login=''; o_url=''; o_err=''; o_err_code=''; o_exp='0'; o_int='0'; o_upd='0'
+		while IFS= read -r _line; do
+			_k="${_line%%=*}"
+			_v="${_line#*=}"
+			case "$_k" in
+				status) o_status="$_v" ;;
+				user_code) o_code="$_v" ;;
+				verification_uri) o_uri="$_v" ;;
+				expires_in) o_exp="$_v" ;;
+				interval) o_int="$_v" ;;
+				login) o_login="$_v" ;;
+				repo_url) o_url="$_v" ;;
+				error_code) o_err_code="$_v" ;;
+				error) o_err="$_v" ;;
+				updated_at) o_upd="$_v" ;;
+			esac
+		done <<EOF
+$_dump
+EOF
+		_nv=''
+		for _num in o_exp o_int o_upd; do
+			eval "_nv=\$$_num"
+			case "$_nv" in ''|*[!0-9]*) eval "$_num=0" ;; esac
+		done
+		json_add_object "$_ol"
+		json_add_string "status" "$o_status"
+		json_add_string "user_code" "$o_code"
+		json_add_string "verification_uri" "$o_uri"
+		json_add_int "expires_in" "$o_exp"
+		json_add_int "interval" "$o_int"
+		json_add_string "login" "$o_login"
+		json_add_string "repo_url" "$o_url"
+		json_add_string "error_code" "$o_err_code"
+		json_add_string "error" "$o_err"
+		json_add_int "updated_at" "$o_upd"
+		json_close_object
+	done
+	json_close_object
+}
+
 # gt_reply <key value> ... - a successful reply. Known numeric keys become JSON
 # numbers, known boolean keys become JSON booleans, every other value is a
 # single-line string that jshn escapes. Never pass token material here.
@@ -1689,6 +1892,7 @@ method_gtrotate() {
 	# health result, so this normally returns at once.
 
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	_prov_dir="$(gt_prov_state_dir)"
 	_session_dir="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
 	# The local ring is evaluated against the same token directory and session
@@ -1739,6 +1943,16 @@ method_gtrotate() {
 	json_add_string "wd_stale_after" "$(gt_opt watchdog stale_after 90)"
 	json_add_string "wd_fail_limit" "$(gt_opt watchdog fail_limit 2)"
 	json_add_string "wd_grace" "$(gt_opt watchdog grace 8)"
+	json_add_boolean "auto_provision" "$([ "$(gt_opt rotation auto_provision 0)" = 1 ] && echo 1 || echo 0)"
+	json_add_string "provision_repo" "$(gt_opt rotation provision_repo gh-tunnel)"
+	json_add_string "provision_branch" "$(gt_opt rotation provision_branch '')"
+	json_add_string "provision_visibility" "$(gt_opt rotation provision_visibility private)"
+	json_add_boolean "provision_enable_rotation" "$([ "$(gt_opt rotation provision_enable_rotation 1)" != 0 ] && echo 1 || echo 0)"
+	json_add_boolean "provision_verify_run" "$([ "$(gt_opt rotation provision_verify_run 1)" != 0 ] && echo 1 || echo 0)"
+	json_add_string "oauth_provider" "$(gt_opt rotation oauth_provider github_app_device_flow)"
+	json_add_string "github_app_client_id" "$(gt_opt rotation github_app_client_id '')"
+	json_add_string "oauth_client_id" "$(gt_opt rotation oauth_client_id '')"
+	json_add_boolean "provision_present" "$([ -x "$GT_PROVISION" ] && echo 1 || echo 0)"
 
 	_lease_id="$(printf '%s\n' "$_lease" | sed -n 's/^lease=//p' | tail -1)"
 	if [ "$_lease_id" = none ] || [ -z "$_lease_id" ]; then
@@ -1881,10 +2095,12 @@ EOF
 			json_add_string "label" "$_l"
 			json_add_int "bytes" "$_sz"
 			json_add_boolean "ready" "$([ "$_sz" -ge 20 ] && echo 1 || echo 0)"
+			gt_add_provision_object "$_prov_dir" "$_l"
 			json_close_object
 		done
 	fi
 	json_close_object
+	gt_add_oauth_objects "$_prov_dir"
 	json_dump
 }
 
@@ -2016,6 +2232,44 @@ gt_check_setting() {
 					gt_valid_label "$_cv" || { GT_WHY="label may only hold letters, digits, dots, - and _ (max 63, starting with a letter or digit)"; return 1; }
 					GT_NORM="$_cv"
 					;;
+				auto_provision|provision_enable_rotation|provision_verify_run)
+					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					;;
+				provision_repo)
+					case "$_cv" in
+						''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) GT_WHY="provision_repo must start with a letter or digit and hold only letters, digits, dots, - and _"; return 1 ;;
+					esac
+					[ "${#_cv}" -le 100 ] || { GT_WHY="provision_repo is longer than 100 characters"; return 1; }
+					GT_NORM="$_cv"
+					;;
+				provision_branch)
+					if [ -n "$_cv" ]; then
+						case "$_cv" in
+							-*|*..*|*//*|*[!A-Za-z0-9_./-]*) GT_WHY="provision_branch may hold only letters, digits, _, ., / and - (no leading -, no ..)"; return 1 ;;
+						esac
+						[ "${#_cv}" -le 120 ] || { GT_WHY="provision_branch is longer than 120 characters"; return 1; }
+					fi
+					GT_NORM="$_cv"
+					;;
+				provision_visibility)
+					case "$_cv" in
+						private|public) GT_NORM="$_cv" ;;
+						*) GT_WHY="provision_visibility must be private or public"; return 1 ;;
+					esac
+					;;
+				oauth_provider)
+					case "$_cv" in
+						github_app_device_flow|legacy_oauth_app) GT_NORM="$_cv" ;;
+						*) GT_WHY="oauth_provider must be github_app_device_flow or legacy_oauth_app"; return 1 ;;
+					esac
+					;;
+				github_app_client_id|oauth_client_id)
+					if [ -n "$_cv" ]; then
+						case "$_cv" in [!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) GT_WHY="$_co may hold only letters, digits, _, . and - (max 100)"; return 1 ;; esac
+						[ "${#_cv}" -le 100 ] || { GT_WHY="$_co is longer than 100 characters"; return 1; }
+					fi
+					GT_NORM="$_cv"
+					;;
 				lease_ttl)
 					gt_valid_uint "$_cv" 30 86400 || { GT_WHY="lease_ttl must be a whole number of seconds between 30 and 86400"; return 1; }
 					GT_NORM="$_cv"
@@ -2055,7 +2309,7 @@ gt_check_setting() {
 					[ "${#_cv}" -le 64 ] || { GT_WHY="tunnel_match is longer than 64 characters"; return 1; }
 					GT_NORM="$_cv"
 					;;
-				token_dir|session_dir|state_dir|local_rr)
+				token_dir|session_dir|state_dir|provision_state_dir|local_rr)
 					gt_path_ok "$_cv" || { GT_WHY="$_co must be an absolute path without .. or spaces"; return 1; }
 					GT_NORM="$_cv"
 					;;
@@ -2173,6 +2427,7 @@ method_gtrotate_action() {
 	_tok="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)"
 	_sess="$(gt_opt rotation session_dir /etc/zirgozar/gt)"
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
+	_prov_dir="$(gt_prov_state_dir)"
 
 	case "$_act" in
 		start)
@@ -2261,7 +2516,58 @@ method_gtrotate_action() {
 				gt_wait_running || true
 				_started="$(gt_running gt-rotate-agent.sh)"
 			fi
-			gt_reply action token-add label "$label" started "$_started"
+			# One-time admin opt-in: when automatic provisioning is enabled, a
+			# newly stored token queues the bounded background worker and the
+			# request returns at once with the real queued state.
+			_prov=""
+			if [ "$(gt_opt rotation auto_provision 0)" = 1 ] && [ -x "$GT_PROVISION" ]; then
+				if gt_lock_busy "$_state_dir/provision-$label.lock"; then
+					_prov="busy"
+				elif gt_write_queued_state "$_prov_dir" "$label"; then
+					detach sh "$GT_PROVISION" worker "$label"
+					_prov="queued"
+				else
+					_prov="queue_failed"
+				fi
+			fi
+			gt_reply action token-add label "$label" started "$_started" provision "$_prov"
+			;;
+		provision)
+			label="$(gt_trim "$label")"
+			gt_valid_label "$label" || { fail 'the label may only hold letters, digits, dots, - and _ and must start with a letter or digit'; return 0; }
+			[ -s "$_tok/$label" ] || { fail 'no account token has been stored for this label'; return 0; }
+			[ -x "$GT_PROVISION" ] || { fail 'the provisioning worker is not installed'; return 0; }
+			if gt_lock_busy "$_state_dir/provision-$label.lock"; then
+				fail 'provisioning is already running for this label'
+				return 0
+			fi
+			gt_write_queued_state "$_prov_dir" "$label" || { fail 'cannot write the provisioning queue state'; return 0; }
+			detach sh "$GT_PROVISION" worker "$label"
+			gt_reply action provision label "$label" provision queued
+			;;
+		oauth-start)
+			label="$(gt_trim "$label")"
+			gt_valid_label "$label" || { fail 'the label may only hold letters, digits, dots, - and _ and must start with a letter or digit'; return 0; }
+			_provider="$(gt_opt rotation oauth_provider github_app_device_flow)"
+			case "$_provider" in
+				github_app_device_flow)
+					_client_id="$(gt_opt rotation github_app_client_id '')"
+					[ -n "$_client_id" ] || { fail 'the GitHub App client ID is not configured; register a GitHub App with Device Flow and save its public client ID below'; return 0; }
+					;;
+				legacy_oauth_app)
+					_client_id="$(gt_opt rotation oauth_client_id '')"
+					[ -n "$_client_id" ] || { fail 'the legacy OAuth App client ID is not configured; save it below before connecting an account'; return 0; }
+					;;
+				*) fail 'oauth_provider must be github_app_device_flow or legacy_oauth_app'; return 0 ;;
+			esac
+			[ -x "$GT_PROVISION" ] || { fail 'the provisioning worker is not installed'; return 0; }
+			if gt_lock_busy "$_state_dir/device-$label.lock"; then
+				fail 'authorization is already running for this label'
+				return 0
+			fi
+			mkdir -p "$_prov_dir" 2>/dev/null && chmod 700 "$_prov_dir" 2>/dev/null || { fail 'cannot prepare the state directory'; return 0; }
+			detach sh "$GT_PROVISION" device-worker "$label"
+			gt_reply action oauth-start label "$label" authorization started
 			;;
 		token-remove)
 			gt_valid_label "$label" || { fail 'bad label'; return 0; }
@@ -2278,6 +2584,9 @@ method_gtrotate_action() {
 			if [ "$_removed" = 1 ] && [ -x "$GT_INIT" ] && ! gt_has_tokens "$_tok"; then
 				"$GT_INIT" stop >/dev/null 2>&1 || true
 				_stopped=1
+			fi
+			if [ "$_removed" = 1 ]; then
+				rm -f "$_prov_dir/provision-$label.json" "$_prov_dir/oauth-$label.json" "$_prov_dir/oauth-$label.secret.json" 2>/dev/null || true
 			fi
 			gt_reply action token-remove label "$label" removed "$_removed" stopped "$_stopped"
 			;;
@@ -2301,6 +2610,95 @@ method_gtrotate_action() {
 	esac
 }
 
+# zgz-brain: local adaptive engine. The binary is optional; when it is absent
+# every method still answers with installed=0 so the page and the rest of
+# Zirgozar work unchanged. The status call is read-only and bounded; probing
+# runs only against targets configured in UCI and only on an explicit action.
+BRAIN_BIN="$ZGZ_LIB/zgz-brain"
+BRAIN_CONFIG=/etc/config/zirgozar
+
+brain_opt() {
+	uci -q get "zirgozar.brain.$1" 2>/dev/null | head -1
+}
+
+method_brain() {
+	_b_installed=0
+	[ -x "$BRAIN_BIN" ] && _b_installed=1
+	_b_enabled=0
+	case "$(brain_opt enabled)" in 1|true|on|yes) _b_enabled=1 ;; esac
+	_b_status=''
+	if [ "$_b_installed" = 1 ]; then
+		_b_status="$(gt_capture 5 "$BRAIN_BIN" status --json --config "$BRAIN_CONFIG")"
+		case "$_b_status" in '{'*) ;; *) _b_status='' ;; esac
+	fi
+	json_init
+	json_add_boolean "installed" "$_b_installed"
+	json_add_boolean "enabled" "$_b_enabled"
+	json_add_string "status_json" "$_b_status"
+	json_dump
+}
+
+method_brain_action() {
+	input=''
+	IFS= read -r input || true
+	[ -n "$input" ] || input='{}'
+	action=''
+	if ! json_load "$input" 2>/dev/null; then
+		fail 'invalid request body'
+		return 0
+	fi
+	json_get_var action action 2>/dev/null || true
+	if [ ! -x "$BRAIN_BIN" ]; then
+		fail 'the adaptive engine is not installed'
+		return 0
+	fi
+	_b_out=''
+	_b_en=0
+	case "$(brain_opt enabled)" in 1|true|on|yes) _b_en=1 ;; esac
+	case "${action:-}" in
+		probe)
+			if [ "$_b_en" != 1 ]; then
+				fail 'brain.enabled=0: enable the adaptive engine first'
+				return 0
+			fi
+			case "$(brain_opt safe_mode)" in
+				1|true|on|yes)
+					fail 'safe mode is active: probes are disabled'
+					return 0
+					;;
+			esac
+			_b_out="$(gt_capture 15 "$BRAIN_BIN" probe --json --config "$BRAIN_CONFIG")"
+			;;
+		safe-mode)
+			if ! uci -q set "zirgozar.brain.safe_mode=1" 2>/dev/null || ! uci -q commit zirgozar 2>/dev/null; then
+				fail 'safe mode could not be saved to UCI'
+				return 0
+			fi
+			_b_out="$(gt_capture 5 "$BRAIN_BIN" safe-mode --json --config "$BRAIN_CONFIG")"
+			;;
+		reset)
+			_b_out="$(gt_capture 5 "$BRAIN_BIN" reset --json --config "$BRAIN_CONFIG")"
+			;;
+		doctor)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" doctor --json --config "$BRAIN_CONFIG")"
+			;;
+		quick-fix)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" quick-fix --json --config "$BRAIN_CONFIG")"
+			;;
+		*)
+			fail 'unknown action'
+			return 0
+			;;
+	esac
+	_b_status="$(gt_capture 5 "$BRAIN_BIN" status --json --config "$BRAIN_CONFIG")"
+	case "$_b_status" in '{'*) ;; *) _b_status='' ;; esac
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "action" "${action:-}"
+	json_add_string "output" "$_b_out"
+	json_add_string "status_json" "$_b_status"
+	json_dump
+}
 
 case "$1" in
 	list)
@@ -2347,6 +2745,10 @@ case "$1" in
 			json_add_string "section" ""
 			json_add_string "option" ""
 			json_add_string "value" ""
+		json_close_object
+		json_add_object "brain"; json_close_object
+		json_add_object "brain_action"
+			json_add_string "action" ""
 		json_close_object
 		json_add_object "action"
 			json_add_string "name" ""
@@ -2395,6 +2797,8 @@ case "$1" in
 			action)  method_action ;;
 			gtrotate) method_gtrotate ;;
 			gtrotate_action) method_gtrotate_action ;;
+			brain) method_brain ;;
+			brain_action) method_brain_action ;;
 		esac
 		;;
 esac

@@ -585,6 +585,123 @@ else
 	echo "  skip - no node on this machine"
 fi
 
+echo "== geo checksum verification and last-known-good fallback"
+(
+	tmp="$(mktemp -d)" || exit 1
+	trap 'rm -rf "$tmp"' EXIT
+	mkdir -p "$tmp/lib" "$tmp/bin" "$tmp/run" "$tmp/etc/geo" || exit 1
+	cat > "$tmp/bin/curl" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+	chmod +x "$tmp/bin/curl"
+	cat > "$tmp/lib/zgz-common.sh" <<'STUB'
+cfg() { eval "printf '%s' \"\${TEST_CFG_$1:-$2}\""; }
+warn() { :; }
+log() { :; }
+say_message() { :; }
+clear_message() { :; }
+cfg_bool() { echo 0; }
+remote_size() { echo 16; }
+human_size() { echo "16 B"; }
+find_xray() { return 1; }
+download_checked() { cp "$FAKE_SRC" "$2"; }
+STUB
+	old="$tmp/old.dat"; new="$tmp/new.dat"
+	printf 'old geo data\n' > "$old"
+	printf 'new geo data\n' > "$new"
+	printf 'old geo data\n' > "$tmp/etc/geo/geoip.dat"
+	old_sum="$(sha256sum "$old" | cut -d' ' -f1)"
+	new_sum="$(sha256sum "$new" | cut -d' ' -f1)"
+	bad_sum='0000000000000000000000000000000000000000000000000000000000000000'
+	run_geo() {
+		PATH="$tmp/bin:$PATH" FAKE_SRC="$FAKE_SRC" ZGZ_LIB="$tmp/lib" ZGZ_RUN="$tmp/run" ZGZ_ETC="$tmp/etc" \
+			TEST_CFG_geo_dir="$tmp/etc/geo" TEST_CFG_geoip_url='https://example.invalid/geoip.dat' \
+			TEST_CFG_geoip_sha256="$1" sh "$ROOT/package/zirgozar/files/zgz-geo" "$2" "$3"
+	}
+	# Matching checksum: installed file verifies.
+	run_geo "$old_sum" verify | grep -q '^geoip: ok$' || exit 1
+	# Wrong checksum: verify fails and the update is refused, old file kept.
+	! run_geo "$bad_sum" verify >/dev/null 2>&1 || exit 1
+	! FAKE_SRC="$new" run_geo "$bad_sum" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$old" "$tmp/etc/geo/geoip.dat" || exit 1
+	# Right checksum: update installs the new file.
+	FAKE_SRC="$new" run_geo "$new_sum" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$new" "$tmp/etc/geo/geoip.dat" || exit 1
+) && ok "a checksum mismatch keeps the last good geo file and a match installs the new one" ||
+	bad "geo checksum verification or last-known-good fallback failed"
+
+echo "== geo usign signature verification and last-known-good fallback"
+if ! command -v usign >/dev/null 2>&1; then
+	echo "  skip - no usign binary on this machine"
+else
+(
+	tmp="$(mktemp -d)" || exit 1
+	trap 'rm -rf "$tmp"' EXIT
+	mkdir -p "$tmp/lib" "$tmp/bin" "$tmp/run" "$tmp/etc/geo" || exit 1
+	cat > "$tmp/bin/curl" <<'STUB'
+#!/bin/sh
+dest=''
+while [ "$#" -gt 0 ]; do
+	if [ "$1" = -o ]; then shift; dest="${1:-}"; fi
+	shift
+done
+[ -n "$dest" ] || exit 1
+cp "$FAKE_SIG" "$dest"
+STUB
+	chmod +x "$tmp/bin/curl"
+	cat > "$tmp/lib/zgz-common.sh" <<'STUB'
+cfg() { eval "printf '%s' \"\${TEST_CFG_$1:-$2}\""; }
+warn() { :; }
+log() { :; }
+say_message() { :; }
+clear_message() { :; }
+cfg_bool() { echo 0; }
+remote_size() { echo 16; }
+human_size() { echo "16 B"; }
+find_xray() { return 1; }
+download_checked() { cp "$FAKE_SRC" "$2"; }
+STUB
+	old="$tmp/old.dat"; new="$tmp/new.dat"; evil="$tmp/evil.dat"
+	printf 'old signed geo data\n' > "$old"
+	printf 'new signed geo data\n' > "$new"
+	printf 'forged geo data\n' > "$evil"
+	usign -G -q -p "$tmp/pub.key" -s "$tmp/sec.key" >/dev/null 2>&1 || exit 1
+	usign -S -q -m "$old" -s "$tmp/sec.key" -x "$tmp/old.sig" >/dev/null 2>&1 || exit 1
+	usign -S -q -m "$new" -s "$tmp/sec.key" -x "$tmp/new.sig" >/dev/null 2>&1 || exit 1
+	cp "$old" "$tmp/etc/geo/geoip.dat"
+	cp "$tmp/old.sig" "$tmp/etc/geo/geoip.dat.sig"
+	old_sum="$(sha256sum "$old" | cut -d' ' -f1)"
+	new_sum="$(sha256sum "$new" | cut -d' ' -f1)"
+	run_geo_sig() {
+		# $1 sig url, $2 sha, $3 sig source, $4 src data, $5 command, $6 kind
+		PATH="$tmp/bin:$PATH" FAKE_SRC="$4" FAKE_SIG="$3" ZGZ_LIB="$tmp/lib" ZGZ_RUN="$tmp/run" ZGZ_ETC="$tmp/etc" \
+			TEST_CFG_geo_dir="$tmp/etc/geo" TEST_CFG_geo_sign_key="$tmp/pub.key" \
+			TEST_CFG_geoip_url='https://example.invalid/geoip.dat' TEST_CFG_geoip_sig_url="$1" \
+			TEST_CFG_geoip_sha256="$2" sh "$ROOT/package/zirgozar/files/zgz-geo" "$5" "$6"
+	}
+	# Installed file and stored signature verify.
+	run_geo_sig 'https://example.invalid/geoip.dat.sig' "$old_sum" "$tmp/old.sig" "$old" verify | grep -q '^geoip: ok$' || exit 1
+	# A tampered installed file fails verify.
+	printf 'tampered\n' > "$tmp/etc/geo/geoip.dat"
+	! run_geo_sig 'https://example.invalid/geoip.dat.sig' "" "$tmp/old.sig" "$old" verify >/dev/null 2>&1 || exit 1
+	cp "$old" "$tmp/etc/geo/geoip.dat"
+	# New data with the old signature is refused; the old pair stays.
+	! run_geo_sig 'https://example.invalid/geoip.dat.sig' "" "$tmp/old.sig" "$evil" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$old" "$tmp/etc/geo/geoip.dat" || exit 1
+	cmp "$tmp/old.sig" "$tmp/etc/geo/geoip.dat.sig" || exit 1
+	# A configured key with no signature URL fails closed.
+	! run_geo_sig '' "" "$tmp/new.sig" "$new" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$old" "$tmp/etc/geo/geoip.dat" || exit 1
+	# Valid new signature installs both the new file and its signature.
+	run_geo_sig 'https://example.invalid/geoip.dat.sig' "$new_sum" "$tmp/new.sig" "$new" update geoip >/dev/null 2>&1 || exit 1
+	cmp "$new" "$tmp/etc/geo/geoip.dat" || exit 1
+	cmp "$tmp/new.sig" "$tmp/etc/geo/geoip.dat.sig" || exit 1
+	run_geo_sig 'https://example.invalid/geoip.dat.sig' "$new_sum" "$tmp/new.sig" "$new" verify | grep -q '^geoip: ok$' || exit 1
+) && ok "a bad or missing usign signature keeps the last good geo pair and a valid one installs both" ||
+	bad "geo usign signature verification or last-known-good fallback failed"
+fi
+
 echo "== one version everywhere"
 _pv="$(sed -n 's/^VERSION=//p' "$ROOT/build/packages.inc.sh")-r$(sed -n 's/^RELEASE=//p' "$ROOT/build/packages.inc.sh")"
 for mk in "$ROOT/package/zirgozar/Makefile" "$ROOT/package/luci-app-zirgozar/Makefile"; do

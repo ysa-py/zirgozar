@@ -20,6 +20,22 @@ rig_setup
 
 WORK="$RIG/work"
 mkdir -p "$WORK"
+# Shape assertions always run; the nft --check assertions need a working kernel
+# netlink socket, which some containers do not provide.
+nft_usable=0
+if command -v nft >/dev/null 2>&1; then
+	if nft list tables >/dev/null 2>&1; then
+		nft_usable=1
+	else
+		_nft_err="$(nft list tables 2>&1 | head -1)"
+		case "$_nft_err" in
+			*"Unable to initialize Netlink socket"*|*"Protocol not supported"*|*"Operation not permitted"*)
+				echo "  skip - nft cannot reach the kernel netlink socket on this machine ($_nft_err)"
+				;;
+			*) nft_usable=1 ;;
+		esac
+	fi
+fi
 rig_set lan_zone "br-lan"
 # The ordering checked here is of the LAN rules; the router's own traffic has
 # rules of its own, in their own chain, and is left out of this one.
@@ -34,7 +50,7 @@ acl() {
 
 dump() {
 	sh "$RIG/lib/zgz-rules" dump > "$WORK/rules.nft" 2>"$WORK/rules.err"
-	if command -v nft >/dev/null 2>&1; then
+	if [ "$nft_usable" = 1 ]; then
 		if nft --check --file "$WORK/rules.nft" >"$WORK/nft.err" 2>&1; then
 			ok "$1: nft accepts it"
 		else
@@ -191,7 +207,7 @@ if grep -qF 'meta l4proto udp meta mark set' "$WORK/local.nft" && ! grep -qF 'me
 else
 	bad "REDIRECT: TCP redirected on its way out, only UDP routed back in"
 fi
-if command -v nft >/dev/null 2>&1; then
+if [ "$nft_usable" = 1 ]; then
 	nft --check --file "$WORK/local.nft" >/dev/null 2>&1 && ok "nft accepts the router's own rules" || bad "nft accepts the router's own rules"
 fi
 rig_set tcp_proxy_way tproxy

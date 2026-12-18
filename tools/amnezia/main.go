@@ -379,13 +379,17 @@ func saveAccount(path string, a account) error {
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(filepath.Dir(path), ".account-")
+	dir := filepath.Dir(path)
+	f, e := os.CreateTemp(dir, ".account-")
 	if e != nil {
 		return e
 	}
 	defer os.Remove(f.Name())
 	if e = f.Chmod(0600); e == nil {
 		_, e = f.Write(b)
+	}
+	if e == nil {
+		e = f.Sync()
 	}
 	closeErr := f.Close()
 	if e == nil {
@@ -394,7 +398,20 @@ func saveAccount(path string, a account) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), path)
+	if e = os.Rename(f.Name(), path); e != nil {
+		return e
+	}
+	// The rename is durable only after the directory entry is synced.
+	d, e := os.Open(dir)
+	if e != nil {
+		return e
+	}
+	syncErr := d.Sync()
+	closeErr = d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 func usable(a account, now time.Time) bool {

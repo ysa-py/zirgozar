@@ -140,6 +140,7 @@ jobs:
           set -euo pipefail
           (cd tools/amnezia && go vet ./... && go test -race -count=1 ./...)
           (cd tools/gtcrypto && go vet ./... && go test -race -count=1 ./...)
+          (cd tools/gtprovision && go vet ./... && go test -race -count=1 ./...)
           sh build/build-amnezia.sh x86_64
           sh test/test-amnezia.sh
           node test/test-amnezia-ui.js
@@ -166,7 +167,7 @@ jobs:
           python3 test/test-ci-audit.py
           sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
-          python3 -m py_compile .github/scripts/ci_audit.py
+          python3 -m py_compile .github/scripts/ci_audit.py build/make-sbom.py
           find . -name __pycache__ -prune -exec rm -rf {} +
           sh -n build/live-smoke.sh
 
@@ -787,6 +788,23 @@ jobs:
         run: |
           sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
 
+      # Optional local adaptive engine. Only targets with a stable Rust musl
+      # target are built; build-zgz-brain.sh skips the rest with a message and
+      # exits 0, so the package stays fully functional without the binary.
+      - name: Build the optional zgz-brain binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.openwrt_arch }}" in
+            x86_64|aarch64_*|arm_cortex-a7|arm_cortex-a7_neon-vfpv4)
+              if ! command -v cargo >/dev/null 2>&1; then
+                rustup toolchain install stable --profile minimal
+                rustup default stable
+              fi
+              ;;
+          esac
+          sh build/build-zgz-brain.sh "${{ matrix.openwrt_arch }}"
+
       # The Xray live smoke test is NOT repeated here: its binary is x86_64
       # and only runs on the dedicated `live-smoke` job. This job does what is
       # meaningful for ${{ matrix.openwrt_arch }}: a native package build and
@@ -1084,6 +1102,9 @@ jobs:
 
       - name: Lay the files out for the release
         run: bash .github/scripts/assemble_release.sh artifacts release
+
+      - name: Generate SBOM for the release assets
+        run: python3 build/make-sbom.py release release/sbom.spdx.json
 
       - name: Attest final release assets
         id: provenance

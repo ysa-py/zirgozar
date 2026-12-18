@@ -1,0 +1,16 @@
+[package]
+name = "zgz-brain"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Local adaptive network-strategy engine for Zirgozar on OpenWrt"
+publish = false
+
+[dependencies]
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
