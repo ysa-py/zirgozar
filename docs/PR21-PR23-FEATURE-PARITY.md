@@ -2,17 +2,18 @@
 
 Date: 2026-12-19 UTC  
 Repository: ysa-py/zirgozar  
-Compared heads:
+Compared heads (live snapshot before the compatibility-shim commits):
 - PR #21: 28ef3343c1b00d970782229181a1633b6d1ef92d
 - PR #22: 287f6abeffbc3828ce2617a9e65dbac4dac91d28
-- PR #23 starting head: 9fff9e78840d03a5f26ece9242b038abd487ae65
+- PR #23 source snapshot: 1526297479dc5e2e9b287f9b4a6ecabbb3087f6a
 - Follow-up engineering branch: fix/zirgozar-pr22-production-completion
+- Current compatibility implementation HEAD at the time of this edit: 965ec5457235a78068da478cc3b480221334b2d7
 
 ## Method and ancestry
 
 The audit compares source implementations, not filenames alone: Go commands and structs, token-pair format, OAuth operations, connectivity path manager, UCI options, LuCI backend, procd worker environment, workflow ownership and tests.
 
-Live GitHub comparison showed PR #23 was six commits ahead of PR #22 and zero commits behind it; PR #22 head is its merge base. PR #21 has a separate history: its merge base with PR #23 is master, and PR #23 does not contain PR #21 commits as ancestors. PR #21 therefore requires explicit semantic reconciliation. No PR was merged or closed.
+Live GitHub comparison at the source snapshot showed PR #23 preserved PR #22 ancestry (44 commits ahead, zero behind; PR #22 HEAD is the merge base). PR #21 has a separate history: the merge base with PR #23 is master, and PR #23 does not contain PR #21 commits as ancestors. At that snapshot PR #23 was 50 commits ahead of PR #21 and 30 behind it. The compatibility-shim commits are descendants of the same PR #23 branch; no PR was merged or closed.
 
 ## Classification legend
 
@@ -53,7 +54,7 @@ Live GitHub comparison showed PR #23 was six commits ahead of PR #22 and zero co
 | Legacy refresh --update-secret | Opt-in synchronization after refresh | No equivalent command/flag | INTENTIONALLY_RETIRED | App credentials remain local; do not copy refreshed tokens into Actions secrets without a separate justified contract. |
 | Repository provisioning | Private/public repo, target branch, content deploy, workflow validation | Go API provisioner, owner ID checks, visibility checks, two managed allowlisted files, content SHA checks | REIMPLEMENTED | Fake GitHub tests only; real repository provisioning BLOCKED pending consent. |
 | Workflow run correlation | Dry-run verification | Request ID, expected branch/event and run/job/step validation | REIMPLEMENTED | Mock GitHub tests; live workflow not triggered. |
-| Legacy CLI device-start/device-poll | zgz-gt-provision commands | Replaced by zgz-gt-crypto github connect/provision/status/worker commands | REPLACED | Direct legacy binary/command aliases do not exist; callers must migrate. |
+| Legacy CLI compatibility | PR #21 zgz-gt-provision provision, device-start, device-poll, refresh, connectivity, version | The package installs zgz-gt-provision as an argv[0]-selected shim over the same hardened zgz-gt-crypto binary. Supported commands route to the current persistent queue or account-scoped local refresh. | REIMPLEMENTED (constrained) | Regression tests cover Device Flow queueing, PAT import/source preservation, token collision refusal, App refresh, OAuth refusal and Actions-secret sync refusal. Custom workflow/rotator/state/API overrides, blocking --max-wait, forced refresh and secret synchronization are deliberately rejected. Final-head CI pending. |
 | Legacy CLI refresh | zgz-gt-provision refresh | Worker-managed GitHub App refresh | REPLACED | No standalone refresh alias. |
 | Legacy CLI connectivity | zgz-gt-provision connectivity | zgz-gt-crypto github connectivity probes all configured paths and reports active path and sanitized status | REIMPLEMENTED | Command implemented; final CI pending. |
 | UCI provision_repo | Existing configurable repo name | Bridged to GT_PROVISION_REPO when current github_repo is absent | REIMPLEMENTED | Follow-up backend/init mapping. |
@@ -84,3 +85,21 @@ The multipath transport and connectivity CLI are now implemented in the follow-u
 ## Release conclusion
 
 PR #21 feature parity is PARTIAL, not complete. PR #22 ancestry is preserved and the multi-path transport is now REIMPLEMENTED. Remote App authorization revocation, some legacy CLI aliases, and the old optional Actions-secret refresh behavior remain unreconciled; the real router-side tunnel data plane remains missing. Do not mark the project production-ready on the basis of control-plane mocks or package CI.
+
+
+## Legacy CLI compatibility shim — 2026-12-19
+
+The current package now installs `zgz-gt-provision` as a second executable name for the existing `zgz-gt-crypto` binary. `main()` selects the compatibility command by `argv[0]`; no duplicate legacy provisioning engine or runner is bundled.
+
+Supported translations:
+- `device-start` queues the current GitHub App Device Flow `connect` job.
+- `device-poll` processes one named account job through the persistent store; a label is mandatory to preserve account isolation.
+- `provision` securely imports a caller-supplied mode-0600 PAT file into the current private token directory without deleting the source or overwriting a different destination, then queues the current managed provisioner.
+- `refresh` runs the account-scoped GitHub App Device Flow refresh path and keeps credentials local.
+- `connectivity` and `version` remain available.
+
+The shim intentionally rejects `legacy_oauth_app` conversion, custom GitHub API/token endpoints, user-supplied workflow/rotator files, legacy state-file overrides, `--verify-run=false`, custom verification timeouts, blocking `device-poll --max-wait`, forced early refresh and `refresh --update-secret`. The current managed provisioner owns its allowlisted workflow files, and refreshed App credentials are never uploaded to Actions secrets.
+
+Evidence: source and package wiring are present at compatibility HEAD `965ec5457235a78068da478cc3b480221334b2d7`. The Go regression tests have been added; the corresponding PR checks were queued when this note was authored. Do not classify these tests as passed until the GitHub Actions run completes.
+
+This compatibility shim does not add a router-side tunnel data plane and does not change the `NOT_PRODUCTION_READY` release decision.
