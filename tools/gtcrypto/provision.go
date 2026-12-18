@@ -1095,6 +1095,8 @@ func (p *Provisioner) process(job *ProvisionJob) {
 	if failure.Code == "reauthorization_required" || appRevoked || failure.Code == "expired_token" || failure.Code == "access_denied" || failure.Code == "bad_refresh_token" || failure.Code == "incorrect_device_code" || failure.Code == "github_app_expiring_tokens_required" {
 		job.State = "reauthorization_required"
 		job.NextAt = 0
+		job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
+		job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 	} else if retryable(failure.Code) {
 		if failure.Code == "workflow_run_pending" || failure.Code == "workflow_not_recognized" {
 			if job.RunDeadline == 0 {
