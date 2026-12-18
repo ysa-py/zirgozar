@@ -194,11 +194,52 @@ impl StateStore {
 }
 
 pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "private state path is not a real directory",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Reject any symlinked or non-directory component in an existing path. This
+/// prevents a symlinked parent directory from redirecting a write into UCI,
+/// init, firewall, SSH or another protected management location.
+fn reject_symlink_parent(dir: &Path) -> std::io::Result<()> {
+    let mut cur = PathBuf::new();
+    for comp in dir.components() {
+        cur.push(comp.as_os_str());
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "parent directory is a symlink",
+                    ));
+                }
+                if !meta.file_type().is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotADirectory,
+                        "parent path is not a directory",
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
     }
     Ok(())
 }
@@ -219,22 +260,47 @@ fn ensure_output_parent(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Atomic write: same-directory temp file, fsync, mode 0600, rename, fsync dir.
+/// An existing parent directory keeps its permissions; only a new directory is
+/// created with mode 0700. Private state storage calls `ensure_private_dir`
+/// explicitly, while arbitrary core configuration directories are untouched.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    ensure_private_dir(parent)?;
-    write_atomic_inner(path, bytes)
+    ensure_output_parent(parent)?;
+    write_atomic_inner(path, bytes, true)
 }
 
 /// Atomic write to an operator-supplied export path. The existing parent
 /// directory permissions are not changed; the new file itself is mode 0600.
+/// Explicit export paths may pass through a platform symlink (for example
+/// OpenWrt `/var` -> `/tmp`), while the destination file itself must still be
+/// a regular file or absent.
 pub fn write_atomic_export(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     ensure_output_parent(parent)?;
-    write_atomic_inner(path, bytes)
+    write_atomic_inner(path, bytes, false)
 }
 
-fn write_atomic_inner(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_atomic_inner(
+    path: &Path,
+    bytes: &[u8],
+    reject_parent_symlink: bool,
+) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if reject_parent_symlink {
+        reject_symlink_parent(parent)?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "destination is not a regular file",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
@@ -376,6 +442,53 @@ mod tests {
         let mut store = StateStore::new(dir.join("absent.json"));
         assert_eq!(store.load(), Err(StateError::Missing));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_preserves_existing_parent_permissions() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = temp_dir("permpreserve");
+            let parent = dir.join("config");
+            std::fs::create_dir_all(&parent).unwrap();
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let target = parent.join("core.json");
+            write_atomic(&target, b"{}").unwrap();
+            assert_eq!(
+                std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
+                0o755,
+                "writing a core config must not chmod its parent"
+            );
+            assert_eq!(
+                std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn write_atomic_rejects_symlinked_parent_and_destination() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = temp_dir("symlinkparent");
+            let real = dir.join("real");
+            std::fs::create_dir_all(&real).unwrap();
+            let link = dir.join("link");
+            symlink(&real, &link).unwrap();
+            let target = link.join("escaped.conf");
+            assert!(write_atomic(&target, b"new").is_err());
+            assert!(!real.join("escaped.conf").exists());
+            let dest = real.join("dest.conf");
+            let other = dir.join("other.conf");
+            std::fs::write(&other, b"other").unwrap();
+            symlink(&other, &dest).unwrap();
+            assert!(write_atomic(&dest, b"new").is_err());
+            assert_eq!(std::fs::read(&other).unwrap(), b"other");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

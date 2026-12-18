@@ -265,7 +265,20 @@ fn run_doctor(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
 fn run_apply(opts: &Options, cfg: &BrainConfig) -> Result<ExitCode, String> {
     let (mut engine, restored) = load_engine(cfg)?;
     let acfg = cfg.apply_config();
-    let status = if !cfg.apply_enabled {
+    if cfg.apply_enabled {
+        let _ = zgz_brain::state::ensure_private_dir(Path::new(&cfg.state_dir));
+    }
+    // Recover any unconfirmed transaction from a crash or reboot before
+    // considering a new adaptive change.
+    let recovered = if cfg.apply_enabled && cfg.enabled {
+        let mut backend = apply::FileBackend;
+        apply::recover_pending(&mut backend, &acfg, &mut engine.safety, now_secs())
+    } else {
+        None
+    };
+    let status = if let Some(status) = recovered {
+        status
+    } else if !cfg.apply_enabled {
         ApplyStatus::NotConfigured
     } else if !cfg.enabled || engine.safe_mode() {
         ApplyStatus::SafetyBlocked(zgz_brain::safety::SafetyError::SafeMode)

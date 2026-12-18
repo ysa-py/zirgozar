@@ -58,41 +58,45 @@ func TestSealedSecretMatchesOpenBox(t *testing.T) {
 }
 
 type fakeGitHub struct {
-	mu              sync.Mutex
-	t               *testing.T
-	token           string
-	login           string
-	userID          int64
-	repoName        string
-	repoExists      bool
-	repoPrivate     bool
-	repoBranch      string
-	branchHeadSHA   string
-	files           map[string]string
-	fileSHAs        map[string]string
-	secrets         map[string]string
-	secretKeyID     string
-	keyPair         *[32]byte
-	keyPriv         *[32]byte
-	variables       map[string]string
-	workflowID      int64
-	workflowState   string
-	workflowHidden  bool
-	dispatched      bool
-	runID           int64
-	runConclusion   string
-	runStatus       string
-	runBranch       string
-	runHeadSHA      string
-	runCreatedAt    string
-	runEvent        string
-	repoCreates     int
-	dispatchInputs  map[string]string
-	dispatchRef     string
-	secretKeyReads  int
-	denyScope       string
-	requests        []string
-	permissionError bool
+	mu                sync.Mutex
+	t                 *testing.T
+	token             string
+	login             string
+	userID            int64
+	repoName          string
+	repoExists        bool
+	repoPrivate       bool
+	repoBranch        string
+	branchHeadSHA     string
+	files             map[string]string
+	fileSHAs          map[string]string
+	secrets           map[string]string
+	secretKeyID       string
+	keyPair           *[32]byte
+	keyPriv           *[32]byte
+	variables         map[string]string
+	workflowID        int64
+	workflowState     string
+	workflowHidden    bool
+	dispatched        bool
+	runID             int64
+	runConclusion     string
+	runStatus         string
+	runBranch         string
+	runHeadSHA        string
+	runCreatedAt      string
+	runEvent          string
+	runEventEmpty     bool
+	runDisplayTitle   string
+	hideDispatchedRun bool
+	existingRuns      []map[string]any
+	repoCreates       int
+	dispatchInputs    map[string]string
+	dispatchRef       string
+	secretKeyReads    int
+	denyScope         string
+	requests          []string
+	permissionError   bool
 }
 
 func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
@@ -300,8 +304,8 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 		f.dispatched = true
 		writeGH(w, 204, map[string]any{})
 	case r.Method == "GET" && path == "/repos/"+f.login+"/"+f.repoName+"/actions/workflows/"+itoa(f.workflowID)+"/runs":
-		runs := []map[string]any{}
-		if f.dispatched {
+		runs := append([]map[string]any{}, f.existingRuns...)
+		if f.dispatched && !f.hideDispatchedRun {
 			branch := f.runBranch
 			if branch == "" {
 				branch = f.repoBranch
@@ -318,12 +322,16 @@ func (f *fakeGitHub) handler(w http.ResponseWriter, r *http.Request) {
 				created = time.Now().UTC().Format(time.RFC3339)
 			}
 			event := f.runEvent
-			if event == "" {
+			if event == "" && !f.runEventEmpty {
 				event = "workflow_dispatch"
+			}
+			title := f.runDisplayTitle
+			if title == "" {
+				title = "GitHub Tunnel rotation [" + f.dispatchInputs["operation_id"] + "]"
 			}
 			runs = append(runs, map[string]any{
 				"id": f.runID, "status": f.runStatus, "conclusion": f.runConclusion,
-				"created_at":  created,
+				"created_at": created, "display_title": title,
 				"head_branch": branch, "head_sha": sha, "event": event,
 			})
 		}
@@ -581,7 +589,7 @@ func TestDeviceFlowStartPollAndProvision(t *testing.T) {
 		_ = r.ParseForm()
 		switch r.URL.Path {
 		case "/login/device/code":
-			if r.Form.Get("client_id") != "Iv1.testclientid" || r.Form.Get("scope") != "repo workflow" {
+			if r.Form.Get("client_id") != "Iv1.testclientid" || r.Form.Get("scope") != "repo workflow offline_access" {
 				writeGH(w, 400, map[string]string{"error": "bad_request"})
 				return
 			}
@@ -607,10 +615,12 @@ func TestDeviceFlowStartPollAndProvision(t *testing.T) {
 					return
 				}
 				fake.runStatus = "completed"
-				writeGH(w, 200, map[string]any{"access_token": fake.token, "token_type": "bearer", "scope": "repo workflow"})
+				writeGH(w, 200, map[string]any{"access_token": fake.token, "token_type": "bearer", "scope": "repo workflow offline_access",
+					"refresh_token": "unit-test-refresh-0123456789", "expires_in": 28800, "refresh_token_expires_in": 15897600})
 				return
 			}
-			writeGH(w, 200, map[string]any{"access_token": fake.token, "token_type": "bearer", "scope": "repo workflow"})
+			writeGH(w, 200, map[string]any{"access_token": fake.token, "token_type": "bearer", "scope": "repo workflow offline_access",
+				"refresh_token": "unit-test-refresh-0123456789", "expires_in": 28800, "refresh_token_expires_in": 15897600})
 		case "/api/user":
 			writeGH(w, 200, map[string]any{"login": fake.login, "id": fake.userID})
 		default:

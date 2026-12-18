@@ -7,7 +7,9 @@
 #
 #   gt-provision.sh worker <label>         provision the stored token
 #   gt-provision.sh device-worker <label>  run the OAuth device flow, then provision
-#   gt-provision.sh resume                 resume queued/pending jobs after boot
+#   gt-provision.sh refresh-worker <label> refresh an expiring token and update the secret
+#   gt-provision.sh refresh-loop           periodically refresh expiring tokens while online
+#   gt-provision.sh resume                 resume queued/pending jobs and refresh due tokens after boot
 #
 # BusyBox ash compatible. Tokens are read by the helper from the mode-0600
 # token file; they are never passed on argv, written to a log or stored in the
@@ -25,6 +27,7 @@ BIN_DEFAULT=/usr/libexec/zirgozar/zgz-gt-provision
 SRC_DEFAULT=/usr/share/zirgozar/gt-provision
 API_BASE="${GT_GITHUB_API_BASE:-https://api.github.com}"
 GITHUB_BASE="${GT_GITHUB_BASE:-https://github.com}"
+
 
 log() {
 	if command -v logger >/dev/null 2>&1; then
@@ -60,6 +63,12 @@ runtime_dir() { state_dir; }
 token_dir() { opt token_dir "$TOKEN_DIR_DEFAULT"; }
 prov_bin() { printf '%s' "${GT_PROVISION_BIN:-$BIN_DEFAULT}"; }
 prov_src() { printf '%s' "${GT_PROVISION_SRC:-$SRC_DEFAULT}"; }
+# Explicit, trusted GitHub connectivity paths configured in UCI. Empty keeps
+# direct HTTPS only; no public proxy is ever auto-inserted.
+configure_paths() {
+	_gt_paths="$(opt github_paths_json '')"
+	if [ -n "$_gt_paths" ]; then export GT_PATHS_JSON="$_gt_paths"; fi
+}
 
 # lock_pid_recycled <pid> <lockdir>: true when the live pid started AFTER the
 # lock directory was created. That cannot happen for a real lock owner, but it
@@ -163,6 +172,7 @@ provision_flags() { # provision_flags: prints the shared helper flags, one per l
 run_worker() {
 	_label="$1"
 	valid_label "$_label" || { log "refused invalid label"; exit 2; }
+	configure_paths
 	_dir="$(provision_state_dir)"
 	_tok="$(token_dir)"
 	_lock_dir="$(runtime_dir)"
@@ -190,9 +200,49 @@ run_worker() {
 	exit "$_rc"
 }
 
+run_refresh_worker() {
+	_label="$1"
+	valid_label "$_label" || { log "refused invalid label"; exit 2; }
+	configure_paths
+	_dir="$(provision_state_dir)"
+	_tok="$(token_dir)"
+	_lock_dir="$(runtime_dir)"
+	mkdir -p "$_dir" "$_lock_dir" 2>/dev/null || true
+	chmod 700 "$_dir" "$_lock_dir" 2>/dev/null || true
+	_lock="$_lock_dir/refresh-$_label.lock"
+	lock_acquire "$_lock" || { log "token refresh already running for a label"; exit 0; }
+	trap 'lock_release "$_lock"' EXIT INT TERM
+	_bin="$(prov_bin)"
+	if [ ! -x "$_bin" ]; then
+		log "provisioning helper missing for refresh"
+		exit 1
+	fi
+	"$_bin" refresh -label "$_label" -state-dir "$_dir" -token-dir "$_tok" \
+		-api-base "$API_BASE" -update-secret >/dev/null 2>&1
+	exit $?
+}
+
+refresh_loop() {
+	_interval="${GT_REFRESH_INTERVAL:-900}"
+	case "$_interval" in ''|*[!0-9]*) _interval=900 ;; esac
+	[ "$_interval" -ge 300 ] || _interval=300
+	while :; do
+		_tok="$(token_dir)"
+		for _f in "$_tok"/*.pair; do
+			[ -f "$_f" ] && [ ! -L "$_f" ] || continue
+			_base="${_f##*/}"
+			_label="${_base%.pair}"
+			valid_label "$_label" || continue
+			/bin/sh "$0" refresh-worker "$_label" >/dev/null 2>&1 </dev/null || true
+		done
+		sleep "$_interval"
+	done
+}
+
 run_device_worker() {
 	_label="$1"
 	valid_label "$_label" || exit 2
+	configure_paths
 	_dir="$(provision_state_dir)"
 	_tok="$(token_dir)"
 	_lock_dir="$(runtime_dir)"
@@ -265,6 +315,19 @@ resume_jobs() {
 		lock_busy "$_lock_dir/device-$_label.lock" && continue
 		detach_worker device-worker "$_label"
 	done
+	# Refresh expiring access tokens after boot (offline recovery) and update
+	# GT_TOKENS_JSON so scheduled runs never depend on an expired secret.
+	_tok="$(token_dir)"
+	for _f in "$_dir"/provision-*.json; do
+		[ -f "$_f" ] || continue
+		_base="${_f##*/}"
+		_label="${_base#provision-}"
+		_label="${_label%.json}"
+		valid_label "$_label" || continue
+		[ -f "$_tok/$_label.pair" ] || continue
+		lock_busy "$_lock_dir/refresh-$_label.lock" && continue
+		detach_worker refresh-worker "$_label"
+	done
 	exit 0
 }
 
@@ -277,11 +340,18 @@ case "${1:-}" in
 		[ "$#" -ge 2 ] || exit 2
 		run_device_worker "$2"
 		;;
+	refresh-worker)
+		[ "$#" -ge 2 ] || exit 2
+		run_refresh_worker "$2"
+		;;
+	refresh-loop)
+		refresh_loop
+		;;
 	resume)
 		resume_jobs
 		;;
 	*)
-		printf 'usage: gt-provision.sh worker|device-worker <label> | resume\n' >&2
+		printf 'usage: gt-provision.sh worker|device-worker|refresh-worker <label> | refresh-loop | resume\n' >&2
 		exit 2
 		;;
 esac

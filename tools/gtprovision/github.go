@@ -34,6 +34,8 @@ type apiClient struct {
 	token     string
 	label     string
 	http      *http.Client
+	paths     *pathManager
+	pathsErr  error
 	attempts  int
 	maxTries  int
 	retryBase time.Duration
@@ -41,11 +43,14 @@ type apiClient struct {
 }
 
 func newAPIClient(base, token, label string) *apiClient {
+	paths, pathErr := pathManagerFromEnv()
 	return &apiClient{
 		base:      strings.TrimRight(base, "/"),
 		token:     token,
 		label:     label,
 		http:      &http.Client{Timeout: 20 * time.Second},
+		paths:     paths,
+		pathsErr:  pathErr,
 		maxTries:  3,
 		retryBase: time.Second,
 	}
@@ -70,6 +75,9 @@ func classifyTransport(err error) (string, string) {
 }
 
 func (c *apiClient) do(method, path string, body any, idempotent bool) (int, []byte, http.Header, error) {
+	if c.pathsErr != nil {
+		return 0, nil, nil, &apiError{Code: "connectivity_config_invalid", Message: c.pathsErr.Error()}
+	}
 	var encoded []byte
 	if body != nil {
 		var err error
@@ -104,8 +112,31 @@ func (c *apiClient) do(method, path string, body any, idempotent bool) (int, []b
 		if encoded != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		resp, err := c.http.Do(req)
+		client := c.http
+		pathName := ""
+		if c.paths != nil {
+			pc, pname, _, perr := c.paths.SelectClient(time.Now())
+			if perr != nil {
+				lastErr = perr
+				if attempt < tries && c.onRetry != nil {
+					c.onRetry(attempt, "network_all_paths_failed")
+				}
+				if attempt < tries {
+					time.Sleep(c.backoff(attempt, ""))
+					continue
+				}
+				return 0, nil, nil, lastErr
+			}
+			client = pc
+			pathName = pname
+		}
+		started := time.Now()
+		resp, err := client.Do(req)
+		elapsed := time.Since(started)
 		if err != nil {
+			if c.paths != nil {
+				c.paths.Record(pathName, err, elapsed, 0)
+			}
 			code, msg := classifyTransport(err)
 			lastErr = &apiError{Code: code, Message: msg + " (" + method + " " + path + ")"}
 			if attempt < tries && c.onRetry != nil {
@@ -120,7 +151,13 @@ func (c *apiClient) do(method, path string, body any, idempotent bool) (int, []b
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 		_ = resp.Body.Close()
 		if readErr != nil {
+			if c.paths != nil {
+				c.paths.Record(pathName, readErr, elapsed, 0)
+			}
 			return 0, nil, nil, &apiError{Code: "network_tcp", Message: "the GitHub response was cut short"}
+		}
+		if c.paths != nil {
+			c.paths.Record(pathName, nil, elapsed, resp.StatusCode)
 		}
 		lastStatus, lastBody, lastHeader = resp.StatusCode, data, resp.Header
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {

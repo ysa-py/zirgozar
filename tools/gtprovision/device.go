@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const deviceScope = "repo workflow"
+// OAuth App device flow. `offline_access` opts this sign-in in to an expiring
+// access token plus a rotating refresh token. GitHub Apps do not accept scopes;
+// this helper explicitly uses the OAuth App device flow documented by GitHub.
+const deviceScope = "repo workflow offline_access"
 
 type deviceStartOptions struct {
 	Label     string
@@ -236,14 +239,15 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 			continue
 		}
 		var tokenResp struct {
-			AccessToken      string `json:"access_token"`
-			TokenType        string `json:"token_type"`
-			Scope            string `json:"scope"`
-			RefreshToken     string `json:"refresh_token"`
-			ExpiresIn        int64  `json:"expires_in"`
-			Error            string `json:"error"`
-			ErrorDescription string `json:"error_description"`
-			Interval         int64  `json:"interval"`
+			AccessToken           string `json:"access_token"`
+			TokenType             string `json:"token_type"`
+			Scope                 string `json:"scope"`
+			RefreshToken          string `json:"refresh_token"`
+			ExpiresIn             int64  `json:"expires_in"`
+			RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"`
+			Error                 string `json:"error"`
+			ErrorDescription      string `json:"error_description"`
+			Interval              int64  `json:"interval"`
 		}
 		parseErr := json.Unmarshal(body, &tokenResp)
 		if parseErr != nil {
@@ -266,7 +270,14 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 			if tokenResp.RefreshToken != "" && plausibleToken(tokenResp.RefreshToken) {
 				refresh = tokenResp.RefreshToken
 			}
-			if err := storeOAuthTokenPair(secret.TokenDir, opts.Label, tokenResp.AccessToken, refresh, expiresAt); err != nil {
+			var refreshExpiresAt int64
+			if tokenResp.RefreshTokenExpiresIn > 0 {
+				refreshExpiresAt = time.Now().Unix() + tokenResp.RefreshTokenExpiresIn
+				status.RefreshTokenExpiresAt = refreshExpiresAt
+			}
+			if err := storeOAuthTokenPairMeta(secret.TokenDir, opts.Label, tokenResp.AccessToken, refresh, expiresAt, refreshExpiresAt, tokenPairMeta{
+				ClientID: secret.ClientID, TokenURL: secret.TokenURL, APIBase: secret.APIBase,
+			}); err != nil {
 				status.Status = "failed"
 				status.ErrorCode = "token_store_failed"
 				status.Error = "the access token could not be stored securely"
@@ -274,6 +285,9 @@ func runDevicePoll(opts devicePollOptions) (*OAuthStatus, error) {
 				return status, err
 			}
 			status.Status = "authorized"
+			// A fresh authorization clears any old reauthorization marker.
+			_ = os.Remove(journalPath(secret.TokenDir, opts.Label))
+			_ = os.Remove(filepath.Join(secret.StateDir, "token-"+opts.Label+".json"))
 			_ = saveOAuthStatus(publicPath, status)
 			// Remove the device code now that it has been exchanged.
 			secret.DeviceCode = ""
@@ -419,36 +433,170 @@ func storeOAuthToken(tokenDir, label, token string) error {
 	return writeFileAtomic(dest, []byte(token), 0o600)
 }
 
-// storeOAuthTokenPair stores an access token and, when GitHub issued one, the
-// refresh token and expiry metadata. All writes happen under a per-label file
-// lock so concurrent polls/refreshes cannot leave a half-replaced pair. The
-// previous access token stays in place until the replacement is durable.
-func storeOAuthTokenPair(tokenDir, label, token, refresh string, expiresAt int64) error {
+// tokenPairMeta is non-secret metadata needed to refresh a device-flow token
+// later. The token endpoint and public client ID are not credentials.
+type tokenPairMeta struct {
+	ClientID string `json:"client_id,omitempty"`
+	TokenURL string `json:"token_url,omitempty"`
+	APIBase  string `json:"api_base,omitempty"`
+}
+
+// tokenPair is the canonical, atomically replaced credential generation. The
+// legacy one-file-per-field paths are still written as mirrors for older
+// callers, but readers prefer this generation file.
+type tokenPair struct {
+	Version          int    `json:"version"`
+	Label            string `json:"label"`
+	Generation       int64  `json:"generation"`
+	AccessToken      string `json:"access_token"`
+	RefreshToken     string `json:"refresh_token,omitempty"`
+	ExpiresAt        int64  `json:"expires_at,omitempty"`
+	RefreshExpiresAt int64  `json:"refresh_token_expires_at,omitempty"`
+	ClientID         string `json:"client_id,omitempty"`
+	TokenURL         string `json:"token_url,omitempty"`
+	APIBase          string `json:"api_base,omitempty"`
+}
+
+func tokenPairPath(tokenDir, label string) string {
+	return filepath.Join(tokenDir, label+".pair")
+}
+
+func acquireTokenLock(tokenDir, label string) (func(), error) {
 	if err := prepareTokenDir(tokenDir); err != nil {
-		return err
+		return nil, err
 	}
 	lockPath := filepath.Join(tokenDir, "."+label+".lock")
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := lock.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = lock.Close()
+		return nil, fmt.Errorf("token lock is not a regular file")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}, nil
+}
+
+func readTokenPair(tokenDir, label string) (*tokenPair, error) {
+	p := tokenPairPath(tokenDir, label)
+	info, err := os.Lstat(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, os.ErrNotExist
+		}
+		return nil, fmt.Errorf("token pair is not readable: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("token pair must be a private regular file")
+	}
+	if info.Size() > 16*1024 {
+		return nil, fmt.Errorf("token pair is larger than 16 KiB")
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var pair tokenPair
+	if err := json.Unmarshal(raw, &pair); err != nil {
+		return nil, fmt.Errorf("token pair is malformed")
+	}
+	if pair.Version != 1 || !plausibleToken(pair.AccessToken) {
+		return nil, fmt.Errorf("token pair is malformed")
+	}
+	if pair.RefreshToken != "" && !plausibleToken(pair.RefreshToken) {
+		return nil, fmt.Errorf("refresh token in pair is malformed")
+	}
+	return &pair, nil
+}
+
+func readLegacyPrivate(path string, max int64) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("credential metadata is not a private regular file")
+	}
+	if info.Size() > max {
+		return "", fmt.Errorf("credential metadata is too large")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+// storeOAuthTokenPair preserves the original helper signature for tests and
+// non-expiring grants.
+func storeOAuthTokenPair(tokenDir, label, token, refresh string, expiresAt int64) error {
+	return storeOAuthTokenPairMeta(tokenDir, label, token, refresh, expiresAt, 0, tokenPairMeta{})
+}
+
+// storeOAuthTokenPairMeta stores an access token, refresh token and both
+// expiry timestamps under a per-label file lock. The canonical generation file
+// is written first; the legacy mirrors follow. A crash leaves a complete new
+// generation, never a half-updated pair.
+func storeOAuthTokenPairMeta(tokenDir, label, token, refresh string, expiresAt, refreshExpiresAt int64, meta tokenPairMeta) error {
+	release, err := acquireTokenLock(tokenDir, label)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
+	defer release()
+	return storeOAuthTokenPairLocked(tokenDir, label, token, refresh, expiresAt, refreshExpiresAt, meta)
+}
+
+func storeOAuthTokenPairLocked(tokenDir, label, token, refresh string, expiresAt, refreshExpiresAt int64, meta tokenPairMeta) error {
+	if !plausibleToken(token) {
+		return fmt.Errorf("access token is not plausible")
 	}
-	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	if refresh != "" && !plausibleToken(refresh) {
+		return fmt.Errorf("refresh token is not plausible")
+	}
 	dest := filepath.Join(tokenDir, label)
 	refreshDest := dest + ".refresh"
 	expiresDest := dest + ".expires"
-	for _, p := range []string{dest, refreshDest, expiresDest} {
+	refreshExpiresDest := dest + ".refresh.expires"
+	pairDest := tokenPairPath(tokenDir, label)
+	for _, p := range []string{dest, refreshDest, expiresDest, refreshExpiresDest, pairDest} {
 		if err := regularOrMissing(p); err != nil {
 			return err
 		}
+	}
+	var generation int64 = 1
+	if old, err := readTokenPair(tokenDir, label); err == nil {
+		generation = old.Generation + 1
+		if meta.ClientID == "" {
+			meta.ClientID = old.ClientID
+		}
+		if meta.TokenURL == "" {
+			meta.TokenURL = old.TokenURL
+		}
+		if meta.APIBase == "" {
+			meta.APIBase = old.APIBase
+		}
+	}
+	pair := &tokenPair{
+		Version: 1, Label: label, Generation: generation, AccessToken: token,
+		RefreshToken: refresh, ExpiresAt: expiresAt, RefreshExpiresAt: refreshExpiresAt,
+		ClientID: meta.ClientID, TokenURL: meta.TokenURL, APIBase: meta.APIBase,
+	}
+	if err := writeJSONAtomic(pairDest, pair, 0o600); err != nil {
+		return err
 	}
 	if refresh != "" {
 		if err := writeFileAtomic(refreshDest, []byte(refresh), 0o600); err != nil {
 			return err
 		}
+	} else {
+		_ = os.Remove(refreshDest)
 	}
 	if expiresAt > 0 {
 		if err := writeFileAtomic(expiresDest, []byte(fmt.Sprintf("%d\n", expiresAt)), 0o600); err != nil {
@@ -456,6 +604,13 @@ func storeOAuthTokenPair(tokenDir, label, token, refresh string, expiresAt int64
 		}
 	} else {
 		_ = os.Remove(expiresDest)
+	}
+	if refreshExpiresAt > 0 {
+		if err := writeFileAtomic(refreshExpiresDest, []byte(fmt.Sprintf("%d\n", refreshExpiresAt)), 0o600); err != nil {
+			return err
+		}
+	} else {
+		_ = os.Remove(refreshExpiresDest)
 	}
 	return writeFileAtomic(dest, []byte(token), 0o600)
 }

@@ -222,6 +222,21 @@ persistent brain state default. Second audit pass fixed GT-178..GT-184:
 persistent worker state flag, per-account duplicate lock, exact workflow run
 matching, strict expiry metadata, canonical apply protection, candidate
 validation, corrupt-LKG rollback handling, CLI apply gating and lock races.
-Remaining gaps: real GitHub, OpenWrt/QEMU or hardware verification, per-core
-adapters, multi-path connectivity manager and cross-process apply locking
-(O-107).
+Remaining gaps from that pass: real GitHub, OpenWrt/QEMU or hardware
+verification, per-core adapters, multi-path connectivity manager and
+cross-process apply locking (O-107).
+
+## 2026-12-17 post-11ba202 follow-up
+
+Implemented and locally verified: OAuth App device flow with `offline_access`
+and real refresh-token rotation (crash journal, both expiries, reauth on
+invalid grant, periodic supervised refresh updating `GT_TOKENS_JSON`); strict
+workflow verification with unique `operation_id` and pre-dispatch run snapshot;
+explicit multi-path GitHub transport with direct/trusted-proxy/VPN/interface and
+IPv4/IPv6 paths, scoring/hysteresis/cooldown and failover tests; zgz-brain
+staged candidate validation, genuine timed confirmation window with repeated
+health checks, persistent pending journal and recovery, parent-permission
+preservation, symlink-parent rejection and cross-process `flock` (closes
+O-107). Core adapters remain O-102 (not implemented; binaries unavailable), real
+GitHub remains O-101, router/QEMU/hardware remains O-104, live paths remain
+O-103 partial.

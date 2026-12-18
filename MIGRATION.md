@@ -32,8 +32,12 @@ missing entirely, `zgz-brain` uses the same safe defaults.
 - `prebuilt/<arch>/zgz-brain` is installed only when the build produced it
   (`build/build-zgz-brain.sh <arch>`). On targets without a stable Rust musl
   target the binary is omitted and the package, UI and backend keep working.
-- Uninstall/upgrade does not touch user data outside the package; runtime state
-  lives in `/var/run/zirgozar-brain` (tmpfs) by default.
+- Uninstall/upgrade does not touch user data outside the package; persistent
+  LKG/safety state lives in `/etc/zirgozar/brain-state` by default
+  (`brain.state_dir` overrides it). Pending apply journals and the cross-process
+  apply lock also live there. Old tmpfs `/var/run/zirgozar-brain` files are not
+  migrated automatically because tmpfs does not survive reboot; a snapshot
+  saved earlier with `snapshot --out` can be restored explicitly.
 
 ## Migrating a future/legacy state file
 
@@ -43,6 +47,12 @@ missing entirely, `zgz-brain` uses the same safe defaults.
   probes unless explicitly invoked).
 - `zgz-brain reset` clears learned state (classifier, bandit, tuner, change
   detector) while preserving safe mode and LKG/rollback history.
+- `brain.apply_enabled=1` uses a separate staged candidate (`<config>.candidate`),
+  a persistent pending journal in the state directory, a genuine timed
+  confirmation window (`lkg_window_secs`, default 180) with repeated health
+  checks, and a cross-process `flock` (`.apply.lock`). A crash/reboot with an
+  unconfirmed journal is recovered by restoring the verified previous baseline
+  before the next probe or apply.
 - `zgz-brain export` produces a redacted JSON document; it cannot be imported
   into `export` yet (import is a future additive feature).
 

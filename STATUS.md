@@ -120,4 +120,27 @@ Last verified local commit before this change set: `d685df5`.
 - Not run: OpenWrt/QEMU, physical router, live GitHub OAuth or provisioning,
   live ISP probes, `cargo audit`/`cargo deny`, `actionlint`, `gitleaks`,
   `shellcheck` (tools not installed). See `docs/BUG_LEDGER.md` open items
-  O-101..O-107.
+  O-101..O-110.
+
+## Post-11ba202 verification — 2026-12-17
+
+- `zgz-brain`: `cargo fmt --check`, `cargo clippy --locked --offline
+  --all-targets -- -D warnings`, `cargo test --locked --offline` pass: **129
+  library tests + 14 CLI tests**, including staged validation, timed 180 s
+  confirmation with fake clock, journal crash recovery, LKG write failure,
+  parent-permission preservation, symlink rejection and a two-real-process
+  cross-process lock test.
+- `tools/gtprovision`: `gofmt -l .` clean, `go vet ./...`, `go test -race
+  -count=1 ./...` pass, including real refresh rotation/replay rejection,
+  refresh crash journal/expiry/symlink cases, strict workflow event and
+  pre-existing-run rejection with unique `operation_id`, loopback TLS/CONNECT
+  proxy path tests, hysteresis/cooldown and API-client failover. Temporary
+  refresh network/5xx failures stay retryable and do not force reauth.
+- `contrib/github-tunnel-proxy`: `npm run check` pass; full `npm test`
+  **115/115** pass. A focused rerun after the final installer/refresh-loop edit
+  (`rotate.test.mjs`, `rotate-hardening.test.mjs`, `policy.test.mjs`) passed
+  **55/55**. Full repository `sh test/run.sh` passed with **EXIT=0** (all
+  suites; 19 min 12 s on this runner). No real OAuth App/account/run,
+  OpenWrt/QEMU/procd, live router interfaces or hardware were available. Core
+  adapters remain O-102 NOT IMPLEMENTED; GitHub App installation-token
+  architecture remains O-109.

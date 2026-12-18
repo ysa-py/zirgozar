@@ -5,8 +5,8 @@
 use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_zgz-brain")
@@ -408,6 +408,99 @@ fn safe_mode_persists_and_reset_keeps_safety() {
     // Reset clears learned state but never clears safe mode.
     assert!(stext2.contains("\"safe_mode\":true"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn concurrent_apply_processes_are_serialized_by_the_cross_process_lock() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("applylock");
+        let live = dir.join("desync.conf");
+        std::fs::write(&live, "original\n").unwrap();
+        let lkg = dir.join("desync.conf.lkg");
+        let marker = dir.join("validated.marker");
+        let write_script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let validate = write_script(
+            "validate.sh",
+            &format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+        );
+        let apply = write_script("apply.sh", "#!/bin/sh\nsleep 2\nexit 0\n");
+        let health = write_script("health.sh", "#!/bin/sh\nexit 0\n");
+        let rollback = write_script("rollback.sh", "#!/bin/sh\nexit 0\n");
+        let cfg = write_config(
+            &dir,
+            &format!(
+                "config brain 'brain'\n\toption enabled '1'\n\toption safe_mode '0'\n\toption apply_enabled '1'\n\toption lkg_window_secs '1'\n\toption apply_timeout_ms '5000'\n\toption apply_config_path '{}'\n\toption apply_lkg_path '{}'\n\toption apply_validate_cmd '{}'\n\toption apply_apply_cmd '{}'\n\toption apply_health_cmd '{}'\n\toption apply_rollback_cmd '{}'\n",
+                live.display(),
+                lkg.display(),
+                validate.display(),
+                apply.display(),
+                health.display(),
+                rollback.display()
+            ),
+        );
+        let state = dir.join("state");
+        let base_args = |cmd: &str| {
+            vec![
+                cmd.to_string(),
+                "--json".into(),
+                "--config".into(),
+                cfg.to_string_lossy().to_string(),
+                "--state-dir".into(),
+                state.to_string_lossy().to_string(),
+            ]
+        };
+        let first = Command::new(bin())
+            .args(base_args("apply"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The validation marker proves the first process holds the lock.
+        let started = Instant::now();
+        while !marker.exists() && started.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists(), "first apply never reached validation");
+        let second = Command::new(bin())
+            .args(base_args("apply"))
+            .output()
+            .unwrap();
+        let second_text = String::from_utf8_lossy(&second.stdout);
+        assert!(
+            second.status.success(),
+            "{}",
+            String::from_utf8_lossy(&second.stderr)
+        );
+        assert!(
+            second_text.contains("\"result\":\"safety_blocked\""),
+            "second apply was not blocked: {second_text}"
+        );
+        assert!(!second_text.contains("\"committed\":true"), "{second_text}");
+        let first_out = first.wait_with_output().unwrap();
+        let first_text = String::from_utf8_lossy(&first_out.stdout);
+        assert!(
+            first_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&first_out.stderr)
+        );
+        // With a 1 s window and a 2 s apply command, repeated checks cannot
+        // pass; the first transaction must roll back instead of committing.
+        assert!(
+            first_text.contains("\"result\":\"rolled_back\"")
+                || first_text.contains("\"result\":\"rollback_failed\""),
+            "first apply result was unexpected: {first_text}"
+        );
+        assert_eq!(std::fs::read_to_string(&live).unwrap(), "original\n");
+        assert!(!state.join("apply-pending.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]

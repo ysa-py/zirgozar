@@ -2,7 +2,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,9 +167,33 @@ func runProvision(opts provisionOptions) (*State, error) {
 	_ = saveState(path, st)
 
 	token, err := readTokenFile(opts.TokenFile)
+	if errors.Is(err, errTokenExpired) {
+		// The stored expiring token may still have a valid refresh grant. Use
+		// the official device-flow refresh transaction, then re-read the
+		// canonical generation. A failed refresh keeps REAUTHORIZATION_REQUIRED.
+		rs, refreshErr := runTokenRefresh(tokenRefreshOptions{
+			Label: opts.Label, TokenDir: filepath.Dir(opts.TokenFile),
+			StateDir: opts.StateDir, APIBase: opts.APIBase,
+		})
+		if refreshErr == nil {
+			token, err = readTokenFile(opts.TokenFile)
+		} else {
+			msg := oneLine(redact(refreshErr.Error(), ""))
+			if errors.Is(refreshErr, errReauthRequired) {
+				return failState(st, path, "token", "token_expired", msg), errTokenExpired
+			}
+			// A bounded network/rate-limit failure is not an authentication
+			// failure. Keep its classified code so the caller can retry later.
+			code := "token_refresh_failed"
+			if rs != nil && rs.ErrorCode != "" {
+				code = rs.ErrorCode
+			}
+			return failState(st, path, "token", code, msg), refreshErr
+		}
+	}
 	if err != nil {
 		msg := oneLine(redact(err.Error(), ""))
-		if errors.Is(err, errTokenExpired) {
+		if errors.Is(err, errTokenExpired) || errors.Is(err, errReauthRequired) {
 			return failState(st, path, "token", "token_expired", msg), err
 		}
 		return failState(st, path, "token", "token_file_invalid", msg), err
@@ -353,56 +379,9 @@ func runProvision(opts provisionOptions) (*State, error) {
 	// 4. Repository secret: one account per repository, sealed for GitHub.
 	st.Step = "secret"
 	_ = saveState(path, st)
-	status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/public-key", nil, true)
-	if err != nil {
+	if err := updateRepoSecret(api, ownerEsc, repoEsc, opts.Label, token); err != nil {
 		code, msg := apiErrorCode(err)
 		return failState(st, path, "secret", code, msg), err
-	}
-	if status != 200 {
-		ae := apiFailure("secret", status, body)
-		return failState(st, path, "secret", ae.Code, ae.Message), ae
-	}
-	var publicKey struct {
-		KeyID string `json:"key_id"`
-		Key   string `json:"key"`
-	}
-	if err := json.Unmarshal(body, &publicKey); err != nil || publicKey.KeyID == "" || publicKey.Key == "" {
-		return failState(st, path, "secret", "github_api_error", "GitHub returned an unexpected Actions public key"), fmt.Errorf("invalid public key response")
-	}
-	recipient, err := encodePublicKey(publicKey.Key)
-	if err != nil {
-		return failState(st, path, "secret", "github_api_error", err.Error()), err
-	}
-	secretValue, err := json.Marshal(map[string]string{opts.Label: token})
-	if err != nil {
-		return failState(st, path, "secret", "request_encode_failed", "cannot encode the account secret"), err
-	}
-	sealed, err := sealSecret(recipient, secretValue)
-	if err != nil {
-		return failState(st, path, "secret", "seal_failed", "cannot encrypt the account secret"), err
-	}
-	secretBody := map[string]string{
-		"encrypted_value": base64.StdEncoding.EncodeToString(sealed),
-		"key_id":          publicKey.KeyID,
-	}
-	status, body, _, err = api.do("PUT", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/GT_TOKENS_JSON", secretBody, false)
-	if err != nil {
-		code, msg := apiErrorCode(err)
-		return failState(st, path, "secret", code, msg), err
-	}
-	if status != 201 && status != 204 {
-		ae := apiFailure("secret", status, body)
-		return failState(st, path, "secret", ae.Code, ae.Message), ae
-	}
-	// Verify the secret exists without reading (GitHub never returns its value).
-	status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/GT_TOKENS_JSON", nil, true)
-	if err != nil {
-		code, msg := apiErrorCode(err)
-		return failState(st, path, "secret", code, msg), err
-	}
-	if status != 200 {
-		ae := apiFailure("secret", status, body)
-		return failState(st, path, "secret", ae.Code, ae.Message), ae
 	}
 	st.SecretConfigured = true
 	st.State = StateSecretVerified
@@ -719,17 +698,52 @@ func findWorkflow(api *apiClient, ownerEsc, repoEsc, path string) (int64, string
 	return 0, "", nil
 }
 
-// verifyWorkflow dispatches a dry-run workflow and waits for that exact run to
-// complete. It returns the run ID (also when it times out, so the caller can
-// preserve it), the conclusion, and whether the wait timed out. Only a
-// completed run with conclusion "success" on the expected branch is accepted.
+type workflowRun struct {
+	ID           int64  `json:"id"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	CreatedAt    string `json:"created_at"`
+	HeadBranch   string `json:"head_branch"`
+	HeadSHA      string `json:"head_sha"`
+	Event        string `json:"event"`
+	DisplayTitle string `json:"display_title"`
+}
+
+func listWorkflowRuns(api *apiClient, runsPath string) ([]workflowRun, error) {
+	status, body, _, err := api.do("GET", runsPath, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if status != 200 {
+		return nil, apiFailure("verification", status, body)
+	}
+	var runs struct {
+		WorkflowRuns []workflowRun `json:"workflow_runs"`
+	}
+	if err := json.Unmarshal(body, &runs); err != nil {
+		return nil, &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected workflow run list"}
+	}
+	return runs.WorkflowRuns, nil
+}
+
+func newOperationID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// verifyWorkflow dispatches a dry-run workflow and waits for the exact run of
+// this verification operation to complete. A run is accepted only when it is
+// new (not in the pre-dispatch snapshot), has the unique operation ID in its
+// run title, uses the exact workflow_dispatch event, target branch and target
+// commit SHA, has a readable timestamp inside this operation's window, is
+// completed and concluded "success".
 func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, branch string, timeout time.Duration) (int64, string, bool, error) {
 	if timeout <= 0 {
 		timeout = 90 * time.Second
 	}
-	// Pin verification to the current commit of the target branch. A run on
-	// another branch, another commit or with an unreadable timestamp is never
-	// accepted as verification of this provisioning operation.
 	status, body, _, err := api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/branches/"+escapePath(branch), nil, true)
 	if err != nil {
 		return 0, "", false, err
@@ -746,11 +760,28 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 		return 0, "", false, &apiError{Code: "github_api_error", Message: "GitHub did not report the target branch commit"}
 	}
 	expectedSHA := branchInfo.Commit.SHA
+	operationID, err := newOperationID()
+	if err != nil {
+		return 0, "", false, &apiError{Code: "verification_failed", Message: "cannot create a verification operation ID"}
+	}
+	expectedTitle := "GitHub Tunnel rotation [" + operationID + "]"
+	runsPath := fmt.Sprintf("/repos/%s/%s/actions/workflows/%d/runs?event=workflow_dispatch&per_page=30", ownerEsc, repoEsc, workflowID)
+	preRuns, err := listWorkflowRuns(api, runsPath)
+	if err != nil {
+		return 0, "", false, err
+	}
+	preExisting := make(map[int64]bool, len(preRuns))
+	for _, run := range preRuns {
+		preExisting[run.ID] = true
+	}
 	started := time.Now().Add(-5 * time.Second)
 	dispatchPath := fmt.Sprintf("/repos/%s/%s/actions/workflows/%d/dispatches", ownerEsc, repoEsc, workflowID)
 	status, body, _, err = api.do("POST", dispatchPath, map[string]any{
-		"ref":    branch,
-		"inputs": map[string]string{"dry_run": "true"},
+		"ref": branch,
+		"inputs": map[string]string{
+			"dry_run":      "true",
+			"operation_id": operationID,
+		},
 	}, false)
 	if err != nil {
 		return 0, "", false, err
@@ -766,38 +797,24 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 			interval = 100 * time.Millisecond
 		}
 	}
-	runsPath := fmt.Sprintf("/repos/%s/%s/actions/workflows/%d/runs?event=workflow_dispatch&per_page=10", ownerEsc, repoEsc, workflowID)
 	var lastRunID int64
 	for {
-		status, body, _, err = api.do("GET", runsPath, nil, true)
+		runs, err := listWorkflowRuns(api, runsPath)
 		if err != nil {
 			return lastRunID, "", false, err
 		}
-		if status != 200 {
-			return lastRunID, "", false, apiFailure("verification", status, body)
-		}
-		var runs struct {
-			WorkflowRuns []struct {
-				ID           int64  `json:"id"`
-				Status       string `json:"status"`
-				Conclusion   string `json:"conclusion"`
-				CreatedAt    string `json:"created_at"`
-				HeadBranch   string `json:"head_branch"`
-				HeadSHA      string `json:"head_sha"`
-				Event        string `json:"event"`
-				DisplayTitle string `json:"display_title"`
-			} `json:"workflow_runs"`
-		}
-		if err := json.Unmarshal(body, &runs); err != nil {
-			return lastRunID, "", false, &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected workflow run list"}
-		}
-		for _, run := range runs.WorkflowRuns {
+		for _, run := range runs {
+			if preExisting[run.ID] || run.ID <= 0 {
+				continue
+			}
 			created, parseErr := time.Parse(time.RFC3339, run.CreatedAt)
 			if parseErr != nil || created.Before(started) {
 				continue
 			}
-			// Match the exact branch, commit and event, not just the workflow.
-			if run.HeadBranch != branch || run.HeadSHA != expectedSHA || (run.Event != "" && run.Event != "workflow_dispatch") {
+			if run.Event != "workflow_dispatch" {
+				continue
+			}
+			if run.HeadBranch != branch || run.HeadSHA != expectedSHA || run.DisplayTitle != expectedTitle {
 				continue
 			}
 			lastRunID = run.ID
@@ -814,4 +831,56 @@ func verifyWorkflow(api *apiClient, ownerEsc, repoEsc string, workflowID int64, 
 		}
 		time.Sleep(interval)
 	}
+}
+
+// updateRepoSecret seals the access-token map for GT_TOKENS_JSON and verifies
+// that GitHub reports the secret. Refresh tokens are never written to a
+// repository secret.
+func updateRepoSecret(api *apiClient, ownerEsc, repoEsc, label, token string) error {
+	step := "secret"
+	status, body, _, err := api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/public-key", nil, true)
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return apiFailure(step, status, body)
+	}
+	var publicKey struct {
+		KeyID string `json:"key_id"`
+		Key   string `json:"key"`
+	}
+	if err := json.Unmarshal(body, &publicKey); err != nil || publicKey.KeyID == "" || publicKey.Key == "" {
+		return &apiError{Code: "github_api_error", Message: "GitHub returned an unexpected Actions public key"}
+	}
+	recipient, err := encodePublicKey(publicKey.Key)
+	if err != nil {
+		return &apiError{Code: "github_api_error", Message: err.Error()}
+	}
+	secretValue, err := json.Marshal(map[string]string{label: token})
+	if err != nil {
+		return &apiError{Code: "request_encode_failed", Message: "cannot encode the account secret"}
+	}
+	sealed, err := sealSecret(recipient, secretValue)
+	if err != nil {
+		return &apiError{Code: "seal_failed", Message: "cannot encrypt the account secret"}
+	}
+	secretBody := map[string]string{
+		"encrypted_value": base64.StdEncoding.EncodeToString(sealed),
+		"key_id":          publicKey.KeyID,
+	}
+	status, body, _, err = api.do("PUT", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/GT_TOKENS_JSON", secretBody, false)
+	if err != nil {
+		return err
+	}
+	if status != 201 && status != 204 {
+		return apiFailure(step, status, body)
+	}
+	status, body, _, err = api.do("GET", "/repos/"+ownerEsc+"/"+repoEsc+"/actions/secrets/GT_TOKENS_JSON", nil, true)
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return apiFailure(step, status, body)
+	}
+	return nil
 }

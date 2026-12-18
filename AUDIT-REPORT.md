@@ -75,7 +75,29 @@ keys `geo_sign_key`, `geoip_sig_url` and `geosite_sig_url` (all empty by
 default) were added to the inventory; existing items remain unchanged.
 
 
-## Follow-up audit — 2026-12-17
+## Follow-up audit — 2026-12-17 (post-11ba202)
+
+Findings GT-185..GT-191 are added in `docs/BUG_LEDGER.md` (GT-167..GT-184
+from the earlier pass remain). New locally verified work: real OAuth App
+device-flow refresh and expiry handling, strict workflow run correlation with
+`operation_id`, explicit multi-path GitHub transport, genuinely staged and
+timed 180 s LKG apply with persistent journal/recovery, parent-permission and
+symlink safety, and cross-process apply locking (O-107 closed). Verification
+levels:
+
+- Verified by local execution on the host: Go race tests (mock GitHub and
+  loopback TLS/CONNECT paths), Rust unit + CLI tests including two real
+  `zgz-brain apply` processes, Node syntax/runner/LuCI tests.
+- Verified by source inspection: procd periodic refresh loop (syntax checked),
+  documentation/implementation consistency.
+- Blocked / not checked: real GitHub OAuth App/account/run (O-101), real router
+  interfaces/VPN/live GitHub paths (O-103 partial), OpenWrt/QEMU or physical
+  hardware (O-104), live ISP/DPI measurement (O-105), per-core adapters
+  (O-102 still not implemented), security scanners not installed (O-106), old
+  tmpfs state migration (O-108), GitHub App installation-token architecture
+  (O-109).
+
+## Earlier follow-up audit — 2026-12-17
 
 Findings GT-167..GT-184 and open items O-101..O-107 are recorded in
 `docs/BUG_LEDGER.md`. Summary of verification levels:

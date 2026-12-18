@@ -1,13 +1,18 @@
 # zgz-gt-provision — GitHub Tunnel account onboarding helper
 
 `zgz-gt-provision` is the small Go helper behind the LuCI **Connect GitHub
-account** and **automatic provisioning** flow. It has two jobs:
+account** and **automatic provisioning** flow. It has three jobs:
 
-1. **OAuth device flow** (official GitHub flow, public client ID only, no client
-   secret on the router): request a device code, show `user_code` and
+1. **OAuth App device flow** (official GitHub flow, public client ID only, no
+   client secret on the router): request the device code with
+   `repo workflow offline_access`, show `user_code` and
    `https://github.com/login/device`, poll until the account owner approves, and
-   store the access token in `/etc/zirgozar/gt-tokens/<label>` with mode `0600`
-   (directory `0700`, atomic rename).
+   store the access token, rotating refresh token and both expiry timestamps in
+   `/etc/zirgozar/gt-tokens/<label>.pair` (canonical versioned generation, mode
+   `0600`) plus legacy mirror files. `refresh` performs the official
+   device-flow refresh grant (client ID + refresh token, no client secret),
+   writes a crash journal before the exchange, atomically replaces the pair,
+   and reports `reauth_required` for expired/revoked/rotated grants.
 2. **Idempotent repository provisioning** through the GitHub REST API:
    validate the token with `GET /user`, create a private repository (or reuse an
    existing one), deploy only `.github/workflows/gt-rotate-dispatch.yml` and
@@ -30,7 +35,24 @@ zgz-gt-provision device-start -label alpha -client-id <public-client-id> \
   -rotator /usr/share/zirgozar/gt-provision/gh-account-rotator.mjs
 zgz-gt-provision device-poll  -label alpha -state-dir /etc/zirgozar/gt-provision
 zgz-gt-provision provision -label alpha -token-file /etc/zirgozar/gt-tokens/alpha ...
+zgz-gt-provision refresh -label alpha -state-dir /etc/zirgozar/gt-provision \
+  -token-dir /etc/zirgozar/gt-tokens -update-secret
+zgz-gt-provision connectivity   # probes explicit GT_PATHS_JSON paths, prints status
 ```
+
+Verification dispatches `dry_run=true` with a unique 32-hex `operation_id`
+input and requires the run title `GitHub Tunnel rotation [operation_id]`, exact
+`workflow_dispatch` event (empty/wrong events are rejected), exact branch and
+commit SHA, a valid timestamp after the dispatch, a new run ID not present in
+the pre-dispatch snapshot, `completed` status and conclusion `success`.
+
+`GT_PATHS_JSON` (optional UCI `github_paths_json`) accepts an explicit array of
+trusted paths: `direct`, `proxy` (explicit HTTP/HTTPS proxy URL), `vpn` or
+`interface` (explicit interface name), optional address family `4`/`6`, priority
+and authorized `https://` probe URL. The manager distinguishes DNS, TCP, TLS,
+HTTP, authentication, rate-limit and remote-endpoint failures, uses bounded
+scores with cooldown/hysteresis to avoid flapping, redacts proxy credentials and
+never disables TLS verification or inserts a public proxy.
 
 The router backend runs these in the detached, lock-protected
 `gt-provision.sh` worker; rpcd returns immediately.
@@ -42,8 +64,12 @@ The router backend runs these in the detached, lock-protected
   repository secret value.
 * The pending device code lives only in `oauth-<label>.secret.json` (mode `0600`)
   and is removed after the exchange.
-* Tokens are read by the helper from the mode-0600 token file, never passed on
-  argv, never printed and never put in a URL.
+* Tokens are read by the helper from mode-0600 files, never passed on argv,
+  never printed and never put in a URL. Public refresh status is written to
+  `token-<label>.json` without token material. Refresh tokens are never placed
+  in the Actions repository secret; after a refresh `-update-secret` replaces
+  `GT_TOKENS_JSON` with the fresh access token so scheduled runs never depend
+  on an expired secret.
 * Errors are classified (`network_dns`, `network_tcp`, `network_tls`,
   `invalid_token`, `github_rate_limited`, `missing_permission_<scope>`, ...)
   and redacted before they reach the state file.

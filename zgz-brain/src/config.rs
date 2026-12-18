@@ -110,6 +110,7 @@ impl BrainConfig {
     }
 
     pub fn apply_config(&self) -> crate::apply::ApplyConfig {
+        let base = self.state_dir.trim_end_matches('/');
         crate::apply::ApplyConfig {
             config_path: self.apply_config_path.clone(),
             lkg_path: self.apply_lkg_path.clone(),
@@ -118,6 +119,11 @@ impl BrainConfig {
             health_cmd: self.apply_health_cmd.clone(),
             rollback_cmd: self.apply_rollback_cmd.clone(),
             timeout_ms: self.apply_timeout_ms.clamp(200, 30_000),
+            confirm_window_secs: self.lkg_window_secs.clamp(1, 3600),
+            confirm_interval_secs: 30,
+            lock_path: format!("{base}/apply.lock"),
+            journal_path: format!("{base}/apply-pending.json"),
+            lock_wait_ms: 250,
         }
     }
 

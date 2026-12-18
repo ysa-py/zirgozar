@@ -21,6 +21,42 @@ See the [complete release archive](https://github.com/dreamboxone/zirgozar/relea
 
 
 
+### Unreleased follow-up — token refresh, strict run correlation, connectivity and timed LKG (2026-12-17, post-11ba202)
+
+- feat(gtprovision): OAuth App device flow now requests `repo workflow offline_access`
+  and stores an atomic versioned access/refresh token generation plus both expiry
+  timestamps. New `refresh` command performs the official device-flow refresh
+  grant (client ID + refresh token, no client secret) under a per-account lock,
+  uses a pre-exchange crash journal, rotates the refresh token, records the new
+  lifetime and reports `reauth_required` for expired/revoked/replayed grants.
+  `provision` refreshes an expired stored token; `refresh-worker`, boot `resume`
+  and a supervised periodic `refresh-loop` update `GT_TOKENS_JSON` with fresh
+  access tokens (refresh tokens never enter repository secrets).
+- fix(gtprovision): workflow verification now rejects empty/wrong events, pins
+  the exact branch and commit, ignores runs that existed before dispatch and
+  requires a unique `operation_id` embedded in the run title from the updated
+  workflow (`run-name`).
+- feat(gtprovision): optional explicit multi-path GitHub transport
+  (`github_paths_json` / `GT_PATHS_JSON`) for direct HTTPS, trusted HTTP(S)
+  proxy, VPN/interface and IPv4/IPv6 paths, with bounded scoring, cooldown and
+  hysteresis, DNS/TCP/TLS/HTTP/auth/rate-limit classification, credential
+  redaction and failover; no automatic public proxy and no TLS verification
+  bypass. New `connectivity` command prints path status.
+- fix(zgz-brain): candidate config is staged in `<config>.candidate` and
+  validated there while live config stays unchanged (validator gets the staged
+  path as argv[1] and `ZGZ_CANDIDATE`); activation is atomic. Apply now runs a
+  genuine timed confirmation window (`lkg_window_secs`, default 180 s) with
+  repeated independent health checks, a persistent pending journal with
+  startup/crash recovery, verified new-LKG durability before commit, refusal
+  of a missing baseline, and safe mode on unverified rollback.
+- fix(zgz-brain): atomic writes preserve existing parent-directory permissions,
+  reject symlinked parents/destinations, and no longer chmod arbitrary core
+  config directories. Added cross-process `flock` apply lock (closes O-107)
+  with a two-process CLI regression test.
+- docs: corrected `MIGRATION.md` to the persistent
+  `/etc/zirgozar/brain-state` default and documented the new apply, refresh,
+  verification and connectivity behavior.
+
 ### Unreleased follow-up — provisioning verification and brain apply loop (2026-12-17)
 
 - fix(gtprovision): provisioning no longer reports success when the workflow is

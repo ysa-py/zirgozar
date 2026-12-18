@@ -1,21 +1,26 @@
 //! Real staged configuration apply with Last-Known-Good (LKG) backup,
-//! independent health verification and verified rollback.
+//! a genuine timed confirmation window, persistent pending journal, verified
+//! rollback and a cross-process apply lock.
 //!
-//! This module is the operational path behind `brain.apply_enabled=1`. It is
-//! disabled by default and refuses protected management paths (UCI config,
-//! init scripts, firewall/DNS/dropbear configuration), so an adaptive change
-//! can never take away LAN, SSH or LuCI access. Every external command is
-//! executed directly (no shell), with an absolute path and a bounded timeout.
+//! The adaptive engine must never write management paths (UCI config, init
+//! scripts, firewall, DNS, SSH/dropbear, provisioning tokens). Candidate
+//! configuration is staged in a separate same-filesystem file, validated there
+//! while the live configuration is still unchanged, then activated atomically.
+//! The pending journal survives a daemon/CLI crash or router reboot.
 
+use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::json::{self, Value};
 use crate::safety::{LkgState, Safety, SafetyError};
+use crate::sha256;
 use crate::tuner::{DesyncParams, Tuner};
 
-/// Paths the adaptive engine must never write. These carry management access
-/// (UCI, init, firewall, DNS, SSH) and are not part of an experiment.
+/// Paths the adaptive engine must never write.
 pub const PROTECTED_PREFIXES: [&str; 16] = [
     "/etc/config/",
     "/etc/init.d/",
@@ -44,6 +49,16 @@ pub struct ApplyConfig {
     pub health_cmd: String,
     pub rollback_cmd: String,
     pub timeout_ms: u64,
+    /// Genuine timed confirmation window (default 180 seconds).
+    pub confirm_window_secs: u64,
+    /// Time between independent health checks inside the window.
+    pub confirm_interval_secs: u64,
+    /// Cross-process lock path; empty derives it beside the active config.
+    pub lock_path: String,
+    /// Persistent pending-transaction journal; empty derives it beside LKG.
+    pub journal_path: String,
+    /// Bounded wait to acquire the cross-process lock before failing closed.
+    pub lock_wait_ms: u64,
 }
 
 impl Default for ApplyConfig {
@@ -56,13 +71,15 @@ impl Default for ApplyConfig {
             health_cmd: String::new(),
             rollback_cmd: String::new(),
             timeout_ms: 5000,
+            confirm_window_secs: 180,
+            confirm_interval_secs: 30,
+            lock_path: String::new(),
+            journal_path: String::new(),
+            lock_wait_ms: 250,
         }
     }
 }
 
-/// Accept only a canonical absolute path. Repeated slashes, `.` segments,
-/// trailing slashes and `..` are rejected so a protected path cannot be
-/// disguised as `/etc//config/...` or `/etc/./config/...`.
 fn valid_path(path: &str) -> bool {
     if !path.starts_with('/')
         || path.len() > 200
@@ -90,21 +107,8 @@ pub fn is_protected(path: &str) -> bool {
 }
 
 impl ApplyConfig {
-    /// Every required field is present and every configured path is safe.
     pub fn is_configured(&self) -> bool {
         !self.config_path.is_empty() && !self.apply_cmd.is_empty() && !self.health_cmd.is_empty()
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.is_configured()
-            && !is_protected(&self.config_path)
-            && valid_path(&self.config_path)
-            && (self.lkg_path.is_empty()
-                || (!is_protected(&self.lkg_path) && valid_path(&self.lkg_path)))
-            && valid_path(&self.apply_cmd)
-            && valid_path(&self.health_cmd)
-            && (self.validate_cmd.is_empty() || valid_path(&self.validate_cmd))
-            && (self.rollback_cmd.is_empty() || valid_path(&self.rollback_cmd))
     }
 
     pub fn lkg_path(&self) -> String {
@@ -113,6 +117,52 @@ impl ApplyConfig {
         } else {
             self.lkg_path.clone()
         }
+    }
+
+    pub fn stage_path(&self) -> String {
+        format!("{}.candidate", self.config_path)
+    }
+
+    pub fn journal_path(&self) -> String {
+        if self.journal_path.is_empty() {
+            format!("{}.pending.json", self.lkg_path())
+        } else {
+            self.journal_path.clone()
+        }
+    }
+
+    pub fn lock_path(&self) -> String {
+        if self.lock_path.is_empty() {
+            format!("{}.apply.lock", self.config_path)
+        } else {
+            self.lock_path.clone()
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let lkg = self.lkg_path();
+        let journal = self.journal_path();
+        let lock = self.lock_path();
+        let stage = self.stage_path();
+        self.is_configured()
+            && !is_protected(&self.config_path)
+            && valid_path(&self.config_path)
+            && !is_protected(&lkg)
+            && valid_path(&lkg)
+            && !is_protected(&stage)
+            && !is_protected(&journal)
+            && valid_path(&journal)
+            && !is_protected(&lock)
+            && valid_path(&lock)
+            && lkg != self.config_path
+            && journal != self.config_path
+            && lock != self.config_path
+            && valid_path(&self.apply_cmd)
+            && valid_path(&self.health_cmd)
+            && (self.validate_cmd.is_empty() || valid_path(&self.validate_cmd))
+            && (self.rollback_cmd.is_empty() || valid_path(&self.rollback_cmd))
+            && self.confirm_window_secs >= 1
+            && self.confirm_window_secs <= 3600
     }
 }
 
@@ -149,24 +199,47 @@ impl ApplyStatus {
 }
 
 /// Side-effect backend. The production implementation is `FileBackend`; tests
-/// use an in-memory backend so rollback and failure paths are deterministic.
+/// use an in-memory backend so rollback, journal and failure paths are
+/// deterministic.
 pub trait ApplyBackend {
     fn read(&mut self, path: &str) -> Result<Option<String>, String>;
     fn write_atomic(&mut self, path: &str, content: &str) -> Result<(), String>;
     fn remove(&mut self, path: &str) -> Result<(), String>;
     fn run(&mut self, cmd: &str, timeout_ms: u64) -> Result<bool, String>;
     fn health(&mut self, cmd: &str, timeout_ms: u64) -> Result<bool, String>;
+
+    /// Validate a staged candidate. The staged path is passed explicitly as
+    /// argv[1] and in `ZGZ_CANDIDATE`; the production implementation never
+    /// points the validator at the live configuration.
+    fn validate(
+        &mut self,
+        cmd: &str,
+        candidate_path: &str,
+        timeout_ms: u64,
+    ) -> Result<bool, String> {
+        let _ = candidate_path;
+        self.run(cmd, timeout_ms)
+    }
 }
 
-/// Production backend: regular files only (no symlink follow), atomic writes,
-/// direct command execution without a shell and bounded timeouts.
 pub struct FileBackend;
 
-fn run_bounded(cmd: &str, timeout_ms: u64) -> Result<bool, String> {
-    let mut child = Command::new(cmd)
+fn run_bounded(
+    cmd: &str,
+    args: &[&str],
+    candidate: Option<&str>,
+    timeout_ms: u64,
+) -> Result<bool, String> {
+    let mut command = Command::new(cmd);
+    command
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(path) = candidate {
+        command.env("ZGZ_CANDIDATE", path);
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| format!("spawn {}: {}", cmd, e.kind()))?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(100, 30_000));
@@ -194,11 +267,11 @@ impl ApplyBackend for FileBackend {
                 if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                     return Err("config path is not a regular file".into());
                 }
-                if meta.len() > 64 * 1024 {
-                    return Err("config file is larger than 64 KiB".into());
+                if meta.len() > 128 * 1024 {
+                    return Err("config file is larger than 128 KiB".into());
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("stat config: {}", e.kind())),
         }
         std::fs::read_to_string(p)
@@ -212,19 +285,232 @@ impl ApplyBackend for FileBackend {
     }
 
     fn remove(&mut self, path: &str) -> Result<(), String> {
-        match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                Err(format!("refusing to remove non-regular path {}", path))
+            }
+            Ok(_) => {
+                std::fs::remove_file(path).map_err(|e| format!("remove {}: {}", path, e.kind()))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("remove {}: {}", path, e.kind())),
         }
     }
 
     fn run(&mut self, cmd: &str, timeout_ms: u64) -> Result<bool, String> {
-        run_bounded(cmd, timeout_ms)
+        run_bounded(cmd, &[], None, timeout_ms)
     }
 
     fn health(&mut self, cmd: &str, timeout_ms: u64) -> Result<bool, String> {
-        run_bounded(cmd, timeout_ms)
+        run_bounded(cmd, &[], None, timeout_ms)
+    }
+
+    fn validate(
+        &mut self,
+        cmd: &str,
+        candidate_path: &str,
+        timeout_ms: u64,
+    ) -> Result<bool, String> {
+        run_bounded(cmd, &[candidate_path], Some(candidate_path), timeout_ms)
+    }
+}
+
+pub trait ConfirmClock {
+    fn now(&mut self) -> u64;
+    fn sleep(&mut self, secs: u64);
+}
+
+pub struct RealClock {
+    start: u64,
+    offset: u64,
+}
+
+impl ConfirmClock for RealClock {
+    fn now(&mut self) -> u64 {
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(self.start);
+        wall.max(self.start.saturating_add(self.offset))
+    }
+
+    fn sleep(&mut self, secs: u64) {
+        let secs = secs.max(1);
+        std::thread::sleep(Duration::from_secs(secs));
+        self.offset = self.offset.saturating_add(secs);
+    }
+}
+
+/// Cross-process advisory lock using flock(2). The lock file is opened with
+/// O_NOFOLLOW and must be a regular private file. A live lock is never removed.
+pub struct ApplyFileLock {
+    file: File,
+}
+
+extern "C" {
+    fn flock(fd: i32, operation: i32) -> i32;
+}
+
+const LOCK_EX: i32 = 2;
+const LOCK_NB: i32 = 4;
+const LOCK_UN: i32 = 8;
+const O_NOFOLLOW: i32 = 0o400000;
+
+impl ApplyFileLock {
+    pub fn acquire(path: &str, wait_ms: u64) -> Result<Self, SafetyError> {
+        if !valid_path(path) || is_protected(path) {
+            return Err(SafetyError::InvalidConfig);
+        }
+        let p = Path::new(path);
+        let parent = p.parent().unwrap_or_else(|| Path::new("/"));
+        match std::fs::symlink_metadata(parent) {
+            Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {}
+            _ => return Err(SafetyError::InvalidConfig),
+        }
+        let mut opts = OpenOptions::new();
+        opts.read(true)
+            .write(true)
+            .create(true)
+            .custom_flags(O_NOFOLLOW)
+            .mode(0o600);
+        let file = opts.open(p).map_err(|e| {
+            if e.kind() == ErrorKind::AlreadyExists {
+                SafetyError::ChangePending
+            } else {
+                SafetyError::InvalidConfig
+            }
+        })?;
+        let meta = file.metadata().map_err(|_| SafetyError::InvalidConfig)?;
+        if !meta.is_file() {
+            return Err(SafetyError::InvalidConfig);
+        }
+        let started = Instant::now();
+        loop {
+            // SAFETY: valid open file descriptor for the lifetime of `file`.
+            let rc = unsafe {
+                flock(
+                    std::os::unix::io::AsRawFd::as_raw_fd(&file),
+                    LOCK_EX | LOCK_NB,
+                )
+            };
+            if rc == 0 {
+                return Ok(ApplyFileLock { file });
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() != ErrorKind::WouldBlock && err.raw_os_error() != Some(11) {
+                return Err(SafetyError::InvalidConfig);
+            }
+            if started.elapsed() >= Duration::from_millis(wait_ms.min(10_000)) {
+                return Err(SafetyError::ChangePending);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for ApplyFileLock {
+    fn drop(&mut self) {
+        // SAFETY: valid file descriptor until `file` is dropped below.
+        let _ = unsafe { flock(std::os::unix::io::AsRawFd::as_raw_fd(&self.file), LOCK_UN) };
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PendingJournal {
+    version: u64,
+    operation: String,
+    config_path: String,
+    lkg_path: String,
+    stage_path: String,
+    previous: String,
+    previous_sha256: String,
+    candidate_sha256: String,
+    apply_cmd: String,
+    health_cmd: String,
+    rollback_cmd: String,
+    timeout_ms: u64,
+    started_at: u64,
+    deadline: u64,
+    health_checks: u32,
+    last_health_ok: bool,
+}
+
+impl PendingJournal {
+    fn to_value(&self) -> Value {
+        let mut o = Value::obj();
+        o.set("version", Value::Num(self.version as f64));
+        o.set("operation", Value::Str(self.operation.clone()));
+        o.set("config_path", Value::Str(self.config_path.clone()));
+        o.set("lkg_path", Value::Str(self.lkg_path.clone()));
+        o.set("stage_path", Value::Str(self.stage_path.clone()));
+        o.set("previous", Value::Str(self.previous.clone()));
+        o.set("previous_sha256", Value::Str(self.previous_sha256.clone()));
+        o.set(
+            "candidate_sha256",
+            Value::Str(self.candidate_sha256.clone()),
+        );
+        o.set("apply_cmd", Value::Str(self.apply_cmd.clone()));
+        o.set("health_cmd", Value::Str(self.health_cmd.clone()));
+        o.set("rollback_cmd", Value::Str(self.rollback_cmd.clone()));
+        o.set("timeout_ms", Value::Num(self.timeout_ms as f64));
+        o.set("started_at", Value::Num(self.started_at as f64));
+        o.set("deadline", Value::Num(self.deadline as f64));
+        o.set("health_checks", Value::Num(self.health_checks as f64));
+        o.set("last_health_ok", Value::Bool(self.last_health_ok));
+        o
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        if text.len() > 512 * 1024 {
+            return None;
+        }
+        let v = json::parse(text).ok()?;
+        let num = |k: &str| v.get(k)?.as_f64();
+        let s = |k: &str| v.get(k)?.as_str().map(str::to_string);
+        let version = num("version")? as u64;
+        if version != 1 {
+            return None;
+        }
+        let previous = s("previous")?;
+        let previous_sha256 = s("previous_sha256")?;
+        if sha256::hex_digest(previous.as_bytes()) != previous_sha256 {
+            return None;
+        }
+        Some(PendingJournal {
+            version,
+            operation: s("operation")?,
+            config_path: s("config_path")?,
+            lkg_path: s("lkg_path")?,
+            stage_path: s("stage_path")?,
+            previous,
+            previous_sha256,
+            candidate_sha256: s("candidate_sha256")?,
+            apply_cmd: s("apply_cmd")?,
+            health_cmd: s("health_cmd")?,
+            rollback_cmd: s("rollback_cmd")?.to_string(),
+            timeout_ms: num("timeout_ms")? as u64,
+            started_at: num("started_at")? as u64,
+            deadline: num("deadline")? as u64,
+            health_checks: num("health_checks")? as u32,
+            last_health_ok: v.get("last_health_ok")?.as_bool()?,
+        })
+    }
+}
+
+fn save_journal<B: ApplyBackend>(
+    backend: &mut B,
+    path: &str,
+    journal: &PendingJournal,
+) -> Result<(), String> {
+    let mut raw = journal.to_value().to_json_string();
+    raw.push('\n');
+    backend.write_atomic(path, &raw)
+}
+
+fn clear_pending(safety: &mut Safety) {
+    safety.pending = None;
+    if safety.state == LkgState::PendingConfirm {
+        safety.state = LkgState::Idle;
     }
 }
 
@@ -232,9 +518,7 @@ fn candidate_text(params: &DesyncParams) -> String {
     format!("{}\n", params.label())
 }
 
-/// Full gated cycle: propose -> backup LKG -> validate -> stage/apply ->
-/// verify health -> commit, or restore LKG + verify rollback. A failed
-/// rollback verification enters global safe mode through `Safety`.
+/// Production entry point: a genuine timed transaction using the real clock.
 pub fn apply_tuned<B: ApplyBackend>(
     tuner: &mut Tuner,
     safety: &mut Safety,
@@ -242,6 +526,23 @@ pub fn apply_tuned<B: ApplyBackend>(
     cfg: &ApplyConfig,
     round: u64,
     now: u64,
+) -> ApplyStatus {
+    let mut clock = RealClock {
+        start: now,
+        offset: 0,
+    };
+    apply_tuned_clock(tuner, safety, backend, cfg, round, now, &mut clock)
+}
+
+/// Full timed transaction with an injectable clock for deterministic tests.
+pub fn apply_tuned_clock<B: ApplyBackend>(
+    tuner: &mut Tuner,
+    safety: &mut Safety,
+    backend: &mut B,
+    cfg: &ApplyConfig,
+    round: u64,
+    now: u64,
+    clock: &mut dyn ConfirmClock,
 ) -> ApplyStatus {
     if !cfg.is_configured() {
         return ApplyStatus::NotConfigured;
@@ -252,83 +553,231 @@ pub fn apply_tuned<B: ApplyBackend>(
     let Some(candidate) = tuner.propose(round) else {
         return ApplyStatus::NotDue;
     };
+    let lock = match ApplyFileLock::acquire(&cfg.lock_path(), cfg.lock_wait_ms) {
+        Ok(lock) => lock,
+        Err(e) => return ApplyStatus::SafetyBlocked(e),
+    };
+    let _lock = lock;
     let id = format!("desync:{}", candidate.label());
     if let Err(e) = safety.begin_change(&id, now) {
         return ApplyStatus::SafetyBlocked(e);
     }
+    let deadline = safety
+        .pending
+        .as_ref()
+        .map(|p| p.deadline)
+        .unwrap_or(now.saturating_add(cfg.confirm_window_secs));
+
+    let lkg_path = cfg.lkg_path();
+    let stage_path = cfg.stage_path();
+    let journal_path = cfg.journal_path();
     let previous = match backend.read(&cfg.config_path) {
-        Ok(prev) => prev,
+        Ok(Some(prev)) => prev,
+        Ok(None) => {
+            clear_pending(safety);
+            return ApplyStatus::ReadFailed(
+                "no current configuration baseline exists; refusing to apply".into(),
+            );
+        }
         Err(e) => {
-            safety.pending = None;
+            clear_pending(safety);
             return ApplyStatus::ReadFailed(e);
         }
     };
-    let lkg_path = cfg.lkg_path();
-    if let Some(prev) = &previous {
-        if let Err(e) = backend.write_atomic(&lkg_path, prev) {
-            safety.pending = None;
-            return ApplyStatus::ReadFailed(e);
+
+    // Baseline LKG must be durably stored and verified before any change.
+    if let Err(e) = backend.write_atomic(&lkg_path, &previous) {
+        clear_pending(safety);
+        return ApplyStatus::ReadFailed(format!("cannot write baseline LKG: {e}"));
+    }
+    match backend.read(&lkg_path) {
+        Ok(Some(v)) if v == previous => {}
+        _ => {
+            clear_pending(safety);
+            return ApplyStatus::ReadFailed("baseline LKG verification failed".into());
         }
     }
+
     let next = candidate_text(&candidate);
-    // Stage the candidate in the active path before validation runs. The
-    // validator must inspect the new candidate, not the old configuration. If
-    // it rejects the candidate, restore the previous configuration and prove
-    // the restored state is healthy. The apply command does not run yet.
-    if backend.write_atomic(&cfg.config_path, &next).is_err() {
-        let verified = restore(backend, cfg, &lkg_path, &previous, false);
-        safety.record_rollback(verified, now);
-        return ApplyStatus::ApplyFailed;
+    if let Err(e) = backend.write_atomic(&stage_path, &next) {
+        clear_pending(safety);
+        return ApplyStatus::ReadFailed(format!("cannot stage candidate: {e}"));
     }
     if !cfg.validate_cmd.is_empty() {
-        match backend.run(&cfg.validate_cmd, cfg.timeout_ms) {
-            Ok(true) => {}
-            _ => {
-                let verified = restore(backend, cfg, &lkg_path, &previous, false);
-                safety.record_rollback(verified, now);
-                return ApplyStatus::ValidationFailed;
-            }
+        let valid = backend.validate(&cfg.validate_cmd, &stage_path, cfg.timeout_ms);
+        // The live configuration must still be byte-identical to the baseline.
+        if !matches!(valid, Ok(true))
+            || backend.read(&cfg.config_path).ok().flatten().as_deref() != Some(previous.as_str())
+        {
+            let _ = backend.remove(&stage_path);
+            clear_pending(safety);
+            return ApplyStatus::ValidationFailed;
         }
     }
-    if backend.run(&cfg.apply_cmd, cfg.timeout_ms) != Ok(true) {
-        let verified = restore(backend, cfg, &lkg_path, &previous, true);
-        safety.record_rollback(verified, now);
+
+    let mut journal = PendingJournal {
+        version: 1,
+        operation: id,
+        config_path: cfg.config_path.clone(),
+        lkg_path: lkg_path.clone(),
+        stage_path: stage_path.clone(),
+        previous: previous.clone(),
+        previous_sha256: sha256::hex_digest(previous.as_bytes()),
+        candidate_sha256: sha256::hex_digest(next.as_bytes()),
+        apply_cmd: cfg.apply_cmd.clone(),
+        health_cmd: cfg.health_cmd.clone(),
+        rollback_cmd: cfg.rollback_cmd.clone(),
+        timeout_ms: cfg.timeout_ms,
+        started_at: clock.now(),
+        deadline,
+        health_checks: 0,
+        last_health_ok: false,
+    };
+    // Persist the journal BEFORE the live configuration changes. A crash from
+    // here on is recovered by `recover_pending`.
+    if let Err(e) = save_journal(backend, &journal_path, &journal) {
+        let _ = backend.remove(&stage_path);
+        clear_pending(safety);
+        return ApplyStatus::ReadFailed(format!("cannot write pending journal: {e}"));
+    }
+
+    // Atomic activation of the validated candidate.
+    if backend.write_atomic(&cfg.config_path, &next).is_err()
+        || backend.read(&cfg.config_path).ok().flatten().as_deref() != Some(next.as_str())
+    {
+        let verified = restore(backend, cfg, &previous, false);
+        let _ = backend.remove(&journal_path);
+        let _ = backend.remove(&stage_path);
+        safety.record_rollback(verified, clock.now());
         return ApplyStatus::ApplyFailed;
     }
-    let healthy = matches!(backend.health(&cfg.health_cmd, cfg.timeout_ms), Ok(true));
-    if healthy {
-        if safety.confirm(now.saturating_add(1)).is_err() {
-            let verified = restore(backend, cfg, &lkg_path, &previous, true);
-            safety.record_rollback(verified, now);
-            return ApplyStatus::RolledBack {
-                verified,
-                reason: "confirmation window expired".into(),
-            };
-        }
-        // The verified configuration becomes the new Last-Known-Good.
-        let _ = backend.write_atomic(&lkg_path, &next);
-        return ApplyStatus::Committed { candidate };
+
+    if backend.run(&cfg.apply_cmd, cfg.timeout_ms) != Ok(true) {
+        let verified = restore(backend, cfg, &previous, true);
+        finish_transaction(
+            backend,
+            &journal_path,
+            &stage_path,
+            verified && !safety.safe_mode,
+        );
+        safety.record_rollback(verified, clock.now());
+        return ApplyStatus::ApplyFailed;
     }
-    let verified = restore(backend, cfg, &lkg_path, &previous, true);
-    safety.record_rollback(verified, now);
-    ApplyStatus::RolledBack {
-        verified,
-        reason: "health check failed after apply".into(),
+
+    // Enter PENDING_CONFIRM with repeated independent health checks during the
+    // configured window. One successful check is never enough.
+    let mut all_ok = true;
+    let checks_result = confirm_health(backend, cfg, &next, deadline, clock, &mut journal);
+    if checks_result.is_err() {
+        all_ok = false;
     }
+    if journal.health_checks < 2 || !journal.last_health_ok {
+        all_ok = false;
+    }
+    if !all_ok {
+        let verified = restore(backend, cfg, &previous, true);
+        finish_transaction(backend, &journal_path, &stage_path, verified);
+        let reason = if clock.now() >= deadline {
+            "confirmation window expired without repeated healthy checks"
+        } else {
+            "health check failed inside the confirmation window"
+        };
+        safety.record_rollback(verified, clock.now());
+        return ApplyStatus::RolledBack {
+            verified,
+            reason: reason.into(),
+        };
+    }
+
+    // Persist the new LKG, verify it, and only then confirm. LKG write failure
+    // can never be reported as COMMITTED.
+    let new_lkg_ok = backend.write_atomic(&lkg_path, &next).is_ok()
+        && matches!(backend.read(&lkg_path), Ok(Some(v)) if v == next);
+    if !new_lkg_ok {
+        let verified = restore(backend, cfg, &previous, true);
+        finish_transaction(backend, &journal_path, &stage_path, verified);
+        safety.record_rollback(verified, clock.now());
+        return ApplyStatus::RolledBack {
+            verified,
+            reason: "could not durably store the new LKG".into(),
+        };
+    }
+    if let Err(e) = safety.confirm(clock.now()) {
+        let verified = restore(backend, cfg, &previous, true);
+        finish_transaction(backend, &journal_path, &stage_path, verified);
+        safety.record_rollback(verified, clock.now());
+        return ApplyStatus::RolledBack {
+            verified,
+            reason: format!("confirmation rejected: {e}"),
+        };
+    }
+    finish_transaction(backend, &journal_path, &stage_path, true);
+    ApplyStatus::Committed { candidate }
 }
 
+fn finish_transaction<B: ApplyBackend>(
+    backend: &mut B,
+    journal_path: &str,
+    stage_path: &str,
+    verified: bool,
+) {
+    if verified {
+        let _ = backend.remove(journal_path);
+    }
+    let _ = backend.remove(stage_path);
+}
+
+fn confirm_health<B: ApplyBackend>(
+    backend: &mut B,
+    cfg: &ApplyConfig,
+    candidate: &str,
+    deadline: u64,
+    clock: &mut dyn ConfirmClock,
+    journal: &mut PendingJournal,
+) -> Result<(), String> {
+    let interval = cfg
+        .confirm_interval_secs
+        .clamp(1, cfg.confirm_window_secs.max(1));
+    loop {
+        let healthy = matches!(backend.health(&cfg.health_cmd, cfg.timeout_ms), Ok(true))
+            && backend.read(&cfg.config_path).ok().flatten().as_deref() == Some(candidate);
+        journal.health_checks = journal.health_checks.saturating_add(1);
+        journal.last_health_ok = healthy;
+        save_journal(backend, &cfg.journal_path(), journal)?;
+        if !healthy {
+            return Err("health check failed".into());
+        }
+        let now = clock.now();
+        if now >= deadline {
+            break;
+        }
+        let step = interval.min(deadline.saturating_sub(now).max(1));
+        clock.sleep(step);
+        // Final check at/after the deadline is performed on the next loop
+        // iteration (the loop condition is the clock, not a single timer).
+    }
+    Ok(())
+}
+
+/// Restore and independently verify rollback proof. A missing/corrupt LKG or
+/// unreadable current configuration is never accepted as a verified rollback.
 fn restore<B: ApplyBackend>(
     backend: &mut B,
     cfg: &ApplyConfig,
-    lkg_path: &str,
-    previous: &Option<String>,
+    previous: &str,
     run_rollback_cmd: bool,
 ) -> bool {
-    let restored = match previous {
-        Some(prev) => backend.write_atomic(&cfg.config_path, prev).is_ok(),
-        None => backend.remove(&cfg.config_path).is_ok(),
-    };
-    if !restored {
+    let lkg_path = cfg.lkg_path();
+    // The LKG file must already exist and match the previous baseline byte for
+    // byte. A missing or corrupted LKG is never repaired and accepted as proof
+    // of rollback: fail closed into safe mode instead.
+    if backend.read(&lkg_path).ok().flatten().as_deref() != Some(previous) {
+        return false;
+    }
+    if backend.write_atomic(&cfg.config_path, previous).is_err() {
+        return false;
+    }
+    if backend.read(&cfg.config_path).ok().flatten().as_deref() != Some(previous) {
         return false;
     }
     if run_rollback_cmd
@@ -337,20 +786,66 @@ fn restore<B: ApplyBackend>(
     {
         return false;
     }
-    // Rollback is proven only when the restored LKG file still exists, matches
-    // the previous configuration byte-for-byte, and the independent health
-    // check passes again. A missing or corrupted LKG is never accepted.
-    if let Some(prev) = previous {
-        match backend.read(lkg_path) {
-            Ok(Some(lkg)) if lkg == *prev => {}
-            _ => return false,
-        }
+    if backend.read(&lkg_path).ok().flatten().as_deref() != Some(previous) {
+        return false;
     }
     matches!(backend.health(&cfg.health_cmd, cfg.timeout_ms), Ok(true))
 }
 
+/// Startup recovery for a pending journal left by a crash, power loss or
+/// router reboot. An unconfirmed transaction is always restored to its
+/// verified previous baseline before the journal is cleared.
+pub fn recover_pending<B: ApplyBackend>(
+    backend: &mut B,
+    cfg: &ApplyConfig,
+    safety: &mut Safety,
+    now: u64,
+) -> Option<ApplyStatus> {
+    if !cfg.is_configured() || !cfg.is_valid() {
+        return None;
+    }
+    let journal_path = cfg.journal_path();
+    let raw = match backend.read(&journal_path) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return None,
+        Err(e) => {
+            safety.enter_safe_mode();
+            return Some(ApplyStatus::RolledBack {
+                verified: false,
+                reason: format!("pending journal is unreadable: {e}"),
+            });
+        }
+    };
+    let journal = match PendingJournal::from_text(&raw) {
+        Some(j) if j.config_path == cfg.config_path && j.deadline >= j.started_at => j,
+        _ => {
+            safety.enter_safe_mode();
+            return Some(ApplyStatus::RolledBack {
+                verified: false,
+                reason: "pending journal is corrupt or does not match this configuration".into(),
+            });
+        }
+    };
+    let lock = match ApplyFileLock::acquire(&cfg.lock_path(), cfg.lock_wait_ms) {
+        Ok(lock) => lock,
+        Err(e) => return Some(ApplyStatus::SafetyBlocked(e)),
+    };
+    let _lock = lock;
+    let verified = restore(backend, cfg, &journal.previous, true);
+    finish_transaction(backend, &journal_path, &journal.stage_path, verified);
+    clear_pending(safety);
+    safety.record_rollback(verified, now);
+    Some(ApplyStatus::RolledBack {
+        verified,
+        reason: format!(
+            "recovered unconfirmed transaction {} ({} health checks, deadline {})",
+            journal.operation, journal.health_checks, journal.deadline
+        ),
+    })
+}
+
 /// True when the safety state machine reports a pending change whose window
-/// expired and still needs rollback. Used by the daemon for crash recovery.
+/// expired and still needs rollback.
 pub fn pending_needs_rollback(safety: &Safety, now: u64) -> bool {
     safety.due_rollback(now) || safety.state == LkgState::PendingConfirm && safety.pending.is_none()
 }
@@ -368,9 +863,13 @@ mod tests {
         fail_apply: bool,
         fail_health_after_apply: bool,
         fail_health_always: bool,
+        fail_new_lkg: bool,
         tamper_lkg_on_rollback: bool,
         applied: bool,
         seen_validate_content: Option<String>,
+        live_at_validate: Option<String>,
+        health_calls: u32,
+        failed_unhealthy: Option<u32>,
     }
 
     impl ApplyBackend for MemBackend {
@@ -378,6 +877,9 @@ mod tests {
             Ok(self.files.get(path).cloned())
         }
         fn write_atomic(&mut self, path: &str, content: &str) -> Result<(), String> {
+            if self.fail_new_lkg && path.ends_with(".lkg") && !content.contains("original") {
+                return Err("simulated LKG write failure".into());
+            }
             self.files.insert(path.to_string(), content.to_string());
             Ok(())
         }
@@ -387,10 +889,6 @@ mod tests {
         }
         fn run(&mut self, cmd: &str, _timeout_ms: u64) -> Result<bool, String> {
             self.commands.push(cmd.to_string());
-            if cmd == "/bin/validate" {
-                self.seen_validate_content = self.files.get("/tmp/desync.conf").cloned();
-                return Ok(!self.fail_validate);
-            }
             if cmd == "/bin/apply" {
                 if self.fail_apply {
                     return Ok(false);
@@ -406,12 +904,21 @@ mod tests {
         }
         fn health(&mut self, cmd: &str, _timeout_ms: u64) -> Result<bool, String> {
             self.commands.push(cmd.to_string());
+            self.health_calls += 1;
             if self.fail_health_always {
                 return Ok(false);
             }
+            if let Some(n) = self.failed_unhealthy {
+                let is_candidate = self
+                    .files
+                    .get("/tmp/desync.conf")
+                    .map(|v| v.contains("split_pos=36"))
+                    .unwrap_or(false);
+                if self.health_calls >= n && is_candidate {
+                    return Ok(false);
+                }
+            }
             if self.fail_health_after_apply && self.applied {
-                // Only the applied candidate is unhealthy; the restored LKG
-                // (previous content) passes.
                 let is_candidate = self
                     .files
                     .get("/tmp/desync.conf")
@@ -420,6 +927,32 @@ mod tests {
                 return Ok(!is_candidate);
             }
             Ok(true)
+        }
+        fn validate(
+            &mut self,
+            cmd: &str,
+            candidate_path: &str,
+            _timeout_ms: u64,
+        ) -> Result<bool, String> {
+            self.commands.push(cmd.to_string());
+            self.seen_validate_content = self.files.get(candidate_path).cloned();
+            self.live_at_validate = self.files.get("/tmp/desync.conf").cloned();
+            Ok(!self.fail_validate)
+        }
+    }
+
+    struct FakeClock {
+        t: u64,
+        sleeps: Vec<u64>,
+    }
+
+    impl ConfirmClock for FakeClock {
+        fn now(&mut self) -> u64 {
+            self.t
+        }
+        fn sleep(&mut self, secs: u64) {
+            self.sleeps.push(secs);
+            self.t = self.t.saturating_add(secs);
         }
     }
 
@@ -432,7 +965,37 @@ mod tests {
             health_cmd: "/bin/health".into(),
             rollback_cmd: "/bin/rollback".into(),
             timeout_ms: 500,
+            confirm_window_secs: 180,
+            confirm_interval_secs: 30,
+            lock_path: unique_lock_path(),
+            journal_path: unique_journal_path(),
+            lock_wait_ms: 50,
         }
+    }
+
+    fn unique_lock_path() -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("zgz-apply-lock-{}-{}", std::process::id(), nanos));
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("apply.lock").to_string_lossy().to_string()
+    }
+
+    fn unique_journal_path() -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "zgz-apply-journal-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("pending.json").to_string_lossy().to_string()
     }
 
     fn safety() -> Safety {
@@ -447,8 +1010,20 @@ mod tests {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend::default();
+        let mut clock = FakeClock {
+            t: 0,
+            sleeps: vec![],
+        };
         assert_eq!(
-            apply_tuned(&mut t, &mut s, &mut b, &ApplyConfig::default(), 0, 0),
+            apply_tuned_clock(
+                &mut t,
+                &mut s,
+                &mut b,
+                &ApplyConfig::default(),
+                0,
+                0,
+                &mut clock
+            ),
             ApplyStatus::NotConfigured
         );
         for path in [
@@ -465,7 +1040,7 @@ mod tests {
             c.config_path = path.to_string();
             assert!(is_protected(path));
             assert_eq!(
-                apply_tuned(&mut t, &mut s, &mut b, &c, 0, 0),
+                apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 0, &mut clock),
                 ApplyStatus::InvalidConfig
             );
         }
@@ -473,35 +1048,45 @@ mod tests {
     }
 
     #[test]
-    fn committed_apply_updates_config_and_lkg_after_health_check() {
+    fn staged_validation_leaves_live_config_unchanged_and_confirms_after_full_window() {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend::default();
         b.files
             .insert("/tmp/desync.conf".into(), "split_pos=32\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
         assert!(matches!(out, ApplyStatus::Committed { .. }), "{out:?}");
         assert_eq!(s.state, LkgState::Committed);
-        // After a verified commit the new configuration becomes the LKG.
         let active = b.files.get("/tmp/desync.conf").cloned().unwrap_or_default();
         assert!(active.contains("split_pos=36"), "{active}");
         assert_eq!(
             b.files.get("/tmp/desync.conf.lkg").map(String::as_str),
             Some(active.as_str())
         );
-        assert_eq!(
-            b.commands,
-            vec!["/bin/validate", "/bin/apply", "/bin/health"]
-        );
+        // Validator saw the staged candidate while the live config was still
+        // the old baseline.
         let validated = b.seen_validate_content.clone().unwrap_or_default();
         assert!(
             validated.contains("split_pos=36"),
             "validator saw {validated:?}"
         );
+        assert_eq!(b.live_at_validate.as_deref(), Some("split_pos=32\n"));
+        // Genuine window: repeated health checks, real elapsed time >= 180 s.
+        assert!(b.health_calls >= 2, "only {} health checks", b.health_calls);
+        assert!(clock.t - 100 >= 180, "elapsed {} s", clock.t - 100);
+        assert!(clock.sleeps.iter().sum::<u64>() >= 180);
+        assert!(!b.files.contains_key(&c.journal_path()));
+        assert!(!b.files.contains_key(&c.stage_path()));
+        assert!(!b.commands.contains(&"/bin/rollback".to_string()));
     }
 
     #[test]
-    fn validation_failure_never_touches_the_active_config() {
+    fn validation_failure_never_touches_live_config() {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend {
@@ -510,17 +1095,41 @@ mod tests {
         };
         b.files
             .insert("/tmp/desync.conf".into(), "original\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
         assert_eq!(out, ApplyStatus::ValidationFailed);
         assert_eq!(
             b.files.get("/tmp/desync.conf").map(String::as_str),
             Some("original\n")
         );
         assert!(s.pending.is_none());
+        assert!(!b.files.contains_key(&c.stage_path()));
+        assert!(!b.files.contains_key(&c.journal_path()));
+        assert_eq!(b.commands, vec!["/bin/validate"]);
     }
 
     #[test]
-    fn failed_apply_is_rolled_back_to_lkg_and_verified() {
+    fn missing_baseline_refuses_apply() {
+        let mut t = Tuner::new();
+        let mut s = safety();
+        let mut b = MemBackend::default();
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
+        assert!(matches!(out, ApplyStatus::ReadFailed(_)), "{out:?}");
+        assert!(b.files.is_empty());
+        assert!(s.pending.is_none());
+    }
+
+    #[test]
+    fn failed_apply_is_rolled_back_to_verified_lkg() {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend {
@@ -529,7 +1138,12 @@ mod tests {
         };
         b.files
             .insert("/tmp/desync.conf".into(), "original\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
         assert_eq!(out, ApplyStatus::ApplyFailed);
         assert_eq!(
             b.files.get("/tmp/desync.conf").map(String::as_str),
@@ -538,90 +1152,172 @@ mod tests {
         assert_eq!(s.last_rollback_verified, Some(true));
         assert_eq!(s.state, LkgState::RolledBack);
         assert!(!s.safe_mode);
+        assert!(!b.files.contains_key(&c.journal_path()));
     }
 
     #[test]
-    fn unhealthy_candidate_rolls_back_and_verifies() {
+    fn unhealthy_inside_window_rolls_back_and_corrupt_lkg_enters_safe_mode() {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend {
-            fail_health_after_apply: true,
+            failed_unhealthy: Some(3),
             ..Default::default()
         };
         b.files
             .insert("/tmp/desync.conf".into(), "original\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
         assert!(
             matches!(out, ApplyStatus::RolledBack { verified: true, .. }),
             "{out:?}"
+        );
+        assert!(b.health_calls < 7, "should fail inside the window");
+        assert_eq!(
+            b.files.get("/tmp/desync.conf").map(String::as_str),
+            Some("original\n")
+        );
+
+        let mut t2 = Tuner::new();
+        let mut s2 = safety();
+        let mut b2 = MemBackend {
+            fail_health_after_apply: true,
+            tamper_lkg_on_rollback: true,
+            ..Default::default()
+        };
+        b2.files
+            .insert("/tmp/desync.conf".into(), "original\n".into());
+        let c2 = cfg();
+        let mut clock2 = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out2 = apply_tuned_clock(&mut t2, &mut s2, &mut b2, &c2, 0, 100, &mut clock2);
+        assert!(
+            matches!(
+                out2,
+                ApplyStatus::RolledBack {
+                    verified: false,
+                    ..
+                }
+            ),
+            "corrupted LKG must fail rollback verification: {out2:?}"
+        );
+        assert!(s2.safe_mode);
+        assert_eq!(s2.state, LkgState::RollbackFailed);
+    }
+
+    #[test]
+    fn lkg_write_failure_can_never_report_committed() {
+        let mut t = Tuner::new();
+        let mut s = safety();
+        let mut b = MemBackend {
+            fail_new_lkg: true,
+            ..Default::default()
+        };
+        b.files
+            .insert("/tmp/desync.conf".into(), "original\n".into());
+        let c = cfg();
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let out = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
+        assert!(
+            matches!(out, ApplyStatus::RolledBack { verified: true, .. }),
+            "LKG persistence failure must not commit: {out:?}"
         );
         assert_eq!(
             b.files.get("/tmp/desync.conf").map(String::as_str),
             Some("original\n")
         );
-        assert_eq!(
-            b.files.get("/tmp/desync.conf.lkg").map(String::as_str),
-            Some("original\n")
+        assert_eq!(s.state, LkgState::RolledBack);
+    }
+
+    #[test]
+    fn recovery_restores_unconfirmed_crash_transaction_and_corrupt_journal_fails_closed() {
+        let c = cfg();
+        let previous = "original\n".to_string();
+        let candidate = "split_pos=36\n".to_string();
+        let journal = PendingJournal {
+            version: 1,
+            operation: "desync:test".into(),
+            config_path: c.config_path.clone(),
+            lkg_path: c.lkg_path(),
+            stage_path: c.stage_path(),
+            previous: previous.clone(),
+            previous_sha256: sha256::hex_digest(previous.as_bytes()),
+            candidate_sha256: sha256::hex_digest(candidate.as_bytes()),
+            apply_cmd: "/bin/apply".into(),
+            health_cmd: "/bin/health".into(),
+            rollback_cmd: "/bin/rollback".into(),
+            timeout_ms: 500,
+            started_at: 100,
+            deadline: 280,
+            health_checks: 2,
+            last_health_ok: true,
+        };
+        let mut b = MemBackend::default();
+        b.files.insert(c.config_path.clone(), candidate);
+        b.files.insert(c.lkg_path(), previous.clone());
+        save_journal(&mut b, &c.journal_path(), &journal).unwrap();
+        let mut s = safety();
+        let out = recover_pending(&mut b, &c, &mut s, 500).expect("journal recovery");
+        assert!(
+            matches!(out, ApplyStatus::RolledBack { verified: true, .. }),
+            "{out:?}"
         );
-        assert_eq!(s.last_rollback_verified, Some(true));
+        assert_eq!(
+            b.files.get(&c.config_path).map(String::as_str),
+            Some(previous.as_str())
+        );
+        assert!(!b.files.contains_key(&c.journal_path()));
         assert!(!s.safe_mode);
+
+        let mut b2 = MemBackend::default();
+        b2.files.insert(c.journal_path(), "{not-json".into());
+        let mut s2 = safety();
+        let out2 = recover_pending(&mut b2, &c, &mut s2, 500).expect("corrupt journal");
+        assert!(matches!(
+            out2,
+            ApplyStatus::RolledBack {
+                verified: false,
+                ..
+            }
+        ));
+        assert!(s2.safe_mode);
     }
 
     #[test]
-    fn corrupt_lkg_fails_rollback_verification_and_enters_safe_mode() {
+    fn cross_process_lock_blocks_second_apply_until_released() {
         let mut t = Tuner::new();
         let mut s = safety();
-        let mut b = MemBackend {
-            fail_health_after_apply: true,
-            tamper_lkg_on_rollback: true,
-            ..Default::default()
-        };
+        let mut b = MemBackend::default();
         b.files
-            .insert("/tmp/desync.conf".into(), "original\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
-        assert!(
-            matches!(
-                out,
-                ApplyStatus::RolledBack {
-                    verified: false,
-                    ..
-                }
-            ),
-            "{out:?}"
-        );
-        assert!(s.safe_mode);
-        assert_eq!(s.state, LkgState::RollbackFailed);
+            .insert("/tmp/desync.conf".into(), "split_pos=32\n".into());
+        let c = cfg();
+        let held = ApplyFileLock::acquire(&c.lock_path(), 0).expect("first lock");
+        let mut clock = FakeClock {
+            t: 100,
+            sleeps: vec![],
+        };
+        let blocked = apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 100, &mut clock);
         assert_eq!(
-            b.files.get("/tmp/desync.conf.lkg").map(String::as_str),
-            Some("corrupt\n")
+            blocked,
+            ApplyStatus::SafetyBlocked(SafetyError::ChangePending),
+            "{blocked:?}"
         );
-    }
-
-    #[test]
-    fn unverified_rollback_enters_safe_mode_and_blocks_further_apply() {
-        let mut t = Tuner::new();
-        let mut s = safety();
-        let mut b = MemBackend {
-            fail_health_always: true,
-            ..Default::default()
-        };
-        b.files
-            .insert("/tmp/desync.conf".into(), "original\n".into());
-        let out = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 0, 100);
-        assert!(
-            matches!(
-                out,
-                ApplyStatus::RolledBack {
-                    verified: false,
-                    ..
-                }
-            ),
-            "{out:?}"
+        assert_eq!(
+            b.files.get("/tmp/desync.conf").map(String::as_str),
+            Some("split_pos=32\n")
         );
-        assert!(s.safe_mode);
-        assert_eq!(s.state, LkgState::RollbackFailed);
-        let out2 = apply_tuned(&mut t, &mut s, &mut b, &cfg(), 100, 10_000);
-        assert_eq!(out2, ApplyStatus::SafetyBlocked(SafetyError::SafeMode));
+        drop(held);
+        let mut s2 = safety();
+        let out = apply_tuned_clock(&mut t, &mut s2, &mut b, &c, 0, 100, &mut clock);
+        assert!(matches!(out, ApplyStatus::Committed { .. }), "{out:?}");
     }
 
     #[test]
@@ -633,8 +1329,12 @@ mod tests {
         let mut t = Tuner::new();
         let mut s = safety();
         let mut b = MemBackend::default();
+        let mut clock = FakeClock {
+            t: 0,
+            sleeps: vec![],
+        };
         assert_eq!(
-            apply_tuned(&mut t, &mut s, &mut b, &c, 0, 0),
+            apply_tuned_clock(&mut t, &mut s, &mut b, &c, 0, 0, &mut clock),
             ApplyStatus::NotConfigured
         );
     }

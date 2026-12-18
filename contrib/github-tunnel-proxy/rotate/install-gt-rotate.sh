@@ -116,6 +116,7 @@ set_default rotation.provision_branch ''
 set_default rotation.provision_enable_rotation 1
 set_default rotation.provision_verify_run 1
 set_default rotation.oauth_client_id ''
+set_default rotation.github_paths_json ''
 set_default rotation.local_rr "$BIN_DIR/gt-rotate-local-rr.sh"
 set_default rotation.token_dir "$TOKEN_DIR"
 set_default rotation.session_dir "$STATE_DIR"

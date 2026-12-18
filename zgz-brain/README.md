@@ -71,11 +71,21 @@ both the daemon and the explicit `apply` command. `apply_config_path` names
 the non-management config file, and `apply_validate_cmd`, `apply_apply_cmd`,
 `apply_health_cmd` and optional `apply_rollback_cmd` are absolute executables
 run directly with no shell and a bounded `apply_timeout_ms` (default 5000).
-Protected paths (`/etc/config/`, init scripts, firewall, DNS, SSH, Dropbear,
-tokens, crontabs, profile) are refused with canonical path checks. The
-candidate is staged before validation; a failed validation, apply or health
-check restores and verifies the previous file and LKG. A missing, corrupt or
-unverified LKG enters safe mode.
+The validator receives the staged candidate path as argv[1] and in
+`ZGZ_CANDIDATE`. Protected paths (`/etc/config/`, init scripts, firewall, DNS,
+SSH, Dropbear, tokens, crontabs, profile) are refused with canonical path
+checks; symlinked parents/destinations are rejected and existing parent
+permissions are preserved. The candidate is written to `<config>.candidate` and
+validated there while the live configuration is unchanged. After validation it
+is activated atomically, the `apply` command runs, and a genuine timed
+confirmation window (`lkg_window_secs`, default 180 s) performs repeated
+independent health checks; one successful check never confirms. A persistent
+pending journal in the state directory recovers an unconfirmed transaction
+after crash/reboot. A failed validation leaves live config untouched; a failed
+apply, health check or confirmation restores and verifies the baseline. LKG
+write failure is never reported as committed; a missing baseline is refused
+and a corrupt/unverifiable rollback enters safe mode. Concurrent CLI/daemon
+applies are serialized by an `flock` lock file (`<state_dir>/apply.lock`).
 
 ## What it does
 
@@ -100,7 +110,9 @@ unverified LKG enters safe mode.
   starvation guard, last-working-arm protection and a management-route
   protected state that never explores. No RNG.
 - **Change points** (`src/change_point.rs`): bounded CUSUM and ADWIN-lite.
-- **LKG safety** (`src/safety.rs`): 180 s confirmation window, verified rollback,
+- **LKG safety** (`src/safety.rs`, `src/apply.rs`): 180 s timed confirmation
+  window with repeated health checks, persistent pending journal and recovery,
+  cross-process apply lock, verified rollback,
   circuit breaker after `K` failed confirmations, global safe mode, minimum
   change interval. Safe mode is sticky on state load: a saved snapshot cannot
   clear a newer UCI `safe_mode=1` or `--safe-mode`, and `rollback_failed`
@@ -109,9 +121,10 @@ unverified LKG enters safe mode.
   with fixed bounds, stability scoring, per-context known-good cache and LKG
   gated apply/verify/rollback.
 - **State** (`src/state.rs`): versioned JSON snapshot with SHA-256 checksum,
-  atomic temp+fsync+rename, file mode 0600, directory 0700, writes only when
-  bytes changed. Corrupt, truncated, bad-checksum and future-version snapshots
-  are rejected and the file is preserved.
+  atomic temp+fsync+rename, file mode 0600, private state directory 0700,
+  writes only when bytes changed. Existing parent directories keep their
+  permissions; symlinked parents/destinations are rejected. Corrupt, truncated,
+  bad-checksum and future-version snapshots are rejected and preserved.
 - **Whitelist regime**: after 2 probe rounds that confirm all tested external
   paths failed, arm selection returns none and probes are suppressed to one
   controlled recovery pass per 600 s. Stale "last working" history is cleared.
@@ -144,7 +157,11 @@ unsupported target is reported as built.
 ## Honest limits
 
 - Real-router measurements, OpenWrt/QEMU runs and Rust cross-builds for ARM,
-  MIPS, RISC-V were not executed in the development environment.
+  MIPS, RISC-V were not executed in the development environment in this pass.
+- Per-core runtime adapters for Xray, sing-box, Mihomo, WARP, AmneziaWG and
+  WireGuard are still not implemented; only the command-backed desync preset
+  adapter exists. Core arms therefore remain unavailable unless that real
+  adapter path is configured and proven.
 - Probe implementations cover the signals listed above; full QUIC handshakes
   and DoH/DoT (which need a TLS stack) are not implemented. DoH/DoT was not
   hand-rolled because the crate has zero external dependencies and no audited

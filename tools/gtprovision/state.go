@@ -48,19 +48,20 @@ type State struct {
 // OAuthStatus is the public device-flow status written for LuCI. It never
 // contains the device_code, the access token or a refresh token.
 type OAuthStatus struct {
-	Version         int    `json:"version"`
-	Label           string `json:"label"`
-	Status          string `json:"status"`
-	UserCode        string `json:"user_code,omitempty"`
-	VerificationURI string `json:"verification_uri,omitempty"`
-	ExpiresIn       int64  `json:"expires_in,omitempty"`
-	Interval        int64  `json:"interval,omitempty"`
-	TokenExpiresAt  int64  `json:"token_expires_at,omitempty"`
-	Login           string `json:"login,omitempty"`
-	RepoURL         string `json:"repo_url,omitempty"`
-	ErrorCode       string `json:"error_code,omitempty"`
-	Error           string `json:"error,omitempty"`
-	UpdatedAt       int64  `json:"updated_at"`
+	Version               int    `json:"version"`
+	Label                 string `json:"label"`
+	Status                string `json:"status"`
+	UserCode              string `json:"user_code,omitempty"`
+	VerificationURI       string `json:"verification_uri,omitempty"`
+	ExpiresIn             int64  `json:"expires_in,omitempty"`
+	Interval              int64  `json:"interval,omitempty"`
+	TokenExpiresAt        int64  `json:"token_expires_at,omitempty"`
+	RefreshTokenExpiresAt int64  `json:"refresh_token_expires_at,omitempty"`
+	Login                 string `json:"login,omitempty"`
+	RepoURL               string `json:"repo_url,omitempty"`
+	ErrorCode             string `json:"error_code,omitempty"`
+	Error                 string `json:"error,omitempty"`
+	UpdatedAt             int64  `json:"updated_at"`
 }
 
 // oauthSecret is the private device-flow state (mode 0600). The device code is
@@ -193,6 +194,17 @@ func saveOAuthStatus(path string, st *OAuthStatus) error {
 var errTokenExpired = errors.New("the stored GitHub token expired; reauthorization required")
 
 func readTokenFile(path string) (string, error) {
+	// The versioned pair file is authoritative when present. It is one atomic
+	// generation, so a crash between legacy mirror writes cannot expose an old
+	// access token.
+	if pair, err := readTokenPair(filepath.Dir(path), filepath.Base(path)); err == nil {
+		if pair.ExpiresAt > 0 && time.Now().Unix() >= pair.ExpiresAt {
+			return "", errTokenExpired
+		}
+		return pair.AccessToken, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%w: token pair is malformed or unreadable", errTokenExpired)
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("token file is not readable: %w", err)

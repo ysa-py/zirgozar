@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: zgz-gt-provision <provision|device-start|device-poll|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: zgz-gt-provision <provision|device-start|device-poll|refresh|connectivity|version> [flags]")
 	os.Exit(2)
 }
 
@@ -94,6 +95,41 @@ func main() {
 			opts.MaxWait = time.Duration(*maxWait) * time.Second
 		}
 		st, err := runDevicePoll(opts)
+		if st != nil {
+			printJSON(st)
+		}
+		if err != nil {
+			os.Exit(4)
+		}
+	case "connectivity":
+		paths, err := pathManagerFromEnv()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "zgz-gt-provision: invalid GT_PATHS_JSON configuration")
+			os.Exit(4)
+		}
+		if paths == nil {
+			fmt.Fprintln(os.Stderr, "zgz-gt-provision: GT_PATHS_JSON is not configured")
+			os.Exit(4)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		paths.ProbeAll(ctx)
+		cancel()
+		printJSON(paths.Status())
+	case "refresh":
+		fs := flag.NewFlagSet("refresh", flag.ExitOnError)
+		var opts tokenRefreshOptions
+		fs.StringVar(&opts.Label, "label", "", "account label")
+		fs.StringVar(&opts.StateDir, "state-dir", "/etc/zirgozar/gt-provision", "persistent state directory")
+		fs.StringVar(&opts.TokenDir, "token-dir", "/etc/zirgozar/gt-tokens", "token directory")
+		fs.StringVar(&opts.APIBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
+		fs.StringVar(&opts.ClientID, "client-id", "", "OAuth app public client ID (optional if stored with the token pair)")
+		fs.StringVar(&opts.TokenURL, "token-url", "", "OAuth token endpoint override")
+		fs.BoolVar(&opts.Force, "force", false, "refresh even if the access token is not near expiry")
+		fs.BoolVar(&opts.UpdateSecret, "update-secret", false, "update GT_TOKENS_JSON in the provisioned repository after refresh")
+		skew := fs.Int64("skew-seconds", 300, "refresh this many seconds before access-token expiry")
+		_ = fs.Parse(os.Args[2:])
+		opts.SkewSecs = *skew
+		st, err := runTokenRefresh(opts)
 		if st != nil {
 			printJSON(st)
 		}
