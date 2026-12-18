@@ -144,3 +144,10 @@ func TestGitHubAppTokenRequiresExplicitExpiries(t *testing.T) {
 		t.Fatalf("refresh accepted missing expiries: %#v", failure)
 	}
 }
+
+func TestNewGitHubClientFailsClosedOnLegacyMultiPathConfig(t *testing.T) {
+	t.Setenv("GT_PATHS_JSON", `[{"name":"direct","kind":"direct","probe_url":"https://api.github.com/"}]`)
+	if _, err := newGitHubClient("", "", time.Second); err == nil || !strings.Contains(err.Error(), "legacy GT_PATHS_JSON") {
+		t.Fatalf("legacy multi-path config must fail closed with a migration message: %v", err)
+	}
+}
