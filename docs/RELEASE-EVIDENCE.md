@@ -11,11 +11,12 @@ Development branch: fix/zirgozar-pr22-production-completion
 | Master | dbe4b51b052d44e7571cf0cecf862f0f5d6af60a | SOURCE_REVIEWED |
 | PR #21 | Open, unmerged; head 28ef3343c1b00d970782229181a1633b6d1ef92d | SOURCE_REVIEWED |
 | PR #22 | Open, unmerged; head 287f6abeffbc3828ce2617a9e65dbac4dac91d28 | SOURCE_REVIEWED |
-| PR #23 initial head | 9fff9e78840d03a5f26ece9242b038abd487ae65 | SOURCE_REVIEWED |
-| PR #22 → PR #23 ancestry | PR #23 was ahead 6, behind 0; PR #22 head was merge base | SOURCE_REVIEWED |
-| PR #21 → PR #23 ancestry | Separate history, merge base master | SOURCE_REVIEWED |
-| Latest source-code HEAD | 89a5483ffde6c38991583c1dc622ab330471b85d | IMPLEMENTED; final-head CI pending |
-| Latest evidence-doc revision before this update | d765584ecb18abd363608a333cb37a45c1332da4 | DOCUMENTED |
+| PR #23 initial historical head | 9fff9e78840d03a5f26ece9242b038abd487ae65 | HISTORICAL_ONLY |
+| PR #22 → PR #23 ancestry | Live at 0c8a5ec: 71 ahead, 0 behind; PR #22 HEAD is merge base | SOURCE_REVIEWED |
+| PR #21 → PR #23 ancestry | Live at 0c8a5ec: 77 ahead, 30 behind; merge base master | SOURCE_REVIEWED |
+| Latest source implementation snapshot | e33433d6d63af7de86143c8ca5ee48aaea8797bd | IMPLEMENTED; latest CI queued |
+| Latest branch/evidence HEAD at this update | 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 | SOURCE_REVIEWED; CI jobs queued |
+| Latest evidence-doc revision before this update | 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 | DOCUMENTED |
 | Merge/close/delete/force-push | None performed | VERIFIED |
 
 ## Follow-up commits
@@ -117,7 +118,7 @@ The branch preserves PR #22 ancestry and adds safe migration behavior, but it do
 
 ## Updated remaining limitations
 
-PR #21's multi-path manager has now been ported into the current GitHub client, but final CI verification is pending. The GitHub App remote-grant revoke operation and some direct legacy CLI aliases remain incomplete. The complete router-side session fetcher, replay-safe command protocol integration, policy-permitted endpoint adapter and actual TCP/UDP/DNS forwarding remain missing.
+PR #21's multi-path manager has been ported into the current GitHub client. A constrained `zgz-gt-provision` executable alias has also been restored over the same hardened `zgz-gt-crypto` binary. Remote GitHub App grant revocation remains incomplete; the old Actions-secret refresh contract is intentionally retired. The complete router-side session fetcher, replay-safe command protocol integration, policy-permitted endpoint adapter and actual TCP/UDP/DNS forwarding remain missing.
 
 
 ## Final Go formatting correction
@@ -134,3 +135,24 @@ At the time of this evidence update, for exact HEAD 89a5483ffde6c38991583c1dc622
 - Test coverage run 50399240323: in_progress.
 
 Queued or in-progress does not meet the CI_VERIFIED classification. Earlier successful runner tests on documentation-only follow-up commit d765584ecb18abd363608a333cb37a45c1332da4 do not replace Go validation of the latest source-code head.
+
+
+## Legacy CLI compatibility implementation — 2026-12-19
+
+| Commit | Change | Evidence |
+|---|---|---|
+| `b591fdd6c7cf03abbd6e219138bef45a613a84bc` | Add constrained `zgz-gt-provision` CLI compatibility shim | `tools/gtcrypto/legacy_cli.go` |
+| `63467a15231d1f9e2a59b9a809709dfb23c59d9d`, `d7563d95f1269ac986a3f64a08c8b6c84da32687` | Add account-scoped poll and local GitHub App refresh path | `tools/gtcrypto/cli.go`, `provision.go` |
+| `795892402a13b752518fd246259e2c17e4cd935e`, `b5fc5f9adbd5566c1353d92a300e7990ea032769` | Select legacy command by argv[0] and install packaged executable alias | `main.go`, `package/zirgozar/Makefile` |
+| `965ec5457235a78068da478cc3b480221334b2d7`, `fe0ffdfbbd1b9058b98a2e73224a2f63ea4e7250` | Add regression tests for safe compatibility and reject relative PAT paths | `legacy_cli_test.go` |
+| `8276172bc458ba83cc963e39cfe78e1148ac3e3c`, `8bf70b3280211c00688468c4fe9baf50f912536c`, `99fb990efac452c4d91e84fe01f09bca595e451d`, `8727c6bf7e68adfe06de80639ed770394ca889a7` | Persist per-job settings and clean Device Flow client ID on reset | `store.go` |
+| `929f454d774c104a2021d2717602f3ecf2f6ef11`, `22fdda48a59f451af670c827898abb7a63843755`, `6c651b61be8a4f2cce405ba837ce5d6e6648b150`, `cc5ce37e927237e0e1a6c6cac38ea4c739bed816`, `e33433d6d63af7de86143c8ca5ee48aaea8797bd` | Resume jobs using stored App ID/repository/token directory/options; honor default branch; clear secrets on terminal failure | `provision.go` |
+| `18c25526abf6634e4ffc175f45883df025ca3152`, `02d606367dcae19e114fc705e9e2c86a836bf11`, `1a81f8ab1d2c1f5e7196e7d8f5c397d96cc74bf7`, `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197` | Reconcile feature parity, migration and compatibility evidence | Documentation |
+
+Compatibility behavior is constrained by design: legacy OAuth App conversion, custom workflow/rotator/API/state paths, blocking polling, forced early refresh and `GT_TOKENS_JSON` Actions-secret refresh are rejected. PAT source files must be absolute-path, private regular files; originals are retained and different existing destinations are never overwritten. The queue stores repository name, token directory, branch intent, visibility, rotation choice and public GitHub App client ID so the worker can resume after a process restart.
+
+## Final current-head CI state
+
+At evidence HEAD `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, all newly triggered jobs were queued: Go gates run `50404855160`; coverage `50404855144`; package/security `50404855128`; runner tests `50404855206`; Rust Brain matrix `50404855151`; fuzz `50404855148`; CodeQL `50404855120`; push package workflow `50404851763`. Classification: `BLOCKED` / pending execution, not `CI_VERIFIED`. Prior successful package build/security tests at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` are retained as historical CI evidence only; they do not validate the later compatibility changes. The ARM Cortex-A7 package build at that older source snapshot passed CI, but this is not a physical router installation or hardware test.
+
+The PR remains open/unmerged. No PR was merged or closed, no branch deleted, no force-push used, and `master` was not modified. Release decision: `NOT_PRODUCTION_READY`.
