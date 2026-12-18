@@ -166,8 +166,8 @@ def main(argv):
                 missing.append(("translations." + name, f"count shrank from {old_n} to {new_n}"))
             elif new_n > old_n:
                 added.append(("translations." + name, f"count grew from {old_n} to {new_n}"))
-        missing = sorted(set(missing))
-        added = sorted(set(added))
+        missing = sorted(set(missing), key=lambda pair: (pair[0], str(pair[1])))
+        added = sorted(set(added), key=lambda pair: (pair[0], str(pair[1])))
         for prefix, item in missing:
             print(f"inventory: MISSING {prefix}: {item}", file=sys.stderr)
         for prefix, item in added:
