@@ -795,7 +795,7 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 	if !repoPattern.MatchString(p.Config.Repo) || strings.EqualFold(p.Config.Repo, "zirgozar") {
 		return &GitHubError{Code: "invalid_or_reserved_repository_name", Operation: "configuration"}
 	}
-	if !branchPattern.MatchString(p.Config.Branch) || strings.Contains(p.Config.Branch, "..") || strings.HasSuffix(p.Config.Branch, "/") {
+	if p.Config.Branch != "" && (!branchPattern.MatchString(p.Config.Branch) || strings.Contains(p.Config.Branch, "..") || strings.HasSuffix(p.Config.Branch, "/")) {
 		return &GitHubError{Code: "invalid_target_branch", Operation: "configuration"}
 	}
 	job.Stage = "repository"
@@ -814,14 +814,23 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 	}
 	job.RepoURL = repo.HTMLURL
 	job.RepoCreated = job.RepoCreated || created
-	if repo.DefaultBranch != "" {
-		job.Branch = repo.DefaultBranch
-	} else {
-		if job.Branch == "" {
-			job.Branch = p.Config.Branch
-		}
-		repo.DefaultBranch = job.Branch
+	targetBranch := strings.TrimSpace(job.Branch)
+	if targetBranch == "" {
+		targetBranch = strings.TrimSpace(p.Config.Branch)
 	}
+	if repo.DefaultBranch == "" {
+		if targetBranch == "" {
+			targetBranch = "main"
+		}
+		repo.DefaultBranch = targetBranch
+	}
+	if targetBranch == "" {
+		targetBranch = repo.DefaultBranch
+	}
+	if !branchPattern.MatchString(targetBranch) || strings.Contains(targetBranch, "..") || strings.HasSuffix(targetBranch, "/") {
+		return &GitHubError{Code: "invalid_target_branch", Operation: "configuration"}
+	}
+	job.Branch = targetBranch
 	job.Stage = "files"
 	_ = p.Store.saveJob(job)
 	if failure := p.files(ctx, token, account.Login, job.Branch, repo, job.RepoCreated); failure != nil {
@@ -879,7 +888,11 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 }
 
 func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubError {
-	if p.Config.ClientID == "" {
+	clientID := strings.TrimSpace(job.DeviceClientID)
+	if clientID == "" {
+		clientID = p.Config.ClientID
+	}
+	if !clientIDPattern.MatchString(clientID) {
 		return &GitHubError{Code: "github_app_client_id_required", Operation: "oauth"}
 	}
 	var pair *TokenPair
@@ -887,11 +900,12 @@ func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubErr
 		pair = &TokenPair{AccessToken: job.PendingAccessToken, RefreshToken: job.PendingRefreshToken, ExpiresAt: job.PendingExpiresAt, RefreshExpiresAt: job.PendingRefreshExpiresAt}
 	} else {
 		if job.DeviceSecret == "" {
-			device, failure := p.Client.DeviceCode(ctx, p.Config.ClientID)
+			device, failure := p.Client.DeviceCode(ctx, clientID)
 			if failure != nil {
 				return failure
 			}
 			job.DeviceSecret, job.UserCode, job.VerificationURL = device.DeviceCode, device.UserCode, device.VerificationURL
+			job.DeviceClientID = clientID
 			job.DeviceExpiresAt, job.Interval = device.ExpiresAt, device.Interval
 			job.State, job.Stage = "authorization_pending", "authorize_on_github"
 			job.NextAt = time.Now().Unix() + int64(job.Interval)
@@ -901,7 +915,7 @@ func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubErr
 			return &GitHubError{Code: "expired_token", Operation: "oauth"}
 		}
 		var failure *GitHubError
-		pair, failure = p.Client.PollDevice(ctx, p.Config.ClientID, job.DeviceSecret)
+		pair, failure = p.Client.PollDevice(ctx, clientID, job.DeviceSecret)
 		if failure != nil {
 			if failure.Code == "slow_down" {
 				job.Interval += 5
@@ -931,7 +945,7 @@ func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubErr
 			return failure
 		}
 	}
-	account := &Account{Label: job.Label, Kind: "app", ClientID: p.Config.ClientID, AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken, ExpiresAt: pair.ExpiresAt, RefreshExpiresAt: pair.RefreshExpiresAt}
+	account := &Account{Label: job.Label, Kind: "app", ClientID: clientID, AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken, ExpiresAt: pair.ExpiresAt, RefreshExpiresAt: pair.RefreshExpiresAt}
 	old, err := p.Store.account(job.Label)
 	if err != nil {
 		return &GitHubError{Code: "account_state_unreadable", Operation: "identity"}
@@ -942,7 +956,7 @@ func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubErr
 	if failure := p.identify(ctx, job, account, pair.AccessToken); failure != nil {
 		return failure
 	}
-	job.DeviceSecret, job.UserCode, job.VerificationURL = "", "", ""
+	job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
 	job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 	job.Stage = "identity_verified"
 	if failure := p.Store.saveJobError(job); failure != nil {
@@ -967,7 +981,7 @@ func (p *Provisioner) resumeConnect(ctx context.Context, job *ProvisionJob) *Git
 		return &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
 	}
 	job.IdentityVerified = true
-	job.DeviceSecret, job.UserCode, job.VerificationURL = "", "", ""
+	job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
 	job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 	if job.Stage == "queued" || job.Stage == "authorize_on_github" {
 		job.Stage = "identity_verified"
@@ -1039,13 +1053,27 @@ func (p *Provisioner) process(job *ProvisionJob) {
 	_ = p.Store.saveJob(job)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
+	task := *p
+	if job.RepoName != "" {
+		task.Config.Repo = job.RepoName
+	}
+	if job.Visibility != "" {
+		task.Config.Visibility = job.Visibility
+		task.Config.Private = job.Visibility == "private"
+	}
+	if job.RotateConfigured {
+		task.Config.Rotate = job.Rotate
+	}
+	if job.Branch != "" {
+		task.Config.Branch = job.Branch
+	}
 	var failure *GitHubError
 	if job.Stage == "reconnect" || job.Stage == "authorize_on_github" && job.AccountID == 0 || job.Kind == "connect" && !job.IdentityVerified && job.AccountID == 0 {
-		failure = p.connect(ctx, job)
+		failure = task.connect(ctx, job)
 	} else if job.Kind == "connect" && (job.IdentityVerified || job.AccountID > 0) {
-		failure = p.resumeConnect(ctx, job)
+		failure = task.resumeConnect(ctx, job)
 	} else {
-		failure = p.provision(ctx, job)
+		failure = task.provision(ctx, job)
 	}
 	if failure == nil {
 		if job.State == "running" {
@@ -1136,7 +1164,7 @@ func (p *Provisioner) validateConfig() error {
 	if !repoPattern.MatchString(p.Config.Repo) || strings.EqualFold(p.Config.Repo, "zirgozar") {
 		return errors.New("invalid or reserved repository name")
 	}
-	if !branchPattern.MatchString(p.Config.Branch) || strings.Contains(p.Config.Branch, "..") || strings.HasSuffix(p.Config.Branch, "/") {
+	if p.Config.Branch != "" && (!branchPattern.MatchString(p.Config.Branch) || strings.Contains(p.Config.Branch, "..") || strings.HasSuffix(p.Config.Branch, "/")) {
 		return errors.New("invalid target branch")
 	}
 	if p.Config.Visibility != "" && p.Config.Visibility != "private" && p.Config.Visibility != "public" {
