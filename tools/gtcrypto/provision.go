@@ -177,10 +177,11 @@ func (p *Provisioner) token(ctx context.Context, job *ProvisionJob) (*Account, s
 		return nil, "", &GitHubError{Code: "account_state_unreadable", Operation: "credentials"}
 	}
 	if account == nil {
-		account, failure := p.migrateLegacyTokenPair(job.Label)
+		migrated, failure := p.migrateLegacyTokenPair(job.Label)
 		if failure != nil {
 			return nil, "", failure
 		}
+		account = migrated
 		if account == nil {
 			account = &Account{Label: job.Label, Kind: "pat"}
 		}
