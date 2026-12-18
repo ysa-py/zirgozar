@@ -134,3 +134,8 @@ No local shell/Go/Rust runtime was available through the GitHub connector in thi
 - Multi-path CI: BLOCKED pending queued Go helper gate.
 - Router-side data plane: MISSING.
 - Real network and physical OpenWrt validation: NOT_TESTED.
+
+
+## Final multipath Go formatting follow-up — 2026-12-19
+
+Go helper gates on the earlier port reported gofmt differences in connectivity.go, connectivity_test.go, github.go and github_test.go. The current head 89a5483ffde6c38991583c1dc622ab330471b85d applies those exact formatting-only changes without changing tests or assertions. On that exact head, Go helper run 50399240430 remains queued, so it is not counted as passed. The test families are committed but final execution is pending.

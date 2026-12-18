@@ -14,7 +14,8 @@ Development branch: fix/zirgozar-pr22-production-completion
 | PR #23 initial head | 9fff9e78840d03a5f26ece9242b038abd487ae65 | SOURCE_REVIEWED |
 | PR #22 → PR #23 ancestry | PR #23 was ahead 6, behind 0; PR #22 head was merge base | SOURCE_REVIEWED |
 | PR #21 → PR #23 ancestry | Separate history, merge base master | SOURCE_REVIEWED |
-| Latest follow-up HEAD | 984fb674d577516e3945154a129dc6ccd19861b4 | IMPLEMENTED |
+| Latest source-code HEAD | 89a5483ffde6c38991583c1dc622ab330471b85d | IMPLEMENTED; final-head CI pending |
+| Latest evidence-doc revision before this update | d765584ecb18abd363608a333cb37a45c1332da4 | DOCUMENTED |
 | Merge/close/delete/force-push | None performed | VERIFIED |
 
 ## Follow-up commits
@@ -117,3 +118,19 @@ The branch preserves PR #22 ancestry and adds safe migration behavior, but it do
 ## Updated remaining limitations
 
 PR #21's multi-path manager has now been ported into the current GitHub client, but final CI verification is pending. The GitHub App remote-grant revoke operation and some direct legacy CLI aliases remain incomplete. The complete router-side session fetcher, replay-safe command protocol integration, policy-permitted endpoint adapter and actual TCP/UDP/DNS forwarding remain missing.
+
+
+## Final Go formatting correction
+
+Commit 89a5483ffde6c38991583c1dc622ab330471b85d applies the formatting corrections reported by the Go helper gate on the multipath port: field alignment in pathManager/managedPath, the new test struct literal, blank-line formatting, and the OAuth multi-path test literal. No assertions were removed or weakened.
+
+At the time of this evidence update, for exact HEAD 89a5483ffde6c38991583c1dc622ab330471b85d:
+- Go helper gates run 50399240430: queued.
+- CodeQL run 50399240457: queued.
+- Optional Rust brain gates run 50399240312: queued.
+- Build and release packages run 50399240371: queued.
+- GitHub Tunnel runner tests run 50399240353: queued.
+- Parser fuzzing run 50399240344: in_progress.
+- Test coverage run 50399240323: in_progress.
+
+Queued or in-progress does not meet the CI_VERIFIED classification. Earlier successful runner tests on documentation-only follow-up commit d765584ecb18abd363608a333cb37a45c1332da4 do not replace Go validation of the latest source-code head.
