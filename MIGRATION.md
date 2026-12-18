@@ -67,3 +67,10 @@ The follow-up branch is additive. Revert its individual commits or the complete 
 Legacy CLI options are copied into the durable job record where they affect later worker execution: repository name, token directory, requested visibility, branch intent, rotation choice and the public GitHub App client ID. This prevents a process exit, router reboot or later UCI edit from silently changing the meaning of an already queued legacy job. An empty legacy target branch means follow the repository default branch. The client ID is public application metadata, not a credential; device codes and access/refresh tokens remain private and are redacted from status output.
 
 The old optional Actions-secret refresh contract is intentionally retired. New GitHub App refresh tokens are stored locally through the current refresh journal and are not copied into GitHub Actions secrets.
+
+
+## Migration of an in-progress PR #21 Device Flow
+
+`zgz-gt-provision device-poll --label LABEL` now checks for an old `oauth-LABEL.secret.json` / `oauth-LABEL.json` pair when no current job exists. It migrates only a version-1 pending authorization whose private file is mode-restricted and explicitly marked `github_app_device_flow`, whose public status says `pending` for the same label, whose user code and canonical verification URL are valid, whose device code has not expired, and whose device/token/API endpoints are the official GitHub endpoints. The legacy state directory must match the requested directory, and custom workflow/rotator files or disabled workflow verification are rejected.
+
+The device code, public App client ID, user code, expiry and interval are transferred into the current durable account job together with repository, token directory, branch, visibility, rotation and an explicit per-job auto-provision choice. The new job is atomically saved and read back before the old private device-code file is removed; the public status file is retained. Any malformed, expired, custom-endpoint or legacy OAuth App state is rejected without deleting its source files. A fresh owner-authorized GitHub App Device Flow is required for legacy OAuth App state.
