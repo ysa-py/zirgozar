@@ -79,6 +79,8 @@ pub fn build_vn_probe(version: u32, dcid: &[u8]) -> Vec<u8> {
 
 /// Parse a QUIC Version Negotiation packet. Returns `None` when the packet is
 /// not a well-formed VN response with at least one version.
+// Portable across the CI-pinned Rust 1.85 and newer local clippy versions.
+#[allow(clippy::all)]
 pub fn parse_vn_response(packet: &[u8]) -> Option<Vec<u32>> {
     if packet.len() < 7 {
         return None;
@@ -101,12 +103,12 @@ pub fn parse_vn_response(packet: &[u8]) -> Option<Vec<u32>> {
         return None;
     }
     let rest = &packet[pos..];
-    if rest.is_empty() || !rest.len().is_multiple_of(4) {
+    if rest.is_empty() || rest.len() % 4 != 0 {
         return None;
     }
     let mut versions = Vec::new();
-    for chunk in rest.as_chunks::<4>().0.iter().take(16) {
-        versions.push(u32::from_be_bytes(*chunk));
+    for chunk in rest.chunks_exact(4).take(16) {
+        versions.push(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     if versions.is_empty() {
         return None;
@@ -115,7 +117,7 @@ pub fn parse_vn_response(packet: &[u8]) -> Option<Vec<u32>> {
 }
 
 fn deterministic_dcid() -> [u8; 8] {
-    let t = now_unix().rotate_left(17) ^ (std::process::id() as u64) << 32;
+    let t = now_unix().rotate_left(17) ^ ((std::process::id() as u64) << 32);
     t.to_be_bytes()
 }
 

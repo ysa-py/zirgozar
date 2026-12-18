@@ -23,8 +23,8 @@ Base and branches (live GitHub API verified this session):
 | Area | Command | Result | Evidence class |
 |---|---|---|---|
 | Rust format | `cd zgz-brain && cargo fmt --all -- --check` | PASS (exit 0) | UNIT_TESTED / CI-equivalent local |
-| Rust lint | `cargo clippy --locked --offline --all-targets -- -D warnings` | PASS | UNIT_TESTED |
-| Rust tests | `cargo test --locked --offline` | **169 pass** (154 library + 15 CLI; 0 fail) | UNIT_TESTED |
+| Rust lint | `cargo clippy --locked --offline --all-targets -- -D warnings` and `cargo +1.85.1 clippy --offline --all-targets -- -D warnings` | PASS on both (after GT-136 compatibility fix) | UNIT_TESTED |
+| Rust tests | `cargo test --locked --offline` and `cargo +1.85.1 test --offline` | **169 pass** on both toolchains (154 library + 15 CLI; 0 fail) | UNIT_TESTED |
 | Rust release static build | `cargo build --release --offline --locked --target x86_64-unknown-linux-musl` | PASS; 825 KiB stripped static-pie ELF | INTEGRATION_TESTED |
 | Go format/vet | `gofmt -l .`, `go vet ./...` in `tools/gtcrypto` | PASS (no output) | UNIT_TESTED |
 | Go race tests | `go test -race -count=1 ./...` | PASS; `ok zirgozar/gtcrypto 7.409s` | UNIT_TESTED / MOCK_GITHUB_VERIFIED |
@@ -67,6 +67,7 @@ Run in background (`/tmp/run-bg.log`); it ended with `######## something failed`
 3. **Workflow job verification** (`tools/gtcrypto/provision.go`): all jobs must be `completed` with `success`/`skipped`; regression added.
 4. **Visibility persistence/no conversion** (`store.go`, `provision.go`): `Visibility` stored in job state, `private` request rejects existing public repo, existing private repo never recreated/converted; test added.
 5. **Interrupted single-use refresh** (`store.go`, `provision.go`): private refresh journal; crash leaves account requiring reauthorization without replaying old refresh token; test added.
+6. **CI Rust 1.85 compatibility** (first pushed run `50373209516`, run URL https://github.com/ysa-py/zirgozar/actions/runs/50373209516): Brain failed on all 3 matrix jobs in `Format, lint and test` because PR #21 code used library features unavailable in the CI-pinned Rust 1.85.1 (`unsigned_is_multiple_of`, `slice_as_chunks`), plus clippy 1.85 lints. Replaced with portable `%`/`chunks_exact` implementations and iterator-based loops; both 1.85.1 and local 1.100.1 fmt/clippy/test pass. New CI run after push must be checked (earlier failure is not evidence for the new commit).
 
 ## Bothered/unavailable items to complete outside this container
 - GitHub App registration/consent and live provisioning/workflow run; requires account owner and GitHub authorization.

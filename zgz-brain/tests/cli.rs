@@ -2,6 +2,7 @@
 //! state directories; no network target is contacted except a loopback listener
 //! created by the test itself.
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -625,7 +626,11 @@ fn sha256_hex(data: &[u8]) -> String {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let mut out = String::new();
+    for word in h.iter() {
+        let _ = write!(out, "{word:08x}");
+    }
+    out
 }
 
 #[test]

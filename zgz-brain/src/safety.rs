@@ -302,7 +302,7 @@ impl Safety {
         };
         let safe_mode = v.get("safe_mode")?.as_bool()?;
         let window = v.get("confirm_window_secs")?.as_f64()?;
-        if !window.is_finite() || window < 1.0 || window > 3600.0 {
+        if !window.is_finite() || !(1.0..=3600.0).contains(&window) {
             return None;
         }
         let consecutive = v.get("consecutive_failures")?.as_f64()?;

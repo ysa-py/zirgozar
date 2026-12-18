@@ -213,8 +213,8 @@ impl Classifier {
         let mut out = [0.0; 5];
         for (r, slot) in out.iter_mut().enumerate() {
             let mut s = self.bias[r];
-            for i in 0..FEATURE_COUNT {
-                s += self.weights[r][i] * f[i];
+            for (i, feature) in f.iter().enumerate() {
+                s += self.weights[r][i] * feature;
             }
             *slot = s;
         }
@@ -242,8 +242,8 @@ impl Classifier {
         let target = label.index();
         let lr = self.learning_rate;
         let mut changed = false;
-        for r in 0..5 {
-            let grad = (if r == target { 1.0 } else { 0.0 }) - probs[r];
+        for (r, probability) in probs.iter().enumerate() {
+            let grad = (if r == target { 1.0 } else { 0.0 }) - probability;
             if grad.abs() < 1e-9 {
                 continue;
             }
@@ -252,9 +252,8 @@ impl Classifier {
                 self.bias[r] = new_bias;
                 changed = true;
             }
-            for i in 0..FEATURE_COUNT {
-                let w =
-                    (self.weights[r][i] + lr * grad * features.0[i]).clamp(-MAX_WEIGHT, MAX_WEIGHT);
+            for (i, feature) in features.0.iter().enumerate() {
+                let w = (self.weights[r][i] + lr * grad * feature).clamp(-MAX_WEIGHT, MAX_WEIGHT);
                 if (w - self.weights[r][i]).abs() > 1e-12 {
                     self.weights[r][i] = w;
                     changed = true;

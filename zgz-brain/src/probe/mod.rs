@@ -196,7 +196,7 @@ impl ProbeEvidence {
         };
         let samples = v.get("samples")?.as_f64()?;
         let timestamp = v.get("timestamp")?.as_f64()?;
-        if !samples.is_finite() || samples < 0.0 || samples > 255.0 {
+        if !samples.is_finite() || !(0.0..=255.0).contains(&samples) {
             return None;
         }
         if !timestamp.is_finite() || timestamp < 0.0 {

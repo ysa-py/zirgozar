@@ -52,32 +52,43 @@ impl DesyncParams {
 
     pub fn label(&self) -> String {
         let mut s = String::new();
-        for i in 0..DIMENSIONS {
+        for (i, (name, value)) in PARAM_NAMES
+            .iter()
+            .zip(self.0.iter())
+            .take(DIMENSIONS)
+            .enumerate()
+        {
             if i > 0 {
                 s.push(',');
             }
-            s.push_str(&format!("{}={}", PARAM_NAMES[i], self.0[i]));
+            s.push_str(&format!("{name}={value}"));
         }
         s
     }
 
     pub fn to_json(&self) -> Value {
         let mut o = Value::obj();
-        for i in 0..DIMENSIONS {
-            o.set(PARAM_NAMES[i], Value::Num(self.0[i] as f64));
+        for (name, value) in PARAM_NAMES.iter().zip(self.0.iter()).take(DIMENSIONS) {
+            o.set(name, Value::Num(*value as f64));
         }
         o
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
         let mut p = [0i64; DIMENSIONS];
-        for i in 0..DIMENSIONS {
-            let n = v.get(PARAM_NAMES[i])?.as_f64()?;
+        for (i, (name, bounds)) in PARAM_NAMES
+            .iter()
+            .zip(LOWER.iter().zip(UPPER.iter()))
+            .take(DIMENSIONS)
+            .enumerate()
+        {
+            let (lower, upper) = bounds;
+            let n = v.get(name)?.as_f64()?;
             if !n.is_finite() || n.fract() != 0.0 {
                 return None;
             }
             let val = n as i64;
-            if val < LOWER[i] || val > UPPER[i] {
+            if val < *lower || val > *upper {
                 return None;
             }
             p[i] = val;
