@@ -26,3 +26,12 @@ Method: source inspection of both PRs/master plus the repository checks in `test
 - GitHub-hosted runners are not used as a user-traffic tunnel; there is no supported router tunnel data path in this bundle (`contrib/github-tunnel-proxy/README.md`, `docs/POLICY_RISK.md`). `LOCAL_TUNNEL_VERIFIED` is **NOT_TESTED / BLOCKED** at the data-plane level.
 - Real GitHub App registration/consent/provisioning and real workflow dispatch were not executed (no credentials/account approval in this environment); provisioning is **MOCK_GITHUB_VERIFIED** only.
 - OpenWrt SDK/IPK builds, ARM cross-builds, QEMU and physical router tests are not available in this container; see `TEST-REPORT.md`.
+
+
+## PR #21 provisioning parity addendum (2026-12-19)
+
+The feature matrix in docs/PR21-PR23-FEATURE-PARITY.md is the authoritative source-level reconciliation. The original PR #21 path manager is not present in the current Go helper: direct/proxy/VPN/interface path scoring, independent probes, cooldown, hysteresis and per-path recovery are not restored. The current client supports one proxy or one bound interface. Old github_paths_json is forwarded and rejected fail-closed so the old policy is not silently discarded.
+
+The follow-up migrates only explicitly marked GitHub App Device Flow .pair records, preserves the source pair, stores the original public client ID, and requires reauthorization for legacy OAuth App pairs. Legacy UCI repository/branch/visibility/auto-provision/state settings are bridged into the current worker. Direct legacy zgz-gt-provision CLI aliases and remote App authorization revocation remain missing.
+
+Do not interpret the existing Brain parity or Go mock provisioning results as complete PR #21 provisioning parity. The supported router-side tunnel data plane remains missing.
