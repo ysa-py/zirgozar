@@ -255,8 +255,6 @@ func (c *GitHubClient) requestClient() (*http.Client, string, *GitHubError) {
 	return nil, "", last
 }
 
-
-
 func (c *GitHubClient) api(ctx context.Context, method, path, token, operation string, body any, result any) (http.Header, *GitHubError) {
 	base := c.APIBase
 	if base == "" {

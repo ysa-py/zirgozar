@@ -178,7 +178,6 @@ func TestNewGitHubClientRejectsMalformedMultiPathConfig(t *testing.T) {
 	}
 }
 
-
 func TestOAuthUsesConfiguredMultiPathTransport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/login/device/code" {
@@ -186,17 +185,19 @@ func TestOAuthUsesConfiguredMultiPathTransport(t *testing.T) {
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"device_code": strings.Repeat("d", 40),
-			"user_code": "ABCD-EFGH",
+			"device_code":      strings.Repeat("d", 40),
+			"user_code":        "ABCD-EFGH",
 			"verification_uri": githubVerificationURL,
-			"expires_in": 900,
-			"interval": 5,
+			"expires_in":       900,
+			"interval":         5,
 		})
 	}))
 	defer server.Close()
-	paths, err := newPathManager([]pathConfig{{Name:"oauth-test", Kind:"direct", ProbeURL:"https://api.github.com/"}})
-	if err != nil { t.Fatal(err) }
-	client := &GitHubClient{OAuthBase:server.URL, paths:paths, Timeout:time.Second}
+	paths, err := newPathManager([]pathConfig{{Name: "oauth-test", Kind: "direct", ProbeURL: "https://api.github.com/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &GitHubClient{OAuthBase: server.URL, paths: paths, Timeout: time.Second}
 	device, failure := client.DeviceCode(context.Background(), "Iv1.test")
 	if failure != nil || device == nil || device.UserCode != "ABCD-EFGH" {
 		t.Fatalf("Device Flow did not use configured path transport: %#v %#v", device, failure)

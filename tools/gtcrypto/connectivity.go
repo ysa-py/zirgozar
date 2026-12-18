@@ -75,34 +75,34 @@ type connectivityStatus struct {
 
 type managedPath struct {
 	transportMu sync.Mutex
-	cfg       pathConfig
-	state     string
-	successes int
-	failures  int
-	consec    int
-	latencyMs float64
-	lastErr   string
-	lastClass string
-	cooldown  time.Time
-	selected  int
-	lastWhy   string
-	transport *http.Transport
+	cfg         pathConfig
+	state       string
+	successes   int
+	failures    int
+	consec      int
+	latencyMs   float64
+	lastErr     string
+	lastClass   string
+	cooldown    time.Time
+	selected    int
+	lastWhy     string
+	transport   *http.Transport
 }
 
 type pathManager struct {
-	mu            sync.Mutex
-	paths         []*managedPath
-	byName        map[string]*managedPath
-	active        string
-	hysteresis    float64
-	failureLimit  int
-	cooldown      time.Duration
-	probeTimeout  time.Duration
+	mu             sync.Mutex
+	paths          []*managedPath
+	byName         map[string]*managedPath
+	active         string
+	hysteresis     float64
+	failureLimit   int
+	cooldown       time.Duration
+	probeTimeout   time.Duration
 	requestTimeout time.Duration
-	authError     bool
-	rateLimited   bool
-	remoteFailure bool
-	now           func() time.Time
+	authError      bool
+	rateLimited    bool
+	remoteFailure  bool
+	now            func() time.Time
 }
 
 func newPathManager(cfgs []pathConfig) (*pathManager, error) {
@@ -113,13 +113,13 @@ func newPathManager(cfgs []pathConfig) (*pathManager, error) {
 		return nil, fmt.Errorf("at most eight connectivity paths may be configured")
 	}
 	m := &pathManager{
-		byName:       make(map[string]*managedPath),
-		hysteresis:   15,
-		failureLimit: 2,
-		cooldown:     30 * time.Second,
-		probeTimeout: 8 * time.Second,
+		byName:         make(map[string]*managedPath),
+		hysteresis:     15,
+		failureLimit:   2,
+		cooldown:       30 * time.Second,
+		probeTimeout:   8 * time.Second,
 		requestTimeout: 20 * time.Second,
-		now:          time.Now,
+		now:            time.Now,
 	}
 	seen := map[string]bool{}
 	for _, cfg := range cfgs {
@@ -630,7 +630,6 @@ func pathManagerFromEnv() (*pathManager, error) {
 	}
 	return newPathManager(cfgs)
 }
-
 
 // sanitizePathError strips credentials embedded in an explicit proxy URL before
 // any diagnostic is persisted or returned to the local status API.
