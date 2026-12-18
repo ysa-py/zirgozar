@@ -391,7 +391,7 @@ func (s *ProvisionStore) enqueue(label, kind string, force bool) (*ProvisionJob,
 		job.DispatchRequestID, job.DispatchAccepted = "", false
 		if old.State == "reauthorization_required" {
 			job.IdentityVerified, job.AccountID = false, 0
-			job.DeviceSecret, job.UserCode, job.VerificationURL = "", "", ""
+			job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
 			job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 			job.RunID, job.RunURL, job.RunConclusion, job.DispatchAt, job.RunDeadline = 0, "", "", 0, 0
 			job.DispatchRequestID, job.DispatchAccepted = "", false
