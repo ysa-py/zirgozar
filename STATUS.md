@@ -13,7 +13,7 @@ Implemented on this pass:
 
 Verification on this runner (local, mock/CI-style checks only):
 - Go `tools/gtprovision`: `gofmt` clean, `go vet ./...` pass, `go test -race -count=1 ./...` pass (includes new branch/visibility/jobs/multi-account tests).
-- Rust `zgz-brain`: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` pass: **149 library + 15 CLI tests** (mock executables for core adapters).
+- Rust `zgz-brain`: `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `cargo test --locked --offline` pass: **150 library + 15 CLI tests** (mock executables for core adapters).
 - `sh test/test-brain-recover-init.sh`: **27/27** checks pass.
 - Node `contrib/github-tunnel-proxy`: `npm run check` pass; `node --test test/rotate.test.mjs` 12/12 pass; full `npm test` 115/115 pass (exit 0). Known flaky Node test `agent status: health is reported from the cached probe...` passed 100/100 repetitions.
 - `sh test/test-package.sh`: 346/346 pass. Feature inventory `--check`: 11 additive changes, 0 missing. BusyBox ShellCheck 0.11.0 policy: 0 new warnings, 23 retained.

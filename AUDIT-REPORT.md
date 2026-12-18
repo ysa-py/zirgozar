@@ -14,7 +14,7 @@ multi-account isolation harness (GT-212).
 
 Evidence on this runner: Go `gofmt`/`go vet`/`go test -race -count=1 ./...`
 pass; Rust `cargo fmt --check`, `cargo clippy --locked --offline --all-targets
--- -D warnings`, `cargo test --locked --offline` pass (149 library + 15 CLI);
+-- -D warnings`, `cargo test --locked --offline` pass (150 library + 15 CLI);
 `sh test/test-brain-recover-init.sh` 27/27 pass; `npm run check` pass;
 `node --test test/rotate.test.mjs` 12/12 pass; full `npm test` 115/115 pass
 (exit 0); `sh test/test-package.sh` 346/346 pass; the known flaky Node test
