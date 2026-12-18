@@ -12,11 +12,11 @@ Development branch: fix/zirgozar-pr22-production-completion
 | PR #21 | Open, unmerged; head 28ef3343c1b00d970782229181a1633b6d1ef92d | SOURCE_REVIEWED |
 | PR #22 | Open, unmerged; head 287f6abeffbc3828ce2617a9e65dbac4dac91d28 | SOURCE_REVIEWED |
 | PR #23 initial historical head | 9fff9e78840d03a5f26ece9242b038abd487ae65 | HISTORICAL_ONLY |
-| PR #22 → PR #23 ancestry | Live at 0c8a5ec: 71 ahead, 0 behind; PR #22 HEAD is merge base | SOURCE_REVIEWED |
-| PR #21 → PR #23 ancestry | Live at 0c8a5ec: 77 ahead, 30 behind; merge base master | SOURCE_REVIEWED |
-| Latest source implementation snapshot | e33433d6d63af7de86143c8ca5ee48aaea8797bd | IMPLEMENTED; latest CI queued |
-| Latest branch/evidence HEAD at this update | 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 | SOURCE_REVIEWED; CI jobs queued |
-| Latest evidence-doc revision before this update | 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 | DOCUMENTED |
+| PR #22 → PR #23 ancestry | Live at evidence snapshot 81b25308: 92 ahead, 0 behind; PR #22 HEAD is merge base | SOURCE_REVIEWED |
+| PR #21 → PR #23 ancestry | Live at evidence snapshot 81b25308: 98 ahead, 30 behind; merge base master | SOURCE_REVIEWED |
+| Latest source implementation snapshot | d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7 | IMPLEMENTED; latest CI queued |
+| Latest branch/evidence HEAD at this update | 81b25308e14edf5682692ba89df22d5ccb5a357e | SOURCE_REVIEWED; CI jobs queued |
+| Latest evidence-doc revision before this update | 81b25308e14edf5682692ba89df22d5ccb5a357e | DOCUMENTED |
 | Merge/close/delete/force-push | None performed | VERIFIED |
 
 ## Follow-up commits
@@ -156,3 +156,16 @@ Compatibility behavior is constrained by design: legacy OAuth App conversion, cu
 At evidence HEAD `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, all newly triggered jobs were queued: Go gates run `50404855160`; coverage `50404855144`; package/security `50404855128`; runner tests `50404855206`; Rust Brain matrix `50404855151`; fuzz `50404855148`; CodeQL `50404855120`; push package workflow `50404851763`. Classification: `BLOCKED` / pending execution, not `CI_VERIFIED`. Prior successful package build/security tests at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` are retained as historical CI evidence only; they do not validate the later compatibility changes. The ARM Cortex-A7 package build at that older source snapshot passed CI, but this is not a physical router installation or hardware test.
 
 The PR remains open/unmerged. No PR was merged or closed, no branch deleted, no force-push used, and `master` was not modified. Release decision: `NOT_PRODUCTION_READY`.
+
+
+## Pending Device Flow state migration and per-job auto-provision — 2026-12-19
+
+| Commit | Change | Purpose |
+|---|---|---|
+| `011ac36be5a8659edb2b6cbf75a1ff395787ab6e`, `908587540ea32e9137773e1ca275244ec9efcf07` | Migrate pending PR #21 GitHub App Device Flow | Validate paired public/private legacy status, exact provider, canonical endpoint, private file, code/expiry; persist and read back durable job before removing old private device code. |
+| `3e225d61e8fa830f0b4dba225c503513d618ea93`, `655fd9b320179ae1cd5ae7d79173af195dac5724`, `19bba707bed1eaa0cde00954deb53d3d73cf3a5b` | Persist and apply per-job auto-provision choice | Prevent later UCI/config changes from altering queued Device Flow or provisioning semantics. |
+| `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7` | Add pending Device Flow migration and auto-provision regression tests | Success, OAuth App refusal/source retention, custom workflow refusal and expired-state retention. |
+
+Evidence snapshot `81b25308e14edf5682692ba89df22d5ccb5a357e` (source implementation through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`): PR #23 is 92 commits ahead / 0 behind PR #22 and 98 ahead / 30 behind PR #21. PR #22 is the merge base for PR #23; PR #21 remains divergent with `master` as merge base.
+
+Current-head checks at this evidence snapshot were all queued: Go `50405859571`, runner `50405859416`, package PR `50405859595`, package push `50405851117`, coverage `50405859531`, Rust Brain `50405859534`, fuzz `50405859404`, CodeQL `50405859641`. These are pending, not pass. Earlier successful CI at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` is historical pre-compatibility evidence only.
