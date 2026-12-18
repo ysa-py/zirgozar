@@ -965,9 +965,13 @@ func TestLegacyGitHubAppTokenPairMigratesWithoutDeletingSource(t *testing.T) {
 		"client_id": "Iv1.legacy",
 	}
 	raw, err := json.Marshal(pair)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	pairPath := filepath.Join(p.Config.TokenDir, label+".pair")
-	if err := os.WriteFile(pairPath, raw, 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(pairPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	p.Config.ClientID = ""
 	account, token, failure := p.token(context.Background(), &ProvisionJob{Label: label})
 	if failure != nil || account == nil || account.Kind != "app" || account.ClientID != "Iv1.legacy" || token != "fixture-legacy-access" {
@@ -986,7 +990,9 @@ func TestLegacyOAuthAppPairRequiresReauthorizationAndIsPreserved(t *testing.T) {
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("legacy OAuth App credentials must not be used by the GitHub App client")
 	})
-	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil { t.Fatal(err) }
+	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil {
+		t.Fatal(err)
+	}
 	label := "legacy-oauth"
 	pair := map[string]any{
 		"version": 1, "auth_provider": "legacy_oauth_app", "label": label,
@@ -995,9 +1001,13 @@ func TestLegacyOAuthAppPairRequiresReauthorizationAndIsPreserved(t *testing.T) {
 		"client_id": "Iv1.legacy",
 	}
 	raw, err := json.Marshal(pair)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	pairPath := filepath.Join(p.Config.TokenDir, label+".pair")
-	if err := os.WriteFile(pairPath, raw, 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(pairPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	_, _, failure := p.token(context.Background(), &ProvisionJob{Label: label})
 	if failure == nil || failure.Code != "reauthorization_required" {
 		t.Fatalf("legacy OAuth App pair must require explicit new authorization: %#v", failure)
