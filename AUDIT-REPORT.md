@@ -109,7 +109,7 @@ The first multipath CI attempt found a syntax error where the safeProxy helper d
 PR #21 feature parity is now improved but remains partial because remote GitHub App grant revocation, some direct legacy CLI aliases and the older optional Actions-secret refresh contract remain incomplete. The router-side authenticated session client and actual end-to-end traffic data plane are still missing. Release decision remains NOT_PRODUCTION_READY.
 
 
-## Source audit supersession — 2026-12-19
+## Source audit supersession — 2026-12-19 (latest implementation snapshot d95f08c)
 
 The earlier paragraphs in this report that describe the current GitHub client as single-path, or state that PR #21's multi-path manager and direct legacy CLI aliases are missing, are superseded by later implementation commits on `fix/zirgozar-pr22-production-completion`.
 
@@ -125,6 +125,9 @@ The earlier paragraphs in this report that describe the current GitHub client as
 
 ### Current CI and residual status
 
-At evidence HEAD `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, Go run `50404855160`, runner run `50404855206`, package/security run `50404855128`, package push run `50404851763`, Rust run `50404855151`, fuzz run `50404855148`, coverage run `50404855144` and CodeQL run `50404855120` were queued. No current-head CI pass is claimed. Historical green package/security/matrix CI at `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` predates the new CLI compatibility source code.
+At evidence snapshot `81b25308e14edf5682692ba89df22d5ccb5a357e` (source through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`), Go run `50405859571`, runner run `50405859416`, package/security run `50405859595`, package push run `50405851117`, Rust run `50405859534`, fuzz run `50405859404`, coverage run `50405859531` and CodeQL run `50405859641` were queued. No current-head CI pass is claimed. Historical green package/security/matrix CI at `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` predates the new CLI compatibility source code.
 
 The standalone workstation propagator and its old Git credential behavior remain a separate opt-in legacy tool and are not fixed merely by the router-side Go changes. They remain a residual risk requiring a separate hardening/deprecation review. Remote App revocation and target-device filesystem/race behavior also remain unverified. Release decision: `NOT_PRODUCTION_READY`.
+
+
+The source audit now also covers migration of in-progress Device Flow: only the version-1 private/public state pair explicitly marked as GitHub App Device Flow is eligible; canonical endpoints, pending status, identity/label match, user-code syntax, expiry and private file permissions are checked. The new job is read back before the old private device-code file is removed. OAuth App, custom endpoint/workflow, malformed and expired source states are preserved without conversion. Per-job auto-provision intent is stored alongside other queue options.
