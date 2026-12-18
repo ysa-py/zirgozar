@@ -691,7 +691,7 @@ mod tests {
         std::fs::write(legacy.join("state.json"), encode(&old)).unwrap();
         std::fs::write(current.join("state.json"), encode(&newer)).unwrap();
         // Ensure the current file has a strictly newer timestamp.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(100));
         let mut refreshed = Value::obj();
         refreshed.set("safe_mode", Value::Bool(true));
         refreshed.set("marker", Value::Num(2.0));

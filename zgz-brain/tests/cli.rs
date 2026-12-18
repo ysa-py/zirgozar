@@ -465,7 +465,7 @@ fn concurrent_apply_processes_are_serialized_by_the_cross_process_lock() {
             .unwrap();
         // The validation marker proves the first process holds the lock.
         let started = Instant::now();
-        while !marker.exists() && started.elapsed() < Duration::from_secs(3) {
+        while !marker.exists() && started.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(marker.exists(), "first apply never reached validation");

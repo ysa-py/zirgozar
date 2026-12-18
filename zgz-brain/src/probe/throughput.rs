@@ -159,6 +159,8 @@ mod tests {
     fn detects_fast_then_stalled_transfer() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stop);
         let handle = thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
             let mut buf = [0u8; 1024];
@@ -168,11 +170,19 @@ mod tests {
             let _ = s.write_all(&chunk);
             let _ = s.flush();
             let _ = s.write_all(&chunk);
-            thread::sleep(Duration::from_millis(900));
+            // Hold the socket open until the probe finishes so a busy test
+            // process cannot miss the stall window.
+            let start = std::time::Instant::now();
+            while !flag.load(std::sync::atomic::Ordering::Relaxed)
+                && start.elapsed() < Duration::from_secs(10)
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
         });
         let out = probe_addr(addr, "example.com", Duration::from_millis(300), 131_072);
         assert!(out.bytes >= MIN_BYTES_FOR_COLLAPSE, "{out:?}");
         assert_eq!(out.collapse, Some(true), "{out:?}");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         handle.join().unwrap();
     }
 
@@ -189,10 +199,10 @@ mod tests {
             let chunk = vec![b'a'; 70_000];
             let _ = s.write_all(&chunk);
             let _ = s.flush();
-            thread::sleep(Duration::from_millis(250));
+            thread::sleep(Duration::from_millis(500));
             let _ = s.write_all(&chunk);
         });
-        let out = probe_addr(addr, "example.com", Duration::from_millis(1000), 131_072);
+        let out = probe_addr(addr, "example.com", Duration::from_millis(2000), 131_072);
         assert!(out.bytes >= MIN_BYTES_FOR_COLLAPSE, "{out:?}");
         assert_eq!(out.collapse, Some(true), "{out:?}");
         handle.join().unwrap();

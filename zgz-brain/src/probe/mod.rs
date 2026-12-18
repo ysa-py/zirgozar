@@ -637,9 +637,18 @@ mod tests {
         assert_eq!(ProbeEvidence::from_json(&j).unwrap().quic_vn, None);
     }
 
-    fn fast_then_stalled_server(listener: std::net::TcpListener) -> std::thread::JoinHandle<()> {
+    fn fast_then_stalled_server(
+        listener: std::net::TcpListener,
+    ) -> (
+        std::thread::JoinHandle<()>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
         use std::io::{Read, Write};
-        std::thread::spawn(move || {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = [0u8; 1024];
             let _ = s.read(&mut buf);
@@ -647,15 +656,21 @@ mod tests {
             let _ = s.write_all(&chunk);
             let _ = s.flush();
             let _ = s.write_all(&chunk);
-            std::thread::sleep(Duration::from_millis(700));
-        })
+            // Keep the socket open until the assertion finishes, instead of a
+            // fixed sleep that can expire before a loaded test process reads.
+            let start = std::time::Instant::now();
+            while !flag.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        (handle, stop)
     }
 
     #[test]
     fn explicit_http_probe_target_is_used_without_tls_target() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let handle = fast_then_stalled_server(listener);
+        let (handle, stop) = fast_then_stalled_server(listener);
         let cfg = BrainConfig {
             probe_http_target: Some(addr.to_string()),
             ..BrainConfig::default()
@@ -668,6 +683,7 @@ mod tests {
         let ev = run_round(&cfg, limits).expect("explicit HTTP target is a probe target");
         assert_eq!(ev.throughput_collapse, Some(true), "{ev:?}");
         assert!(ev.summary.contains("throughput"), "{}", ev.summary);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         handle.join().unwrap();
     }
 
@@ -676,6 +692,8 @@ mod tests {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
             // First connection: TLS first-flight probe -> answer with a
             // handshake record. Second connection: old HTTP throughput probe.
@@ -690,7 +708,12 @@ mod tests {
             let _ = s.write_all(&chunk);
             let _ = s.flush();
             let _ = s.write_all(&chunk);
-            std::thread::sleep(Duration::from_millis(700));
+            let start = std::time::Instant::now();
+            while !flag.load(std::sync::atomic::Ordering::Relaxed)
+                && start.elapsed() < Duration::from_secs(10)
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         });
         let cfg = BrainConfig {
             probe_tls_targets: vec![addr.to_string()],
@@ -705,6 +728,7 @@ mod tests {
         assert_eq!(ev.tls_ok, Some(true), "{ev:?}");
         assert_eq!(ev.throughput_collapse, Some(true), "{ev:?}");
         assert!(ev.summary.contains("throughput"), "{}", ev.summary);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         handle.join().unwrap();
     }
 
