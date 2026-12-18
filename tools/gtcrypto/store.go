@@ -61,6 +61,7 @@ type ProvisionJob struct {
 	RepoCreated             bool   `json:"repo_created,omitempty"`
 	RepoName                string `json:"repo_name,omitempty"`
 	Branch                  string `json:"branch,omitempty"`
+	BranchConfigured        bool   `json:"branch_configured,omitempty"`
 	Visibility              string `json:"visibility,omitempty"`
 	RotateConfigured        bool   `json:"rotate_configured,omitempty"`
 	Rotate                  bool   `json:"rotate,omitempty"`
