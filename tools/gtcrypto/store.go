@@ -36,6 +36,7 @@ type Account struct {
 	ID               int64  `json:"id,omitempty"`
 	Login            string `json:"login,omitempty"`
 	Kind             string `json:"kind,omitempty"`
+	ClientID         string `json:"client_id,omitempty"`
 	AccessToken      string `json:"access_token,omitempty"`
 	RefreshToken     string `json:"refresh_token,omitempty"`
 	ExpiresAt        int64  `json:"expires_at,omitempty"`
