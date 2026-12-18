@@ -63,3 +63,14 @@ The multi-path implementation has regression tests, but latest-head Go CI was qu
 | App refresh token leaks into Actions secrets | Legacy `refresh --update-secret` is rejected; GitHub App refresh credentials stay in private local state and are never copied into `GT_TOKENS_JSON`. | Mock/unit coverage; no live account refresh test performed. |
 
 The legacy workstation propagator and its old Git credential handling remain a separate opt-in tool. These router-side controls do not resolve that standalone residual; it remains a separate hardening/deprecation item. Remote GitHub App authorization revocation is also not implemented by local disconnect.
+
+
+## Pending authorization migration controls — 2026-12-19
+
+| Threat | Mitigation | Residual / validation |
+|---|---|---|
+| Reuse of legacy OAuth App device code as GitHub App authorization | Migration requires the provider field to be exactly `github_app_device_flow` in both private and public state; missing/legacy provider is refused. | Unit regressions added; live GitHub App authorization remains BLOCKED without owner consent. |
+| Tampered or cross-account pending device state | Match label and canonical endpoints; validate private file, duplicate-free JSON, public `pending` state, user-code syntax, expiry, absolute state/token paths and safe repo/branch/visibility. | Source/unit coverage added; latest CI queued. |
+| Destructive migration loses the old device code before durable persistence | Atomically save the current job, read it back and verify ID/device code/client ID/state before removing only the legacy private device-code file. Preserve public status; refuse/retain source on error. | Regression test verifies source deletion only after successful migration; latest CI queued. |
+| Configuration drift changes already queued auto-provision behavior | Persist an explicit per-job `AutoProvisionConfigured` / `AutoProvision` value and apply it through a worker-local config copy. | Regression asserts the persisted value; actual procd reboot recovery remains NOT_TESTED. |
+
