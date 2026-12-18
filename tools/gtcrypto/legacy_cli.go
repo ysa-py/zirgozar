@@ -76,10 +76,10 @@ func legacySetCommon(stateDir, tokenDir, repo, branch, visibility string, rotati
 		return errors.New("state and token directories must be absolute paths without dot-dot components")
 	}
 	for name, value := range map[string]string{
-		"GT_PROVISION_ROOT":      stateDir,
-		"GT_TOKEN_DIR":           tokenDir,
-		"GT_PROVISION_REPO":      repo,
-		"GT_PROVISION_BRANCH":    branch,
+		"GT_PROVISION_ROOT":       stateDir,
+		"GT_TOKEN_DIR":            tokenDir,
+		"GT_PROVISION_REPO":       repo,
+		"GT_PROVISION_BRANCH":     branch,
 		"GT_PROVISION_VISIBILITY": visibility,
 	} {
 		if err := legacySetEnv(name, value); err != nil {
@@ -345,7 +345,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		DeviceSecret: secret.DeviceCode, DeviceClientID: secret.ClientID,
 		DeviceExpiresAt: secret.ExpiresAt, UserCode: status.UserCode,
 		VerificationURL: status.VerificationURI, Interval: int(interval),
-		NextAt: time.Now().Unix() + interval,
+		NextAt:   time.Now().Unix() + interval,
 		RepoName: repo, TokenDir: secret.TokenDir, Branch: secret.Branch,
 		BranchConfigured: true, Visibility: visibility,
 		AutoProvisionConfigured: true, AutoProvision: false,
