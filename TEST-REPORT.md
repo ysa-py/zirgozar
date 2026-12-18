@@ -172,3 +172,8 @@ Do not classify the new Go compatibility tests as passed until the latest Go gat
 - Real network, DNS, IPv4/IPv6 leak and transport failover tests: `NOT_TESTED`.
 
 This addendum supersedes earlier statements in this report that direct `zgz-gt-provision` command aliases were absent, and it supersedes the earlier single-path/fail-closed-only description of `GT_PATHS_JSON`. The current release decision remains `NOT_PRODUCTION_READY`.
+
+
+## Pending legacy Device Flow migration regression tests — 2026-12-19
+
+The compatibility layer now includes a narrowly scoped migration path for an existing PR #21 in-progress GitHub App Device Flow. Regression tests were added for successful durable-job import (including source-file removal only after read-back verification), refusal/preservation of `legacy_oauth_app` state, refusal/preservation of custom workflow state, and refusal/preservation of expired device codes. Device client ID, device code, user code, expiration, polling interval, repository settings and per-job auto-provision choice are retained. The test code is present in `tools/gtcrypto/legacy_cli_test.go`; the latest Go/coverage/CodeQL/package/Rust/fuzz/runner jobs must complete before these tests are classified `UNIT_TESTED` or `CI_VERIFIED`.
