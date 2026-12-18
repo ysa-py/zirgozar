@@ -162,6 +162,12 @@ type GitHubClient struct {
 }
 
 func newGitHubClient(proxy, iface string, timeout time.Duration) (*GitHubClient, error) {
+	// PR #21 stored multiple, health-scored paths in GT_PATHS_JSON. The current
+	// client implements one explicitly configured proxy/interface only; fail
+	// closed rather than silently bypassing an existing multi-path policy.
+	if strings.TrimSpace(os.Getenv("GT_PATHS_JSON")) != "" {
+		return nil, errors.New("legacy GT_PATHS_JSON multi-path configuration is not supported by this client; migrate to one trusted github_proxy or github_interface before connecting")
+	}
 	if iface != "" && !interfacePattern.MatchString(iface) {
 		return nil, errors.New("invalid network interface name")
 	}
