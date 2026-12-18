@@ -26,3 +26,19 @@ Follow-up branch `fix/zirgozar-pr22-production-completion` is based on PR #22 (s
 - `REJECT_DUPLICATE`: `tools/zgz-brain` (replaced by complete `zgz-brain`).
 - `REJECT_DUPLICATE`: importing PR21's separate provisioning CLI/tooling stack; ported its safety semantics into canonical `tools/gtcrypto` instead.
 - `DEFER_WITH_REASON`: real GitHub consent/provisioning, QEMU/system packages, physical router, and a local tunnel data path — see `TEST-REPORT.md`; the repository explicitly states no supported router data-path client exists in this bundle.
+
+
+## PR #21 provisioning parity addendum (2026-12-19)
+
+| PR #21 item | Current implementation | Classification | Proof / required follow-up |
+|---|---|---|---|
+| Device Flow token-pair persistence | Explicit GitHub App token pair import into Account store; source pair retained | REIMPLEMENTED | New Go regression tests; still requires live authorization. |
+| legacy_oauth_app | No silent provider conversion; new authorization required | INTENTIONALLY_RETIRED | Regression test. |
+| github_paths_json | Passed through to current worker, but nonempty legacy multipath policy blocks network operations | MISSING / FAIL-CLOSED | Complete multi-path manager remains required. |
+| Direct/proxy/VPN/interface path selection | Single direct/proxy/interface transport only | MISSING / PARTIAL | Port health probes, scoring, cooldown, hysteresis, recovery and per-path diagnostics. |
+| Legacy UCI provisioning settings | Mapped into current backend and procd worker | REIMPLEMENTED | Node static wiring regression was added; CI result pending at time of update. |
+| Old zgz-gt-provision CLI | Current zgz-gt-crypto github command family | REPLACED, aliases MISSING | Migrate external scripts explicitly. |
+| Remote OAuth/App revoke | Local state disconnect only | MISSING | Owner-managed GitHub authorized application revocation remains manual. |
+| Router data plane | No complete authenticated session-fetch/forwarding client | MISSING | Separate policy-permitted endpoint and end-to-end router client are required. |
+
+The full classification is in docs/PR21-PR23-FEATURE-PARITY.md. This table supersedes any broad claim in older matrix rows that PR #21 provisioning has full feature parity.
