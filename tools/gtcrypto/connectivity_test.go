@@ -247,7 +247,7 @@ func TestGitHubClientFailsOverBetweenExplicitPaths(t *testing.T) {
 	var identity struct {
 		Login string `json:"login"`
 		ID    int64  `json:"id"`
-}
+	}
 	_, failure := client.api(context.Background(), http.MethodGet, "/user", "unit-test-token-0123456789", "identity", nil, &identity)
 	if failure != nil || identity.Login != "acct" || identity.ID != 1 {
 		t.Fatalf("API client did not fail over: identity=%+v failure=%#v", identity, failure)
