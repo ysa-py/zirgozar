@@ -40,6 +40,17 @@ const (
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
 
 func main() {
+	if filepath.Base(os.Args[0]) == "zgz-gt-provision" {
+		if len(os.Args) < 2 {
+			fmt.Fprintln(os.Stderr, "usage: zgz-gt-provision <provision|device-start|device-poll|refresh|connectivity|version>")
+			os.Exit(2)
+		}
+		if err := legacyProvisionCommand(os.Args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "zgz-gt-provision: %s\n", err)
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 	}
