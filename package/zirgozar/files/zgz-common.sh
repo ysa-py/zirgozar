@@ -331,6 +331,18 @@ probe_parallel_limit() {
 	printf '%s\n' "$limit"
 }
 
+# The adaptive engine has two switch names for backward compatibility:
+# the older top-level brain_enabled and the section-based brain.enabled.
+zgz_brain_enabled() {
+	[ "$(cfg_bool brain_enabled 0)" = 1 ] && return 0
+	if command -v uci >/dev/null 2>&1; then
+		case "$(uci -q get zirgozar.brain.enabled 2>/dev/null)" in
+			1|on|true|yes|enabled) return 0 ;;
+		esac
+	fi
+	return 1
+}
+
 cfg_bool() {
 	case "$(cfg "$1" "$2")" in
 		1|on|true|yes|enabled) echo 1 ;;

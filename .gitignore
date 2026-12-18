@@ -26,3 +26,6 @@ __pycache__/
 
 # Optional Rust helper build products
 /tools/zgz-brain/target/
+
+# Rust build outputs for the canonical Brain crate
+/zgz-brain/target/

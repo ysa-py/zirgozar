@@ -163,6 +163,14 @@
 			"path": "zirgozar/users/bandwidth"
 		}
 	},
+	"admin/services/zirgozar/brain": {
+		"title": "Adaptive Engine",
+		"order": 56,
+		"action": {
+			"type": "view",
+			"path": "zirgozar/brain"
+		}
+	},
 	"admin/services/zirgozar/github_tunnel": {
 		"title": "GitHub Tunnel",
 		"order": 55,

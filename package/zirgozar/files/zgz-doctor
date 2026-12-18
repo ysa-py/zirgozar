@@ -22,7 +22,7 @@ LKG_STATUS='{}'
 if [ -x "$LKG" ]; then LKG_STATUS="$("$LKG" status 2>/dev/null || echo '{}')"; fi
 BRAIN_STATUS='{"available":false,"enabled":false}'
 if [ -x "$BRAIN" ]; then
-	if [ "$(cfg_bool brain_enabled 0)" = 1 ]; then
+	if zgz_brain_enabled; then
 		if _brain_result="$("$BRAIN" doctor "$ZGZ_BEST" "$ZGZ_BEST_META" "$ZGZ_LIB/zgz-rules" 2>/dev/null)"; then BRAIN_STATUS="{\"available\":true,\"enabled\":true,\"result\":$_brain_result}"; else BRAIN_STATUS='{"available":true,"enabled":true,"error":"brain_unavailable"}'; fi
 	else BRAIN_STATUS='{"available":true,"enabled":false}'; fi
 fi

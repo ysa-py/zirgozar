@@ -25,6 +25,7 @@ else
 fi
 sh test/test-package-publish.sh || rc=1
 sh test/test-lkg.sh || rc=1
+sh test/test-brain-recover-init.sh || rc=1
 sh test/test-profile-lock.sh || rc=1
 sh test/test-rig-isolation.sh || rc=1
 sh test/test-profile-numbers.sh || rc=1

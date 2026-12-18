@@ -100,14 +100,14 @@ case "$ACTION" in
 	mark)
 		key_valid "$KEY" || exit 2
 		snapshot "$KEY" || exit 2
-		if [ "$(cfg_bool brain_enabled 0)" = 1 ] && [ -x "$BRAIN" ]; then "$BRAIN" lkg mark "$DIR" "$KEY" 1 "$NOW"; exit $?; fi
+		if zgz_brain_enabled && [ -x "$BRAIN" ]; then "$BRAIN" lkg mark "$DIR" "$KEY" 1 "$NOW"; exit $?; fi
 		state || exit 2; _good="$KEY"; _good_at="$NOW"; _failed=''; _failed_at=0; _restored=0; save_state; output ;;
 	observe)
 		key_valid "$KEY" || exit 2
 		HEALTHY="${3:-0}"
 		case "$HEALTHY" in 0|1) ;; *) exit 2 ;; esac
 		if [ "$HEALTHY" = 1 ]; then snapshot "$KEY" || exit 2; fi
-		if [ "$(cfg_bool brain_enabled 0)" = 1 ] && [ -x "$BRAIN" ]; then "$BRAIN" lkg observe "$DIR" "$KEY" "$HEALTHY" "$NOW"; exit $?; fi
+		if zgz_brain_enabled && [ -x "$BRAIN" ]; then "$BRAIN" lkg observe "$DIR" "$KEY" "$HEALTHY" "$NOW"; exit $?; fi
 		state || exit 2
 		if [ "$HEALTHY" = 1 ]; then _good="$KEY"; _good_at="$NOW"; _failed=''; _failed_at=0; _restored=0
 		elif [ -z "$_good" ] || [ "$KEY" = "$_good" ]; then _failed=''; _failed_at=0; _restored=0

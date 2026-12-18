@@ -86,7 +86,7 @@ BATCH="$(probe_parallel_setting batch_size "$BATCH_LIMIT")"
 GOOD_MS="$(cfg good_ms 1000)"
 MAX_BATCHES="$(cfg max_batches 5)"
 PREFILTER="$(cfg prefilter tcp)"
-BRAIN_ENABLED="$(cfg_bool brain_enabled 0)"
+BRAIN_ENABLED=0; zgz_brain_enabled && BRAIN_ENABLED=1
 
 progress() {
 	printf 'phase=%s\ntotal=%s\ndone=%s\nalive=%s\ntested=%s\nbest_ms=%s\n' \

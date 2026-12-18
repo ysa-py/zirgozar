@@ -1656,19 +1656,27 @@ gt_capture() {
 	fi
 	_cp_pid=$!
 	(
-		_cp_n=0; _cp_sleep=''
+		_cp_sleep=''
 		trap 'if [ -n "$_cp_sleep" ]; then kill "$_cp_sleep" 2>/dev/null || true; fi; exit 0' TERM
-		while [ "$_cp_n" -lt "$_cp_secs" ]; do
-			[ -d "$_cp_dir" ] && [ ! -e "$_cp_dir/done" ] || exit 0
-			sleep 1 & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
-			_cp_n=$((_cp_n + 1))
-			kill -0 "$_cp_pid" 2>/dev/null || exit 0
-		done
+		# One deadline sleep instead of polling: low overhead on slow routers.
+		sleep "$_cp_secs" & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
+		[ -d "$_cp_dir" ] && [ ! -e "$_cp_dir/done" ] || exit 0
+		kill -0 "$_cp_pid" 2>/dev/null || exit 0
 		[ -d "$_cp_dir" ] && [ ! -e "$_cp_dir/done" ] || exit 0
 		: > "$_cp_dir/timedout" 2>/dev/null || exit 0
 		_cp_ids="$(gt_process_ids "$_cp_pid" 0)"
 		if [ "$_cp_group" != 1 ] || ! kill -TERM -"$_cp_pid" 2>/dev/null; then gt_signal_ids "$_cp_ids" TERM; fi
-		sleep 1 & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
+		# Wait briefly for the group to exit, then force-kill it. Polling every
+		# 20 ms avoids a fixed one-second delay on a wedged helper.
+		if sleep 0.02 2>/dev/null; then
+			_cp_loops=0
+			while [ "$_cp_loops" -lt 50 ] && kill -0 "$_cp_pid" 2>/dev/null; do
+				sleep 0.02 2>/dev/null || break
+				_cp_loops=$((_cp_loops + 1))
+			done
+		else
+			sleep 1 & _cp_sleep=$!; wait "$_cp_sleep" 2>/dev/null || true; _cp_sleep=''
+		fi
 		if [ "$_cp_group" != 1 ] || ! kill -KILL -"$_cp_pid" 2>/dev/null; then gt_signal_ids "$_cp_ids" KILL; fi
 	) >/dev/null 2>&1 &
 	_cp_watch=$!
@@ -2459,6 +2467,96 @@ method_gtrotate_action() {
 }
 
 
+# zgz-brain: local adaptive engine. The binary is optional; when it is absent
+# every method still answers with installed=0 so the page and the rest of
+# Zirgozar work unchanged. The status call is read-only and bounded; probing
+# runs only against targets configured in UCI and only on an explicit action.
+BRAIN_BIN="$ZGZ_LIB/zgz-brain"
+BRAIN_CONFIG=/etc/config/zirgozar
+
+brain_opt() {
+	uci -q get "zirgozar.brain.$1" 2>/dev/null | head -1
+}
+
+method_brain() {
+	_b_installed=0
+	[ -x "$BRAIN_BIN" ] && _b_installed=1
+	_b_enabled=0
+	case "$(brain_opt enabled)" in 1|true|on|yes) _b_enabled=1 ;; esac
+	_b_status=''
+	if [ "$_b_installed" = 1 ]; then
+		_b_status="$(gt_capture 5 "$BRAIN_BIN" status --json --config "$BRAIN_CONFIG")"
+		case "$_b_status" in '{'*) ;; *) _b_status='' ;; esac
+	fi
+	json_init
+	json_add_boolean "installed" "$_b_installed"
+	json_add_boolean "enabled" "$_b_enabled"
+	json_add_string "status_json" "$_b_status"
+	json_dump
+}
+
+method_brain_action() {
+	input=''
+	IFS= read -r input || true
+	[ -n "$input" ] || input='{}'
+	action=''
+	if ! json_load "$input" 2>/dev/null; then
+		fail 'invalid request body'
+		return 0
+	fi
+	json_get_var action action 2>/dev/null || true
+	if [ ! -x "$BRAIN_BIN" ]; then
+		fail 'the adaptive engine is not installed'
+		return 0
+	fi
+	_b_out=''
+	_b_en=0
+	case "$(brain_opt enabled)" in 1|true|on|yes) _b_en=1 ;; esac
+	case "${action:-}" in
+		probe)
+			if [ "$_b_en" != 1 ]; then
+				fail 'brain.enabled=0: enable the adaptive engine first'
+				return 0
+			fi
+			case "$(brain_opt safe_mode)" in
+				1|true|on|yes)
+					fail 'safe mode is active: probes are disabled'
+					return 0
+					;;
+			esac
+			_b_out="$(gt_capture 15 "$BRAIN_BIN" probe --json --config "$BRAIN_CONFIG")"
+			;;
+		safe-mode)
+			if ! uci -q set "zirgozar.brain.safe_mode=1" 2>/dev/null || ! uci -q commit zirgozar 2>/dev/null; then
+				fail 'safe mode could not be saved to UCI'
+				return 0
+			fi
+			_b_out="$(gt_capture 5 "$BRAIN_BIN" safe-mode --json --config "$BRAIN_CONFIG")"
+			;;
+		reset)
+			_b_out="$(gt_capture 5 "$BRAIN_BIN" reset --json --config "$BRAIN_CONFIG")"
+			;;
+		doctor)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" doctor --json --config "$BRAIN_CONFIG")"
+			;;
+		quick-fix)
+			_b_out="$(gt_capture 8 "$BRAIN_BIN" quick-fix --json --config "$BRAIN_CONFIG")"
+			;;
+		*)
+			fail 'unknown action'
+			return 0
+			;;
+	esac
+	_b_status="$(gt_capture 5 "$BRAIN_BIN" status --json --config "$BRAIN_CONFIG")"
+	case "$_b_status" in '{'*) ;; *) _b_status='' ;; esac
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "action" "${action:-}"
+	json_add_string "output" "$_b_out"
+	json_add_string "status_json" "$_b_status"
+	json_dump
+}
+
 case "$1" in
 	github-worker) gt_github worker >/dev/null 2>&1 ;;
 	list)
@@ -2498,6 +2596,10 @@ case "$1" in
 			json_add_string "tags" ""
 		json_close_object
 		json_add_object "doctor"; json_close_object
+		json_add_object "brain"; json_close_object
+		json_add_object "brain_action"
+			json_add_string "action" ""
+		json_close_object
 		json_add_object "gtgithub"; json_close_object
 		json_add_object "gtrotate"; json_close_object
 		json_add_object "gtrotate_action"
@@ -2557,6 +2659,8 @@ case "$1" in
 			gtgithub) method_gtgithub ;;
 			gtrotate) method_gtrotate ;;
 			gtrotate_action) method_gtrotate_action ;;
+			brain) method_brain ;;
+			brain_action) method_brain_action ;;
 		esac
 		;;
 esac

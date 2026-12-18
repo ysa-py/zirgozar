@@ -27,7 +27,7 @@ if ! "$python" -m ziglang version >/dev/null 2>&1; then
 fi
 
 # Cargo wants a linker per target: a wrapper that runs `zig cc` for it.
-wrapper_dir="$root/tools/zgz-brain/target/zig-linkers"
+wrapper_dir="$root/zgz-brain/target/zig-linkers"
 mkdir -p "$wrapper_dir"
 # rustc passes its own musl startup objects. zig cc supplies its own, and
 # passing both fails with "duplicate symbol: _start", so the wrapper drops
@@ -49,10 +49,10 @@ WRAP
 chmod 755 "$wrapper"
 env_name="CARGO_TARGET_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')_LINKER"
 
-cd "$root/tools/zgz-brain"
+cd "$root/zgz-brain"
 env "$env_name=$wrapper" cargo build --release --offline --locked --target "$target"
 
-built="$root/tools/zgz-brain/target/$target/release/zgz-brain"
+built="$root/zgz-brain/target/$target/release/zgz-brain"
 [ -s "$built" ] || { echo "build produced no zgz-brain for $target" >&2; exit 1; }
 mkdir -p "$root/prebuilt/$arch"
 install -m 0755 "$built" "$root/prebuilt/$arch/zgz-brain"
