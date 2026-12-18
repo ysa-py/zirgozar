@@ -34,7 +34,7 @@ record_recovery() { # record_recovery <exit_code> <result> <detail>
 				"$(date +%s 2>/dev/null || echo 0)" "$_rid" "$_rc" "$_result" "$_detail" >"$_tmp" 2>/dev/null ) &&
 				chmod 600 "$_tmp" 2>/dev/null &&
 				sync 2>/dev/null || true
-			if [ -f "$_tmp" ] && [ ! -L "$_tmp" ] && [ -f "$STATUS_FILE" -o ! -e "$STATUS_FILE" ] && [ ! -L "$STATUS_FILE" ]; then
+			if [ -f "$_tmp" ] && [ ! -L "$_tmp" ] && [ ! -L "$STATUS_FILE" ] && { [ -f "$STATUS_FILE" ] || [ ! -e "$STATUS_FILE" ]; }; then
 				mv -f "$_tmp" "$STATUS_FILE" 2>/dev/null || rm -f "$_tmp" 2>/dev/null
 				sync 2>/dev/null || true
 			else
