@@ -403,7 +403,7 @@ func (s *ProvisionStore) enqueue(label, kind string, force bool) (*ProvisionJob,
 				job.IdentityVerified = true // migrate jobs saved before this field existed
 			}
 			if old.State == "failed" && old.Stage == "authorize_on_github" {
-				job.DeviceSecret, job.UserCode, job.VerificationURL = "", "", ""
+				job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
 				job.PendingAccessToken, job.PendingRefreshToken, job.PendingExpiresAt, job.PendingRefreshExpiresAt = "", "", 0, 0
 			}
 			if old.Stage == "identity_verified" || old.Stage == "repository" || old.Stage == "files" || old.Stage == "secrets" || old.Stage == "variables" || old.Stage == "workflow" || old.Stage == "verification" {
