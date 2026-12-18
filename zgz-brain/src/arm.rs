@@ -194,4 +194,22 @@ mod tests {
         let native = ArmInfo::builtin(ArmId::DesyncPreset);
         assert!(native.healthy());
     }
+
+    #[test]
+    fn arms_map_to_their_real_core_adapter() {
+        use crate::core_adapter::CoreKind;
+        assert_eq!(ArmId::RealityVision.core_kind(), Some(CoreKind::Xray));
+        assert_eq!(ArmId::Xhttp.core_kind(), Some(CoreKind::Xray));
+        assert_eq!(
+            ArmId::Hysteria2Salamander.core_kind(),
+            Some(CoreKind::SingBox)
+        );
+        assert_eq!(ArmId::AmneziaWgH1.core_kind(), Some(CoreKind::AmneziaWg));
+        assert_eq!(ArmId::AmneziaWgI5.core_kind(), Some(CoreKind::AmneziaWg));
+        assert_eq!(ArmId::WarpMasque.core_kind(), Some(CoreKind::Warp));
+        assert_eq!(ArmId::DesyncPreset.core_kind(), None);
+        for arm in ArmId::ALL {
+            assert_eq!(arm.needs_core(), arm.core_kind().is_some());
+        }
+    }
 }
