@@ -82,7 +82,7 @@
 
 فایل توکن قدیمی با پسوند .pair فقط وقتی وارد می‌شود که auth_provider آن صراحتاً github_app_device_flow باشد. شناسهٔ Client ID همراه حساب حفظ می‌شود. فایل مبدا حذف نمی‌شود تا امکان بازگشت وجود داشته باشد. فایل‌های مشخص‌شده به‌عنوان legacy_oauth_app به‌صورت PAT یا GitHub App استفاده نمی‌شوند و برای ادامه باید حساب از Device Flow جدید دوباره مجوزدهی شود.
 
-دستورهای قدیمی zgz-gt-provision device-start، device-poll و refresh alias مستقیم در باینری جدید ندارند؛ رابط فعلی از zgz-gt-crypto github ... استفاده می‌کند. دستور zgz-gt-crypto github connectivity مسیرهای پیکربندی‌شده را probe و مسیر فعال و جزئیات sanitized را گزارش می‌کند. قبل از حذف اسکریپت‌ها یا فایل‌های قدیمی، مسیرهای استفادهٔ محلی خود را بررسی کنید.
+بستهٔ فعلی اکنون نام اجرایی قدیمی zgz-gt-provision را به‌عنوان alias همان باینری امن zgz-gt-crypto نصب می‌کند؛ موتور provisioning جداگانه یا تونل ترافیکی قدیمی احیا نشده است. فرمان‌های device-start، device-poll، provision، refresh، connectivity و version به صف پایدار و منطق فعلی هدایت می‌شوند. device-poll نیازمند label حساب است. تنظیمات job مانند نام مخزن، مسیر token، شاخه، visibility، rotation و Client ID عمومی GitHub App ذخیره می‌شوند تا worker پس از restart ادامه دهد. واردکردن PAT فقط از فایل absolute و خصوصی 0600 انجام می‌شود؛ فایل مبدا حذف نمی‌شود و توکن متفاوت مقصد overwrite نمی‌شود. تبدیل legacy_oauth_app، مسیر workflow/rotator/API سفارشی، polling مسدودکننده، refresh اجباری و refresh --update-secret پذیرفته نمی‌شود. Refresh در GitHub App فقط در state محلی انجام می‌شود؛ توکن تازه در Actions Secret نوشته نمی‌شود. فرمان zgz-gt-crypto github connectivity همهٔ مسیرهای پیکربندی‌شده را probe می‌کند. این alias به معنی وجود VPN data plane نیست.
 
 ## ۷. ذخیره، قطع ارتباط و ابطال دسترسی
 
@@ -97,3 +97,8 @@
 - بنابراین وضعیت فعلی NOT_PRODUCTION_READY است.
 
 برای جزییات فنی انگلیسی: docs/PR21-PR23-FEATURE-PARITY.md، docs/PRODUCTION-ACCEPTANCE.md و docs/RELEASE-EVIDENCE.md.
+
+
+## وضعیت CI و محدودیت‌های انتشار — ۱۹ دسامبر ۲۰۲۶
+
+آزمون‌های رگرسیون برای alias قدیمی، Device Flow، ذخیرهٔ optionهای job، حفظ فایل PAT مبدا و جلوگیری از overwrite اضافه شده‌اند؛ اما CI مربوط به HEAD ثبت‌شده در docs/RELEASE-EVIDENCE.md هنگام ثبت هنوز queued بود و نباید قبولی آن فرض شود. مجوزدهی واقعی مالک GitHub، ساخت repository واقعی، workflow live، endpoint مستقل مجاز، دریافت session روی روتر، forward واقعی TCP/UDP/DNS، تست QEMU سیستم OpenWrt و تست روتر فیزیکی هنوز انجام نشده‌اند یا مسدود هستند. وضعیت انتشار `NOT_PRODUCTION_READY` است.
