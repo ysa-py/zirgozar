@@ -114,13 +114,76 @@ func regexpLogin(value string) bool {
 	return true
 }
 
+type legacyOAuthTokenPair struct {
+	Version          int    `json:"version"`
+	AuthProvider     string `json:"auth_provider,omitempty"`
+	Label            string `json:"label"`
+	AccessToken      string `json:"access_token"`
+	RefreshToken     string `json:"refresh_token,omitempty"`
+	ExpiresAt        int64  `json:"expires_at,omitempty"`
+	RefreshExpiresAt int64  `json:"refresh_token_expires_at,omitempty"`
+	ClientID         string `json:"client_id,omitempty"`
+}
+
+// migrateLegacyTokenPair imports only PR #21 GitHub App Device Flow generations.
+// The source .pair file is deliberately retained until an operator has verified
+// the new account state; an old OAuth App pair is never relabelled as a GitHub App.
+func (p *Provisioner) migrateLegacyTokenPair(label string) (*Account, *GitHubError) {
+	if err := ensurePrivateDirectory(p.Config.TokenDir); err != nil {
+		return nil, &GitHubError{Code: "unsafe_token_directory", Operation: "credentials"}
+	}
+	path := filepath.Join(p.Config.TokenDir, label+".pair")
+	raw, err := readPrivateFile(path, 16*1024)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, &GitHubError{Code: "legacy_token_pair_unreadable", Operation: "credentials"}
+	}
+	defer wipe(raw)
+	if err := validateJSONNoDuplicateKeys(raw); err != nil {
+		return nil, &GitHubError{Code: "legacy_token_pair_invalid", Operation: "credentials"}
+	}
+	var pair legacyOAuthTokenPair
+	if err := json.Unmarshal(raw, &pair); err != nil || pair.Version != 1 || pair.Label != label ||
+		len(pair.AccessToken) < 8 || len(pair.AccessToken) > 4096 || strings.ContainsAny(pair.AccessToken, "\r\n\t ") ||
+		(pair.RefreshToken != "" && (len(pair.RefreshToken) < 8 || len(pair.RefreshToken) > 4096 || strings.ContainsAny(pair.RefreshToken, "\r\n\t "))) {
+		return nil, &GitHubError{Code: "legacy_token_pair_invalid", Operation: "credentials"}
+	}
+	if pair.AuthProvider != "github_app_device_flow" {
+		return nil, &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
+	}
+	clientID := pair.ClientID
+	if clientID == "" {
+		clientID = p.Config.ClientID
+	}
+	if !clientIDPattern.MatchString(clientID) {
+		return nil, &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
+	}
+	account := &Account{Label: label, Kind: "app", ClientID: clientID, AccessToken: pair.AccessToken,
+		RefreshToken: pair.RefreshToken, ExpiresAt: pair.ExpiresAt, RefreshExpiresAt: pair.RefreshExpiresAt}
+	if account.RefreshToken == "" || account.RefreshExpiresAt > 0 && account.RefreshExpiresAt <= time.Now().Unix() {
+		account.Reauthorize = true
+	}
+	if err := p.Store.saveAccount(account); err != nil {
+		return nil, &GitHubError{Code: "account_state_write_failed", Operation: "credentials"}
+	}
+	return account, nil
+}
+
 func (p *Provisioner) token(ctx context.Context, job *ProvisionJob) (*Account, string, *GitHubError) {
 	account, err := p.Store.account(job.Label)
 	if err != nil {
 		return nil, "", &GitHubError{Code: "account_state_unreadable", Operation: "credentials"}
 	}
 	if account == nil {
-		account = &Account{Label: job.Label, Kind: "pat"}
+		account, failure := p.migrateLegacyTokenPair(job.Label)
+		if failure != nil {
+			return nil, "", failure
+		}
+		if account == nil {
+			account = &Account{Label: job.Label, Kind: "pat"}
+		}
 	}
 	if account.Kind == "app" {
 		if account.Reauthorize || account.RefreshExpiresAt > 0 && account.RefreshExpiresAt <= time.Now().Unix() {
@@ -147,7 +210,14 @@ func (p *Provisioner) token(ctx context.Context, job *ProvisionJob) (*Account, s
 		if err := p.Store.beginRefresh(job.Label); err != nil {
 			return account, "", &GitHubError{Code: "refresh_journal_failed", Operation: "credentials"}
 		}
-		pair, failure := p.Client.Refresh(ctx, p.Config.ClientID, account.RefreshToken)
+		clientID := account.ClientID
+		if clientID == "" {
+			clientID = p.Config.ClientID
+		}
+		if !clientIDPattern.MatchString(clientID) {
+			return account, "", &GitHubError{Code: "reauthorization_required", Operation: "oauth"}
+		}
+		pair, failure := p.Client.Refresh(ctx, clientID, account.RefreshToken)
 		if failure != nil {
 			if failure.Code == "bad_refresh_token" || failure.Code == "invalid_grant" || failure.Code == "access_denied" || failure.Code == "incorrect_client_credentials" || failure.Code == "github_app_expiring_tokens_required" {
 				account.Reauthorize = true
@@ -860,7 +930,7 @@ func (p *Provisioner) connect(ctx context.Context, job *ProvisionJob) *GitHubErr
 			return failure
 		}
 	}
-	account := &Account{Label: job.Label, Kind: "app", AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken, ExpiresAt: pair.ExpiresAt, RefreshExpiresAt: pair.RefreshExpiresAt}
+	account := &Account{Label: job.Label, Kind: "app", ClientID: p.Config.ClientID, AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken, ExpiresAt: pair.ExpiresAt, RefreshExpiresAt: pair.RefreshExpiresAt}
 	old, err := p.Store.account(job.Label)
 	if err != nil {
 		return &GitHubError{Code: "account_state_unreadable", Operation: "identity"}
