@@ -205,3 +205,28 @@ func TestOAuthUsesConfiguredMultiPathTransport(t *testing.T) {
 		t.Fatalf("OAuth transport result was not recorded: %+v", status)
 	}
 }
+
+func TestPathManagerRejectsRemoteCleartextProxy(t *testing.T) {
+	_, err := newPathManager([]pathConfig{{Name: "unsafe", Kind: "proxy", ProxyURL: "http://proxy.example:8080"}})
+	if err == nil {
+		t.Fatal("remote cleartext proxy must be rejected")
+	}
+}
+
+func TestPathManagerAllowsLoopbackAuthenticatedProxyAndRedactsErrors(t *testing.T) {
+	m, err := newPathManager([]pathConfig{{
+		Name: "loopback", Kind: "proxy",
+		ProxyURL: "http://proxy-user:proxy-secret@127.0.0.1:7890",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("loopback", errors.New("proxy error at http://proxy-user:proxy-secret@127.0.0.1:7890"), time.Millisecond, 0)
+	status := m.Status()
+	if strings.Contains(status.Paths[0].LastError, "proxy-user") || strings.Contains(status.Paths[0].LastError, "proxy-secret") {
+		t.Fatalf("proxy credentials leaked in last error: %+v", status.Paths[0])
+	}
+	if strings.Contains(status.Paths[0].Proxy, "proxy-user") || strings.Contains(status.Paths[0].Proxy, "proxy-secret") {
+		t.Fatalf("proxy credentials leaked in proxy status: %+v", status.Paths[0])
+	}
+}

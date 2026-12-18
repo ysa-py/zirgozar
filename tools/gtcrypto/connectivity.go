@@ -178,7 +178,7 @@ func validatePathConfig(cfg pathConfig) error {
 		}
 		return nil
 	case "proxy":
-		if _, err := parseTrustedProxy(cfg.ProxyURL); err != nil {
+		if err := validatePathProxy(cfg.ProxyURL); err != nil {
 			return fmt.Errorf("path %s needs an explicitly trusted HTTPS or loopback HTTP proxy", cfg.Name)
 		}
 		return nil
@@ -188,7 +188,29 @@ func validatePathConfig(cfg pathConfig) error {
 }
 
 // safeProxy hides proxy credentials from public status and diagnostics.
-func safeProxy(raw string) string {
+func validatePathProxy(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return errors.New("invalid proxy URL")
+	}
+	host := strings.Trim(u.Hostname(), "[]")
+	if host == "" {
+		return errors.New("missing proxy host")
+	}
+	loopback := strings.EqualFold(host, "localhost")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		loopback = true
+	}
+	// Plain HTTP is allowed only for a loopback proxy. Remote proxy
+	// credentials must be protected by HTTPS; the status path always masks
+	// user-info and stored errors remove it before persistence.
+	if u.Scheme == "http" && !loopback {
+		return errors.New("remote HTTP proxy is not trusted")
+	}
+	return nil
+}
+
+// safeProxy hides proxy credentials from public status and diagnostics.
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "***"
@@ -327,7 +349,7 @@ func (m *pathManager) probeOne(ctx context.Context, p *managedPath) pathStatus {
 	var status int
 	var latency time.Duration
 	if err == nil {
-		client := &http.Client{Transport: tr, Timeout: m.probeTimeout}
+		client := &http.Client{Transport: tr, Timeout: m.probeTimeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 		reqCtx, cancel := context.WithTimeout(ctx, m.probeTimeout)
 		defer cancel()
 		req, rerr := http.NewRequestWithContext(reqCtx, http.MethodGet, p.cfg.ProbeURL, nil)

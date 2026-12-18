@@ -220,6 +220,41 @@ func (c *GitHubClient) client() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+func (c *GitHubClient) requestClient() (*http.Client, string, *GitHubError) {
+	if c.paths == nil {
+		return c.client(), "", nil
+	}
+	// A path can fail locally before an HTTP request is sent (for example,
+	// SO_BINDTODEVICE rejects a missing interface). Exhaust a bounded number
+	// of such local path-construction failures so another configured path can
+	// be selected. This never replays a request that may have reached GitHub.
+	tries := len(c.paths.paths) * 2
+	if tries < 1 {
+		tries = 1
+	}
+	var last *GitHubError
+	for i := 0; i < tries; i++ {
+		client, name, _, err := c.paths.SelectClient(time.Now())
+		if err == nil {
+			return client, name, nil
+		}
+		if failure, ok := err.(*GitHubError); ok {
+			last = failure
+		} else {
+			last = &GitHubError{Code: "network_path_unavailable", Operation: "transport"}
+		}
+		if c.paths.Status().WANOutage {
+			break
+		}
+	}
+	if last == nil {
+		last = &GitHubError{Code: "network_all_paths_failed", Operation: "transport"}
+	}
+	return nil, "", last
+}
+
+
+
 func (c *GitHubClient) api(ctx context.Context, method, path, token, operation string, body any, result any) (http.Header, *GitHubError) {
 	base := c.APIBase
 	if base == "" {
@@ -259,17 +294,9 @@ func (c *GitHubClient) api(ctx context.Context, method, path, token, operation s
 		if encoded != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		client := c.client()
-		pathName := ""
-		if c.paths != nil {
-			selected, name, _, selectErr := c.paths.SelectClient(time.Now())
-			if selectErr != nil {
-				if failure, ok := selectErr.(*GitHubError); ok {
-					return nil, failure
-				}
-				return nil, &GitHubError{Code: "network_path_unavailable", Operation: "transport"}
-			}
-			client, pathName = selected, name
+		client, pathName, selectErr := c.requestClient()
+		if selectErr != nil {
+			return nil, selectErr
 		}
 		started := time.Now()
 		response, err := client.Do(req)
@@ -340,17 +367,9 @@ func (c *GitHubClient) oauth(ctx context.Context, path string, form url.Values) 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Zirgozar-GitHub-Tunnel/1")
-	client := c.client()
-	pathName := ""
-	if c.paths != nil {
-		selected, name, _, selectErr := c.paths.SelectClient(time.Now())
-		if selectErr != nil {
-			if failure, ok := selectErr.(*GitHubError); ok {
-				return nil, failure
-			}
-			return nil, &GitHubError{Code: "network_path_unavailable", Operation: "oauth"}
-		}
-		client, pathName = selected, name
+	client, pathName, selectErr := c.requestClient()
+	if selectErr != nil {
+		return nil, &GitHubError{Code: selectErr.Code, Operation: "oauth", Status: selectErr.Status, RetryAfter: selectErr.RetryAfter}
 	}
 	started := time.Now()
 	response, err := client.Do(req)
