@@ -16,7 +16,7 @@ import (
 
 func githubCommand(args []string) error {
 	if len(args) == 0 {
-		return errors.New("github requires status, connect, provision, diagnose, connectivity, retry, disconnect, once or worker")
+		return errors.New("github requires status, connect, provision, diagnose, connectivity, retry, disconnect, poll, refresh, once or worker")
 	}
 	cfg := configFromEnv()
 	store, err := newProvisionStore(cfg.Root)
@@ -111,6 +111,25 @@ func githubCommand(args []string) error {
 			return err
 		}
 		return printJSON(map[string]any{"ok": true, "job": safeJob(*job)})
+		case "poll":
+		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
+			return errors.New("poll requires a valid account label")
+		}
+		job, err := store.job(args[1])
+		if err != nil || job == nil {
+			return errors.New("no provisioning job exists for this account")
+		}
+		p.process(job)
+		latest, err := store.job(args[1])
+		if err != nil || latest == nil {
+			return errors.New("cannot read provisioning job state")
+		}
+		return printJSON(safeJob(*latest))
+	case "refresh":
+		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
+			return errors.New("refresh requires a valid account label")
+		}
+		return p.refreshOne(args[1])
 	case "disconnect":
 		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
 			return errors.New("a valid account label is required")
@@ -207,5 +226,5 @@ func (p *Provisioner) refreshAccounts() {
 }
 
 func githubUsage() {
-	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|connectivity|retry LABEL|disconnect LABEL|once|worker")
+	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|connectivity|retry LABEL|disconnect LABEL|poll LABEL|refresh LABEL|once|worker")
 }
