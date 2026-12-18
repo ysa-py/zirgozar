@@ -49,3 +49,17 @@ The old standalone workstation propagator and its older Git credential behavior 
 The earlier fail-closed-only behavior for GT_PATHS_JSON has been superseded by a path manager port. Controls include a maximum of eight explicitly configured candidates, duplicate-key/size validation, HTTPS-only remote proxies (plain HTTP only for loopback), masked proxy credentials, no automatic redirect following, per-path probe timeout, bounded GET/HEAD retries, and no automatic replay of API writes or OAuth/refresh POSTs. Linux interface/VPN paths use SO_BINDTODEVICE; unsupported platforms fail closed.
 
 The multi-path implementation has regression tests, but latest-head Go CI was queued after a syntax error was repaired in 984fb674d577516e3945154a129dc6ccd19861b4. Do not label it CI_VERIFIED until the exact tested head passes. Live path failover, proxy privacy, and interface binding on the target router remain NOT_TESTED.
+
+
+## Compatibility shim threat review — 2026-12-19
+
+| Threat | Mitigation added in PR #23 follow-up | Residual / validation |
+|---|---|---|
+| Legacy executable name accidentally restores the old runner/tunnel | `zgz-gt-provision` is only an argv[0]-selected alias to the existing `zgz-gt-crypto` control-plane binary; it does not restore the retired GitHub-hosted persistent runner. | Verify packaged binary alias in current CI; latest Go/package checks queued. |
+| Malicious or changed PAT source overwrites another account credential | Import requires an absolute path, private regular file and bounded content; source is retained; destination symlinks are rejected; a different existing destination token is never overwritten. | New unit regressions added; not yet CI-verified on the latest source head. |
+| Legacy option changes after enqueue redirect or corrupt a queued operation | Repository, token directory, branch intent, visibility, rotation selection and public App client ID are persisted in the job and applied through a per-job configuration copy. | Regression test checks stored fields; reboot/procd validation on an actual OpenWrt target remains NOT_TESTED. |
+| Device code or pending OAuth credentials survive terminal failure | Pending device code/client ID/token material is cleared on disconnect, reauthorization-required and terminal failure; public status output uses `safeJob`. | Unit and static review; final source CI queued. |
+| Legacy OAuth App grant is silently reused as a GitHub App | Shim rejects `legacy_oauth_app` conversion and requires fresh owner-authorized GitHub App Device Flow. | New regression test; real owner consent remains BLOCKED. |
+| App refresh token leaks into Actions secrets | Legacy `refresh --update-secret` is rejected; GitHub App refresh credentials stay in private local state and are never copied into `GT_TOKENS_JSON`. | Mock/unit coverage; no live account refresh test performed. |
+
+The legacy workstation propagator and its old Git credential handling remain a separate opt-in tool. These router-side controls do not resolve that standalone residual; it remains a separate hardening/deprecation item. Remote GitHub App authorization revocation is also not implemented by local disconnect.
