@@ -25,6 +25,7 @@ func clearLegacyGitHubEnvironment(t *testing.T) {
 
 func TestLegacyDeviceStartQueuesCurrentDeviceFlowWithoutTokenOutput(t *testing.T) {
 	clearLegacyGitHubEnvironment(t)
+	t.Setenv("GT_PROVISION_AUTO", "1")
 	root := filepath.Join(t.TempDir(), "state")
 	tokenDir := filepath.Join(t.TempDir(), "tokens")
 	err := legacyProvisionCommand([]string{
@@ -47,7 +48,8 @@ func TestLegacyDeviceStartQueuesCurrentDeviceFlowWithoutTokenOutput(t *testing.T
 		t.Fatalf("legacy command did not enqueue a Device Flow job: %#v", job)
 	}
 	if job.DeviceClientID != "Iv1.fixture" || job.RepoName != "gh-tunnel" || job.TokenDir != tokenDir ||
-		!job.BranchConfigured || job.Branch != "" || job.Visibility != "private" || !job.RotateConfigured || job.Rotate {
+		!job.BranchConfigured || job.Branch != "" || job.Visibility != "private" ||
+		!job.AutoProvisionConfigured || !job.AutoProvision || !job.RotateConfigured || job.Rotate {
 		t.Fatalf("legacy options were not persisted for the worker: %#v", job)
 	}
 }
@@ -108,7 +110,8 @@ func TestLegacyProvisionImportsPrivatePATAndPreservesSource(t *testing.T) {
 		t.Fatalf("provision job was not queued: %#v %v", job, err)
 	}
 	if job.RepoName != "gh-tunnel" || job.TokenDir != tokenDir || !job.BranchConfigured || job.Branch != "" ||
-		job.Visibility != "private" || !job.RotateConfigured || job.Rotate {
+		job.Visibility != "private" || !job.AutoProvisionConfigured || job.AutoProvision ||
+		!job.RotateConfigured || job.Rotate {
 		t.Fatalf("provision options were not persisted for the worker: %#v", job)
 	}
 }
@@ -249,7 +252,8 @@ func TestLegacyDevicePollMigratesPendingGitHubAppStateAfterVerification(t *testi
 		job.UserCode != "ABCD-EFGH" ||
 		job.VerificationURL != "https://github.com/login/device" ||
 		job.RepoName != "gh-tunnel" || job.Branch != "stable" ||
-		job.TokenDir == "" || job.Visibility != "private" {
+		job.TokenDir == "" || job.Visibility != "private" ||
+		!job.AutoProvisionConfigured || job.AutoProvision {
 		t.Fatalf("legacy pending state was not faithfully migrated: %#v", job)
 	}
 	if _, err := os.Lstat(secretPath); !os.IsNotExist(err) {
