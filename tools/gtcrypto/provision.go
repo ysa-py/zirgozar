@@ -1057,6 +1057,9 @@ func (p *Provisioner) process(job *ProvisionJob) {
 	if job.RepoName != "" {
 		task.Config.Repo = job.RepoName
 	}
+	if job.TokenDir != "" {
+		task.Config.TokenDir = job.TokenDir
+	}
 	if job.Visibility != "" {
 		task.Config.Visibility = job.Visibility
 		task.Config.Private = job.Visibility == "private"
