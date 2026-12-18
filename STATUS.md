@@ -1,19 +1,49 @@
-# Status — unified Zirgozar branch
+# Status — Zirgozar PR #23 engineering follow-up
 
-Base: PR #22 branch `arena/49ca3e6a-zirgozar` (`287f6abeffbc3828ce2617a9e65dbac4dac91d28`), follow-up branch `fix/zirgozar-pr22-production-completion`.
-PR #21 remains at `28ef3343c1b00d970782229181a1633b6d1ef92d`; `master` remains `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
+Updated: 2026-12-19 UTC  
+Repository: ysa-py/zirgozar  
+Development branch: fix/zirgozar-pr22-production-completion
+
+## Live repository state
+
+- PR #21: open and unmerged; head 28ef3343c1b00d970782229181a1633b6d1ef92d.
+- PR #22: open and unmerged; head 287f6abeffbc3828ce2617a9e65dbac4dac91d28.
+- PR #23: open and unmerged; the canonical development branch is the PR head branch.
+- PR #23 starting head for this audit: 9fff9e78840d03a5f26ece9242b038abd487ae65.
+- PR #22 is the merge base of PR #23; PR #23 was six commits ahead and zero behind PR #22.
+- PR #21 is a divergent history whose merge base with PR #23 is master; source-level parity is tracked in docs/PR21-PR23-FEATURE-PARITY.md.
+- Master was not modified. No PR was merged or closed. No branch was deleted or force-pushed.
+
+## Current implementation status
 
 | Area | Status | Summary |
 |---|---|---|
-| Unified Brain | IMPLEMENTED / UNIT_TESTED | complete `zgz-brain/`, compatibility commands, static musl x86_64 release built |
-| Provisioning hardening | IMPLEMENTED / UNIT_TESTED / MOCK_GITHUB_VERIFIED | default + target branch workflow verification, visibility persistence, refresh journal, user-owned workflow refusal |
-| Capture RPC fix | IMPLEMENTED / UNIT_TESTED / INTEGRATION_TESTED | full Node suite 122/122; focused regression repeated |
-| LKG / doctor / recovery | IMPLEMENTED / UNIT_TESTED | shell tests and init recovery tests pass with Rust Brain available |
-| OpenWrt packaging | CI_VERIFIED for 27-architecture build matrix / local package consistency UNIT_TESTED | CI run 50377692373 built all 27 matrix packages and passed test/release-gate; no local QEMU system boot |
-| Real GitHub | BLOCKED | requires App credentials and account-owner consent |
-| Local tunnel data path | NOT_IMPLEMENTED in this policy-gated bundle / BLOCKED | control-plane and crypto/envelope tests pass; no router client/tunnel data path exists to validate |
-| Physical router / real network | NOT_TESTED | no device/access |
-| CI for new branch | CI_VERIFIED for code commit de54b8d | Brain run 50377692210 (3/3) and Build/release run 50377692373 (34/34 jobs, 39/39 checks) passed |
-| Follow-up PR | BLOCKED | branch pushed and CI verified; GitHub PR create API returned HTTP 401 (no GH_TOKEN/GITHUB_TOKEN); create stacked PR from compare URL or provide auth |
+| PR #22 ancestry | PRESERVED | Live compare showed PR #23 includes all six PR #22 commits. |
+| PR #21 feature parity | BLOCKED / PARTIAL | Token migration and UCI compatibility are improved; multi-path health/scoring/hysteresis/recovery, remote revocation, legacy CLI aliases and some old secret-sync behavior are not equivalent. |
+| GitHub App control plane | IMPLEMENTED / MOCK_GITHUB_VERIFIED | Device Flow, account-ID checks, durable per-account jobs and repository/workflow verification exist; real owner consent/API verification is BLOCKED. |
+| Legacy App token-pair migration | IMPLEMENTED / regression tests added | Only explicit github_app_device_flow pairs migrate; source pair is retained and client ID is preserved. |
+| Legacy OAuth App pair | INTENTIONALLY_RETIRED | Not converted to PAT/App; requires owner reauthorization. |
+| Legacy multi-path config | BLOCKED / fail-closed | Old github_paths_json is forwarded and diagnosed; current client refuses network operations instead of silently ignoring old route policy. |
+| UCI provisioning compatibility | IMPLEMENTED / regression test added | Prior repo/branch/visibility/auto-provision/client-ID/state-dir options are bridged into the current worker; new options take precedence. |
+| Rust Brain | IMPLEMENTED / UNIT_TESTED | Prior evidence: 169 tests across supported CI Rust toolchains and successful optional Rust CI matrix. |
+| GitHub-hosted persistent user-traffic tunnel | INTENTIONALLY_RETIRED | Actions remain limited to repository CI/build/test/deploy/publish. |
+| Router-side tunnel data plane | MISSING / NOT_PRODUCTION_READY | No complete authenticated session-fetch client, permitted endpoint adapter, traffic forwarding, DNS/firewall or end-to-end route verification exists. |
+| OpenWrt package builds | CI_VERIFIED on prior code commit | Prior workflow built 27 architecture jobs; final follow-up CI must be checked separately. |
+| QEMU system boot / package install lifecycle | NOT_TESTED | Historical QEMU user-mode checks are not a system boot or install/upgrade acceptance test. |
+| Physical router / WAN | NOT_TESTED | No router session or real network measurements were available. |
 
-See `TEST-REPORT.md` for exact commands, counts and limitations.
+## Follow-up code commits
+
+See docs/RELEASE-EVIDENCE.md for the full commit table. The code changes include legacy App pair migration, safe legacy OAuth refusal, single-path fail-closed protection for old multipath settings, local status/disconnect availability during migration, and old UCI option forwarding to LuCI/procd workers.
+
+## Current CI
+
+The follow-up commits triggered new push and pull-request workflows. Queued or in-progress jobs are not passed. The final head's check results must be re-read from GitHub Actions before release; see docs/RELEASE-EVIDENCE.md and TEST-REPORT.md.
+
+## Release decision
+
+NOT_PRODUCTION_READY.
+
+The missing router-side data plane and incomplete PR #21 path-manager parity are implementation gaps, not external test-only blockers. Live GitHub consent, OpenWrt system-QEMU, package lifecycle, physical router and real-network checks are also outstanding.
+
+See docs/PRODUCTION-ACCEPTANCE.md for the exact acceptance matrix.
