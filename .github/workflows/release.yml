@@ -794,25 +794,28 @@ jobs:
         run: |
           sh build/build-amnezia.sh ${{ matrix.openwrt_arch }}
 
-      - name: Install the pinned Zig cross linker for the optional Rust brain
-        if: ${{ contains(fromJSON('["x86_64","arm_cortex-a7_neon-vfpv4","aarch64_cortex-a53"]'), matrix.openwrt_arch) }}
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/zig"
-          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: ziglang==0.14.1
-
+      # Not a conditional step: every architecture job runs this one and it
+      # reports NOT APPLICABLE for the arches the optional brain does not
+      # target, so no step is ever skipped (the audit rejects silent skips).
       - name: Build optional Rust brain for supported router targets
-        if: ${{ contains(fromJSON('["x86_64","arm_cortex-a7_neon-vfpv4","aarch64_cortex-a53"]'), matrix.openwrt_arch) }}
         env:
           RUSTUP_TOOLCHAIN: '1.85.1'
-          ZGZ_ZIG_PYTHON: ${{ runner.temp }}/zig/bin/python
         run: |
           set -euo pipefail
+          case '${{ matrix.openwrt_arch }}' in
+            x86_64|arm_cortex-a7_neon-vfpv4|aarch64_cortex-a53) ;;
+            *)
+              echo "Optional Rust brain: NOT APPLICABLE for ${{ matrix.openwrt_arch }} (built for x86_64, arm_cortex-a7_neon-vfpv4 and aarch64_cortex-a53 only; the package is optional)"
+              exit 0 ;;
+          esac
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: ziglang==0.14.1
+          export ZGZ_ZIG_PYTHON="$RUNNER_TEMP/zig/bin/python"
           rustup toolchain install 1.85.1 --profile minimal
           case '${{ matrix.openwrt_arch }}' in
-            aarch64_*) rustup target add --toolchain 1.85.1 aarch64-unknown-linux-musl ;;
-            arm_cortex-a*) rustup target add --toolchain 1.85.1 armv7-unknown-linux-musleabi ;;
             x86_64) rustup target add --toolchain 1.85.1 x86_64-unknown-linux-musl ;;
+            arm_cortex-a7_neon-vfpv4) rustup target add --toolchain 1.85.1 armv7-unknown-linux-musleabi ;;
+            aarch64_cortex-a53) rustup target add --toolchain 1.85.1 aarch64-unknown-linux-musl ;;
           esac
           sh build/build-brain.sh '${{ matrix.openwrt_arch }}'
 
