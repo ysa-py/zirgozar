@@ -179,9 +179,8 @@ func newGitHubClient(proxy, iface string, timeout time.Duration) (*GitHubClient,
 	if paths != nil {
 		paths.probeTimeout = timeout
 		paths.requestTimeout = timeout
-		// If a current single-path option is also configured, it is retained as
-		// the preferred candidate. Legacy explicit paths remain available for
-		// failover rather than being silently discarded.
+		// If a current single-path option is also configured, retain it as the
+		// highest-priority candidate alongside all explicitly configured paths.
 		if proxy != "" || iface != "" {
 			kind := "interface"
 			if proxy != "" {
@@ -190,6 +189,9 @@ func newGitHubClient(proxy, iface string, timeout time.Duration) (*GitHubClient,
 			name := "current-config"
 			for suffix := 1; paths.byName[name] != nil; suffix++ {
 				name = fmt.Sprintf("current-config-%d", suffix)
+			}
+			if len(paths.paths) >= 8 {
+				return nil, errors.New("GT_PATHS_JSON already uses the maximum of eight paths; remove a redundant path before adding github_proxy or github_interface")
 			}
 			current := pathConfig{Name: name, Kind: kind, Priority: 1000, ProxyURL: proxy, Interface: iface}
 			if err := validatePathConfig(current); err != nil {

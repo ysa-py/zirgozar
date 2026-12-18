@@ -25,9 +25,8 @@ func githubCommand(args []string) error {
 	}
 	p := &Provisioner{Store: store, Config: cfg}
 	command := args[0]
-	// Status and local disconnect must remain usable while an old multi-path
-	// setting is awaiting migration. Network operations fail closed in the
-	// client constructor instead of silently ignoring GT_PATHS_JSON.
+	// Local status and disconnect do not require a GitHub network client.
+	// All network operations share the configured single- or multi-path client.
 	if command != "status" && command != "disconnect" {
 		client, err := newGitHubClient(cfg.Proxy, cfg.Interface, time.Duration(cfg.Timeout)*time.Second)
 		if err != nil {
