@@ -280,7 +280,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		return errors.New("only an explicitly marked GitHub App Device Flow can be migrated; legacy OAuth App state is preserved")
 	}
 	if !clientIDPattern.MatchString(secret.ClientID) || len(secret.DeviceCode) < 16 ||
-		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0) {
+		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("legacy GitHub App device credentials are malformed")
 	}
 	if secret.DeviceURL != "https://github.com/login/device/code" ||
