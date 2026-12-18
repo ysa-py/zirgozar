@@ -27,12 +27,8 @@ jobs:
         include:
           - release: "24.10.8"
             format: ipk
-            rootfs_sha256: cf39cd1043fbff86ad2936c951fd6afe607437acf3531082cf11b20febc95b03
-            kernel_sha256: 75e5ec1a12c6e253173cf51a2ae5ab13380931849ab4588407e72c51cac562f3
           - release: "25.12.6"
             format: apk
-            rootfs_sha256: 8c243392d09b960a9f0edbfd996153bec213435b0034e6b2db9437115c5178ec
-            kernel_sha256: 8f70595f3a6eec3112e007450a1a600153904deffa52ab368712342583cb387c
 
     steps:
       - name: Check out source without persisting credentials
@@ -109,12 +105,10 @@ jobs:
         env:
           OPENWRT_RELEASE: ${{ matrix.release }}
           PACKAGE_FORMAT: ${{ matrix.format }}
-          ROOTFS_SHA256: ${{ matrix.rootfs_sha256 }}
-          KERNEL_SHA256: ${{ matrix.kernel_sha256 }}
-          APK_PUBLIC_KEY: ${{ env.ZGZ_APK_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          APK_PUBLIC_KEY="${ZGZ_APK_PUBLIC_KEY:-}"
           case "$PACKAGE_FORMAT" in
             apk)
               main_package="$(find dist -maxdepth 1 -type f -name 'zirgozar-*.apk' -print -quit)"
