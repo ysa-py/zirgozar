@@ -64,6 +64,8 @@ type ProvisionJob struct {
 	Branch                  string `json:"branch,omitempty"`
 	BranchConfigured        bool   `json:"branch_configured,omitempty"`
 	Visibility              string `json:"visibility,omitempty"`
+	AutoProvisionConfigured bool   `json:"auto_provision_configured,omitempty"`
+	AutoProvision           bool   `json:"auto_provision,omitempty"`
 	RotateConfigured        bool   `json:"rotate_configured,omitempty"`
 	Rotate                  bool   `json:"rotate,omitempty"`
 	DeviceClientID          string `json:"device_client_id,omitempty"`
