@@ -7,14 +7,14 @@ Compared heads (live source/evidence snapshot):
 - PR #22: 287f6abeffbc3828ce2617a9e65dbac4dac91d28
 - PR #23 source snapshot: 1526297479dc5e2e9b287f9b4a6ecabbb3087f6a
 - Follow-up engineering branch: fix/zirgozar-pr22-production-completion
-- Current source implementation HEAD: e33433d6d63af7de86143c8ca5ee48aaea8797bd
-- Evidence/documentation snapshot used for current ancestry and CI: 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197
+- Current source implementation HEAD: d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7
+- Evidence/documentation snapshot used for current ancestry and CI: 81b25308e14edf5682692ba89df22d5ccb5a357e
 
 ## Method and ancestry
 
 The audit compares source implementations, not filenames alone: Go commands and structs, token-pair format, OAuth operations, connectivity path manager, UCI options, LuCI backend, procd worker environment, workflow ownership and tests.
 
-Live GitHub comparison at evidence snapshot 0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197 showed PR #23 preserved PR #22 ancestry (71 commits ahead, zero behind; PR #22 HEAD is the merge base). PR #21 has a separate history: the merge base with PR #23 is master (`dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`), and PR #23 does not contain PR #21 commits as ancestors. At this snapshot PR #23 was 77 commits ahead of PR #21 and 30 behind it. The compatibility-shim commits are descendants of the same PR #23 branch; no PR was merged or closed.
+Live GitHub comparison at evidence snapshot 81b25308e14edf5682692ba89df22d5ccb5a357e showed PR #23 preserved PR #22 ancestry (92 commits ahead, zero behind; PR #22 HEAD is the merge base). PR #21 has a separate history: the merge base with PR #23 is master (`dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`), and PR #23 does not contain PR #21 commits as ancestors. At this snapshot PR #23 was 98 commits ahead of PR #21 and 30 behind it. The compatibility-shim commits are descendants of the same PR #23 branch; no PR was merged or closed.
 
 ## Classification legend
 
@@ -102,14 +102,17 @@ Supported translations:
 
 The shim intentionally rejects `legacy_oauth_app` conversion, custom GitHub API/token endpoints, user-supplied workflow/rotator files, legacy state-file overrides, `--verify-run=false`, custom verification timeouts, blocking `device-poll --max-wait`, forced early refresh and `refresh --update-secret`. The current managed provisioner owns its allowlisted workflow files, and refreshed App credentials are never uploaded to Actions secrets.
 
-Evidence: source and package wiring are present through source HEAD `e33433d6d63af7de86143c8ca5ee48aaea8797bd`. The Go regression tests have been added; PR checks for evidence HEAD `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197` were queued when last checked. Do not classify these tests as passed until GitHub Actions completes.
+Evidence: source and package wiring are present through source HEAD `e33433d6d63af7de86143c8ca5ee48aaea8797bd`. The Go regression tests have been added; PR checks for evidence HEAD `81b25308e14edf5682692ba89df22d5ccb5a357e` were queued when last checked. Do not classify these tests as passed until GitHub Actions completes.
 
 This compatibility shim does not add a router-side tunnel data plane and does not change the `NOT_PRODUCTION_READY` release decision.
 
 
 ## Current final-head note
 
-At evidence snapshot `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, the branch ancestry was 71 ahead / 0 behind PR #22 and 77 ahead / 30 behind PR #21. Source implementation through `e33433d6d63af7de86143c8ca5ee48aaea8797bd` includes durable option persistence, App client-ID recovery, branch-default behavior, constrained CLI alias, local refresh and terminal cleanup. Final CI jobs were queued, so all source changes added after the earlier green CI remain not yet CI-verified. No remote App revoke, actual session client, permitted endpoint adapter or real tunnel forwarding is implemented.
+At evidence snapshot `0c8a5ecf7eaadead48fa8f78916d6dcd1ef0a197`, the branch ancestry was 71 ahead / 0 behind PR #22 and 77 ahead / 30 behind PR #21. Source implementation through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7` includes durable option persistence, pending PR #21 Device Flow migration, App client-ID recovery, per-job auto-provision policy, branch-default behavior, constrained CLI alias, local refresh and terminal cleanup. Final CI jobs were queued, so all source changes added after the earlier green CI remain not yet CI-verified. No remote App revoke, actual session client, permitted endpoint adapter or real tunnel forwarding is implemented.
 
 
 The compatibility layer also migrates a still-pending PR #21 GitHub App Device Flow from the paired private/public OAuth state files. It validates provider identity, label, canonical endpoints, user-code format, expiry and private file permissions; persists the new job and confirms its read-back before removing the old private device-code file. Unsupported or expired source state is retained without conversion. Per-job auto-provision policy is persisted to avoid configuration drift after queueing.
+
+
+The pending Device Flow state-file migration and per-job auto-provision persistence are also included in the constrained legacy compatibility implementation. Migration only accepts the exact GitHub App Device Flow provider and canonical GitHub endpoints; unsupported/expired source state is retained unchanged. A persisted current job is verified before removing the legacy private device-code file.
