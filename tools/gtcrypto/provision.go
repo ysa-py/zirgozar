@@ -1183,7 +1183,6 @@ func (p *Provisioner) validateConfig() error {
 	return nil
 }
 
-
 // refreshOne preserves the PR #21 refresh command's account-scoped behavior.
 // It refreshes only GitHub App Device Flow credentials through the normal
 // single-use refresh journal; PATs and remote Actions-secret synchronization
@@ -1227,9 +1226,9 @@ func (p *Provisioner) refreshOne(label string) error {
 		return errors.New("GitHub App account state was not persisted")
 	}
 	return printJSON(map[string]any{
-		"ok":        true,
-		"label":     label,
-		"refreshed": account != nil && updated.ExpiresAt > before,
+		"ok":         true,
+		"label":      label,
+		"refreshed":  account != nil && updated.ExpiresAt > before,
 		"expires_at": updated.ExpiresAt,
 	})
 }

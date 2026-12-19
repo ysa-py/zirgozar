@@ -111,7 +111,7 @@ func githubCommand(args []string) error {
 			return err
 		}
 		return printJSON(map[string]any{"ok": true, "job": safeJob(*job)})
-		case "poll":
+	case "poll":
 		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
 			return errors.New("poll requires a valid account label")
 		}

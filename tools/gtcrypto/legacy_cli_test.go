@@ -163,9 +163,9 @@ func TestLegacyRefreshUsesScopedLocalAppState(t *testing.T) {
 	now := time.Now().Unix()
 	account := &Account{
 		Label: "alpha", Kind: "app", ID: 42, Login: "fixture",
-		AccessToken: "gho_fixture_access_token_0123456789",
+		AccessToken:  "gho_fixture_access_token_0123456789",
 		RefreshToken: "ghr_fixture_refresh_token_0123456789",
-		ExpiresAt: now + 3600, RefreshExpiresAt: now + 7200,
+		ExpiresAt:    now + 3600, RefreshExpiresAt: now + 7200,
 	}
 	if err := store.saveAccount(account); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,6 @@ func TestLegacyRefreshUsesScopedLocalAppState(t *testing.T) {
 	wipe(mirror)
 }
 
-
 func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	tokenDir := filepath.Join(t.TempDir(), "tokens")
@@ -195,7 +194,6 @@ func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
 	}
 }
 
-
 func writeLegacyPendingDeviceFixture(t *testing.T, root, label, provider, workflow string) string {
 	t.Helper()
 	tokenDir := filepath.Join(t.TempDir(), "tokens")
@@ -203,8 +201,8 @@ func writeLegacyPendingDeviceFixture(t *testing.T, root, label, provider, workfl
 		Version: 1, AuthProvider: provider, Label: label,
 		ClientID: "Iv1.fixture", DeviceCode: "device_code_fixture_0123456789abcdef",
 		DeviceURL: "https://github.com/login/device/code",
-		TokenURL: "https://github.com/login/oauth/access_token",
-		APIBase: legacyGitHubAPI, TokenDir: tokenDir,
+		TokenURL:  "https://github.com/login/oauth/access_token",
+		APIBase:   legacyGitHubAPI, TokenDir: tokenDir,
 		Repo: "gh-tunnel", Branch: "stable", Visibility: "private",
 		Workflow: workflow, StateDir: root, VerifyRun: true,
 		Interval: 5, ExpiresAt: time.Now().Add(10 * time.Minute).Unix(),
@@ -293,6 +291,34 @@ func TestLegacyDevicePollRefusesCustomWorkflowAndPreservesSource(t *testing.T) {
 	}
 	if _, statErr := os.Stat(secretPath); statErr != nil {
 		t.Fatalf("source device state was removed after refused migration: %v", statErr)
+	}
+}
+
+func TestLegacyDevicePollRefusesMalformedDeviceCodeWithoutDeletingSource(t *testing.T) {
+	root := t.TempDir()
+	secretPath := writeLegacyPendingDeviceFixture(t, root, "alpha", "github_app_device_flow", "")
+	raw, err := os.ReadFile(secretPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secret legacyPendingOAuthSecret
+	if err := json.Unmarshal(raw, &secret); err != nil {
+		t.Fatal(err)
+	}
+	secret.DeviceCode = "device_code_with\ncontrol"
+	raw, err = json.Marshal(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = legacyImportPendingDeviceFlow(root, "alpha")
+	if err == nil || !strings.Contains(err.Error(), "device credentials are malformed") {
+		t.Fatalf("expected malformed device-code refusal, got %v", err)
+	}
+	if _, statErr := os.Stat(secretPath); statErr != nil {
+		t.Fatalf("malformed source state should remain available for recovery: %v", statErr)
 	}
 }
 
