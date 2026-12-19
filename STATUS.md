@@ -245,3 +245,14 @@ Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `efe51deba27b8e5fac9bf3ec5
 Current exact-head Actions:
 - Run [50547675755](https://github.com/ysa-py/zirgozar/actions/runs/50547675755) is for commit `efe51deba27b8e5fac9bf3ec5167f57aaeec7862` and was IN_PROGRESS at the last API check; it does not include this commit and cannot validate the changes above.
 
+
+
+## GitHub API token scope minimization — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `6fcabf5d4b4b76a54d330c259f25913588d7ef49`.
+
+- Narrowed `GH_TOKEN` from whole `test` and `build` jobs to only the two steps that call the release-asset digest verifier: XDRIVE's Xray download and the Xray/sing-box core download.
+- All package-build, parser, profile and architecture test scripts now run without the GitHub API token in their inherited environment.
+- Existing least-privilege job permissions remain read-only for contents in these jobs.
+
+The exact-head CI for the preceding commit `6fcabf5d4b4b76a54d330c259f25913588d7ef49` is still running; this commit also requires its own CI result.

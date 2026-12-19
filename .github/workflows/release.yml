@@ -58,8 +58,6 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
     outputs:
       xray_version: ${{ steps.xray-version.outputs.version }}
       release_requested: ${{ steps.plan.outputs.release_requested }}
@@ -225,6 +223,7 @@ jobs:
       - name: Check XDRIVE client routing
         env:
           XRAY_VERSION: ${{ steps.xray-version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p .test-tools/xdrive
@@ -238,6 +237,7 @@ jobs:
       - name: Fetch a core to check against
         env:
           XRAY_VERSION: ${{ steps.xray-version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sh ./build/build-core.sh x86_64
@@ -806,8 +806,6 @@ jobs:
     needs: [test, security, apk-tool]
     timeout-minutes: 60
     runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
