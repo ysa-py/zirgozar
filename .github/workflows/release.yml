@@ -38,9 +38,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # A source SHA gets one expensive pipeline regardless of whether GitHub
-  # reports the event as a branch push, pull request or manual dispatch.
-  group: ${{ github.workflow }}-${{ github.sha }}
+  # Pull requests use a synthetic merge SHA. Use the PR head instead so a
+  # push and PR event for the same source commit share the same concurrency key.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -171,9 +171,12 @@ jobs:
           set -euo pipefail
           sh test/test-ci-control.sh
           python3 test/test-ci-audit.py
+          python3 test/test-openwrt-summary.py
+          python3 test/test-release-asset-verifier.py
+          python3 test/test-production-stub-scan.py
           sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
-          python3 -m py_compile .github/scripts/ci_audit.py
+          python3 -m py_compile .github/scripts/ci_audit.py .github/scripts/check-production-stubs.py test/collect-openwrt-summary.py
           find . -name __pycache__ -prune -exec rm -rf {} +
           sh -n build/live-smoke.sh
 
@@ -993,6 +996,10 @@ jobs:
             test -s "$base/usr/share/zirgozar/psiphon-server-entries"
           done
           echo "== every shipped helper is executable in both formats"
+          python3 .github/scripts/check-production-stubs.py verify/apk verify/ipk/data
+          if [ -d verifyb/apk ] && [ -d verifyb/ipk/data ]; then
+            python3 .github/scripts/check-production-stubs.py verifyb/apk verifyb/ipk/data
+          fi
 
           # The version the web interface shows has to be the version that
           # was built, not one somebody forgot to bump.
@@ -1070,14 +1077,49 @@ jobs:
             "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$package"
           done
 
-      - name: Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK
+      - name: Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU
         if: matrix.openwrt_arch == 'x86_64'
-        timeout-minutes: 20
+        timeout-minutes: 45
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils expect
-          sh test/openwrt-system-qemu.sh
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils expect openssl
+          qemu_fail=0
+          set +e
+          OPENWRT_VERSION=25.12.6 PACKAGE_FORMAT=apk QEMU_OUTPUT_DIR=ci-openwrt-output/25.12.6 \
+            sh test/openwrt-system-qemu.sh dist/zirgozar-*.apk
+          apk_rc=$?
+          OPENWRT_VERSION=24.10.8 PACKAGE_FORMAT=ipk QEMU_OUTPUT_DIR=ci-openwrt-output/24.10.8 \
+            sh test/openwrt-system-qemu.sh dist/zirgozar_*_x86_64.ipk
+          ipk_rc=$?
+          set -e
+          if [ "$apk_rc" -ne 0 ]; then
+            echo "::error::OpenWrt 25.12.6 APK system-QEMU acceptance failed with exit $apk_rc"
+            qemu_fail=1
+          fi
+          if [ "$ipk_rc" -ne 0 ]; then
+            echo "::error::OpenWrt 24.10.8 IPK system-QEMU acceptance failed with exit $ipk_rc"
+            qemu_fail=1
+          fi
+          exit "$qemu_fail"
+
+      - name: Upload OpenWrt 25.12.6 QEMU evidence
+        if: always() && matrix.openwrt_arch == 'x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: openwrt-test-25.12.6
+          path: ci-openwrt-output/25.12.6/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload OpenWrt 24.10.8 QEMU evidence
+        if: always() && matrix.openwrt_arch == 'x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: openwrt-test-24.10.8
+          path: ci-openwrt-output/24.10.8/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -1239,7 +1281,7 @@ jobs:
   # and an audit of every skipped job and step. Fails when a mandatory job did
   # not succeed, or when anything was skipped without an explanation.
   ci-summary:
-    needs: [test, security, live-smoke, build, release-gate, release]
+    needs: [test, security, live-smoke, apk-tool, build, release-gate, release]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

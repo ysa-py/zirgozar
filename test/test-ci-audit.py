@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Regression test for .github/scripts/ci_audit.py using a stub `gh`.
-
-Proves that: a clean test-only run PASSES; an explicitly requested release that
-the gate BLOCKED is reported once as BLOCKED and does not raise a second error;
-a genuinely failed mandatory job still FAILS; and an unexplained skip FAILS.
-"""
+"""Regression tests for the CI job, skipped-step and QEMU artifact audit."""
 import json, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -13,86 +8,128 @@ wf = open(os.path.join(ROOT, '.github/workflows/release.yml')).read()
 archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
 assert archs, 'no architecture matrix found'
 
+QEMU_STEP = 'Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU'
+UPLOAD_25 = 'Upload OpenWrt 25.12.6 QEMU evidence'
+UPLOAD_24 = 'Upload OpenWrt 24.10.8 QEMU evidence'
+REQUIRED_ARTIFACTS = ('openwrt-test-25.12.6', 'openwrt-test-24.10.8')
+
 def job(name, conclusion='success', steps=None):
     return {'name': name, 'conclusion': conclusion, 'status': 'completed', 'steps': steps or []}
 
-QEMU_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
-
 def jobs(**over):
-    base = {'test': 'success', 'live-smoke': 'success', 'release-gate': 'success',
-            'release': 'skipped', 'security / source-security': 'success'}
-    base.update({k.replace('_', '-') if k in ('release_gate', 'live_smoke') else k: v for k, v in over.items()})
-    out = [job(n, c) for n, c in base.items()]
+    base = {
+        'test': 'success', 'live-smoke': 'success', 'apk-tool': 'success',
+        'release-gate': 'success', 'release': 'skipped',
+        'security / source-security': 'success',
+    }
+    base.update(over)
+    out = [job(name, conclusion) for name, conclusion in base.items()]
     for arch in archs:
-        qemu_conclusion = 'success' if arch == 'x86_64' else 'skipped'
-        out.append(job(f'build ({arch}, {arch})', steps=[{'name': QEMU_STEP, 'conclusion': qemu_conclusion}]))
+        x86 = arch == 'x86_64'
+        steps = [
+            {'name': QEMU_STEP, 'conclusion': 'success' if x86 else 'skipped'},
+            {'name': UPLOAD_25, 'conclusion': 'success' if x86 else 'skipped'},
+            {'name': UPLOAD_24, 'conclusion': 'success' if x86 else 'skipped'},
+        ]
+        out.append(job(f'build ({arch}, {arch})', steps=steps))
     out.append(job('ci-summary', 'in_progress'))
     return out
 
-def run(job_list, gate):
-    d = tempfile.mkdtemp()
-    gh = os.path.join(d, 'gh')
-    data = os.path.join(d, 'jobs.jsonl')
-    open(data, 'w').write('\n'.join(json.dumps(j) for j in job_list) + '\n')
-    open(gh, 'w').write(f'#!/bin/sh\ncat "{data}"\n')
-    os.chmod(gh, 0o755)
-    env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'], REPO='x/y', RUN_ID='1',
-               GATE_STATUS=gate, SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
-    p = subprocess.run([sys.executable, '.github/scripts/ci_audit.py'], cwd=ROOT, env=env, capture_output=True, text=True)
-    return p.returncode, p.stdout + p.stderr
+def run(job_list, gate, artifact_names=None):
+    directory = tempfile.mkdtemp()
+    shim = os.path.join(directory, 'gh')
+    jobs_file = os.path.join(directory, 'jobs.jsonl')
+    artifacts_file = os.path.join(directory, 'artifacts.jsonl')
+    with open(jobs_file, 'w') as stream:
+        stream.write('\n'.join(json.dumps(item) for item in job_list) + '\n')
+    names = REQUIRED_ARTIFACTS if artifact_names is None else artifact_names
+    with open(artifacts_file, 'w') as stream:
+        for name in names:
+            stream.write(json.dumps({'name':name,'expired':False,'size_in_bytes':1234})+'\n')
+    shim_content = '''#!/bin/sh
+case "$*" in
+  *"/actions/runs/"*"/jobs?per_page=100"*) cat "$JOBS_FILE" ;;
+  *"/actions/runs/"*"/artifacts?per_page=100"*) cat "$ARTIFACTS_FILE" ;;
+  *) echo "unexpected gh arguments" >&2; exit 97 ;;
+esac
+'''
+    with open(shim, 'w') as stream:
+        stream.write(shim_content)
+    os.chmod(shim, 0o755)
+    env = dict(os.environ, PATH=directory+os.pathsep+os.environ['PATH'],
+               JOBS_FILE=jobs_file, ARTIFACTS_FILE=artifacts_file,
+               REPO='x/y', RUN_ID='1', GATE_STATUS=gate,
+               SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
+    proc = subprocess.run([sys.executable,'.github/scripts/ci_audit.py'],
+                          cwd=ROOT,env=env,capture_output=True,text=True)
+    return proc.returncode,proc.stdout+proc.stderr
 
-passed = failed = 0
-def check(cond, label):
-    global passed, failed
-    if cond: passed += 1; print('  ok   - ' + label)
-    else: failed += 1; print('  FAIL - ' + label)
+passed=failed=0
+def check(condition,label):
+    global passed,failed
+    if condition: passed+=1; print('  ok   - '+label)
+    else: failed+=1; print('  FAIL - '+label)
 
-rc, out = run(jobs(), 'RELEASE NOT REQUESTED')
-check(rc == 0 and '**PASSED**' in out, 'test-only run: PASSED')
+rc,out=run(jobs(),'RELEASE NOT REQUESTED')
+check(rc==0 and '**PASSED**' in out,'all mandatory jobs and both QEMU artifacts: PASSED')
 check('legitimate: x86_64-only System-QEMU acceptance' in out,
-      'the x86_64-only QEMU gate is an explained skip on non-x86_64 matrix builds')
+      'QEMU and artifact steps are explained skips for non-x86_64 matrix rows')
 
-x86_skip = jobs()
+x86_skip=jobs()
 for item in x86_skip:
-    if item['name'] == 'build (x86_64, x86_64)':
-        item['steps'][0]['conclusion'] = 'skipped'
-rc, out = run(x86_skip, 'RELEASE NOT REQUESTED')
-check(rc != 0 and 'build (x86_64, x86_64)' in out and 'UNEXPECTED' in out,
-      'skipping the mandatory x86_64 QEMU gate still FAILS')
+    if item['name']=='build (x86_64, x86_64)':
+        item['steps'][0]['conclusion']='skipped'
+rc,out=run(x86_skip,'RELEASE NOT REQUESTED')
+check(rc!=0 and QEMU_STEP in out and 'UNEXPECTED' in out,
+      'skipping the x86_64 System-QEMU acceptance still FAILS')
 
-x86_failure = jobs()
+for step_name in (UPLOAD_25,UPLOAD_24):
+    missing_upload=jobs()
+    for item in missing_upload:
+        if item['name']=='build (x86_64, x86_64)':
+            for step in item['steps']:
+                if step['name']==step_name: step['conclusion']='skipped'
+    rc,out=run(missing_upload,'RELEASE NOT REQUESTED')
+    check(rc!=0 and step_name in out,'skipping required evidence upload '+step_name+' FAILS')
+
+x86_failure=jobs()
 for item in x86_failure:
-    if item['name'] == 'build (x86_64, x86_64)':
-        item['conclusion'] = 'failure'
-        item['steps'][0]['conclusion'] = 'failure'
-rc, out = run(x86_failure, 'RELEASE NOT REQUESTED')
-check(rc != 0 and f'architecture builds: {len(archs)-1} succeeded of {len(archs)} run' in out,
-      'a real x86_64 QEMU failure still fails the architecture build gate')
-check('| RELEASE NOT REQUESTED | release |' in out, 'the skipped release job is labelled RELEASE NOT REQUESTED')
+    if item['name']=='build (x86_64, x86_64)':
+        item['conclusion']='failure'
+        item['steps'][0]['conclusion']='failure'
+rc,out=run(x86_failure,'RELEASE NOT REQUESTED')
+check(rc!=0 and f'architecture builds: {len(archs)-1} succeeded of {len(archs)} run' in out,
+      'a real x86_64 QEMU failure fails the architecture build gate')
+check('| RELEASE NOT REQUESTED | release |' in out,
+      'skipped release is labelled RELEASE NOT REQUESTED')
 
-blocked = jobs(); [j.update(conclusion='failure') for j in blocked if j['name'] == 'release-gate']
-rc, out = run(blocked, 'BLOCKED')
-check(rc == 0, 'explicitly requested release BLOCKED by the gate: no second error from the audit')
-check('| BLOCKED | release-gate |' in out and 'PASSED with BLOCKED release' in out, 'the block is reported once, as BLOCKED')
-check('::error::' not in out, 'no duplicate ::error:: annotation')
+missing_24=[name for name in REQUIRED_ARTIFACTS if name!='openwrt-test-24.10.8']
+rc,out=run(jobs(),'RELEASE NOT REQUESTED',missing_24)
+check(rc!=0 and "required OpenWrt QEMU artifact 'openwrt-test-24.10.8' is missing" in out,
+      'missing OpenWrt 24.10.8 summary artifact FAILS')
 
-rc, out = run(blocked, '')
-check(rc != 0 and "mandatory job 'release-gate' concluded 'failure'" in out, 'a gate failure with no BLOCKED status still FAILS')
+blocked=jobs(**{'release-gate':'failure'})
+rc,out=run(blocked,'BLOCKED')
+check(rc==0,'explicit release-gate block is not turned into a second audit error')
+check('| BLOCKED | release-gate |' in out and 'PASSED with BLOCKED release' in out,
+      'release gate block is shown once and labelled BLOCKED')
+check('::error::' not in out,'no duplicate error annotation')
 
-bt = [dict(j, conclusion='failure') if j['name'] in ('test', 'release-gate') else j for j in jobs()]
-rc, out = run(bt, 'BLOCKED')
-check(rc != 0 and "mandatory job 'test' concluded 'failure'" in out, 'BLOCKED never hides a failed test')
-
-ls = [dict(j, conclusion='skipped') if j['name'] == 'live-smoke' else j for j in jobs()]
-rc, out = run(ls, 'RELEASE NOT REQUESTED')
-check(rc != 0, 'a skipped mandatory live-smoke job FAILS')
-
-short = [j for j in jobs() if j['name'] != f'build ({archs[0]}, {archs[0]})']
-rc, out = run(short, 'RELEASE NOT REQUESTED')
-check(rc != 0 and 'architecture builds' in out, 'a missing architecture build FAILS')
-
-rc, out = run(jobs(), 'PUBLISH ALLOWED')
-check(rc != 0, 'a skipped release job after PUBLISH ALLOWED is an unexplained skip and FAILS')
+rc,out=run(blocked,'')
+check(rc!=0 and "mandatory job 'release-gate' concluded 'failure'" in out,
+      'gate failure without explicit BLOCKED state fails')
+bad_test=jobs(**{'test':'failure','release-gate':'failure'})
+rc,out=run(bad_test,'BLOCKED')
+check(rc!=0 and "mandatory job 'test' concluded 'failure'" in out,
+      'release BLOCKED never hides a failed test')
+missing_live=jobs(**{'live-smoke':'skipped'})
+rc,out=run(missing_live,'RELEASE NOT REQUESTED')
+check(rc!=0,"a skipped mandatory live-smoke job FAILS")
+missing_matrix=[item for item in jobs() if not item['name'].startswith('build (') or item['name']!=f'build ({archs[0]}, {archs[0]})']
+rc,out=run(missing_matrix,'RELEASE NOT REQUESTED')
+check(rc!=0 and 'architecture builds' in out,'a missing architecture build FAILS')
+rc,out=run(jobs(),'PUBLISH ALLOWED')
+check(rc!=0,'a skipped release after PUBLISH ALLOWED fails')
 
 print(f'ci-audit: {passed} passed, {failed} failed')
 sys.exit(1 if failed else 0)

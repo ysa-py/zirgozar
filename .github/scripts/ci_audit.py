@@ -1,39 +1,43 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Skipped-step audit for the "Build and release packages" workflow.
-
-Reads the jobs and steps of the *current* run through the GitHub API, labels
-every job PASSED / FAILED / NOT RUN / NOT APPLICABLE / BLOCKED / RELEASE NOT
-REQUESTED, lists every skipped job and step with a classification, and exits
-non-zero when a mandatory job did not succeed or when something was skipped
-for a reason that is not on the explicit allow-list.  A skip that nobody
-explained is a defect, not a result.
-"""
+"""Strict skipped-step, matrix, QEMU artifact and summary audit for release.yml."""
 import json, os, re, subprocess, sys
 
 repo, run_id = os.environ['REPO'], os.environ['RUN_ID']
-gate_status = os.environ.get('GATE_STATUS', '')          # PUBLISH ALLOWED / BLOCKED / RELEASE NOT REQUESTED
+gate_status = os.environ.get('GATE_STATUS', '')
 summary = os.environ.get('GITHUB_STEP_SUMMARY')
 me = os.environ.get('SELF_JOB', 'ci-summary')
 
+def gh_lines(args):
+    out = subprocess.run(['gh', 'api', '--paginate', *args],
+                         capture_output=True, text=True, check=True).stdout
+    return [line for line in out.splitlines() if line.strip()]
+
 def gh_jobs():
-    out = subprocess.run(['gh', 'api', '--paginate', f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100',
-                          '--jq', '.jobs[] | @json'], capture_output=True, text=True, check=True).stdout
-    return [json.loads(l) for l in out.splitlines() if l.strip()]
+    return [json.loads(line) for line in gh_lines(
+        [f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100',
+         '--jq', '.jobs[] | @json'])]
+
+def gh_artifacts():
+    return [json.loads(line) for line in gh_lines(
+        [f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100',
+         '--jq', '.artifacts[] | @json'])]
 
 wf = open('.github/workflows/release.yml').read()
 expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
-
-# Steps that are legitimately skipped, with the reason that is shown to the user.
+QEMU_STEP = 'Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU'
+QEMU_UPLOAD_STEPS = {
+    'Upload OpenWrt 25.12.6 QEMU evidence',
+    'Upload OpenWrt 24.10.8 QEMU evidence',
+}
+REQUIRED_ARTIFACTS = {'openwrt-test-25.12.6', 'openwrt-test-24.10.8'}
 ALLOWED_STEP_SKIPS = [
     (r'^Post ', 'post-action cleanup that the action itself did not need'),
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
 ]
 
-QEMU_ACCEPTANCE_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
-
 def conditional_skip_reason(job_name, step_name):
-    if step_name != QEMU_ACCEPTANCE_STEP:
+    if step_name != QEMU_STEP and step_name not in QEMU_UPLOAD_STEPS:
         return None
     match = re.fullmatch(r'build \([^,]+,\s*([^)]+)\)', job_name)
     if not match:
@@ -41,91 +45,125 @@ def conditional_skip_reason(job_name, step_name):
     arch = match.group(1).strip()
     if arch == 'x86_64':
         return None
-    return 'x86_64-only System-QEMU acceptance; intentionally not applicable to this non-x86_64 build'
-MANDATORY = ['test', 'live-smoke', 'release-gate']
+    return 'x86_64-only System-QEMU acceptance and evidence upload; intentionally not applicable to this non-x86_64 package build'
 
+MANDATORY = ['test', 'live-smoke', 'apk-tool', 'release-gate']
 rows, skips, problems, blocked_notes = [], [], [], []
-jobs = [j for j in gh_jobs() if j['name'] != me]
-builds = [j for j in jobs if j['name'].startswith('build (')]
-by_name = {j['name']: j for j in jobs}
-
-# An explicitly requested release that the gate refused is BLOCKED, not an
-# unexplained failure: the gate job already printed the reasons as errors, so
-# the audit reports it once as BLOCKED instead of raising the same error again.
+jobs = [job for job in gh_jobs() if job['name'] != me]
+builds = [job for job in jobs if job['name'].startswith('build (')]
+by_name = {job['name']: job for job in jobs}
 gate_blocked = gate_status == 'BLOCKED'
 
-def label(j):
-    c = j['conclusion']
-    if j['name'] == 'release-gate' and c == 'failure' and gate_blocked: return 'BLOCKED'
-    if c == 'success': return 'PASSED'
-    if c in ('failure', 'cancelled', 'timed_out', 'action_required'): return 'FAILED'
-    if c == 'skipped':
-        if j['name'] == 'release':
-            return {'RELEASE NOT REQUESTED': 'RELEASE NOT REQUESTED', 'BLOCKED': 'BLOCKED'}.get(gate_status, 'NOT RUN')
+def label(job):
+    conclusion = job['conclusion']
+    if job['name'] == 'release-gate' and conclusion == 'failure' and gate_blocked:
+        return 'BLOCKED'
+    if conclusion == 'success':
+        return 'PASSED'
+    if conclusion in ('failure', 'cancelled', 'timed_out', 'action_required'):
+        return 'FAILED'
+    if conclusion == 'skipped':
+        if job['name'] == 'release':
+            return {'RELEASE NOT REQUESTED': 'RELEASE NOT REQUESTED',
+                    'BLOCKED': 'BLOCKED'}.get(gate_status, 'NOT RUN')
         return 'NOT RUN'
     return 'NOT RUN'
 
-for j in sorted(jobs, key=lambda x: x['name']):
-    lab = label(j)
-    rows.append((lab, j['name'], j['conclusion'] or j['status']))
-    if j['conclusion'] == 'skipped':
-        if j['name'] == 'release' and gate_status in ('RELEASE NOT REQUESTED', 'BLOCKED'):
-            skips.append((j['name'], '(whole job)', f'legitimate: release gate reported {gate_status}'))
-        elif any(x['conclusion'] in ('failure', 'cancelled', 'timed_out') for x in jobs):
-            skips.append((j['name'], '(whole job)', 'consequence: a prerequisite job failed (see FAILED jobs)'))
+for job in sorted(jobs, key=lambda item: item['name']):
+    rows.append((label(job), job['name'], job['conclusion'] or job['status']))
+    if job['conclusion'] == 'skipped':
+        if job['name'] == 'release' and gate_status in ('RELEASE NOT REQUESTED', 'BLOCKED'):
+            skips.append((job['name'], '(whole job)', f'legitimate: release gate reported {gate_status}'))
+        elif any(item['conclusion'] in ('failure', 'cancelled', 'timed_out') for item in jobs):
+            skips.append((job['name'], '(whole job)', 'consequence: a prerequisite job failed (see FAILED jobs)'))
         else:
-            skips.append((j['name'], '(whole job)', 'UNEXPECTED'))
-            problems.append(f"job '{j['name']}' was skipped without an explanation")
-    failed_step = next((s['name'] for s in j.get('steps', []) if s['conclusion'] == 'failure'), None)
-    for s in j.get('steps', []):
-        if s['conclusion'] == 'skipped':
-            reason = next((r for p, r in ALLOWED_STEP_SKIPS if re.search(p, s['name'])), None)
+            skips.append((job['name'], '(whole job)', 'UNEXPECTED'))
+            problems.append(f"job '{job['name']}' was skipped without an explanation")
+    failed_step = next((step['name'] for step in job.get('steps', [])
+                        if step['conclusion'] == 'failure'), None)
+    for step in job.get('steps', []):
+        if step['conclusion'] == 'skipped':
+            reason = next((text for pattern, text in ALLOWED_STEP_SKIPS
+                           if re.search(pattern, step['name'])), None)
             if reason is None:
-                reason = conditional_skip_reason(j['name'], s['name'])
-            if reason is None and j['conclusion'] in ('failure', 'cancelled', 'timed_out') and failed_step:
+                reason = conditional_skip_reason(job['name'], step['name'])
+            if reason is None and job['conclusion'] in ('failure', 'cancelled', 'timed_out') and failed_step:
                 reason = f"consequence of the failure of step '{failed_step}' in this job (the failure itself is reported as FAILED)"
-            skips.append((j['name'], s['name'], reason if reason and reason.startswith('consequence') else (('legitimate: ' + reason) if reason else 'UNEXPECTED')))
+            skips.append((job['name'], step['name'],
+                          reason if reason and reason.startswith('consequence')
+                          else (('legitimate: ' + reason) if reason else 'UNEXPECTED')))
             if not reason:
-                problems.append(f"step '{s['name']}' in job '{j['name']}' was skipped without an explanation")
+                problems.append(f"step '{step['name']}' in job '{job['name']}' was skipped without an explanation")
 
 for name in MANDATORY:
-    j = by_name.get(name)
-    if j is None: problems.append(f"mandatory job '{name}' did not run at all")
-    elif name == 'release-gate' and j['conclusion'] == 'failure' and gate_blocked:
+    job = by_name.get(name)
+    if job is None:
+        problems.append(f"mandatory job '{name}' did not run at all")
+    elif name == 'release-gate' and job['conclusion'] == 'failure' and gate_blocked:
         blocked_notes.append('publication was explicitly requested and the release gate BLOCKED it (reasons are in the release-gate job); nothing was published')
-    elif j['conclusion'] != 'success': problems.append(f"mandatory job '{name}' concluded '{j['conclusion']}'")
-sec = [j for j in jobs if j['name'].startswith('security /')]
-if not sec: problems.append("the reusable security workflow produced no jobs")
-for j in sec:
-    if j['conclusion'] != 'success': problems.append(f"security job '{j['name']}' concluded '{j['conclusion']}'")
-if len([j for j in jobs if j['name'] == 'live-smoke']) != 1:
-    problems.append('the Xray live smoke test must run exactly once (found %d live-smoke jobs)' % len([j for j in jobs if j['name'] == 'live-smoke']))
-ok_builds = [j for j in builds if j['conclusion'] == 'success']
+    elif job['conclusion'] != 'success':
+        problems.append(f"mandatory job '{name}' concluded '{job['conclusion']}'")
+
+security_jobs = [job for job in jobs if job['name'].startswith('security /')]
+if not security_jobs:
+    problems.append("the reusable security workflow produced no jobs")
+for job in security_jobs:
+    if job['conclusion'] != 'success':
+        problems.append(f"security job '{job['name']}' concluded '{job['conclusion']}'")
+live_jobs = [job for job in jobs if job['name'] == 'live-smoke']
+if len(live_jobs) != 1:
+    problems.append(f'the Xray live smoke test must run exactly once (found {len(live_jobs)})')
+
+ok_builds = [job for job in builds if job['conclusion'] == 'success']
 if len(builds) != expected_builds or len(ok_builds) != expected_builds:
     problems.append(f'architecture builds: {len(ok_builds)} succeeded of {len(builds)} run; the matrix defines {expected_builds}')
-for j in jobs:
-    if j['conclusion'] == 'failure' and j['name'] not in MANDATORY and not j['name'].startswith('build ('):
-        problems.append(f"job '{j['name']}' failed")
+
+artifacts = gh_artifacts()
+artifact_map = {item.get('name'): item for item in artifacts}
+for name in sorted(REQUIRED_ARTIFACTS):
+    artifact = artifact_map.get(name)
+    if artifact is None:
+        problems.append(f"required OpenWrt QEMU artifact '{name}' is missing")
+    elif artifact.get('expired') is True:
+        problems.append(f"required OpenWrt QEMU artifact '{name}' is already expired")
+    elif int(artifact.get('size_in_bytes') or 0) <= 0:
+        problems.append(f"required OpenWrt QEMU artifact '{name}' is empty")
+
+for job in jobs:
+    if job['conclusion'] == 'failure' and job['name'] not in MANDATORY and not job['name'].startswith('build ('):
+        problems.append(f"job '{job['name']}' failed")
 
 lines = ['', '## CI/CD audit', '', f'Release gate: **{gate_status or "n/a"}**', '',
          f'Architecture builds: **{len(ok_builds)}/{expected_builds} succeeded**', '',
          '| Status | Job | Conclusion |', '|---|---|---|']
 lines += [f'| {a} | {b} | {c} |' for a, b, c in rows if not b.startswith('build (')]
+lines += ['', '### OpenWrt QEMU artifacts', '',
+          '| Artifact | Status | Bytes |', '|---|---|---:|']
+for name in sorted(REQUIRED_ARTIFACTS):
+    artifact = artifact_map.get(name)
+    if artifact is None:
+        lines.append(f'| {name} | MISSING | 0 |')
+    else:
+        state = 'EXPIRED' if artifact.get('expired') else 'PRESENT'
+        lines.append(f'| {name} | {state} | {int(artifact.get("size_in_bytes") or 0)} |')
 lines += ['', '### Skipped-step audit', '']
 if skips:
-    lines += ['| Job | Step | Classification |', '|---|---|---|'] + [f'| {a} | {b} | {c} |' for a, b, c in skips]
+    lines += ['| Job | Step | Classification |', '|---|---|---|']
+    lines += [f'| {a} | {b} | {c} |' for a, b, c in skips]
 else:
     lines.append('No job or step was skipped.')
 lines += ['', '### Verdict', '']
 if problems:
-    lines += [f'**FAILED** — {len(problems)} problem(s):'] + [f'- {p}' for p in problems]
+    lines += [f'**FAILED** — {len(problems)} problem(s):'] + [f'- {problem}' for problem in problems]
 elif blocked_notes:
-    lines += ['**PASSED with BLOCKED release** — every test and build succeeded and every skip is explained.'] + [f'- BLOCKED: {n}' for n in blocked_notes]
+    lines += ['**PASSED with BLOCKED release** — every test and build succeeded and every skip is explained.'] + [f'- BLOCKED: {note}' for note in blocked_notes]
 else:
-    lines.append('**PASSED** — every mandatory job succeeded and every skip is explained.')
-text = '\n'.join(lines) + '\n'
-print(text)
+    lines.append('**PASSED** — every mandatory job succeeded, required QEMU artifacts exist, and every skip is explained.')
+report = '\n'.join(lines) + '\n'
+print(report)
 if summary:
-    open(summary, 'a').write(text)
-for p in problems: print(f'::error::{p}')
+    with open(summary, 'a') as output:
+        output.write(report)
+for problem in problems:
+    print(f'::error::{problem}')
 sys.exit(1 if problems else 0)
