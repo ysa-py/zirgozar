@@ -7,7 +7,7 @@ ROOT="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 mkdir -p "$TMP/lib" "$TMP/bin" "$TMP/etc/geo" "$TMP/source" "$TMP/run"
-SCRIPT="\${ZGZ_GEO_SCRIPT:-$ROOT/package/zirgozar/files/zgz-geo}"
+SCRIPT="${ZGZ_GEO_SCRIPT:-$ROOT/package/zirgozar/files/zgz-geo}"
 
 export TMP TEST_GEO_DIR="$TMP/etc/geo" TEST_SOURCE_DIR="$TMP/source"
 export ZGZ_LIB="$TMP/lib" ZGZ_ETC="$TMP/etc" ZGZ_RUN="$TMP/run"
