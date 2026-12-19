@@ -81,7 +81,8 @@ test -x /usr/libexec/rpcd/luci.zirgozar
 sh -n /etc/init.d/zirgozar
 sh -n /etc/init.d/zirgozar-gt-provision
 sh -n /etc/init.d/zirgozar-gt-rotate
-sh -n /usr/libexec/zirgozar/zgz-gt-provision
+/usr/libexec/zirgozar/zgz-gt-provision version > /tmp/gt-provision-version.txt
+test -s /tmp/gt-provision-version.txt
 sh -n /usr/libexec/rpcd/luci.zirgozar
 [ "$(uci -q get zirgozar.config.enabled)" = "0" ]
 /usr/libexec/zirgozar/zgz-gt-crypto github status > /tmp/gt-github-status.json
