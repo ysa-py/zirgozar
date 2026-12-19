@@ -169,6 +169,10 @@ printf 'PASS: correct geosite SHA-256 is independently enforced\n'
 export GEO_SHA="" GEOSITE_SHA=""
 
 # A configured digest is a hard requirement; an unavailable utility fails closed.
+export GEO_SIGN_KEY="$TMP/public.key"
+export GEO_SIG_URL="https://sig.test/geoip.sig"
+export GEOSITE_SIG_URL="https://sig.test/geosite.sig"
+printf 'test-public-key\n' > "$GEO_SIGN_KEY"
 set_old_geo_pair
 good_ip_sha="$(sha256sum "$TEST_SOURCE_DIR/geoip.dat" | cut -d ' ' -f1)"
 export GEO_SHA="$good_ip_sha"
@@ -177,10 +181,10 @@ if PATH="$TMP/no-sha-bin" sh "$SCRIPT" update geoip > "$TMP/update-no-sha.out" 2
   echo "FAIL: update was accepted without the configured SHA-256 utility" >&2
   exit 1
 fi
+export GEO_SHA=""
 assert_old_geo_pair
 test ! -e "$TEST_GEO_DIR/geoip.dat.new"
-printf 'PASS: configured SHA-256 fails closed when sha256sum is unavailable\n'
-export GEO_SHA=""
+printf 'PASS: configured SHA-256 fails closed when sha256sum is unavailable and the signed old pair is intact\n'
 
 # Configure detached signatures for both data files and verify both installed pairs.
 export GEO_SIGN_KEY="$TMP/public.key"
