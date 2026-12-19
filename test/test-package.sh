@@ -115,7 +115,8 @@ echo "== the x86_64 package build includes a real OpenWrt System-QEMU install ga
 if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$ROOT/.github/workflows/release.yml" \
 	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$ROOT/.github/workflows/release.yml" \
 	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh"; then
+	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.apk" "$ROOT/test/openwrt-system-qemu.sh"; then
 	ok "the x86_64 build boots the checksum-pinned OpenWrt 25.12.6 image and installs the built APK"
 else
 	bad "the System-QEMU workflow gate or official image checksum is missing"

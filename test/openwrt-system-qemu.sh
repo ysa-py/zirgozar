@@ -65,7 +65,7 @@ echo "PASS: downloaded the x86_64 APK into the running guest"
 
 apk update
 echo "PASS: refreshed the official OpenWrt APK indexes"
-apk add --allow-untrusted --no-interactive /tmp/zirgozar.apk
+apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.apk
 apk info -e zirgozar >/dev/null
 echo "PASS: installed the real Zirgozar APK and resolved its OpenWrt dependencies"
 
