@@ -74,10 +74,14 @@ test -x /etc/init.d/zirgozar
 test -x /etc/init.d/zirgozar-gt-provision
 test -x /etc/init.d/zirgozar-gt-rotate
 test -x /usr/libexec/zirgozar/zgz-gt-crypto
+test -x /usr/libexec/zirgozar/zgz-gt-provision
+test -s /usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
+test -s /usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
 test -x /usr/libexec/rpcd/luci.zirgozar
 sh -n /etc/init.d/zirgozar
 sh -n /etc/init.d/zirgozar-gt-provision
 sh -n /etc/init.d/zirgozar-gt-rotate
+sh -n /usr/libexec/zirgozar/zgz-gt-provision
 sh -n /usr/libexec/rpcd/luci.zirgozar
 [ "$(uci -q get zirgozar.config.enabled)" = "0" ]
 /usr/libexec/zirgozar/zgz-gt-crypto github status > /tmp/gt-github-status.json
