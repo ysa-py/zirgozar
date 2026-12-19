@@ -921,7 +921,7 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
   mkdirSync(capture, { recursive: true });
   writeFileSync(join(bin, "git"), [
     "#!/bin/sh",
-    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
     'case " $* " in *" config --get gt.rotate.probe "*) exit 1 ;; esac',
     "exit 0",
     "",
@@ -930,7 +930,7 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
     "#!/bin/sh",
     'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
     'case "$1:$2" in',
-    '  api:user) printf "acct-alpha\n" ;;',
+    '  api:user) printf "acct-alpha\\n" ;;',
     '  api:-i) exit 0 ;;',
     "  *) exit 0 ;;",
     "esac",
@@ -964,8 +964,8 @@ test("hardening+integration: propagation stores each repository secret under the
   const pool = { alpha: shared, bravo: shared, charlie };
   const fakeGit = [
     "#!/bin/sh",
-    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/git.log"',
-    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
