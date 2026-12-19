@@ -174,7 +174,6 @@ func (p *Provisioner) disconnect(label string) error {
 	return p.disconnectLocked(label)
 }
 
-
 func (p *Provisioner) revoke(label string) error {
 	if !labelPattern.MatchString(label) {
 		return errors.New("invalid account label")

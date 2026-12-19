@@ -655,7 +655,6 @@ func TestDisconnectRefusesUnsafeTokenWithoutRemovingAccount(t *testing.T) {
 	}
 }
 
-
 func writeAppSecretFixture(t *testing.T, p *Provisioner, mode os.FileMode) {
 	t.Helper()
 	path := filepath.Join(filepath.Dir(p.Config.TokenDir), "app-client-secret")
@@ -742,7 +741,6 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 		t.Fatalf("local token mirror was removed after failed revocation: %v", err)
 	}
 }
-
 
 func TestRevokeAppGrantRefusesDuplicateLocalIdentity(t *testing.T) {
 	requests := 0

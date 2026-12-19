@@ -115,7 +115,6 @@ func TestSecretSealedBoxIsLibsodiumCompatible(t *testing.T) {
 	}
 }
 
-
 func TestRevokeAppGrantUsesBasicAuthAndRequiresNoRedirect(t *testing.T) {
 	const appID = "Iv1.fixture"
 	const appSecret = "fixture-client-secret-value"
