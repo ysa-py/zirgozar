@@ -1513,7 +1513,7 @@ GT_PROVISION_INIT=/etc/init.d/zirgozar-gt-provision
 # GitHub rotation settings private after every write because they may contain
 # the control-plane agent key and other account-provisioning settings.
 gt_secure_config() {
-	_gt_secure_path="${1:-$GT_CONFIG_FILE}"
+	_gt_secure_path="$GT_CONFIG_FILE"
 	[ -f "$_gt_secure_path" ] || return 1
 	[ ! -L "$_gt_secure_path" ] || return 1
 	chmod 0600 "$_gt_secure_path" 2>/dev/null || return 1
