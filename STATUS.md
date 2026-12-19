@@ -341,3 +341,15 @@ Run [50549756372](https://github.com/ysa-py/zirgozar/actions/runs/50549756372), 
 
 
 The subsequent source check confirmed the reporter already reads `steps.package-tests.outcome` from within its own `test` job. The only remaining Go formatting delta was one extra blank line before the restored durability test; this commit removes that formatting-only difference.
+
+
+## GEO-001 implementation milestone — 2026-12-20
+
+The PR #21 geo integrity capability is being restored with backward-compatible empty defaults:
+- `geoip_sha256` and `geosite_sha256`: optional per-file SHA-256; a configured digest is mandatory and mismatch preserves the prior file.
+- `geo_sign_key`: optional path to trusted local OpenWrt usign public key; when set, configured signature URL and signature verification become mandatory.
+- `geoip_sig_url` and `geosite_sig_url`: HTTPS-only detached signature locations, bounded to 4 KiB.
+- `zgz-geo verify`: checks installed hashes/signatures without network access.
+- `test/test-geo-integrity.sh` exercises valid/invalid digest, detached signature, HTTPS enforcement, oversize signature and last-good preservation using fakes confined to the test directory.
+
+This is source-level restoration plus simulated test coverage; no real release signing key or detached release signature has been provisioned, so real authenticity is NOT RUN.

@@ -174,6 +174,7 @@ jobs:
           python3 test/test-openwrt-summary.py
           python3 test/test-release-asset-verifier.py
           python3 test/test-production-stub-scan.py
+          sh test/test-geo-integrity.sh
           sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
           python3 -m py_compile .github/scripts/ci_audit.py .github/scripts/check-production-stubs.py test/collect-openwrt-summary.py
