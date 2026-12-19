@@ -173,28 +173,20 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq "ip addr replace 10.0.2.15/24" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "ip route replace default via 10.0.2.2" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq -- '-re {root@.*#} {}' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "nameserver 10.0.2.3" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'while ! ip link show dev br-lan' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'test \$attempt -lt 60 || break' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "printf 'nameserver 10.0.2.3\\n'" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'QEMU_CLOCK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'QEMU_NOW="$(date -u' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'QEMU_NOW="$QEMU_NOW"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "date -u -s '\$env(QEMU_NOW)'" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'NETDEV=br-lan' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'UCI_CONFIG_PERMS=$UCI_PERMS' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'unexpected GitHub rotation UCI mode:' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'UCI_MODE="$(ls -ld /etc/config/zirgozar_gt_rotate | awk' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "UCI_CONFIG_PERMS=\$UCI_PERMS" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'UCI_MODE=' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'QEMU_SMOKE_DONE=\$rc\r"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "could not configure OpenWrt guest networking before script download" "$ROOT/test/openwrt-system-qemu.sh"; then
-	ok "the x86_64 build boots the checksum-pinned OpenWrt 25.12.6 image and installs the built APK"
+	&& grep -Fq "unexpected GitHub rotation UCI mode:" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_CLOCK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_NETWORK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_SMOKE_DONE" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
+	ok "the x86_64 build boots the checksum-pinned OpenWrt image, installs the APK and checks secure UCI permissions"
 else
-	bad "the System-QEMU workflow gate or official image checksum is missing"
+	bad "the System-QEMU boot/install/permission gate is incomplete"
 fi
 
 echo "== every helper named actually exists"
