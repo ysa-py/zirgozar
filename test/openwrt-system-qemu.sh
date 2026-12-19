@@ -218,7 +218,5 @@ if [ "$QEMU_RC" -ne 0 ]; then fail "QEMU guest boot, package installation or acc
 [ "$FINAL_FAIL" -eq 0 ] || exit 1
 tail_line="$(tail -n 1 "$SUMMARY")"
 [ "$tail_line" = "RESULT: PASS" ] || { fail "guest summary is not terminal RESULT: PASS"; exit 1; }
-record_pass "OpenWrt $OPENWRT_VERSION $PACKAGE_FORMAT system-QEMU acceptance completed"
-sed -i '/^RESULT: /d' "$SUMMARY"
-printf 'RESULT: PASS\n' >> "$SUMMARY"
+# Keep summary.txt byte-for-byte identical to the validated guest summary.
 exit 0

@@ -14,13 +14,13 @@ SPEC.loader.exec_module(SCANNER)
 class ScannerTests(unittest.TestCase):
     def test_clean_text_and_binary_payload_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp); (root/"script.sh").write_text("#!/bin/sh\\necho ready\\n")
-            (root/"core.bin").write_bytes(b"\\x00\\x01xray-core\\x02")
+            root=Path(tmp); (root/"script.sh").write_text("#!/bin/sh\necho ready\n")
+            (root/"core.bin").write_bytes(b"\x00\x01xray-core\x02")
             self.assertEqual(SCANNER.scan([root]), [])
 
     def test_flags_fake_mode_in_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp); (root/"core").write_bytes(b"\\x00FAKE_MODE=1\\x00")
+            root=Path(tmp); (root/"core").write_bytes(b"\x00FAKE_MODE=1\x00")
             self.assertTrue(any("test-only runtime flag" in p for p in SCANNER.scan([root])))
 
     def test_flags_unimplemented_macro(self):

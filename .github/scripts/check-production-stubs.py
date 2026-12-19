@@ -10,13 +10,13 @@ PATTERNS = [
     (b"mock/stub/fake implementation marker", re.compile(
         rb"(?i)(?<![A-Za-z0-9_])(?:mock|stub|fake)(?![A-Za-z0-9_])")),
     (b"test-only runtime flag", re.compile(
-        rb"(?i)(?:--mock(?:=|\\b)|--stub(?:=|\\b)|--fake(?:=|\\b)|"
-        rb"\\b(?:MOCK|STUB|FAKE)_MODE\\b|\\b(?:MOCK|STUB|FAKE)_SUCCESS\\b)")),
+        rb"(?i)(?:--mock(?:=|\b)|--stub(?:=|\b)|--fake(?:=|\b)|"
+        rb"\b(?:MOCK|STUB|FAKE)_MODE\b|\b(?:MOCK|STUB|FAKE)_SUCCESS\b)")),
     (b"unfinished implementation marker", re.compile(
         rb"(?i)(?:TODO!|unimplemented!|not implemented)")),
     (b"hard-coded success marker", re.compile(
         rb"(?i)(?:hardcoded success|hard-coded success|fake success|mock success|"
-        rb"stub success|always returns success|return\\s+[\\\"']success[\\\"'])")),
+        rb"stub success|always returns success|return\s+[\"']success[\"'])")),
 ]
 
 def scan(roots: list[Path]) -> list[str]:
