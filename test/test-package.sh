@@ -125,7 +125,9 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 	&& grep -Fq '/etc/init.d/zirgozar-gt-provision enable || true' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq '/etc/init.d/zirgozar-gt-provision start || true' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq 'golang-x-crypto.LICENSE' "$ROOT/build/packages.inc.sh" \
-	&& grep -Fq 'golang-x-sys.LICENSE' "$ROOT/build/packages.inc.sh"; then
+	&& grep -Fq 'golang-x-sys.LICENSE' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq '$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
 	ok "builder and OpenWrt Makefile install identical GitHub provisioning assets"
 else
 	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"
@@ -152,6 +154,7 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 	done
 	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-crypto.LICENSE"
 	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/sys/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-sys.LICENSE"
+	[ "$(stat -c %a "$_stage_root/zirgozar/etc/config/zirgozar_gt_rotate")" = 600 ]
 	grep -Fq '/etc/init.d/zirgozar-gt-provision enable' "$_stage_root/zirgozar.postinst"
 	grep -Fq '/etc/init.d/zirgozar-gt-provision start' "$_stage_root/zirgozar.postinst"
 	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE' "$ROOT/package/zirgozar/Makefile"

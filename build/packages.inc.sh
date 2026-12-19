@@ -148,7 +148,7 @@ stage_zgz() {
 	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
 	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
 	install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zirgozar-gt-provision"
-	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
+	install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
 	install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-provision"
 	install -d "$i/usr/share/zirgozar/github-tunnel"
 	install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml"

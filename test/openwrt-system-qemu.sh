@@ -87,6 +87,8 @@ apk info -e zirgozar >/dev/null
 echo "PASS: installed the real Zirgozar APK and resolved its OpenWrt dependencies"
 
 test -s /etc/config/zirgozar
+test -s /etc/config/zirgozar_gt_rotate
+[ "$(stat -c %a /etc/config/zirgozar_gt_rotate)" = "600" ]
 test -x /etc/init.d/zirgozar
 test -x /etc/init.d/zirgozar-gt-provision
 test -x /etc/init.d/zirgozar-gt-rotate
