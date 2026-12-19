@@ -35,8 +35,8 @@
 # written to a temporary file. git authenticates with an ephemeral
 # http.extraheader scoped to one command: passed through git's environment
 # config where the installed git supports GIT_CONFIG_COUNT (so no credential
-# material appears in argv), falling back to "-c" only on older git. gh reads
-# the secret from stdin.
+# material appears in argv). Older Git is refused rather than given an argv
+# fallback. gh reads the secret from stdin.
 set -u
 
 SOURCE_DIR="$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd || true)"
@@ -275,21 +275,17 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	trap 'rm -rf "$_p_work"' 0 1 2 15
 	_p_auth="$(printf 'x-access-token:%s' "$_p_token" | base64 | tr -d '\n')"
 	export GIT_TERMINAL_PROMPT=0
-	# Prefer git's environment config (GIT_CONFIG_COUNT, git >= 2.31) over "-c":
-	# "-c" would put the base64 token into git's argv and therefore into "ps".
-	_p_auth_env=0
-	if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gt.rotate.probe GIT_CONFIG_VALUE_0=ok git config --get gt.rotate.probe 2>/dev/null)" = "ok" ]; then
-		_p_auth_env=1
+	# GIT_CONFIG_COUNT is required so the Authorization header never appears
+	# in git's argv. Fail closed on older Git instead of using an unsafe "-c"
+	# credential fallback.
+	if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gt.rotate.probe GIT_CONFIG_VALUE_0=ok git config --get gt.rotate.probe 2>/dev/null)" != "ok" ]; then
+		printf '%s\n' 'push_files: Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback' >&2
+		return 1
 	fi
 
 	if GH_TOKEN="$_p_token" gh repo view "$_p_owner/$_p_repo" >/dev/null 2>&1; then
-		if [ "$_p_auth_env" = 1 ]; then
-			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
-				git clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
-		else
-			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-				clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
-		fi
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+			git clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
 	else
 		GH_TOKEN="$_p_token" gh repo create "$_p_owner/$_p_repo" "$VISIBILITY" \
 			--description 'GitHub Tunnel multi-account rotation workspace' >/dev/null
@@ -315,13 +311,8 @@ push_files() { # push_files <owner> <repo> <token> <label>
 		fi
 		git -c user.name='gt-rotate-bot' -c user.email='gt-rotate-bot@users.noreply.github.com' \
 			commit --quiet -m 'chore(gt-rotate): install multi-account rotation control-plane workflow'
-		if [ "$_p_auth_env" = 1 ]; then
-			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
-				git push --quiet -u origin "HEAD:refs/heads/$BRANCH"
-		else
-			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-				push --quiet -u origin "HEAD:refs/heads/$BRANCH"
-		fi
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+			git push --quiet -u origin "HEAD:refs/heads/$BRANCH"
 		printf '  + pushed the workflow to %s/%s (%s)\n' "$_p_owner" "$_p_repo" "$BRANCH"
 	)
 

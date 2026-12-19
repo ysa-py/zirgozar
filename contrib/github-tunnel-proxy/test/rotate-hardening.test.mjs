@@ -883,6 +883,7 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     'if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then',
     "share one credential",
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader',
+    'Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback',
     'classic token lacks required scope(s)',
     'Xx]-[Oo][Aa]uth-[Ss]copes',
     'token permissions:',
@@ -895,6 +896,7 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     assert.ok(src.includes(needle), `propagate-github-tunnel.sh is missing: ${needle}`);
   }
   assert.ok(!src.includes("token_label"), "the reverse value lookup (label resolved by token value) must be gone");
+  assert.doesNotMatch(src, /git\s+-c\s+http\.extraheader/, "Git credentials must never fall back to argv");
 
   const agent = readFileSync(AGENT, "utf8");
   const runStart = agent.indexOf("cmd_run() {");
@@ -911,6 +913,46 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
   }
 });
 
+test("hardening: propagation fails closed when Git cannot keep auth config out of argv", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  writeFileSync(join(bin, "git"), [
+    "#!/bin/sh",
+    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) exit 1 ;; esac',
+    "exit 0",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), [
+    "#!/bin/sh",
+    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
+    'case "$1:$2" in',
+    '  api:user) printf "acct-alpha\n" ;;',
+    '  api:-i) exit 0 ;;',
+    "  *) exit 0 ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const token = "unit-test-legacy-git-credential";
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--only", "alpha", "--source", ROOT], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /Git 2\.31 or newer; refusing token-bearing argv fallback/);
+    assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.match(gitLog, /config --get gt.rotate.probe/);
+    assert.doesNotMatch(gitLog, /clone|push/);
+    const ghLog = readFileSync(join(capture, "gh.log"), "utf8");
+    assert.doesNotMatch(ghLog, /repo|secret/, "no repository mutation may happen when secure Git auth is unavailable");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("hardening+integration: propagation stores each repository secret under the explicit label, never a reverse lookup (fake gh/git)", () => {
   const dir = tempDir();
   const bin = join(dir, "bin");
@@ -922,7 +964,8 @@ test("hardening+integration: propagation stores each repository secret under the
   const pool = { alpha: shared, bravo: shared, charlie };
   const fakeGit = [
     "#!/bin/sh",
-    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
@@ -982,6 +1025,7 @@ test("hardening+integration: propagation stores each repository secret under the
 
     const gitLog = readFileSync(join(capture, "git.log"), "utf8");
     assert.ok(!gitLog.includes(shared) && !gitLog.includes(charlie), "no raw token may reach git's argv or log");
+    assert.ok(!gitLog.includes(Buffer.from(`x-access-token:${shared}`).toString("base64")), "no encoded credential may reach git's argv or log");
     assert.match(gitLog, /remote add origin https:\/\/github\.com\/acct-alpha\/gh-tunnel\.git/);
     assert.match(gitLog, /push --quiet -u origin HEAD:refs\/heads\/main/);
   } finally {
