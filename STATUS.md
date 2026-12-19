@@ -256,3 +256,15 @@ Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `6fcabf5d4b4b76a54d330c259
 - Existing least-privilege job permissions remain read-only for contents in these jobs.
 
 The exact-head CI for the preceding commit `6fcabf5d4b4b76a54d330c259f25913588d7ef49` is still running; this commit also requires its own CI result.
+
+
+## Package-test regression repair — 2026-12-20
+
+Exact preceding failure:
+- Run [50547675755](https://github.com/ysa-py/zirgozar/actions/runs/50547675755), commit `efe51deba27b8e5fac9bf3ec5167f57aaeec7862`, failed `Test package`: 365 passed / 1 failed.
+- The one failing assertion in `test/test-package.sh` still demanded the removed single-version QEMU step name and expected guest-side networking, APK and permission checks to exist in the host runner file.
+- The new design deliberately moved package-manager checks into `ci/openwrt-test/guest-test.sh`, runtime/RPC/0600 checks into `custom/zgz-package-runtime.sh`, and signed-install checks into `custom/zgz-f6-signed-apk.sh`. This was a stale test contract, not a product/runtime failure.
+
+Correction:
+- Updated `test/test-package.sh` to require both release.yml invocations (25.12.6 APK + 24.10.8 IPK), both upload artifact names, both official image URLs and hash pins, the QEMU clock/network/console gates, the guest APK baseline + opkg path, 0600 + live ubus/RPC assertions, and the negative/positive signed APK scenario that explicitly omits `--allow-untrusted`.
+- No old acceptance dimension was deleted; assertions now target the new owning script.

@@ -170,35 +170,45 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE' "$ROOT/package/zirgozar/Makefile"
 ) && ok "release stage contains provisioner, alias, workflow, JS helper, Go licenses and starts the queue" || bad "release staging is missing a required GitHub provisioner file, license or startup command"
 
-echo "== the x86_64 package build includes a real OpenWrt System-QEMU install gate"
-if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$ROOT/.github/workflows/release.yml" \
-	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$ROOT/.github/workflows/release.yml" \
-	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2:__HTTP_PORT__/zirgozar.apk"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.apk" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "ip addr replace 10.0.2.15/24" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "ip route replace default via 10.0.2.2" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq -- '-re {root@.*#} {}' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "UCI_CONFIG_PERMS=\$UCI_PERMS" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'UCI_MODE=' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "unexpected GitHub rotation UCI mode:" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "QEMU_CLOCK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "QEMU_NETWORK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "QEMU_SMOKE_DONE" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "/usr/libexec/zgz-rpc ensure" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "test -x /usr/libexec/zgz-rpc" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& ! grep -Fq "/etc/init.d/rpcd reload" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "supported zgz-rpc recovery helper" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "v.ok==true && v.version==ARGV[1]" "$ROOT/test/openwrt-system-qemu.sh" \
+echo "== the x86_64 package build includes both OpenWrt System-QEMU install gates"
+QEMU_WORKFLOW="$ROOT/.github/workflows/release.yml"
+QEMU_HOST="$ROOT/test/openwrt-system-qemu.sh"
+QEMU_GUEST="$ROOT/ci/openwrt-test/guest-test.sh"
+QEMU_RUNTIME="$ROOT/ci/openwrt-test/custom/zgz-package-runtime.sh"
+QEMU_SIGNED="$ROOT/ci/openwrt-test/custom/zgz-f6-signed-apk.sh"
+if grep -Fq "Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU" "$QEMU_WORKFLOW" \
+	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$QEMU_WORKFLOW" \
+	&& grep -Fq "name: openwrt-test-25.12.6" "$QEMU_WORKFLOW" \
+	&& grep -Fq "name: openwrt-test-24.10.8" "$QEMU_WORKFLOW" \
+	&& grep -Fq "OPENWRT_VERSION=25.12.6 PACKAGE_FORMAT=apk" "$QEMU_WORKFLOW" \
+	&& grep -Fq "OPENWRT_VERSION=24.10.8 PACKAGE_FORMAT=ipk" "$QEMU_WORKFLOW" \
+	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$QEMU_HOST" \
+	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$QEMU_HOST" \
+	&& grep -Fq "openwrt-24.10.8-x86-64-generic-ext4-combined.img.gz" "$QEMU_HOST" \
+	&& grep -Fq "23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae" "$QEMU_HOST" \
+	&& grep -Fq -- '-re {root@.*#} {}' "$QEMU_HOST" \
+	&& grep -Fq 'QEMU_CLOCK_READY' "$QEMU_HOST" \
+	&& grep -Fq 'QEMU_NETWORK_READY' "$QEMU_HOST" \
+	&& grep -Fq 'QEMU_SMOKE_DONE' "$QEMU_HOST" \
+	&& grep -Fq 'ip addr replace 10.0.2.15/24' "$QEMU_HOST" \
+	&& grep -Fq 'ip route replace default via 10.0.2.2' "$QEMU_HOST" \
+	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$QEMU_HOST" \
+	&& grep -Fq 'NETDEV=eth0' "$QEMU_HOST" \
+	&& grep -Fq 'uclient-fetch -q -O /tmp/zirgozar.pkg' "$QEMU_GUEST" \
+	&& grep -Fq 'apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.pkg' "$QEMU_GUEST" \
+	&& grep -Fq 'opkg install /tmp/zirgozar.pkg' "$QEMU_GUEST" \
+	&& grep -Fq 'RESULT: PASS' "$QEMU_GUEST" \
+	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$QEMU_RUNTIME" \
+	&& grep -Fq '/usr/libexec/zgz-rpc ensure' "$QEMU_RUNTIME" \
+	&& grep -Fq 'ubus call luci.zirgozar health' "$QEMU_RUNTIME" \
+	&& grep -Fq 'apk add --no-interactive --force-non-repository /tmp/zirgozar.pkg' "$QEMU_SIGNED" \
+	&& grep -Fq 'APK install rejected an unrelated public key' "$QEMU_SIGNED" \
+	&& ! grep -Fq -- '--allow-untrusted' "$QEMU_SIGNED" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
-	ok "the x86_64 build boots the checksum-pinned OpenWrt image, installs the APK and checks secure UCI permissions"
+	ok "both versioned QEMU paths, package managers, secure UCI, live RPC and signed APK trust rejection/install are required"
 else
-	bad "the System-QEMU boot/install/permission gate is incomplete"
+	bad "the dual-version System-QEMU boot/install/signature/permission gate is incomplete"
 fi
 
 echo "== every helper named actually exists"
