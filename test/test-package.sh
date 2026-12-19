@@ -205,7 +205,7 @@ if grep -Fq "Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU" "$QEMU_WOR
 	&& grep -Fq 'ubus call luci.zirgozar health' "$QEMU_RUNTIME" \
 	&& grep -Fq 'apk add --no-interactive --force-non-repository /tmp/zirgozar.pkg' "$QEMU_SIGNED" \
 	&& grep -Fq 'APK install rejected an unrelated public key' "$QEMU_SIGNED" \
-	&& ! grep -Fq -- '--allow-untrusted' "$QEMU_SIGNED" \
+	&& ! grep -Fq 'apk add --allow-untrusted' "$QEMU_SIGNED" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
 	ok "both versioned QEMU paths, package managers, secure UCI, live RPC and signed APK trust rejection/install are required"

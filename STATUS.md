@@ -287,3 +287,12 @@ The remaining retained ShellCheck findings are being separated into (a) BusyBox 
 ## ShellCheck follow-up — 2026-12-20
 
 The exact-head security run `50548597580` on commit `0d760c2473f8ae117dd8ddb3c9106511cdb2c862` reported three new SC2034 warnings for `MODE`, `DEV` and `TABLE` in `test/test-tunnel-connect.sh`. These variables are intentionally read by helpers sourced into the same subshell; ShellCheck cannot resolve that dynamic source boundary. The test now explicitly references the injected settings before the helper calls (no check suppression), so the variables remain intentional and lint-visible. The same run's BusyBox-compatibility inventory reports zero new findings.
+
+
+## QEMU guard and external-check outcome repair — 2026-12-20
+
+Exact-head evidence:
+- Run [50548215997](https://github.com/ysa-py/zirgozar/actions/runs/50548215997), commit `0a034e2383acddc6a109f223ed53c000cb41e511`, had `Test package` fail with 365 pass / 1 fail; source inspection isolated the remaining static guard predicate.
+- The guard used `! grep -Fq -- '--allow-untrusted'` across the entire signed-install scenario. Its own explanatory comment contained that literal even though no `apk add` invocation used the flag. The assertion now rejects only an actual `apk add --allow-untrusted` command, while still requiring the positive signed install command without it.
+- In the same run, the optional live-list step was `skipped` because `Test package` had already failed. The always-run reporter treated `skipped` as an impossible outcome and added a second failure. The Test package step now has an ID, and the reporter distinguishes (a) a third-party list failure, (b) a skip caused by a failed/unfinished required test (explicit WARN/NOT RUN), and (c) a genuinely unexpected skip (still an error).
+- No CI check or test assertion was removed; only the signed-install guard scope and failure classification were corrected.

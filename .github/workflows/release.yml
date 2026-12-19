@@ -315,6 +315,7 @@ jobs:
           ls -l geo/
 
       - name: Test package
+        id: package-tests
         run: |
           set -euo pipefail
           sudo -E env \
@@ -698,6 +699,7 @@ jobs:
         if: always()
         env:
           CHECK_OUTCOME: ${{ steps.live-list.outcome }}
+          PACKAGE_TEST_OUTCOME: ${{ steps.package-tests.outcome }}
         run: |
           set -eu
           case "$CHECK_OUTCOME" in
@@ -707,6 +709,18 @@ jobs:
             failure)
               echo "::warning::external live-list check failed; this check depends on third-party list availability and is non-gating"
               echo "WARN: external live-list check failed; third-party subscription list was unavailable or incompatible. Deterministic local checks remain gating." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            skipped)
+              case "$PACKAGE_TEST_OUTCOME" in
+                failure|cancelled|skipped)
+                  echo "::warning::live-list check was not run because the required package-test stage did not complete"
+                  echo "WARN: external live-list check was NOT RUN because an earlier required package-test step did not complete (outcome: $PACKAGE_TEST_OUTCOME)." >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+                *)
+                  echo "::error::live-list check was skipped unexpectedly (package test outcome: $PACKAGE_TEST_OUTCOME)"
+                  exit 1
+                  ;;
+              esac
               ;;
             *)
               echo "::error::live-list check ended with unexpected outcome: $CHECK_OUTCOME"
