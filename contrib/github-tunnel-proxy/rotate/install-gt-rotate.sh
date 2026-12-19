@@ -178,7 +178,7 @@ Installed. Next steps:
        umask 077; printf '%s' '<token>' > /etc/zirgozar/gt-tokens/gt-alpha
      The file name must equal the account label used by the control plane.
   2. Point the service at the control plane:
-       uci set zirgozar_gt_rotate.rotation.control_url='http://<host>:3000'
+       uci set zirgozar_gt_rotate.rotation.control_url='https://<host>:3000'
        uci set zirgozar_gt_rotate.rotation.agent_key='<shared secret>'
        uci commit zirgozar_gt_rotate && /etc/init.d/zirgozar-gt-rotate restart
   3. Watch it:

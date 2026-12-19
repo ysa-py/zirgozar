@@ -58,6 +58,67 @@ const ACCOUNTS = [
   { label: "charlie", priority: 10, minGapSeconds: 0, cooldownSeconds: 2, jitterSeconds: 0, maxPerHour: 100, maxPerDay: 100 },
 ];
 
+test("rotation: control-plane agent key never appears in argv and clear-text remote HTTP is refused", () => {
+  const dir = makeStateDir();
+  try {
+    const bin = join(dir, "bin");
+    const argsFile = join(dir, "curl.args");
+    const stdinFile = join(dir, "curl.stdin");
+    mkdirSync(bin, { recursive: true });
+    const fakeCurl = join(bin, "curl");
+    writeFileSync(fakeCurl, `#!/bin/sh
+printf '%s\\n' "$@" > "$RIG_CURL_ARGS"
+cat > "$RIG_CURL_STDIN"
+printf '{"ok":true}\\n'
+`, { mode: 0o755 });
+
+    const source = readFileSync(AGENT, "utf8");
+    const main = source.lastIndexOf('case "${1:-run}" in');
+    assert.ok(main > 0, "agent command dispatcher must exist");
+    const harness = join(dir, "http-post.sh");
+    writeFileSync(harness, source.slice(0, main) + `
+load_config
+http_post /api/rotation/claim '{"idempotencyKey":"test"}'
+`, { mode: 0o755 });
+
+    const secret = "unit-test-agent-shared-key";
+    const run = (url) => spawnSync("sh", [harness], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: bin + ":" + process.env.PATH,
+        GT_CONTROL_URL: url,
+        GT_AGENT_KEY: secret,
+        RIG_CURL_ARGS: argsFile,
+        RIG_CURL_STDIN: stdinFile,
+      },
+      timeout: 5000,
+    });
+
+    const remote = run("https://control.example.test");
+    assert.equal(remote.status, 0, remote.stderr);
+    const argv = readFileSync(argsFile, "utf8");
+    assert.doesNotMatch(argv, /unit-test-agent-shared-key/, "shared key must not be visible in curl argv");
+    assert.match(argv, /-H\n@-\n/, "curl must read the auth header from stdin");
+    assert.equal(readFileSync(stdinFile, "utf8"), "x-gt-key: unit-test-agent-shared-key\n");
+
+    rmSync(argsFile, { force: true });
+    rmSync(stdinFile, { force: true });
+    const loopback = run("http://127.0.0.1:3000");
+    assert.equal(loopback.status, 0, loopback.stderr);
+    assert.ok(existsSync(argsFile), "loopback HTTP must remain available for a local control plane");
+
+    rmSync(argsFile, { force: true });
+    rmSync(stdinFile, { force: true });
+    const clearRemote = run("http://192.168.1.10:3000");
+    assert.equal(clearRemote.status, 2, "remote clear-text HTTP must fail closed");
+    assert.match(clearRemote.stderr, /refusing insecure or malformed control_url/);
+    assert.equal(existsSync(argsFile), false, "refused clear-text URL must never invoke curl");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rotation: shell helpers are valid POSIX sh and clean under node --check", () => {
   for (const file of [
     "gt-rotate-agent.sh",
