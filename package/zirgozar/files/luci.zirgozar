@@ -1505,8 +1505,26 @@ GT_AGENT="$GT_ROTATE_DIR/gt-rotate-agent.sh"
 GT_LOCAL_RR="$GT_ROTATE_DIR/gt-rotate-local-rr.sh"
 GT_INIT=/etc/init.d/zirgozar-gt-rotate
 GT_CONFIG=zirgozar_gt_rotate
+GT_CONFIG_FILE="/etc/config/$GT_CONFIG"
 GT_CRYPTO="${GT_CRYPTO:-$GT_ROTATE_DIR/zgz-gt-crypto}"
 GT_PROVISION_INIT=/etc/init.d/zirgozar-gt-provision
+
+# uci commit can replace a config file using its default 0644 mode. Keep the
+# GitHub rotation settings private after every write because they may contain
+# the control-plane agent key and other account-provisioning settings.
+gt_secure_config() {
+	_gt_secure_path="${1:-$GT_CONFIG_FILE}"
+	[ -f "$_gt_secure_path" ] || return 1
+	[ ! -L "$_gt_secure_path" ] || return 1
+	chmod 0600 "$_gt_secure_path" 2>/dev/null || return 1
+	_gt_secure_mode="$(ls -ld "$_gt_secure_path" 2>/dev/null | awk '{print $1}')"
+	[ "$_gt_secure_mode" = "-rw-------" ]
+}
+
+gt_commit_config() {
+	uci -q commit "$GT_CONFIG" 2>/dev/null || return 1
+	gt_secure_config
+}
 
 gt_opt() { # gt_opt <section> <option> <default>
 	_v="$(uci -q get "$GT_CONFIG.$1.$2" 2>/dev/null)"
@@ -2361,8 +2379,10 @@ method_gtrotate_action() {
 		start)
 			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
 			gt_has_tokens "$_tok" || { fail 'no account token has been stored'; return 0; }
-			uci -q set "$GT_CONFIG.rotation.enabled=1" 2>/dev/null
-			uci -q commit "$GT_CONFIG" 2>/dev/null
+			if ! uci -q set "$GT_CONFIG.rotation.enabled=1" 2>/dev/null || ! gt_commit_config; then
+				fail 'the rotation enabled setting could not be saved securely'
+				return 0
+			fi
 			"$GT_INIT" enable >/dev/null 2>&1 || true
 			if ! "$GT_INIT" start >/dev/null 2>&1; then
 				fail 'the rotation service did not start'
@@ -2377,8 +2397,10 @@ method_gtrotate_action() {
 		stop)
 			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }
 			"$GT_INIT" stop >/dev/null 2>&1 || true
-			uci -q set "$GT_CONFIG.rotation.enabled=0" 2>/dev/null
-			uci -q commit "$GT_CONFIG" 2>/dev/null
+			if ! uci -q set "$GT_CONFIG.rotation.enabled=0" 2>/dev/null || ! gt_commit_config; then
+				fail 'the rotation disabled setting could not be saved securely'
+				return 0
+			fi
 			gt_reply action stop running "$(gt_running gt-rotate-agent.sh)"
 			;;
 		restart)
@@ -2480,8 +2502,8 @@ method_gtrotate_action() {
 				return 0
 			fi
 			_normalized="$GT_NORM"
-			if ! uci -q set "$GT_CONFIG.$_section.$_option=$_normalized" 2>/dev/null || ! uci -q commit "$GT_CONFIG" 2>/dev/null; then
-				fail 'the UCI configuration could not be saved'
+			if ! uci -q set "$GT_CONFIG.$_section.$_option=$_normalized" 2>/dev/null || ! gt_commit_config; then
+				fail 'the UCI configuration could not be saved securely'
 				return 0
 			fi
 			gt_reply action set section "$_section" option "$_option"

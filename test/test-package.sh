@@ -111,6 +111,13 @@ for _b in build-apk.sh build-ipk.sh; do
 	fi
 done
 
+echo "== GitHub rotation UCI commits stay private after every LuCI write"
+if sh "$ROOT/test/test-gt-uci-permissions.sh"; then
+	ok "LuCI UCI commit wrapper restores 0600 and fails closed on symlinks/errors"
+else
+	bad "LuCI UCI commit wrapper does not preserve private permissions"
+fi
+
 echo "== release builder and OpenWrt Makefile stage the same GitHub provisioner assets"
 if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zirgozar-gt-provision"' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-provision"' "$ROOT/build/packages.inc.sh" \
