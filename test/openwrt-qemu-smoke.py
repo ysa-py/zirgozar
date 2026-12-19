@@ -44,6 +44,16 @@ IMAGES = {
 # UCI system configuration is applied. Match the root shell independently of
 # the hostname so the serial harness does not wait forever for "OpenWrt".
 PROMPT = re.compile(r"root@[^\r\n]*# ?")
+
+
+def verify_console_prompt_pattern() -> None:
+    """Fail fast if the serial matcher stops recognizing stock OpenWrt prompts."""
+    samples = ("root@(none):~#", "root@OpenWrt:~#", "root@router:/#")
+    for sample in samples:
+        if PROMPT.search(sample) is None:
+            raise RuntimeError(f"serial console prompt matcher rejected: {sample}")
+
+
 def log(message: str) -> None:
     print(message, flush=True)
 
@@ -151,6 +161,7 @@ def wait_for_http(url: str, expected_fragment: bytes | None = None, allow_access
 
 
 def main() -> int:
+    verify_console_prompt_pattern()
     parser = argparse.ArgumentParser()
     parser.add_argument("--release", required=True, choices=sorted(IMAGES))
     parser.add_argument("--format", required=True, choices=("ipk", "apk"))
