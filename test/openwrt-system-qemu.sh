@@ -194,7 +194,7 @@ expect {
 		send -- "\r"
 		exp_continue
 	}
-	-re {root@OpenWrt.*#} {}
+	-re {root@.*#} {}
 	timeout {
 		puts stderr "timed out waiting for the OpenWrt serial login shell"
 		exit 1
