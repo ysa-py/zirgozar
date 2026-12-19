@@ -14,9 +14,10 @@ name: Build and release packages
 
 on:
   push:
-    branches: [ '**' ]
+    branches: [ master ]
     tags: [ 'v*' ]
   pull_request:
+    branches: [ master, fix/zirgozar-pr22-production-completion ]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -37,8 +38,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # a manual run never cancels (or is cancelled by) the push run of the same commit
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
+  # A source SHA gets one expensive pipeline regardless of whether GitHub
+  # reports the event as a branch push, pull request or manual dispatch.
+  group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -113,7 +115,7 @@ jobs:
       - name: Set up Go for the Amnezia importer
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: stable
+          go-version: '1.22.10'
           cache: false
 
       - name: Fuzz Amnezia configuration decoding
@@ -221,6 +223,7 @@ jobs:
           mkdir -p .test-tools/xdrive
           curl -fsSL --retry 3 -o .test-tools/xdrive/core.zip \
             "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
+          python3 build/verify-github-release-asset.py XTLS/Xray-core "$XRAY_VERSION" Xray-linux-64.zip .test-tools/xdrive/core.zip
           unzip -q .test-tools/xdrive/core.zip xray -d .test-tools/xdrive
           chmod +x .test-tools/xdrive/xray
           RIG_XDRIVE_LIVE=1 node test/test-xdrive.js
@@ -258,6 +261,7 @@ jobs:
           echo "$tools/ucode/bin" >> "$GITHUB_PATH"
           curl -fsSL --retry 3 -o "$tools/sing-box.tar.gz" \
             https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64.tar.gz
+          python3 build/verify-github-release-asset.py SagerNet/sing-box v1.14.8 sing-box-1.14.8-linux-amd64.tar.gz "$tools/sing-box.tar.gz"
           tar -xzf "$tools/sing-box.tar.gz" -C "$tools" --strip-components=1 sing-box-1.14.8-linux-amd64/sing-box
           "$tools/sing-box" version
 
@@ -294,11 +298,13 @@ jobs:
       - name: Fetch the routing data the split needs
         run: |
           set -euo pipefail
-          # Full country lists are needed to validate Iran, Russia and China.
+          # Immutable release tag plus GitHub's published asset digests.
           mkdir -p geo
-          base=https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/release
+          base=https://github.com/FDeghy/Iran-v2ray-rules/releases/download/202612191015
           curl -fsSL --retry 3 -o geo/geoip.dat   "$base/geoip.dat"
           curl -fsSL --retry 3 -o geo/geosite.dat "$base/geosite.dat"
+          printf '%s  %s\n' '3bcae6268bcb3a1c93ec5471ebe3b0475a7ffb9d3ab453ddda80a503fb9c0995' geo/geoip.dat \
+            'faf4e93221fee00c8595ca9ab932b41b44ec1775ef0f64150a3f24242bee94c6' geo/geosite.dat | sha256sum --check
           ls -l geo/
 
       - name: Test package
@@ -323,6 +329,14 @@ jobs:
             mkdir -p ".test-tools/lx-$tag"
             curl -fsSL --retry 3 -o ".test-tools/lx-$tag/core.tar.gz" \
               "https://github.com/Leadaxe/sing-box-lx/releases/download/v$tag/sing-box-$tag-linux-amd64.tar.gz"
+            case "$tag" in
+              1.14.4-lx.33) expected=b2953ad0bafa71c307de768f95c4c83a658a84f3e24de441b15d968ad017064f ;;
+              1.14.4-lx.35) expected=dfdc958f96c7dba32a43dc3e32dc5a093334c4802e3a4fefa09e4c9fde4f2d53 ;;
+              1.14.7-lx.50) expected=bc6a6eb694d9235eca85ac54078e345b04cbd2a9515a9e8357fcdf5a5f88b167 ;;
+              1.15.0-lx.1-rc.1) expected=e8fe23d81a52648df47336af73844776cf09ab3ae0fda7a0072bcddcf6efbfe3 ;;
+              *) echo "::error::unreviewed sing-box-lx release tag: $tag"; exit 1 ;;
+            esac
+            printf '%s  %s\n' "$expected" ".test-tools/lx-$tag/core.tar.gz" | sha256sum --check
             tar -xzf ".test-tools/lx-$tag/core.tar.gz" -C ".test-tools/lx-$tag" --strip-components=1
           done
           RIG_ROOT="$RUNNER_TEMP/zirgozar-lx-options" sh test/test-lx-options.sh
@@ -337,6 +351,7 @@ jobs:
           mkdir -p .test-tools/patterniha
           curl -fsSL --retry 3 -o .test-tools/patterniha/core.zip \
             https://github.com/patterniha/Xray-core/releases/download/v26.11.20/Xray-linux-64.zip
+          printf '%s  %s\n' 'e14bc0d94d5768a2d26c4393db01d1ea8846aa9810d4520dc1a8fda3e3de0999' .test-tools/patterniha/core.zip | sha256sum --check
           unzip -q .test-tools/patterniha/core.zip xray -d .test-tools/patterniha
           chmod +x .test-tools/patterniha/xray
           RIG_ROOT="$RUNNER_TEMP/zirgozar-patterniha" \
@@ -787,7 +802,7 @@ jobs:
       - name: Set up Go for the Amnezia importer
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: stable
+          go-version: '1.22.10'
           cache: false
 
       - name: Build the Amnezia importer and router crypto helper

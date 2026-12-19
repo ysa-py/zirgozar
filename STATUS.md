@@ -148,3 +148,28 @@ Milestone commit 1: 44ae15271b72295aa3f8cfb4ef82e3d6f796cadb — docs: record Ph
 
 ### Release state
 NOT_PRODUCTION_READY. The previously verified 25.12.6 x86_64 QEMU boot/install/ubus run is useful historical CI evidence but is not physical hardware, not 24.10 opkg acceptance and not a real VPN data plane.
+
+## CI supply-chain hardening milestone — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`
+Parent: `a420af2a0368e1dd1196e396de6890cd6abec72f`
+
+### Done in this milestone
+- Release workflow push events are limited to `master` and tags; PR runs are limited to `master` and the canonical PR #23 integration branch. Same-SHA events share a concurrency key to avoid duplicate full matrix runs.
+- Go setup uses the existing pinned project toolchain `1.22.10` in both formerly floating `stable` steps.
+- Xray downloads in the XDRIVE test and `build/build-core.sh` now require GitHub's SHA-256 digest for the exact release tag and exact asset name before extraction.
+- sing-box v1.14.8 test/build downloads require exact GitHub release SHA-256 metadata.
+- All four sing-box-lx fixture archives use explicit reviewed hashes; patterniha Xray v26.11.20 uses an explicit SHA-256.
+- Geo test data now comes from immutable release `202612191015` and both `geoip.dat` and `geosite.dat` are checked against the exact published SHA-256 values.
+- Added a unit-tested release-asset verifier under `build/`; tests are under `test/`.
+
+### Validation status
+- GitHub Actions run at preceding docs head `a420af2a...` was still in progress when last checked; it does not validate this new source commit.
+- No local checkout is available in this environment, so local test execution and `git diff --stat` are NOT RUN. The new verifier's unit tests are added but need exact-head CI.
+- This is CI/build plumbing only. It does not claim release, router, network, or hardware acceptance.
+
+### Remaining
+- Extract/download the OpenWrt SDK host `apk` tool once and share it to the architecture matrix.
+- Parameterize the existing system-QEMU script for OpenWrt 25.12.6 APK and 24.10.8 IPK, including exact guest `summary.txt` artifacts.
+- Extend `ci_audit.py` to require both version artifacts and validate the terminal result.
+- Add production-payload/binary fake-stub scan and explicit QEMU signed-APK install scenario.

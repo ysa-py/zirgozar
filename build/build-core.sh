@@ -77,6 +77,7 @@ mkdir -p "$WORK" "$(dirname "$OUT")"
 
 echo ">>> downloading"
 curl -fsSL --retry 3 -o "$WORK/xray.zip" "$BASE/$ASSET"
+python3 "$ROOT/build/verify-github-release-asset.py" XTLS/Xray-core "$XRAY_VERSION" "$ASSET" "$WORK/xray.zip"
 
 echo ">>> extracting the executable only ($BIN)"
 unzip -o -q "$WORK/xray.zip" "$BIN" -d "$WORK" 2>/dev/null || {
@@ -111,6 +112,7 @@ SBNAME="sing-box-$SBV-linux-$SB"
 echo ">>> sing-box    : $SINGBOX_VERSION ($SB)"
 curl -fsSL --retry 3 -o "$WORK/sing-box.tar.gz" \
 	"https://github.com/SagerNet/sing-box/releases/download/$SINGBOX_VERSION/$SBNAME.tar.gz"
+python3 "$ROOT/build/verify-github-release-asset.py" SagerNet/sing-box "$SINGBOX_VERSION" "$SBNAME.tar.gz" "$WORK/sing-box.tar.gz"
 tar -xzf "$WORK/sing-box.tar.gz" -C "$WORK" "$SBNAME/sing-box"
 install -m 0755 "$WORK/$SBNAME/sing-box" "$ROOT/prebuilt/$OUTDIR/sing-box"
 printf '%s\n' "$SINGBOX_VERSION" > "$ROOT/prebuilt/$OUTDIR/sing-box-version.txt"
