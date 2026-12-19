@@ -76,10 +76,10 @@ func legacySetCommon(stateDir, tokenDir, repo, branch, visibility string, rotati
 		return errors.New("state and token directories must be absolute paths without dot-dot components")
 	}
 	for name, value := range map[string]string{
-		"GT_PROVISION_ROOT":      stateDir,
-		"GT_TOKEN_DIR":           tokenDir,
-		"GT_PROVISION_REPO":      repo,
-		"GT_PROVISION_BRANCH":    branch,
+		"GT_PROVISION_ROOT":       stateDir,
+		"GT_TOKEN_DIR":            tokenDir,
+		"GT_PROVISION_REPO":       repo,
+		"GT_PROVISION_BRANCH":     branch,
 		"GT_PROVISION_VISIBILITY": visibility,
 	} {
 		if err := legacySetEnv(name, value); err != nil {
@@ -109,36 +109,10 @@ func legacyQueueJob(kind, label, branch string) error {
 	if err != nil {
 		return errors.New("cannot prepare private provisioning state")
 	}
-	var existing *ProvisionJob
-	if label != "" {
-		existing, err = store.job(label)
-		if err != nil {
-			return errors.New("cannot inspect existing provisioning job")
-		}
-	}
-	job, err := store.enqueue(label, kind, false)
+	cfg.Branch = branch
+	job, err := store.enqueueWithConfig(label, kind, false, &cfg)
 	if err != nil {
 		return err
-	}
-	if existing != nil && (existing.State == "queued" || existing.State == "running" || existing.State == "retry" || existing.State == "authorization_pending") {
-		return printJSON(safeJob(*job))
-	}
-	job.RepoName = cfg.Repo
-	job.TokenDir = cfg.TokenDir
-	job.Branch = branch
-	job.BranchConfigured = true
-	job.Visibility = cfg.Visibility
-	job.AutoProvisionConfigured = true
-	job.AutoProvision = cfg.AutoProvision
-	job.RotateConfigured = true
-	job.Rotate = cfg.Rotate
-	if kind == "connect" {
-		// Store the public App client ID with the durable device-flow state so
-		// a reboot or a later UCI edit cannot make polling use another client.
-		job.DeviceClientID = cfg.ClientID
-	}
-	if err := store.saveJob(job); err != nil {
-		return errors.New("cannot persist legacy provisioning options")
 	}
 	return printJSON(safeJob(*job))
 }
@@ -280,7 +254,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		return errors.New("only an explicitly marked GitHub App Device Flow can be migrated; legacy OAuth App state is preserved")
 	}
 	if !clientIDPattern.MatchString(secret.ClientID) || len(secret.DeviceCode) < 16 ||
-		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0) {
+		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("legacy GitHub App device credentials are malformed")
 	}
 	if secret.DeviceURL != "https://github.com/login/device/code" ||
@@ -345,7 +319,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		DeviceSecret: secret.DeviceCode, DeviceClientID: secret.ClientID,
 		DeviceExpiresAt: secret.ExpiresAt, UserCode: status.UserCode,
 		VerificationURL: status.VerificationURI, Interval: int(interval),
-		NextAt: time.Now().Unix() + interval,
+		NextAt:   time.Now().Unix() + interval,
 		RepoName: repo, TokenDir: secret.TokenDir, Branch: secret.Branch,
 		BranchConfigured: true, Visibility: visibility,
 		AutoProvisionConfigured: true, AutoProvision: false,

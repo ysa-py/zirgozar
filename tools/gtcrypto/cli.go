@@ -106,12 +106,12 @@ func githubCommand(args []string) error {
 			}
 		}
 		force := command == "retry"
-		job, err := store.enqueue(label, kind, force)
+		job, err := store.enqueueWithConfig(label, kind, force, &cfg)
 		if err != nil {
 			return err
 		}
 		return printJSON(map[string]any{"ok": true, "job": safeJob(*job)})
-		case "poll":
+	case "poll":
 		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
 			return errors.New("poll requires a valid account label")
 		}

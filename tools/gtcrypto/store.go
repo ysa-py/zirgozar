@@ -363,6 +363,13 @@ func jobID() string {
 }
 
 func (s *ProvisionStore) enqueue(label, kind string, force bool) (*ProvisionJob, error) {
+	return s.enqueueWithConfig(label, kind, force, nil)
+}
+
+// enqueueWithConfig snapshots worker settings while the per-account queue lock
+// is held. A worker can therefore never observe a new job before its repository,
+// credential-directory and branch intent are durable.
+func (s *ProvisionStore) enqueueWithConfig(label, kind string, force bool, cfg *ProvisionConfig) (*ProvisionJob, error) {
 	if label == "" {
 		label = "github-" + jobID()[3:11]
 	}
@@ -416,6 +423,22 @@ func (s *ProvisionStore) enqueue(label, kind string, force bool) (*ProvisionJob,
 			if old.Error == "existing_secret_unmodified" && old.SecretState == "existing_unmodified" {
 				job.SecretAcknowledged = true // only an explicit administrator retry acknowledges it
 			}
+		}
+	}
+	if cfg != nil && (old == nil || !force) {
+		job.RepoName = cfg.Repo
+		job.TokenDir = cfg.TokenDir
+		job.Branch = strings.TrimSpace(cfg.Branch)
+		job.BranchConfigured = true
+		job.Visibility = cfg.Visibility
+		job.AutoProvisionConfigured = true
+		job.AutoProvision = cfg.AutoProvision
+		job.RotateConfigured = true
+		job.Rotate = cfg.Rotate
+		if kind == "connect" {
+			// The client ID is public, but must remain bound to this Device Flow
+			// across worker restarts and later UCI changes.
+			job.DeviceClientID = cfg.ClientID
 		}
 	}
 	if err := s.saveJob(job); err != nil {

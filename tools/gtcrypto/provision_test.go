@@ -715,6 +715,38 @@ func TestProvisionKeepsRepositoryDefaultBranchPerJob(t *testing.T) {
 	}
 }
 
+func TestProvisionExplicitJobBranchOverridesRepositoryDefault(t *testing.T) {
+	defaultBranchRef := ""
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/user":
+			json.NewEncoder(w).Encode(map[string]any{"id": 41, "login": "alpha", "type": "User"})
+		case r.URL.Path == "/repos/alpha/gh-tunnel":
+			json.NewEncoder(w).Encode(map[string]any{"name": "gh-tunnel", "private": true, "default_branch": "master", "owner": map[string]any{"id": 41, "login": "alpha"}})
+		case strings.Contains(r.URL.Path, "/repos/alpha/gh-tunnel/contents/"):
+			defaultBranchRef = r.URL.Query().Get("ref")
+			w.WriteHeader(403)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(500)
+		}
+	})
+	if err := p.Store.saveAccount(&Account{Label: "alpha", Kind: "app", AccessToken: "alpha-access", RefreshToken: "alpha-refresh", ExpiresAt: time.Now().Unix() + 3600, RefreshExpiresAt: time.Now().Unix() + 7200}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := p.Config
+	cfg.Branch = "feature"
+	job, err := p.Store.enqueueWithConfig("alpha", "provision", false, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.process(job)
+	if job.Branch != "feature" || !job.BranchConfigured || defaultBranchRef != "master" {
+		t.Fatalf("explicit branch or managed default branch was lost: %#v default_ref=%q", job, defaultBranchRef)
+	}
+}
+
 func TestRefreshDoesNotClobberAnActiveReconnect(t *testing.T) {
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
 	fixtureAccount(t, p, "alpha")
