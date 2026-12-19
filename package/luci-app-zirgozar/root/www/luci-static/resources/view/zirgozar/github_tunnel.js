@@ -164,16 +164,31 @@ return view.extend({
 							'style': 'margin-right:6px;font-family:monospace;font-size:11px;opacity:.85'
 						}, String(ring.state) + (retry > 0 ? ' · ' + Math.ceil(retry / 60) + 'm' : ''));
 					}
+				var rowActions = [ pui.btn(_('Remove'), 'soft-blue mk-small', function() {
+					return act('token-remove', { label: label }).then(function(r) {
+						say(message, (r && r.ok) ? _('Removed %s.').format(label)
+						                         : _('Could not remove %s.').format(label), !(r && r.ok));
+						return refresh();
+					});
+				}, 'trash') ];
+				if (app && app.kind === 'app') {
+					rowActions.push(' ', pui.btn(_('Disconnect locally'), 'soft-blue mk-small', function() {
+						if (!window.confirm(_('Disconnect this local account? This does not revoke the GitHub App grant.'))) return null;
+						return runAction(act('github-disconnect', { label: label }), function() {
+							say(message, _('Local GitHub account state removed.'), false);
+						}, _('Could not disconnect the local GitHub account.'));
+					}, 'unlink'));
+					rowActions.push(' ', pui.btn(_('Revoke GitHub App access'), 'soft-blue mk-small', function() {
+						if (!window.confirm(_('This revokes the GitHub App grant for this account and invalidates its App tokens. It requires the private client-secret file on the router. Continue?'))) return null;
+						return runAction(act('github-revoke', { label: label }), function() {
+							say(message, _('GitHub App grant revoked and local credentials removed.'), false);
+						}, _('Could not revoke the GitHub App grant.'));
+					}, 'shield-off'));
+				}
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, E('strong', {}, label)),
 					E('td', { 'class': 'td left' }, E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ])),
-					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
-						return act('token-remove', { label: label }).then(function(r) {
-							say(message, (r && r.ok) ? _('Removed %s.').format(label)
-							                         : _('Could not remove %s.').format(label), !(r && r.ok));
-							return refresh();
-						});
-					}, 'trash'))
+					E('td', { 'class': 'td right' }, rowActions)
 				]));
 			});
 			while (accountsEl.firstChild) accountsEl.firstChild.remove();

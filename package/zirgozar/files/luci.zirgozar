@@ -2343,16 +2343,20 @@ method_gtrotate_action() {
 	_state_dir="$(gt_opt rotation state_dir /var/run/zirgozar-gt)"
 
 	case "$_act" in
-		github-connect|github-provision|github-diagnose|github-retry|github-disconnect)
+		github-connect|github-provision|github-diagnose|github-retry|github-disconnect|github-revoke)
 			_gh_cmd="${_act#github-}"
 			if [ "$_gh_cmd" != connect ] || [ -n "$label" ]; then
 				gt_valid_label "$label" || { fail 'bad account label'; return 0; }
 			fi
 			if ! gt_github "$_gh_cmd" "$label"; then
-				fail 'GitHub operation could not be queued; check the public App client ID and account label'
+				case "$_gh_cmd" in
+					revoke) fail 'GitHub App grant revocation failed; inspect the helper result; do not assume the grant or local state changed' ;;
+					disconnect) fail 'Local GitHub disconnect failed; account state was retained' ;;
+					*) fail 'GitHub operation could not be queued; check the public App client ID and account label' ;;
+				esac
 				return 0
 			fi
-			if [ "$_gh_cmd" != disconnect ]; then gt_github_start; fi
+			case "$_gh_cmd" in disconnect|revoke) ;; *) gt_github_start ;; esac
 			;;
 		start)
 			[ -x "$GT_INIT" ] || { fail 'the rotation init script is not installed'; return 0; }

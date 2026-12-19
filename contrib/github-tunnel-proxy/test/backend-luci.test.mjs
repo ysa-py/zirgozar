@@ -685,6 +685,7 @@ printf '%s\n' "$*" >> "$GT_FIXTURE_LOG"
 case "$2" in
   status) printf '%s\n' '{"ok":true,"accounts":[],"jobs":[]}' ;;
   connect|provision|diagnose|retry|disconnect) printf '%s\n' '{"ok":true,"job":{"label":"alpha","state":"queued"}}' ;;
+  revoke) printf '%s\n' '{"ok":true,"label":"alpha","removed":true,"remote_revoked":true}' ;;
   worker) exit 0 ;;
   *) exit 2 ;;
 esac
@@ -703,6 +704,14 @@ esac
     assert.equal(queued.json.job.state, "queued");
     assert.match(readFileSync(log, "utf8"), /github connect alpha/);
     assert.ok(!readFileSync(log, "utf8").includes(PEER_TOKEN));
+    const revoked = rig.action({ action: "github-revoke", label: "alpha" });
+    assert.equal(revoked.json.ok, true);
+    assert.equal(revoked.json.remote_revoked, true);
+    assert.match(readFileSync(log, "utf8"), /github revoke alpha/);
+    assert.ok(!readFileSync(log, "utf8").includes("client-secret"), "the UI/RPC action must never pass the App client secret");
+    const view = readFileSync(VIEW, "utf8");
+    assert.match(view, /github-revoke/);
+    assert.match(view, /window\.confirm/);
     const invalid = rig.action({ action: "github-connect", label: "../bad" });
     assert.equal(invalid.json.ok, false);
     assert.match(invalid.json.error, /bad account label/);
