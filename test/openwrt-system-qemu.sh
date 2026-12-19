@@ -162,7 +162,7 @@ qemu-img info "$DISK"
 
 echo "Booting OpenWrt system image under QEMU; package: $(basename "$APK_FILE")"
 if ! QEMU_BIN="$(command -v qemu-system-x86_64)" \
-	QEMU_DISK="$DISK" QEMU_LOG="$QEMU_LOG" HTTP_PORT="$HTTP_PORT" \
+	QEMU_DISK="$DISK" QEMU_LOG="$QEMU_LOG" HTTP_PORT="$HTTP_PORT" QEMU_NOW="$QEMU_NOW" \
 	expect <<'EXPECT'
 set timeout 600
 log_file -a $env(QEMU_LOG)
@@ -198,6 +198,25 @@ expect {
 	}
 	eof {
 		puts stderr "QEMU exited before the OpenWrt serial login shell was ready"
+		exit 1
+	}
+}
+
+# Set the guest clock from the CI host before HTTPS/APK feed verification.
+# OpenWrt x86 guests have no emulated RTC; the default epoch can invalidate TLS.
+QEMU_NOW="$(date -u '+%Y-%m-%d %H:%M:%S')"
+[ -n "$QEMU_NOW" ] || { echo "could not read CI host UTC clock"; exit 1; }
+
+# The guest has no RTC device: set valid UTC before any HTTPS/APK operation.
+send -- "date -u -s '$env(QEMU_NOW)' >/dev/null 2>&1; echo QEMU_CLOCK_READY=\$?\r"
+expect {
+	-re {QEMU_CLOCK_READY=0} {}
+	-re {QEMU_CLOCK_READY=[1-9][0-9]*} {
+		puts stderr "could not set OpenWrt guest clock before HTTPS package operations"
+		exit 1
+	}
+	timeout {
+		puts stderr "timed out setting the OpenWrt guest clock"
 		exit 1
 	}
 }
