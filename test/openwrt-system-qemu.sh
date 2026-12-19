@@ -112,6 +112,7 @@ test -s /usr/share/doc/zirgozar/golang-x-crypto.LICENSE
 test -s /usr/share/doc/zirgozar/golang-x-sys.LICENSE
 test -L /etc/rc.d/S96zirgozar-gt-provision
 test -x /usr/libexec/rpcd/luci.zirgozar
+test -x /usr/libexec/zgz-rpc
 sh -n /etc/init.d/zirgozar
 sh -n /etc/init.d/zirgozar-gt-provision
 sh -n /etc/init.d/zirgozar-gt-rotate
@@ -125,13 +126,13 @@ echo "PASS: package files, init scripts, UCI defaults and Go helper execute in O
 
 if ! /usr/libexec/zgz-rpc ensure; then
 	echo "ERROR: the supported zgz-rpc recovery helper could not register luci.zirgozar" >&2
-	ubus list 2>/dev/null | grep -E '(^|[[:space:]])luci\\.zirgozar([[:space:]]|$)' >&2 || true
-	logread 2>/dev/null | grep -E 'rpcd|luci\\.zirgozar' | tail -n 60 >&2 || true
+	ubus list 2>/dev/null | grep -E '(^|[[:space:]])luci\.zirgozar([[:space:]]|$)' >&2 || true
+	logread 2>/dev/null | grep -E 'rpcd|luci\.zirgozar' | tail -n 60 >&2 || true
 	exit 1
 fi
 ubus list 2>/dev/null | grep -Fxq luci.zirgozar || {
 	echo "ERROR: zgz-rpc ensure returned success but the ubus object is absent" >&2
-	logread 2>/dev/null | grep -E 'rpcd|luci\\.zirgozar' | tail -n 60 >&2 || true
+	logread 2>/dev/null | grep -E 'rpcd|luci\.zirgozar' | tail -n 60 >&2 || true
 	exit 1
 }
 if ! ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json; then

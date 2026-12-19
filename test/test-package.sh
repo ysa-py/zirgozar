@@ -190,6 +190,7 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq "QEMU_NETWORK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "QEMU_SMOKE_DONE" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "/usr/libexec/zgz-rpc ensure" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "test -x /usr/libexec/zgz-rpc" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& ! grep -Fq "/etc/init.d/rpcd reload" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "supported zgz-rpc recovery helper" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \

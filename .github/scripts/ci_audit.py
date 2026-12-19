@@ -35,7 +35,7 @@ QEMU_ACCEPTANCE_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_
 def conditional_skip_reason(job_name, step_name):
     if step_name != QEMU_ACCEPTANCE_STEP:
         return None
-    match = re.fullmatch(r'build \\([^,]+,\\s*([^)]+)\\)', job_name)
+    match = re.fullmatch(r'build \([^,]+,\s*([^)]+)\)', job_name)
     if not match:
         return None
     arch = match.group(1).strip()
