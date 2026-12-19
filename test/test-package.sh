@@ -173,7 +173,7 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq 'dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "printf 'nameserver 10.0.2.3\\n'" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_CLOCK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& 	&& grep -Fq 'QEMU_NOW="$(date -u' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'QEMU_NOW="$(date -u' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NOW="$QEMU_NOW"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "date -u -s '$env(QEMU_NOW)'" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \

@@ -295,7 +295,7 @@ control_url_is_safe() {
 	esac
 	case "$_cu" in
 		https://?*) return 0 ;;
-		http://localhost|http://localhost/*|http://localhost:*|http://localhost:*/*|http://127.0.0.1|http://127.0.0.1/*|http://127.0.0.1:*|http://127.0.0.1:*/*) return 0 ;;
+		http://localhost|http://localhost/*|http://localhost:[0-9]*|http://127.0.0.1|http://127.0.0.1/*|http://127.0.0.1:[0-9]*) return 0 ;;
 	esac
 	return 1
 }
