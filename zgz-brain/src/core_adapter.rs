@@ -816,6 +816,28 @@ mod tests {
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+    struct VersionOnlyRunner;
+
+    impl CommandRunner for VersionOnlyRunner {
+        fn run(
+            &mut self,
+            _program: &str,
+            _args: &[&str],
+            _timeout_ms: u64,
+        ) -> Result<RunOutcome, String> {
+            Ok(RunOutcome {
+                success: true,
+                stdout: "refs/tags/v1.2.6\n".to_string(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+
+        fn run_shell(&mut self, _script: &str, _timeout_ms: u64) -> Result<RunOutcome, String> {
+            Err("missing-validator detection must not execute shell hooks".to_string())
+        }
+    }
+
     fn unique_dir(name: &str) -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir =
@@ -981,16 +1003,21 @@ mod tests {
 
     #[test]
     fn warp_without_validator_is_unsupported() {
-        let mut runner = SystemRunner;
+        // This contract test must not depend on a real shell version probe:
+        // process-spawn pressure previously hid the actual failing diagnostic.
+        let mut runner = VersionOnlyRunner;
         let rig = setup(CoreKind::Warp);
         let mut a = rig.adapter.clone();
         let real = BinaryCoreAdapter::for_kind(CoreKind::Warp);
         a.validator_program = real.validator_program.clone();
         let d = a.detect(&mut runner);
-        assert_eq!(d.state, SupportState::Unsupported);
-        assert!(d.detail.contains("validator"));
+        assert_eq!(d.state, SupportState::Unsupported, "{:?}", d);
+        assert!(d.detail.contains("validator"), "{:?}", d);
         let err = apply_core(&a, &mut runner, &candidate("x"), true, false).unwrap_err();
-        assert!(matches!(err, AdapterError::Unsupported(_)));
+        match err {
+            AdapterError::Unsupported(detail) => assert!(detail.contains("validator"), "{detail}"),
+            other => panic!("unexpected adapter error: {other:?}"),
+        }
     }
 
     #[test]
