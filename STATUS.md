@@ -309,3 +309,11 @@ Implementation change:
 - Updated PR #21 parity to record the Amnezia importer as present but previously missing this durability acceptance.
 
 CI evidence for this product commit is pending; no claim of runtime or power-loss hardware verification is made.
+
+
+## Cross-job CI outcome binding and test guard correction — 2026-12-20
+
+Exact preceding failure:
+- Run [50548993491](https://github.com/ysa-py/zirgozar/actions/runs/50548993491), commit `89fab4e1e47f70d313cc19f34fbcff0648756cef`, `Test package` remained 365/366 because the QEMU NIC-wait text assertion had two literal backslashes while the guest command has one.
+- The same run's live-smoke reporter saw an empty package-test outcome because `Test package` belongs to the separate `test` job. A `steps.*` context cannot read another job's step. The reporter now uses the declared upstream `needs.test.result` job outcome; the `package-tests` step ID remains useful inside its own job.
+- The NIC assertion now matches the exact one-backslash escaped shell variable in the Expect command. No functional check or timeout was removed.
