@@ -66,7 +66,7 @@ for item in x86_failure:
         item['conclusion'] = 'failure'
         item['steps'][0]['conclusion'] = 'failure'
 rc, out = run(x86_failure, 'RELEASE NOT REQUESTED')
-check(rc != 0 and f'architecture builds: {len(archs)-1}/{len(archs)} succeeded' in out,
+check(rc != 0 and f'architecture builds: {len(archs)-1} succeeded of {len(archs)} run' in out,
       'a real x86_64 QEMU failure still fails the architecture build gate')
 check('| RELEASE NOT REQUESTED | release |' in out, 'the skipped release job is labelled RELEASE NOT REQUESTED')
 
