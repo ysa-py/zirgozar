@@ -378,3 +378,48 @@ func TestHTTPForwardSecrecyPolicy(t *testing.T) {
 		})
 	}
 }
+
+
+func TestSaveAccountPrivateAndDurable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "account.json")
+	a := account{PrivateKey: "private", Installation: "install", Profile: "profile"}
+	if err := saveAccount(path, a); err != nil {
+		t.Fatalf("saveAccount: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("account mode = %o, want 600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected leftover files: %v %v", entries, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got account
+	if json.Unmarshal(raw, &got) != nil || got.Profile != "profile" || got.PrivateKey != "private" {
+		t.Fatalf("stored account = %+v", got)
+	}
+	// A second save replaces the file atomically and leaves no temporary file.
+	a.Profile = "profile2"
+	if err := saveAccount(path, a); err != nil {
+		t.Fatalf("second saveAccount: %v", err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected temporary files after replacement: %v %v", entries, err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(raw, &got) != nil || got.Profile != "profile2" {
+		t.Fatalf("replaced account = %+v", got)
+	}
+}

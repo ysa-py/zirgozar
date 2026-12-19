@@ -296,3 +296,16 @@ Exact-head evidence:
 - The guard used `! grep -Fq -- '--allow-untrusted'` across the entire signed-install scenario. Its own explanatory comment contained that literal even though no `apk add` invocation used the flag. The assertion now rejects only an actual `apk add --allow-untrusted` command, while still requiring the positive signed install command without it.
 - In the same run, the optional live-list step was `skipped` because `Test package` had already failed. The always-run reporter treated `skipped` as an impossible outcome and added a second failure. The Test package step now has an ID, and the reporter distinguishes (a) a third-party list failure, (b) a skip caused by a failed/unfinished required test (explicit WARN/NOT RUN), and (c) a genuinely unexpected skip (still an error).
 - No CI check or test assertion was removed; only the signed-install guard scope and failure classification were corrected.
+
+
+## AMZ-001 fix milestone — 2026-12-20
+
+Audit finding was recorded first in commit `b4d5dc63c1bd483e5a6b7288fd524ed5052ac9ca`.
+
+Implementation change:
+- Restored file `fsync` before closing/renaming the Amnezia account state file.
+- Restored containing-directory `fsync` after atomic rename, with both sync/close errors propagated.
+- Restored `TestSaveAccountPrivateAndDurable`; it checks 0600 mode, stored JSON content, clean temp-file state and atomic replacement content.
+- Updated PR #21 parity to record the Amnezia importer as present but previously missing this durability acceptance.
+
+CI evidence for this product commit is pending; no claim of runtime or power-loss hardware verification is made.

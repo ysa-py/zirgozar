@@ -35,6 +35,8 @@ Method: source and regression-test inspection. PRESENT means source and a named 
 
 ## PR #21 distinctive behavior and current disposition
 
+| AmneziaWG config import and account cache durability | PARTIAL (AMZ-001) | `tools/amnezia/main.go` and `main_test.go` are present in PR #23; PR #21 introduced file+directory fsync and `TestSaveAccountPrivateAndDurable`, both absent from PR #23 before the AMZ-001 repair. See AUDIT.md and the dedicated regression test. |
+
 | PR #21 feature | Status | Evidence / qualification |
 |---|---|---|
 | GT_PATHS_JSON / github_paths_json multi-path direct/proxy/VPN/interface transport | REIMPLEMENTED | tools/gtcrypto/connectivity.go and connectivity_test.go; router interface binding NOT RUN. |
