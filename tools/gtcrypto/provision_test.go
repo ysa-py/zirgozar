@@ -743,6 +743,31 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 	}
 }
 
+
+func TestRevokeAppGrantRefusesDuplicateLocalIdentity(t *testing.T) {
+	requests := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusNoContent)
+	})
+	fixtureAccount(t, p, "alpha")
+	if err := p.Store.saveAccount(&Account{Label: "bravo", Kind: "app", ID: 42, Login: "fixture", ClientID: "Iv1.fixture", AccessToken: "bravo-access"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAppSecretFixture(t, p, 0600)
+	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "multiple local labels") {
+		t.Fatalf("duplicate identity was not rejected: %v", err)
+	}
+	if requests != 0 {
+		t.Fatalf("remote revocation was attempted with duplicate local labels: %d", requests)
+	}
+	for _, label := range []string{"alpha", "bravo"} {
+		if account, err := p.Store.account(label); err != nil || account == nil {
+			t.Fatalf("local account %s was removed: %#v %v", label, account, err)
+		}
+	}
+}
+
 func TestRevokeAppGrantRefusesPAT(t *testing.T) {
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("PAT must not call the GitHub App grant endpoint")

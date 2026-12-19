@@ -16,12 +16,12 @@ import (
 )
 
 type ProvisionConfig struct {
-	Root          string `json:"-"`
-	TokenDir      string `json:"-"`
-	SourceDir          string `json:"-"`
-	ClientSecretFile   string `json:"-"`
-	ClientID           string `json:"client_id"`
-	AutoProvision bool   `json:"auto_provision"`
+	Root              string `json:"-"`
+	TokenDir          string `json:"-"`
+	SourceDir         string `json:"-"`
+	ClientSecretFile  string `json:"-"`
+	ClientID          string `json:"client_id"`
+	AutoProvision     bool   `json:"auto_provision"`
 	Repo          string `json:"repo"`
 	Branch        string `json:"branch"`
 	Private       bool   `json:"private"`

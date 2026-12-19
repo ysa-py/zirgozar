@@ -199,6 +199,25 @@ func (p *Provisioner) revoke(label string) error {
 	if !clientIDPattern.MatchString(clientID) || p.Config.ClientID == "" || clientID != p.Config.ClientID {
 		return errors.New("configured GitHub App client ID does not match the stored account; local credentials were retained")
 	}
+	if account.ID <= 0 {
+		return errors.New("stored GitHub numeric account ID is missing; remote revocation was not attempted")
+	}
+	accounts, err := p.Store.accounts()
+	if err != nil {
+		return errors.New("cannot inspect local account identities; remote revocation was not attempted")
+	}
+	for _, other := range accounts {
+		if other.Label == label || other.Kind != "app" || other.ID != account.ID {
+			continue
+		}
+		otherClientID := other.ClientID
+		if otherClientID == "" {
+			otherClientID = p.Config.ClientID
+		}
+		if otherClientID == clientID {
+			return errors.New("multiple local labels map to this GitHub App identity; reconcile duplicate labels before revocation")
+		}
+	}
 	if p.Client == nil {
 		return errors.New("GitHub API client is unavailable; local credentials were retained")
 	}
@@ -216,6 +235,10 @@ func (p *Provisioner) revoke(label string) error {
 	}
 	defer wipe(secretBytes)
 	secret := string(secretBytes)
+	// Permit one conventional final newline (including CRLF) without accepting
+	// embedded whitespace or an accidental multi-line secret.
+	secret = strings.TrimSuffix(secret, "\n")
+	secret = strings.TrimSuffix(secret, "\r")
 	if len(secret) < 8 || strings.ContainsAny(secret, " \t\r\n") {
 		return errors.New("GitHub App client secret file has an invalid value; local credentials were retained")
 	}
