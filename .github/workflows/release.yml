@@ -1023,6 +1023,15 @@ jobs:
             "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$package"
           done
 
+      - name: Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK
+        if: matrix.openwrt_arch == 'x86_64'
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils expect
+          sh test/openwrt-system-qemu.sh
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

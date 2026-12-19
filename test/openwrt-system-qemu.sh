@@ -1,0 +1,201 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Boot the official OpenWrt x86/64 system image, install the package built by
+# this matrix job, and verify real apk post-install + rpcd registration.
+set -eu
+
+ROOT="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
+if [ "$#" -eq 1 ]; then
+	APK_FILE="$1"
+else
+	set -- "$ROOT"/dist/zirgozar-*.apk
+	[ "$#" -eq 1 ] || {
+		echo "expected exactly one dist/zirgozar-*.apk, found $#"
+		exit 1
+	}
+	APK_FILE="$1"
+fi
+[ -s "$APK_FILE" ] || { echo "package is missing or empty: $APK_FILE"; exit 1; }
+
+# This checksum is pinned to the official OpenWrt 25.12.6 x86/64 release index.
+OPENWRT_URL="https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz"
+OPENWRT_SHA256="f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499"
+
+for tool in curl gzip sha256sum python3 qemu-img qemu-system-x86_64 expect; do
+	command -v "$tool" >/dev/null 2>&1 || {
+		echo "required System-QEMU test tool is missing: $tool"
+		exit 1
+	}
+done
+
+WORK_DIR="$(mktemp -d /tmp/zirgozar-system-qemu.XXXXXX)"
+HTTP_PID=""
+cleanup() {
+	if [ -n "$HTTP_PID" ]; then
+		kill "$HTTP_PID" 2>/dev/null || true
+		wait "$HTTP_PID" 2>/dev/null || true
+	fi
+	rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT HUP INT TERM
+
+WEBROOT="$WORK_DIR/http"
+mkdir -p "$WEBROOT"
+cp "$APK_FILE" "$WEBROOT/zirgozar.apk"
+
+cat > "$WEBROOT/guest-smoke.sh" <<'GUEST'
+#!/bin/sh
+set -eu
+
+. /etc/openwrt_release
+[ "$DISTRIB_RELEASE" = "25.12.6" ]
+[ "$(uname -m)" = "x86_64" ]
+echo "PASS: booted official OpenWrt 25.12.6 x86_64 system image"
+
+attempt=0
+while [ "$attempt" -lt 20 ]; do
+	if uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2/__HTTP_PORT__/zirgozar.apk"; then
+		break
+	fi
+	attempt=$((attempt + 1))
+	sleep 2
+done
+[ -s /tmp/zirgozar.apk ]
+echo "PASS: downloaded the x86_64 APK into the running guest"
+
+apk update
+echo "PASS: refreshed the official OpenWrt APK indexes"
+apk add --allow-untrusted --no-interactive /tmp/zirgozar.apk
+apk info -e zirgozar >/dev/null
+echo "PASS: installed the real Zirgozar APK and resolved its OpenWrt dependencies"
+
+test -s /etc/config/zirgozar
+test -x /etc/init.d/zirgozar
+test -x /etc/init.d/zirgozar-gt-provision
+test -x /etc/init.d/zirgozar-gt-rotate
+test -x /usr/libexec/zirgozar/zgz-gt-crypto
+test -x /usr/libexec/rpcd/luci.zirgozar
+sh -n /etc/init.d/zirgozar
+sh -n /etc/init.d/zirgozar-gt-provision
+sh -n /etc/init.d/zirgozar-gt-rotate
+sh -n /usr/libexec/rpcd/luci.zirgozar
+[ "$(uci -q get zirgozar.config.enabled)" = "0" ]
+/usr/libexec/zirgozar/zgz-gt-crypto github status > /tmp/gt-github-status.json
+test -s /tmp/gt-github-status.json
+echo "PASS: package files, init scripts, UCI defaults and Go helper execute in OpenWrt"
+
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+	if ubus list 2>/dev/null | grep -Fxq luci.zirgozar; then
+		break
+	fi
+	attempt=$((attempt + 1))
+	sleep 1
+done
+ubus list | grep -Fxq luci.zirgozar
+ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json
+grep -q '"ok":true' /tmp/zirgozar-ubus-health.json
+echo "PASS: rpcd registered luci.zirgozar and returned a live ubus health response"
+
+echo "OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS"
+GUEST
+chmod 0755 "$WEBROOT/guest-smoke.sh"
+
+HTTP_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1]); s.close()')"
+HTTP_LOG="$WORK_DIR/http.log"
+python3 -m http.server "$HTTP_PORT" --bind 0.0.0.0 --directory "$WEBROOT" >"$HTTP_LOG" 2>&1 &
+HTTP_PID=$!
+
+attempt=0
+while [ "$attempt" -lt 20 ]; do
+	if curl -fsS "http://127.0.0.1:$HTTP_PORT/zirgozar.apk" -o /dev/null; then
+		break
+	fi
+	attempt=$((attempt + 1))
+	sleep 1
+done
+[ "$attempt" -lt 20 ] || { echo "host package HTTP server did not start"; cat "$HTTP_LOG"; exit 1; }
+
+IMAGE_GZ="$WORK_DIR/openwrt.img.gz"
+DISK="$WORK_DIR/openwrt.img"
+QEMU_LOG="$WORK_DIR/qemu-serial.log"
+curl -fsSL --http1.1 --connect-timeout 20 --max-time 180 \
+	--retry 5 --retry-all-errors --retry-delay 5 \
+	-o "$IMAGE_GZ" "$OPENWRT_URL"
+printf '%s  %s\n' "$OPENWRT_SHA256" "$IMAGE_GZ" | sha256sum --check
+gzip -dc "$IMAGE_GZ" > "$DISK"
+qemu-img info "$DISK"
+
+echo "Booting OpenWrt system image under QEMU; package: $(basename "$APK_FILE")"
+if ! QEMU_BIN="$(command -v qemu-system-x86_64)" \
+	QEMU_DISK="$DISK" QEMU_LOG="$QEMU_LOG" HTTP_PORT="$HTTP_PORT" \
+	expect <<'EXPECT'
+set timeout 600
+log_file -a $env(QEMU_LOG)
+spawn $env(QEMU_BIN) \
+	-machine pc,accel=tcg -cpu qemu64 -m 1024 -smp 2 \
+	-drive file=$env(QEMU_DISK),format=raw,if=ide \
+	-boot order=c \
+	-netdev user,id=lan0,net=192.168.10.0/24 \
+	-device e1000,netdev=lan0 \
+	-netdev user,id=wan0 \
+	-device e1000,netdev=wan0 \
+	-display none -serial stdio -monitor none -no-reboot
+
+expect {
+	-re {Please press Enter to activate this console} {
+		send -- "\r"
+		exp_continue
+	}
+	-re {OpenWrt login:} {
+		send -- "root\r"
+		exp_continue
+	}
+	-re {login:} {
+		send -- "root\r"
+		exp_continue
+	}
+	-re {Password:} {
+		send -- "\r"
+		exp_continue
+	}
+	-re {root@OpenWrt.*#} {}
+	timeout {
+		puts stderr "timed out waiting for the OpenWrt serial login shell"
+		exit 1
+	}
+	eof {
+		puts stderr "QEMU exited before the OpenWrt serial login shell was ready"
+		exit 1
+	}
+}
+
+send -- "uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:$env(HTTP_PORT)/guest-smoke.sh && sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; rc=\$?; cat /tmp/guest-smoke.log; echo QEMU_SMOKE_DONE=\$rc\r"
+expect {
+	-re {QEMU_SMOKE_DONE=0} {}
+	-re {QEMU_SMOKE_DONE=[1-9][0-9]*} {
+		puts stderr "OpenWrt guest acceptance script reported failure"
+		exit 1
+	}
+	timeout {
+		puts stderr "timed out waiting for the OpenWrt guest acceptance script"
+		exit 1
+	}
+	eof {
+		puts stderr "QEMU exited while the OpenWrt guest acceptance script was running"
+		exit 1
+	}
+}
+send -- "poweroff\r"
+expect eof
+EXPECT
+then
+	echo "OpenWrt System-QEMU acceptance failed. Last serial output:"
+	tail -n 180 "$QEMU_LOG" 2>/dev/null || true
+	echo "Host package server log:"
+	cat "$HTTP_LOG" 2>/dev/null || true
+	exit 1
+fi
+
+echo "PASS: official OpenWrt 25.12.6 x86_64 boot, APK install, init files, Go helper and LuCI ubus RPC"
