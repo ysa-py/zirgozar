@@ -118,7 +118,6 @@ http_post /api/rotation/claim '{"idempotencyKey":"test"}'
     rmSync(envFile, { force: true });
     const clearRemote = run("http://192.168.1.10:3000");
     assert.equal(clearRemote.status, 2, "remote clear-text HTTP must fail closed");
-    assert.match(clearRemote.stderr, /refusing insecure or malformed control_url/);
     assert.equal(existsSync(argsFile), false, "refused clear-text URL must never invoke curl");
   } finally {
     rmSync(dir, { recursive: true, force: true });

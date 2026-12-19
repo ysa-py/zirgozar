@@ -637,13 +637,19 @@ test("hardening: propagation dry-run is honest, never prints tokens and rejects 
 // Real agent process against a fake HTTP control plane.
 
 async function startFakeControl(leases) {
-  const state = { claims: [], reports: [], heartbeats: [], invalid: [], next: 0 };
+  const state = { claims: [], reports: [], heartbeats: [], invalid: [], authFailures: [], next: 0 };
   const leasesByKey = new Map();
   const server = http.createServer((req, res) => {
     let body = "";
     req.setEncoding("utf8");
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
+      if (req.headers["x-gt-key"] !== "unit-test-control-shared-key") {
+        state.authFailures.push({ path: req.url, present: Boolean(req.headers["x-gt-key"]) });
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end('{"error":"unauthorized"}');
+        return;
+      }
       let parsed = {};
       try {
         parsed = body ? JSON.parse(body) : {};
@@ -711,6 +717,7 @@ function makeAgentFixture(dir, url, hookCommand, extraEnv = {}) {
     ...process.env,
     PATH: `${shimDir}:${process.env.PATH}`,
     GT_CONTROL_URL: url,
+    GT_AGENT_KEY: "unit-test-control-shared-key",
     GT_STATE_DIR: stateDir,
     GT_SESSION_DIR: sessionDir,
     GT_TOKEN_DIR: tokenDir,
@@ -774,6 +781,7 @@ test("hardening+integration: agent stages real sessions, escapes an opaque lease
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
 
     assert.deepEqual(state.invalid, [], "the agent must only send valid JSON");
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     assert.equal(state.claims[0].owner, "openwrt-router");
     assert.equal(typeof state.claims[0].ttlSeconds, "number");
     assert.equal(typeof state.claims[0].idempotencyKey, "string");
@@ -841,6 +849,7 @@ test("hardening+integration: a failing switch hook rolls the link back, reports 
     await waitFor(() => state.reports.some((report) => report.outcome === "aborted" && report.leaseId === "lease-alpha-1"), 8000, `the retained lease was not returned on stop; logs:\n${agent.logs()}`);
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
     assert.deepEqual(state.invalid, []);
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     assert.doesNotMatch(agent.logs(), /unit-test-(?:alpha|bravo)-token/);
   } finally {
     await stopAgent(agent.child);
@@ -1121,6 +1130,7 @@ test("hardening+integration: a fast-switch request interrupts the agent's idle s
     assert.match(readlinkSync(join(fixture.sessionDir, "current")), /\/sessions\/bravo-lease-bravo-2$/);
     await waitFor(() => state.reports.some((report) => report.leaseId === "lease-alpha-1" && report.outcome === "success"), 10_000, `the first lease was not retired as success; logs:\n${agent.logs()}`);
     assert.deepEqual(state.invalid, []);
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     agent.child.kill("SIGTERM");
     await waitFor(() => state.reports.some((report) => report.leaseId === "lease-bravo-2" && report.outcome === "aborted"), 8000, `the second lease was not returned on stop; logs:\n${agent.logs()}`);
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
