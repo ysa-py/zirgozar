@@ -161,6 +161,7 @@ if [ -n "$CONTROL_URL" ]; then
 	uci set "zirgozar_gt_rotate.rotation.control_url=$CONTROL_URL"
 fi
 uci commit zirgozar_gt_rotate
+chmod 0600 /etc/config/zirgozar_gt_rotate || die 'cannot secure /etc/config/zirgozar_gt_rotate'
 
 log 'enabling and starting the service'
 "$INIT" enable

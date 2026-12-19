@@ -397,7 +397,11 @@ cmd="$1"; shift
 case "$cmd" in
   get) file="$RIG_UCI/$1"; [ -f "$file" ] || exit 1; cat "$file" ;;
   set) key="\${1%%=*}"; value="\${1#*=}"; printf '%s' "$value" > "$RIG_UCI/$key" ;;
-  commit) exit 0 ;;
+  commit)
+    umask 077
+    : > "$RIG_UCI_CONFIG"
+    exit 0
+    ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -416,12 +420,16 @@ esac
       .replaceAll("/sbin/procd", procd);
     const installer = join(dir, "installer.sh");
     writeFileSync(installer, script, { mode: 0o755 });
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uci, RIG_INSTALL_LOG: log, GT_CRYPTO_BIN: helper, GT_WORKFLOW_SOURCE: workflow };
+    const uciConfig = join(dir, "etc", "config", "zirgozar_gt_rotate");
+    mkdirSync(dirname(uciConfig), { recursive: true });
+    writeFileSync(uciConfig, "existing config\\n", { mode: 0o644 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uci, RIG_UCI_CONFIG: uciConfig, RIG_INSTALL_LOG: log, GT_CRYPTO_BIN: helper, GT_WORKFLOW_SOURCE: workflow };
     const run = () => spawnSync("sh", [installer, source, "https://control.example.test"], { encoding: "utf8", env, timeout: 15_000 });
     const first = run();
     assert.equal(first.status, 0, first.stderr);
     assert.equal(statSync(tokens).mode & 0o777, 0o700);
     assert.equal(statSync(state).mode & 0o777, 0o700);
+    assert.equal(statSync(uciConfig).mode & 0o777, 0o600, "UCI rotation config must not expose agent_key");
     assert.equal(statSync(join(dir, "lib", "zgz-gt-crypto")).mode & 0o777, 0o755);
     assert.equal(readFileSync(join(share, "gt-rotate-dispatch.yml"), "utf8"), "# fixture workflow\n");
     assert.ok(existsSync(join(share, "gh-account-rotator.mjs")));
@@ -430,6 +438,7 @@ esac
     const second = run();
     assert.equal(second.status, 0, second.stderr);
     assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "utf8"), "https://proxy.example.test");
+    assert.equal(statSync(uciConfig).mode & 0o777, 0o600, "repeat install must re-secure existing UCI config");
     assert.match(readFileSync(log, "utf8"), /zirgozar-gt-provision start/);
     rmSync(tokens, { recursive: true, force: true });
     const target = join(dir, "target");
