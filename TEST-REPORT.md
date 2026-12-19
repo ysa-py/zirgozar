@@ -297,3 +297,21 @@ No failure was hidden, downgraded or reclassified as passed. No test assertion w
 - OpenWrt system-QEMU installation/lifecycle and physical Gale/IPQ4019 acceptance: `NOT_TESTED`.
 
 Release decision remains **NOT_PRODUCTION_READY**.
+
+---
+
+## Latest authoritative engineering snapshot — 2026-12-19 (HEAD 6363c478)
+
+Exact HEAD under test: `6363c478fa905f9b04dc62a8679629a7da0a3dd5`.
+Current exact-head CI:
+- Go helper gates: SUCCESS [50486284828](https://github.com/ysa-py/zirgozar/actions/runs/50486284828).
+- GitHub Tunnel runner tests (including standalone installer/UCI permission regression): SUCCESS [50486284779](https://github.com/ysa-py/zirgozar/actions/runs/50486284779).
+- CodeQL (Actions, JavaScript/TypeScript, Python): SUCCESS [50486284773](https://github.com/ysa-py/zirgozar/actions/runs/50486284773).
+- Parser fuzzing: IN_PROGRESS [50486284765](https://github.com/ysa-py/zirgozar/actions/runs/50486284765).
+- Coverage: IN_PROGRESS [50486284749](https://github.com/ysa-py/zirgozar/actions/runs/50486284749).
+- Package validation/build: PR run QUEUED [50486284764](https://github.com/ysa-py/zirgozar/actions/runs/50486284764); push run IN_PROGRESS [50486281095](https://github.com/ysa-py/zirgozar/actions/runs/50486281095).
+- Rust matrix: PR run QUEUED [50486284739](https://github.com/ysa-py/zirgozar/actions/runs/50486284739); push run IN_PROGRESS [50486281143](https://github.com/ysa-py/zirgozar/actions/runs/50486281143).
+
+The new regression test deliberately makes the simulated UCI commit create a world-readable mode-0644 config file; the standalone installer must change it to mode 0600 on both first and repeated install. The fake `/etc/config/zirgozar_gt_rotate` path is redirected into the test's temporary directory. The package staging test also checks the same private mode.
+
+The System-QEMU test has not completed on this head. OpenWrt system boot/install, real GitHub owner authorization, real data-plane traffic, IPv4/IPv6/DNS leak checks and physical Gale/IPQ4019 tests remain NOT_TESTED or BLOCKED. Release remains NOT_PRODUCTION_READY.

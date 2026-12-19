@@ -193,3 +193,31 @@ The Runner suite had 4 fixture/assertion failures on `445b96c...`; fake-Git beha
 ### Conclusion
 
 PR #21 parity remains **PARTIAL**, not complete. PR #22 ancestry is preserved. Remote App grant revocation is implemented in code and covered by mock tests, but latest CI and live owner-authorized verification are pending. The permitted router-side data plane and real OpenWrt/network/hardware acceptance remain missing or untested. Release remains **NOT_PRODUCTION_READY**.
+
+---
+
+## Latest authoritative engineering snapshot — 2026-12-19 (HEAD 6363c478)
+
+Live branch/PR evidence:
+- PR #23 HEAD `6363c478fa905f9b04dc62a8679629a7da0a3dd5`, OPEN / unmerged.
+- PR #22 → #23: 133 ahead / 0 behind; merge base is PR #22 HEAD.
+- PR #21 → #23: 139 ahead / 30 behind; merge base is `master`.
+- `master` → PR #23: 139 ahead / 0 behind.
+
+Current semantic classifications:
+| Feature | Classification | Qualification |
+|---|---|---|
+| PR #22 ancestry and implementation history | PRESERVED | Exact live compare: 133 ahead / 0 behind. |
+| PR #21 multi-path GitHub API transport | REIMPLEMENTED | Direct/proxy/VPN/interface candidates, bounded probes, health/scoring/cooldown/hysteresis/recovery live in `tools/gtcrypto/connectivity.go`; real OpenWrt binding is NOT_TESTED. |
+| PR #21 legacy provisioning CLI | REIMPLEMENTED (constrained) | argv[0] alias routes supported commands to the durable Go control plane; unsafe custom paths, blocking polling, forced refresh and Actions Secret sync are rejected. |
+| PR #21 pending GitHub App Device Flow migration | REIMPLEMENTED (constrained) | Only validated pending App Device Flow state is migrated; unsupported OAuth/custom/expired state is preserved. |
+| GitHub App grant revocation | IMPLEMENTED / MOCK-TESTED | CLI + LuCI confirmation path; private client-secret file, one non-redirecting API request, local credentials removed only after confirmed HTTP 204. Live owner-authorized revoke is BLOCKED. |
+| Legacy Actions Secret refresh | INTENTIONALLY_RETIRED | Refreshed App credentials remain local; no automatic secret upload. |
+| Rotation UCI file protection | IMPLEMENTED / REGRESSION-TESTED | Package builder and standalone installer enforce mode 0600; current-head Go/Runner gates are green. |
+| Release-builder provisioning assets | IMPLEMENTED / REGRESSION-TESTED | Builder and SDK Makefile parity checked; current package matrix is still running/queued. |
+| System-QEMU OpenWrt install gate | IMPLEMENTED / CI-PENDING | QEMU test is in x86_64 build job; no successful system boot/install result yet. |
+| Router-side authenticated session client/data plane | MISSING | No permitted endpoint adapter, durable session/replay client integration or real TCP/UDP/DNS forwarding. |
+
+Exact-head CI at `6363c478fa905f9b04dc62a8679629a7da0a3dd5`: Go [50486284828](https://github.com/ysa-py/zirgozar/actions/runs/50486284828), Runner [50486284779](https://github.com/ysa-py/zirgozar/actions/runs/50486284779) and CodeQL [50486284773](https://github.com/ysa-py/zirgozar/actions/runs/50486284773) are SUCCESS; fuzz [50486284765](https://github.com/ysa-py/zirgozar/actions/runs/50486284765) and coverage [50486284749](https://github.com/ysa-py/zirgozar/actions/runs/50486284749) are IN_PROGRESS; package PR run [50486284764](https://github.com/ysa-py/zirgozar/actions/runs/50486284764) is QUEUED and package push run [50486281095](https://github.com/ysa-py/zirgozar/actions/runs/50486281095) is IN_PROGRESS; Rust PR run [50486284739](https://github.com/ysa-py/zirgozar/actions/runs/50486284739) is QUEUED and push run [50486281143](https://github.com/ysa-py/zirgozar/actions/runs/50486281143) is IN_PROGRESS.
+
+PR #21 parity remains PARTIAL. The API multi-path capability is restored, but the permitted router-side traffic data plane is absent. Live GitHub consent, System-QEMU boot/install and physical-router/network validation are still blocked or untested. Release remains NOT_PRODUCTION_READY.

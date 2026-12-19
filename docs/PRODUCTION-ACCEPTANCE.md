@@ -132,3 +132,30 @@ Exact source head: `da9116653673f673642e1b10cf7406987ee596da`. The following sev
 | Physical Gale/IPQ4019 router and WAN | no physical device/network session | NOT_TESTED |
 
 **Release decision: `NOT_PRODUCTION_READY`.** No package build or mock API response is proof of a functioning VPN.
+
+---
+
+## Latest authoritative engineering snapshot — 2026-12-19 (HEAD 6363c478)
+
+Exact source HEAD: `6363c478fa905f9b04dc62a8679629a7da0a3dd5`; PR #23 remains OPEN / unmerged.
+- PR #22 ancestry: 133 ahead / 0 behind (PR #22 HEAD is merge base).
+- PR #21 ancestry comparison: 139 ahead / 30 behind (merge base: `master`).
+- Go helper gates: SUCCESS [50486284828](https://github.com/ysa-py/zirgozar/actions/runs/50486284828).
+- GitHub Tunnel runner tests: SUCCESS [50486284779](https://github.com/ysa-py/zirgozar/actions/runs/50486284779).
+- CodeQL: SUCCESS [50486284773](https://github.com/ysa-py/zirgozar/actions/runs/50486284773).
+- Parser fuzzing and coverage: IN_PROGRESS [50486284765](https://github.com/ysa-py/zirgozar/actions/runs/50486284765), [50486284749](https://github.com/ysa-py/zirgozar/actions/runs/50486284749).
+- Build/release: PR run QUEUED [50486284764](https://github.com/ysa-py/zirgozar/actions/runs/50486284764); push run IN_PROGRESS [50486281095](https://github.com/ysa-py/zirgozar/actions/runs/50486281095).
+- Rust matrix: PR run QUEUED [50486284739](https://github.com/ysa-py/zirgozar/actions/runs/50486284739); push run IN_PROGRESS [50486281143](https://github.com/ysa-py/zirgozar/actions/runs/50486281143).
+
+The release package staging now mirrors the SDK Makefile for provisioner/init/alias/workflow/JS assets and Go license files; post-install enables/starts the provisioning worker. The GitHub rotation UCI configuration is protected at mode 0600 in both package and standalone installer paths, with regression checks. The System-QEMU x86_64 gate is implemented but has not yet completed; no OpenWrt system install result is claimed.
+
+| Gate | Exact-head status |
+|---|---|
+| API multipath transport | IMPLEMENTED / UNIT_TESTED; live OpenWrt interface binding NOT_TESTED |
+| GitHub App live owner consent/provision/revoke | BLOCKED |
+| Router-side permitted session client and actual traffic forwarding | MISSING |
+| System-QEMU OpenWrt boot/install and rpcd health | CI_PENDING / NOT_TESTED |
+| Physical Gale/IPQ4019 router and WAN | NOT_TESTED |
+| Real IPv4/IPv6, DNS and tunnel leak/failover probes | NOT_TESTED |
+
+**Release decision: NOT_PRODUCTION_READY.** CI success for Go/Runner/CodeQL is not evidence of a complete VPN or physical-router acceptance.

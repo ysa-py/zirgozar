@@ -3,16 +3,16 @@
 Updated: 2026-12-19 (live GitHub API evidence)  
 Repository: `ysa-py/zirgozar`  
 Development branch: `fix/zirgozar-pr22-production-completion`  
-Latest source head: `ab74f960d32e52e00288a068ef3722c075ddc581`  
+Latest source head: `6363c478fa905f9b04dc62a8679629a7da0a3dd5`  
 PR #23: OPEN / unmerged; base `master`
 
 ## Ancestry and preservation
 
 | Comparison | Ahead | Behind | Merge base |
 |---|---:|---:|---|
-| PR #22 → PR #23 | 116 | 0 | PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` |
-| PR #21 → PR #23 | 122 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
-| `master` → PR #23 | 122 | 0 | `master` |
+| PR #22 → PR #23 | 133 | 0 | PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` |
+| PR #21 → PR #23 | 139 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
+| `master` → PR #23 | 139 | 0 | `master` |
 
 PR #22 ancestry remains intact. PR #21 is divergent; its feature parity must be judged by behavior and tests, not commit ancestry. PR #21, #22 and #23 remain open/unmerged. No PR was merged or closed, `master` was not changed, no branch was deleted, and no force-push was performed.
 
@@ -64,3 +64,40 @@ Historical evidence is kept separate:
 **NOT_PRODUCTION_READY**
 
 Green CI, when obtained, will not substitute for the missing router-side data plane, real permitted provider, real-network leak/failover tests or physical-device acceptance.
+
+## Latest authoritative engineering snapshot — 2026-12-19 (HEAD 6363c478)
+
+This section supersedes earlier status snapshots in this file. Live GitHub API evidence at this exact head:
+- PR #21: OPEN / unmerged, head `28ef3343c1b00d970782229181a1633b6d1ef92d`.
+- PR #22: OPEN / unmerged, head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #23: OPEN / unmerged, head `6363c478fa905f9b04dc62a8679629a7da0a3dd5`, branch `fix/zirgozar-pr22-production-completion`, base `master`.
+- PR #22 ancestry: 133 ahead / 0 behind; merge base is PR #22 head.
+- PR #21 comparison: 139 ahead / 30 behind; merge base is `master`.
+- `master` comparison: 139 ahead / 0 behind.
+- No PR merge/closure, branch deletion, force-push or direct `master` update occurred.
+
+Exact-head PR CI:
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50486284828](https://github.com/ysa-py/zirgozar/actions/runs/50486284828) | SUCCESS |
+| GitHub Tunnel runner tests | [50486284779](https://github.com/ysa-py/zirgozar/actions/runs/50486284779) | SUCCESS |
+| CodeQL | [50486284773](https://github.com/ysa-py/zirgozar/actions/runs/50486284773) | SUCCESS |
+| Parser fuzzing | [50486284765](https://github.com/ysa-py/zirgozar/actions/runs/50486284765) | IN_PROGRESS |
+| Test coverage | [50486284749](https://github.com/ysa-py/zirgozar/actions/runs/50486284749) | IN_PROGRESS |
+| Build and release packages (PR event) | [50486284764](https://github.com/ysa-py/zirgozar/actions/runs/50486284764) | QUEUED |
+| Build and release packages (push event) | [50486281095](https://github.com/ysa-py/zirgozar/actions/runs/50486281095) | IN_PROGRESS |
+| Optional Rust brain gates (PR event) | [50486284739](https://github.com/ysa-py/zirgozar/actions/runs/50486284739) | QUEUED |
+| Optional Rust brain gates (push event) | [50486281143](https://github.com/ysa-py/zirgozar/actions/runs/50486281143) | IN_PROGRESS |
+
+The exact-head results above are the only results counted for `6363c478fa905f9b04dc62a8679629a7da0a3dd5`; green results from an older head are not transferred. The package matrix has not yet finished, so the newly added System-QEMU gate has not yet been reported as run or passed.
+
+Recent package/QEMU changes on this branch:
+- Release staging now includes the provisioner init, the legacy argv[0] alias, managed workflow and JS rotator helper, and both vendored Go dependency licenses.
+- Release post-install enables/starts the provisioning worker, matching the OpenWrt Makefile path.
+- Rotation UCI configuration is staged with mode `0600`, matching OpenWrt `INSTALL_CONF`; the standalone installer also enforces mode `0600` after UCI commit. Regression tests deliberately start from mode `0644` and verify correction.
+- Package tests call the release staging function with fixture binaries and verify these files, modes and startup commands.
+- The x86_64 System-QEMU gate boots official checksum-pinned OpenWrt 25.12.6, configures guest networking before fetching its smoke script, installs the just-built APK, checks service/config/license modes, runs the compatibility alias and calls the live rpcd/ubus health method. This gate is still pending CI execution.
+
+The multi-path manager is present in `tools/gtcrypto/connectivity.go` and is used by GitHub REST/OAuth transport. It is not a user-traffic VPN data plane. Real router interface binding remains NOT_TESTED.
+
+Remaining release blockers: the permitted router-side authenticated session client and traffic data plane are MISSING; live owner-authorized GitHub App operations are BLOCKED; system-QEMU acceptance is pending; physical Gale/IPQ4019 and real-WAN validation are NOT_TESTED. Release remains `NOT_PRODUCTION_READY`.
