@@ -17,6 +17,8 @@ run_connect() (
  . "$RIG/lib/zgz-common.sh"
  kind="$1"; family="$2"
  MODE='test'; STATE="$RIG/run/$kind-$family"; DEV="zgz${kind}t"; TABLE=19015
+ # Shared helpers sourced below consume these test-scoped settings indirectly.
+ : "$MODE" "$DEV" "$TABLE"
  mkdir -p "$STATE"
  NODE="$STATE/node.json"
  printf '{"type":"l2tp","server":"vpn.example","port":1701,"username":"u","password":"p","mtu":1400,"ipsec":false}' > "$NODE"
