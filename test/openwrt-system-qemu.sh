@@ -141,7 +141,9 @@ if ! ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json; then
 	exit 1
 fi
 cat /tmp/zirgozar-ubus-health.json
-grep -q '"ok":true' /tmp/zirgozar-ubus-health.json
+HEALTH_JSON="$(cat /tmp/zirgozar-ubus-health.json)"
+EXPECTED_VERSION="$(cat /etc/zirgozar/version)"
+ucode -e 'let v=json(ARGV[0]); exit(type(v)=="object" && v.ok==true && v.version==ARGV[1] ? 0 : 1);' "$HEALTH_JSON" "$EXPECTED_VERSION"
 echo "PASS: zgz-rpc ensure registered luci.zirgozar and returned a live ubus health response"
 
 echo "OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS"

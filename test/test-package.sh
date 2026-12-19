@@ -193,6 +193,7 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq "test -x /usr/libexec/zgz-rpc" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& ! grep -Fq "/etc/init.d/rpcd reload" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "supported zgz-rpc recovery helper" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "v.ok==true && v.version==ARGV[1]" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
 	ok "the x86_64 build boots the checksum-pinned OpenWrt image, installs the APK and checks secure UCI permissions"
