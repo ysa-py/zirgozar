@@ -230,7 +230,7 @@ expect {
 
 # Configure networking only after OpenWrt's NIC driver and netifd have
 # produced the bridge. The root console becomes available earlier than that.
-send -- "NETDEV=''; attempt=0; while [ \$attempt -lt 60 ]; do if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; break; fi; attempt=\$((attempt + 1)); sleep 1; done; if [ x\$NETDEV = x ] && ip link show dev eth0 >/dev/null 2>&1; then NETDEV=eth0; fi; if [ x\$NETDEV != x ]; then ip link set dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV && ip route replace default via 10.0.2.2 dev \$NETDEV && printf 'nameserver 10.0.2.3\\n' > /tmp/zirgozar-resolv.conf && ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf; else false; fi; echo QEMU_NETWORK_READY=\$?\r"
+send -- "NETDEV=''; attempt=0; while ! ip link show dev br-lan >/dev/null 2>&1; do attempt=\$((attempt + 1)); test \$attempt -lt 60 || break; sleep 1; done; if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; else NETDEV=eth0; fi; ip link set dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV && ip route replace default via 10.0.2.2 dev \$NETDEV && printf 'nameserver 10.0.2.3\\n' > /tmp/zirgozar-resolv.conf && ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf; echo QEMU_NETWORK_READY=\$?\r"
 expect {
 	-re {QEMU_NETWORK_READY=0} {}
 	-re {QEMU_NETWORK_READY=[1-9][0-9]*} {
