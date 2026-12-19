@@ -76,7 +76,28 @@ See MIGRATION.md and docs/PR21-PR23-FEATURE-PARITY.md. The implementation import
 
 App access/refresh tokens are stored in private local state and mirrored to a local mode-restricted token file for compatibility with local tooling. They are never returned to the LuCI browser, put in process arguments or written to public workflow output. The current App flow does not upload refreshed tokens into the GT_TOKENS_JSON Actions secret. Existing PAT-mode secrets are not overwritten automatically.
 
-Local Disconnect deletes the local account state. It does not revoke the authorization at GitHub. The owner must use GitHub's authorized applications/security settings to revoke the App grant.
+Local `disconnect LABEL` deletes local account state only; it does not revoke the grant at GitHub.
+
+For an owner-authorized GitHub App grant revocation, the separate `github revoke LABEL` command is available in `zgz-gt-crypto`. Device Flow and normal provisioning still need only the public Client ID; the App client secret is needed only for this explicit revoke operation. The command reads the secret from a private regular file (default `/etc/zirgozar/github-app-client-secret`, mode `0600`, owned by the service user/root). The path can be overridden with `GT_GITHUB_APP_CLIENT_SECRET_FILE`. It never accepts the secret through UCI, command-line arguments, workflow secrets or LuCI forms.
+
+Create the file without placing the secret in shell history or argv:
+
+```sh
+install -d -m 0700 /etc/zirgozar
+umask 077
+printf 'GitHub App client secret (input hidden): ' >&2
+IFS= read -r -s ZGZ_APP_SECRET
+printf '\\n' >&2
+printf '%s' "$ZGZ_APP_SECRET" > /etc/zirgozar/github-app-client-secret
+unset ZGZ_APP_SECRET
+chmod 0600 /etc/zirgozar/github-app-client-secret
+```
+
+Then run `zgz-gt-crypto github revoke LABEL` as the account owner/operator. The command requires a stored GitHub App account with a verified numeric account ID and matching configured Client ID. It refuses PAT accounts, duplicate local labels for the same App/account identity, missing or unsafe secret files, and non-matching Client IDs. It makes one HTTPS DELETE to GitHub's App grant-revocation API and does not follow redirects or automatically retry an ambiguous result. Only a confirmed HTTP 204 causes local account/token cleanup; if GitHub rejects the request or the outcome is ambiguous, local state is retained.
+
+**Important:** this endpoint revokes the App grant for that GitHub user/App combination (including its user access/refresh tokens), not merely the selected local label. Other local labels for the same identity are therefore detected and block the operation until reconciled. The client secret is not needed for login, refresh or ordinary provisioning. Keep it out of UCI, LuCI, GitHub Actions, logs and support tickets. See [GitHub's authorization grant revocation API](https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-authorization-grant).
+
+If this optional client-secret file is not provisioned, use GitHub account settings for owner-mediated revocation. Local `disconnect` remains available without the secret.
 
 ## Verification status
 

@@ -86,7 +86,26 @@
 
 ## ۷. ذخیره، قطع ارتباط و ابطال دسترسی
 
-توکن‌های محلی باید فقط در فایل‌های خصوصی با مجوز محدود ذخیره شوند و نباید در آرگومان فرایند، خروجی workflow یا لاگ چاپ شوند. عملیات Disconnect وضعیت و اعتبارنامهٔ محلی را حذف می‌کند؛ این عملیات به‌تنهایی مجوز GitHub App را از حساب GitHub ابطال نمی‌کند. برای revoke واقعی باید از تنظیمات امنیتی/برنامه‌های مجاز حساب GitHub استفاده کنید.
+توکن‌های محلی باید فقط در فایل‌های خصوصی با مجوز محدود ذخیره شوند و نباید در آرگومان فرایند، خروجی workflow یا لاگ چاپ شوند. عملیات `disconnect LABEL` فقط وضعیت و اعتبارنامهٔ محلی را حذف می‌کند و مجوز GitHub App را از GitHub ابطال نمی‌کند.
+
+برای ابطال واقعی grant، فرمان جداگانهٔ `zgz-gt-crypto github revoke LABEL` اضافه شده است. Device Flow و Provisioning عادی فقط Client ID عمومی می‌خواهند؛ Client Secret فقط برای همین عملیات صریح revoke لازم است. فایل Secret به‌صورت پیش‌فرض باید در مسیر `/etc/zirgozar/github-app-client-secret` با مالک root و مجوز `0600` قرار بگیرد. مسیر جایگزین از متغیر `GT_GITHUB_APP_CLIENT_SECRET_FILE` تعیین می‌شود. Secret را در UCI، LuCI، آرگومان command، GitHub Actions یا لاگ قرار ندهید.
+
+فایل را بدون قرار دادن Secret در history یا آرگومان فرایند بسازید:
+
+```sh
+install -d -m 0700 /etc/zirgozar
+umask 077
+printf 'GitHub App client secret (input hidden): ' >&2
+IFS= read -r -s ZGZ_APP_SECRET
+printf '\\n' >&2
+printf '%s' "$ZGZ_APP_SECRET" > /etc/zirgozar/github-app-client-secret
+unset ZGZ_APP_SECRET
+chmod 0600 /etc/zirgozar/github-app-client-secret
+```
+
+سپس فرمان `zgz-gt-crypto github revoke LABEL` را با دسترسی مالک/مدیر حساب اجرا کنید. حساب باید GitHub App باشد، شناسهٔ عددی آن ثبت شده باشد و Client ID ذخیره‌شده با Client ID پیکربندی‌شده برابر باشد. فرمان برای PAT، Secret ناامن/مفقود، شناسهٔ نامنطبق یا چند label محلی برای یک هویت یکسان اجرا نمی‌شود. درخواست HTTPS فقط یک‌بار ارسال می‌شود و Redirect یا retry خودکار ندارد. فقط پاسخ قطعی HTTP 204 باعث حذف توکن و state محلی می‌شود؛ در صورت رد درخواست یا نتیجهٔ مبهم شبکه، state محلی حفظ می‌شود.
+
+**توجه:** endpoint ابطال، grant همان GitHub App برای آن حساب را لغو می‌کند و ممکن است همهٔ توکن‌های کاربر برای همان App را باطل کند، نه فقط label انتخاب‌شده را. به همین دلیل وجود labelهای تکراری برای همان Account ID پیش از ارسال درخواست بررسی و باعث توقف عملیات می‌شود. اگر فایل Secret را آماده نکرده‌اید، از تنظیمات امنیتی حساب GitHub برای revoke توسط مالک استفاده کنید.
 
 ## ۸. محدودیت‌های تأیید
 

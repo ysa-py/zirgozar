@@ -22,14 +22,14 @@ type ProvisionConfig struct {
 	ClientSecretFile  string `json:"-"`
 	ClientID          string `json:"client_id"`
 	AutoProvision     bool   `json:"auto_provision"`
-	Repo          string `json:"repo"`
-	Branch        string `json:"branch"`
-	Private       bool   `json:"private"`
-	Visibility    string `json:"visibility,omitempty"`
-	Rotate        bool   `json:"rotate"`
-	Proxy         string `json:"proxy,omitempty"`
-	Interface     string `json:"interface,omitempty"`
-	Timeout       int    `json:"timeout"`
+	Repo              string `json:"repo"`
+	Branch            string `json:"branch"`
+	Private           bool   `json:"private"`
+	Visibility        string `json:"visibility,omitempty"`
+	Rotate            bool   `json:"rotate"`
+	Proxy             string `json:"proxy,omitempty"`
+	Interface         string `json:"interface,omitempty"`
+	Timeout           int    `json:"timeout"`
 }
 
 type Account struct {

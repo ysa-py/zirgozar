@@ -387,6 +387,7 @@ func (c *GitHubClient) RevokeAppGrant(ctx context.Context, clientID, clientSecre
 	}
 	defer response.Body.Close()
 	limited, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	tooLarge := len(limited) > 64*1024
 	wipe(limited)
 	if c.paths != nil && pathName != "" {
 		if readErr != nil {
@@ -395,7 +396,7 @@ func (c *GitHubClient) RevokeAppGrant(ctx context.Context, clientID, clientSecre
 			c.paths.Record(pathName, nil, elapsed, response.StatusCode)
 		}
 	}
-	if readErr != nil {
+	if readErr != nil || tooLarge {
 		return &GitHubError{Code: "invalid_github_response", Operation: "revoke"}
 	}
 	if response.StatusCode == http.StatusNoContent {
