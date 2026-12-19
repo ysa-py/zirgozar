@@ -43,7 +43,7 @@ IMAGES = {
 # Official release images may boot with the default hostname "(none)" until
 # UCI system configuration is applied. Match the root shell independently of
 # the hostname so the serial harness does not wait forever for "OpenWrt".
-PROMPT = re.compile(r"root@[^:\\r\\n]+:[^\\r\\n]*# ?")
+PROMPT = re.compile(r"root@[^\r\n]*# ?")
 def log(message: str) -> None:
     print(message, flush=True)
 
@@ -424,7 +424,7 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     except Exception as error:
         log(f"OPENWRT QEMU INTEGRATION TEST FAILED: {error}")
-        raise SystemExit(1)
+        raise SystemExit(1) from error
