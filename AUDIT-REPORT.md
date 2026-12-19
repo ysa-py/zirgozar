@@ -23,8 +23,8 @@ IDs are stable. Severity applies to the code paths examined, not a deployed rout
 |---|---|---|---|---|---|
 | GT-001 | `contrib/github-tunnel-proxy/test/backend-luci.test.mjs:633-635` | Medium: exact post-process timestamp compared to stored second | CI flake on second boundary | `Date.now()` bounds before/after; reproduced mismatch `1797346810` vs `1797346811`, then 100 patched iterations passed; full npm passed. | Closed locally; no remote rerun |
 | GT-002 | `package/zirgozar/files/luci.zirgozar:2234-2270` | High: local token save disconnected from GitHub provisioning | Stored token previously looked connected | Go GitHub App device flow, queue, detached procd worker, RPC/UI `github-*` methods, explicit identity, file/secret/variable/workflow/run verification. Node and Go mocked end-to-end tests. | Closed for mocked flows; real consent/API untested |
-| GT-003 | `package/zirgozar/files/luci.zirgozar:2238-2254`; `contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh:246-270` | High: predictable token temp and incomplete symlink validation; legacy shell credential fallback | Token overwrite/traversal or credential process-argument exposure | Exclusive temp writes, `0600` token and private directories, ancestor ownership/mode/no-symlink checks, per-label locks and secure Go state; shell `git -c` legacy fallback retained on older Git and explicitly documented as a residual risk. | Partly closed: new router path hardened; legacy workstation fallback still possible on Git < 2.31 |
-| GT-004 | `contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh:282-320,408-440` | High: broad Git staging, identity by login, errors treated as missing | Existing files could be staged, wrong account deduplication, misleading failures | New Go provisioning uses Contents API for only two managed paths; conditional SHA, GitHub account ID deduplication, classified 403/404/422, fallback branch logic and existing-content checks. Legacy standalone workstation script remains unchanged except adjacent hardening; it is not called by the router. | Closed for router API path; legacy script remains a separate opt-in tool |
+| GT-003 | `contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh:296-349`; regression tests in `contrib/github-tunnel-proxy/test/rotate-hardening.test.mjs` | High: legacy credential exposure through `git -c http.extraheader` on older Git | Git argv/process-list exposure | Git must successfully support `GIT_CONFIG_COUNT`; older Git fails before clone/push. Authorization is supplied only through temporary Git environment config. | FIXED IN SOURCE; latest Runner CI pending. No unsafe `-c` fallback remains. |
+| GT-004 | `contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh`; regression tests in `contrib/github-tunnel-proxy/test/rotate-hardening.test.mjs` | High: broad staging and blind overwrite of user-owned repository files | Unrelated files could be staged or managed paths could overwrite user work | Exact two-file allowlist, safe directory/symlink checks, non-identical existing target refusal, and only two explicit Git add paths. | FIXED IN SOURCE; latest Runner CI pending. |
 | GT-005 | `package/zirgozar/files/luci.zirgozar:2254-2266` | Medium: token presence represented success | Revoked/wrong-owner credentials could appear usable | Separate account and job states: stored, identity-verified, reauthorization, provisioned, run-verified; App revocation marks reauthorization; UI keeps statuses separate and explicitly states workflow verification is not tunnel health. Mocked invalid/revoked/expiry/duplicate-label tests. | Closed locally; live GitHub untested |
 | GT-006 | `package/zirgozar/files/luci.zirgozar:1571-1593` | Medium: immediate-PID-only timeout and predictable capture temp | RPC could wait on descendants or expose a race | Private `mktemp -d`, process-group `setsid` or `/proc` descendant fallback, TERM/KILL, exit 124, exit propagation and cleanup. Tests cover process descendants, no `setsid`, capture exit and doctor validation. | Closed locally; interrupt race untested |
 | GT-007 | `contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh:330-367` | High: no workflow postconditions | CLI exit misrepresented end-to-end health | Go checks managed workflow registration, secret existence, rotation variable when enabled, dispatch, run/job status and named managed step; handles 404-pending, failure and retry. Workflow explicitly uses built-in token, dry-run, no App-token validation or tunnel claim. | Closed for managed verification; live empty-repo behavior and actual tunnel not verified |
@@ -131,3 +131,31 @@ The standalone workstation propagator and its old Git credential behavior remain
 
 
 The source audit now also covers migration of in-progress Device Flow: only the version-1 private/public state pair explicitly marked as GitHub App Device Flow is eligible; canonical endpoints, pending status, identity/label match, user-code syntax, expiry and private file permissions are checked. The new job is read back before the old private device-code file is removed. OAuth App, custom endpoint/workflow, malformed and expired source states are preserved without conversion. Per-job auto-provision intent is stored alongside other queue options.
+
+---
+
+## Latest implementation audit — 2026-12-19
+
+Audited source head: `da9116653673f673642e1b10cf7406987ee596da`.
+
+| Finding | Current disposition | Evidence / limit |
+|---|---|---|
+| GT-003 legacy Git credential fallback | FIXED IN SOURCE | Requires `GIT_CONFIG_COUNT`; no credential-bearing Git argv fallback. Latest Runner CI pending. |
+| GT-004 broad staging and user-file overwrite | FIXED IN SOURCE | Two-file path allowlist, symlinked ancestor refusal, and refusal to overwrite a different existing managed target. Latest Runner CI pending. |
+| Remote GitHub App grant revocation | IMPLEMENTED / MOCK-TESTED | CLI + LuCI action; App client secret is read from private file, never browser/RPC/UCI/argv; single non-redirecting request; confirmed HTTP 204 required before local cleanup; duplicate App/account labels block revoke. Latest Go/Runner CI pending; live owner consent/secret not present. |
+| Refresh journal left behind by disconnect | FIXED IN SOURCE | Preflights and removes the account's `.refresh-pending` journal as part of the same locked disconnect cleanup. Regression tests cover confirmed revoke removal and rejected revoke preservation. Latest Go CI pending. |
+| Ambiguous remote revoke outcome | FAIL-CLOSED | A dropped response is `revocation_outcome_unknown`; no automatic replay and local credentials remain for reconciliation. Regression test added. Latest Go CI pending. |
+| Router-side tunnel data plane | MISSING | No complete permitted endpoint adapter, session fetcher, replay-safe client integration or TCP/UDP/DNS traffic forwarder. |
+
+### Latest source-head CI
+
+PR #23 latest head is `da9116653673f673642e1b10cf7406987ee596da`. The seven current-head workflows (Go, runner tests, package/build, CodeQL, Rust, fuzz and coverage) were queued when checked. No current-head CI pass is claimed.
+
+### Known failure/correction history
+
+- Go formatting gate failed at `34b82d...`; the four Go files were formatted in `445b96c...`.
+- Go gates then completed successfully on `445b96c...`.
+- Runner tests on `445b96c...` completed 121/125 with four newly added fake-Git test fixture/assertion failures. The tests now emulate the secure Git config probe and clone destination; the expected error regex was corrected in `abf0399...`. Latest Runner CI is pending.
+- These historical failures remain visible. No failing assertion was deleted or skipped to manufacture a pass.
+
+The final release status is **NOT_PRODUCTION_READY**.

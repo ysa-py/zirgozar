@@ -98,3 +98,37 @@ The package workflow has 30 successful jobs, including 27 architecture builds. T
 | Physical Gale/IPQ4019 router and WAN | No device/network session | NOT_TESTED |
 
 **Release decision remains `NOT_PRODUCTION_READY`.** Green CI is now confirmed for the current source/evidence commit, but mandatory production gates remain open. The missing data plane is an implementation blocker and cannot be resolved by additional documentation or a mock test.
+
+---
+
+## Latest acceptance snapshot — 2026-12-19
+
+Exact source head: `da9116653673f673642e1b10cf7406987ee596da`. The following seven PR workflows for this head were queued at the evidence check:
+
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50479421816](https://github.com/ysa-py/zirgozar/actions/runs/50479421816) | QUEUED |
+| GitHub Tunnel runner tests | [50479421810](https://github.com/ysa-py/zirgozar/actions/runs/50479421810) | QUEUED |
+| Build and release packages | [50479421923](https://github.com/ysa-py/zirgozar/actions/runs/50479421923) | QUEUED |
+| CodeQL | [50479421832](https://github.com/ysa-py/zirgozar/actions/runs/50479421832) | QUEUED |
+| Optional Rust brain gates | [50479421893](https://github.com/ysa-py/zirgozar/actions/runs/50479421893) | QUEUED |
+| Parser fuzzing | [50479421792](https://github.com/ysa-py/zirgozar/actions/runs/50479421792) | QUEUED |
+| Test coverage | [50479421914](https://github.com/ysa-py/zirgozar/actions/runs/50479421914) | QUEUED |
+
+| Gate | Latest implementation/evidence | Status |
+|---|---|---|
+| PR #22 ancestry | 117 ahead / 0 behind; PR #22 head is merge base | VERIFIED |
+| PR #21 semantic parity | Multi-path manager and constrained CLI compatibility present; Actions-secret refresh retired; some legacy aliases remain constrained | PARTIAL |
+| GitHub App grant revocation | CLI + LuCI action; private secret file, no UI secret transfer, one-shot API, HTTP 204 before local deletion, duplicate identity guard, unknown outcome retains local state | IMPLEMENTED / MOCK-TESTED; latest CI PENDING |
+| Legacy workstation credential safety (GT-003) | Git without working `GIT_CONFIG_COUNT` fails closed; no Authorization header in Git argv | IMPLEMENTED; latest Runner CI PENDING |
+| Legacy managed-file safety (GT-004) | two-path allowlist, symlink rejection, non-identical existing file refusal | IMPLEMENTED; latest Runner CI PENDING |
+| Go helper gates | Go formatting corrected; later refresh-journal cleanup change is on latest head | PENDING latest head |
+| Runner tests | fake Git fixtures and error regex corrected after 4 failures on `445b96c...` | PENDING latest head |
+| Rust/CodeQL/fuzz/coverage/package matrix | workflows were triggered on latest head | PENDING |
+| Live owner-authorized GitHub App operations | no owner consent or App secret available in this test evidence | BLOCKED |
+| Router-side session client/provider adapter | no complete session-fetch/data-plane implementation | MISSING |
+| Actual traffic forwarding and leak/failover evidence | no real network route/tunnel was tested | NOT_TESTED |
+| OpenWrt system-QEMU install/upgrade | no system image/QEMU lifecycle test completed | NOT_TESTED |
+| Physical Gale/IPQ4019 router and WAN | no physical device/network session | NOT_TESTED |
+
+**Release decision: `NOT_PRODUCTION_READY`.** No package build or mock API response is proof of a functioning VPN.

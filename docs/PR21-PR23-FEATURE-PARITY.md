@@ -144,3 +144,52 @@ The earlier snapshots and pending-CI notes above are historical records. The cur
 ### Current release conclusion
 
 PR #21 feature parity remains **PARTIAL**. PR #22 ancestry is preserved. Seven current-head CI workflows pass, but CI does not establish live GitHub owner authorization, remote revocation, a functioning tunnel, OpenWrt system-QEMU installation or physical-router operation. The release remains **NOT_PRODUCTION_READY**.
+
+---
+
+## Authoritative reconciliation at latest HEAD — 2026-12-19
+
+Latest PR #23 source HEAD: `da9116653673f673642e1b10cf7406987ee596da`.
+
+### Live ancestry
+
+| Comparison | Ahead | Behind | Merge base |
+|---|---:|---:|---|
+| PR #22 → PR #23 | 117 | 0 | PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` |
+| PR #21 → PR #23 | 123 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
+| `master` → PR #23 | 123 | 0 | `master` |
+
+### Updated parity classifications
+
+| Feature | Classification | Evidence / remaining qualification |
+|---|---|---|
+| PR #22 behavior/history | PRESERVED | Live ancestry compare confirms 117 ahead / 0 behind. |
+| PR #21 multi-path manager | REIMPLEMENTED | Source and regression tests exist; real router interface binding remains untested. |
+| PR #21 constrained legacy aliases | REIMPLEMENTED (CONSTRAINED) | Unsupported overrides, blocking polling, forced refresh and Actions Secret synchronization remain intentionally rejected. |
+| GitHub App pending Device Flow migration | REIMPLEMENTED (CONSTRAINED) | Only validated pending App Device Flow states are migrated; legacy OAuth/custom/expired states are not relabeled. |
+| Local disconnect | IMPLEMENTED | Removes local credential state; explicitly reports `remote_revoked=false`. |
+| Remote GitHub App grant revocation | IMPLEMENTED / MOCK-TESTED | `github revoke LABEL` reads App secret from private file, validates App/account identity, blocks duplicate local labels, makes one non-redirecting request and deletes local credentials only after HTTP 204. LuCI has a separate confirmation action. Latest CI is pending; live owner-authorized revoke is blocked until the owner provisions the secret. |
+| Legacy workstation Git credential exposure (GT-003) | FIXED IN SOURCE | No `git -c http.extraheader` fallback; unsupported Git fails closed before repository mutation. Latest runner CI pending. |
+| Legacy workstation broad staging/overwrite (GT-004) | FIXED IN SOURCE | Exact two-file staging allowlist, symlink checks, refusal to overwrite a different existing file. Latest runner CI pending. |
+| Legacy Actions-secret token sync | INTENTIONALLY RETIRED | Refreshed App credentials remain local; no App tokens are copied to Actions secrets. |
+| Router-side session client/data plane | MISSING | No permitted provider adapter, authenticated session fetch, client replay integration or complete traffic forwarding. |
+
+### Latest-head CI
+
+All seven PR workflows for `da9116653673f673642e1b10cf7406987ee596da` were queued at the evidence check and are not counted as passed:
+
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50479421816](https://github.com/ysa-py/zirgozar/actions/runs/50479421816) | QUEUED |
+| GitHub Tunnel runner tests | [50479421810](https://github.com/ysa-py/zirgozar/actions/runs/50479421810) | QUEUED |
+| Build and release packages | [50479421923](https://github.com/ysa-py/zirgozar/actions/runs/50479421923) | QUEUED |
+| CodeQL | [50479421832](https://github.com/ysa-py/zirgozar/actions/runs/50479421832) | QUEUED |
+| Optional Rust brain gates | [50479421893](https://github.com/ysa-py/zirgozar/actions/runs/50479421893) | QUEUED |
+| Parser fuzzing | [50479421792](https://github.com/ysa-py/zirgozar/actions/runs/50479421792) | QUEUED |
+| Test coverage | [50479421914](https://github.com/ysa-py/zirgozar/actions/runs/50479421914) | QUEUED |
+
+The Runner suite had 4 fixture/assertion failures on `445b96c...`; fake-Git behavior and error matching were corrected in later commits, but the latest rerun is still pending. The Go formatting failure on `34b82d...` was corrected in `445b96c...`; the latest Go source includes a later refresh-journal cleanup change and is pending its own run.
+
+### Conclusion
+
+PR #21 parity remains **PARTIAL**, not complete. PR #22 ancestry is preserved. Remote App grant revocation is implemented in code and covered by mock tests, but latest CI and live owner-authorized verification are pending. The permitted router-side data plane and real OpenWrt/network/hardware acceptance remain missing or untested. Release remains **NOT_PRODUCTION_READY**.
