@@ -268,3 +268,8 @@ Exact preceding failure:
 Correction:
 - Updated `test/test-package.sh` to require both release.yml invocations (25.12.6 APK + 24.10.8 IPK), both upload artifact names, both official image URLs and hash pins, the QEMU clock/network/console gates, the guest APK baseline + opkg path, 0600 + live ubus/RPC assertions, and the negative/positive signed APK scenario that explicitly omits `--allow-untrusted`.
 - No old acceptance dimension was deleted; assertions now target the new owning script.
+
+
+### Package guard follow-up — 2026-12-20
+
+A source-level assertion check against commit `a0224b84e02c1dc74455337a7510ffcabefe1ff8` found one test expectation whose text was still tied to the old standalone loop. The 60-attempt NIC wait is now embedded in the Expect command sent to the guest. The guard now checks that exact bounded condition (`test $attempt -lt 60 || break`) instead of requiring a line that no longer exists. No timing bound or runtime behavior was changed.
