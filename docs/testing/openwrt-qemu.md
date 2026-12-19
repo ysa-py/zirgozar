@@ -17,9 +17,13 @@ the router runtime.
 
 1. The official OpenWrt kernel boots the matching ext4 root filesystem and
    exposes its release identity on the serial console.
-2. The guest WAN can reach the OpenWrt HTTPS package infrastructure.
+2. The harness explicitly configures the second QEMU NIC (`eth1)) as
+   the isolated guest's DHCP WAN, verifies the expected SLIRP IPv4 address and
+   default gateway, and confirms HTTPS/DNS access to the OpenWrt package host.
 3. The built `zirgozar` and `luci-app-zirgozar` packages are copied into the
-   guest and installed with the release's native package manager.
+   guest under their original filenames and installed with the release's native
+   package manager. APK archives are passed as relative `./*.apk` file
+   constraints so apk-tools recognizes them as local archives.
 4. The main init script, GT crypto executable, LuCI RPC backend, default UCI
    files, LuCI view, menu entry, and RPC ACL are present after installation.
 5. The server configuration remains mode `0600` after package construction
