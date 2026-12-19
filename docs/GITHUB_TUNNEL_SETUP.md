@@ -87,7 +87,7 @@ install -d -m 0700 /etc/zirgozar
 umask 077
 printf 'GitHub App client secret (input hidden): ' >&2
 IFS= read -r -s ZGZ_APP_SECRET
-printf '\\n' >&2
+printf '\n' >&2
 printf '%s' "$ZGZ_APP_SECRET" > /etc/zirgozar/github-app-client-secret
 unset ZGZ_APP_SECRET
 chmod 0600 /etc/zirgozar/github-app-client-secret
@@ -110,4 +110,4 @@ See docs/PRODUCTION-ACCEPTANCE.md for the full gate matrix.
 
 The package installs `zgz-gt-provision` as an argv[0]-selected compatibility alias to the same `zgz-gt-crypto` executable. Supported legacy commands are `device-start`, `device-poll LABEL`, `provision`, `refresh LABEL`, `connectivity` and `version`. Device Flow and provisioning are durable queued jobs; per-job repository, token-directory, branch, visibility, rotation and public App client-ID options are stored for worker recovery. `provision` imports only an absolute-path private mode-0600 PAT file, retains the source and refuses to overwrite a different destination token. `refresh` operates on GitHub App local state only.
 
-The shim intentionally rejects `legacy_oauth_app` conversion, custom workflow/rotator/API/state paths, blocking polling, forced early refresh and `refresh --update-secret`. Refreshed GitHub App tokens are never copied into Actions secrets. Remote GitHub App authorization revocation is still a manual owner action in GitHub settings. This compatibility does not implement a router data plane; this repository still has no supported session-fetch client or end-to-end traffic forwarder.
+The shim intentionally rejects `legacy_oauth_app` conversion, custom workflow/rotator/API/state paths, blocking polling, forced early refresh and `refresh --update-secret`. Refreshed GitHub App tokens are never copied into Actions secrets. Remote GitHub App grant revocation is available through the explicit `zgz-gt-crypto github revoke LABEL` command and the LuCI confirmation action. It requires the owner's client-secret file on the router; when that file is not provisioned, the owner can still revoke through GitHub account settings. This compatibility does not implement a router data plane; this repository still has no supported session-fetch client or end-to-end traffic forwarder.
