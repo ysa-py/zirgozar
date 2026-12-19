@@ -94,6 +94,9 @@ test -x /usr/libexec/zirgozar/zgz-gt-crypto
 test -x /usr/libexec/zirgozar/zgz-gt-provision
 test -s /usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
 test -s /usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
+test -s /usr/share/doc/zirgozar/golang-x-crypto.LICENSE
+test -s /usr/share/doc/zirgozar/golang-x-sys.LICENSE
+test -L /etc/rc.d/S96zirgozar-gt-provision
 test -x /usr/libexec/rpcd/luci.zirgozar
 sh -n /etc/init.d/zirgozar
 sh -n /etc/init.d/zirgozar-gt-provision

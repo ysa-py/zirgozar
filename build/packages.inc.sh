@@ -131,6 +131,10 @@ stage_zgz() {
 	install -d "$i/usr/share/zirgozar/client-manager"
 	install -m 0644 "$f/client-manager/LICENSE" "$f/client-manager/NOTICE" "$i/usr/share/zirgozar/client-manager/"
 
+	install -d "$i/usr/share/doc/zirgozar"
+	install -m 0644 "$root/tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE" "$i/usr/share/doc/zirgozar/golang-x-crypto.LICENSE"
+	install -m 0644 "$root/tools/gtcrypto/vendor/golang.org/x/sys/LICENSE" "$i/usr/share/doc/zirgozar/golang-x-sys.LICENSE"
+
 	for s in $ZGZ_SCRIPTS; do
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
 	done
@@ -267,6 +271,8 @@ postinst_step 15 /etc/init.d/zirgozar-clients start
 postinst_step 15 /etc/init.d/zirgozar-led enable
 postinst_step 15 /etc/init.d/zirgozar-led restart
 postinst_step 15 /etc/init.d/zirgozar-server enable
+postinst_step 15 /etc/init.d/zirgozar-gt-provision enable
+postinst_step 15 /etc/init.d/zirgozar-gt-provision start
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 postinst_step 15 /etc/init.d/zirgozar-killswitch enable

@@ -119,11 +119,44 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 	&& grep -Fq '$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq '$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-provision' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq '$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml' "$ROOT/package/zirgozar/Makefile" \
-	&& grep -Fq '$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs' "$ROOT/package/zirgozar/Makefile"; then
+	&& grep -Fq '$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision enable' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision start' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq '/etc/init.d/zirgozar-gt-provision enable || true' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '/etc/init.d/zirgozar-gt-provision start || true' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq 'golang-x-crypto.LICENSE' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'golang-x-sys.LICENSE' "$ROOT/build/packages.inc.sh"; then
 	ok "builder and OpenWrt Makefile install identical GitHub provisioning assets"
 else
 	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"
 fi
+
+echo "== the release builder stages all GitHub provisioner assets and bundled licenses"
+(
+	_stage_root="$RIG/zirgozar-main-stage"
+	_fixture_bin="$RIG/zirgozar-bin-fixture"
+	mkdir -p "$_fixture_bin"
+	printf '#!/bin/sh\nexit 0\n' > "$_fixture_bin/zgz-amnezia"
+	printf '#!/bin/sh\nexit 0\n' > "$_fixture_bin/zgz-gt-crypto"
+	chmod 0755 "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto"
+	stage_zgz "$_stage_root" "$ROOT" "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto" || exit 1
+	for _file in \
+		etc/init.d/zirgozar-gt-provision \
+		etc/init.d/zirgozar-gt-rotate \
+		usr/libexec/zirgozar/zgz-gt-provision \
+		usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml \
+		usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs \
+		usr/share/doc/zirgozar/golang-x-crypto.LICENSE \
+		usr/share/doc/zirgozar/golang-x-sys.LICENSE; do
+		test -s "$_stage_root/zirgozar/$_file" || { echo "missing staged file: $_file"; exit 1; }
+	done
+	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-crypto.LICENSE"
+	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/sys/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-sys.LICENSE"
+	grep -Fq '/etc/init.d/zirgozar-gt-provision enable' "$_stage_root/zirgozar.postinst"
+	grep -Fq '/etc/init.d/zirgozar-gt-provision start' "$_stage_root/zirgozar.postinst"
+	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE' "$ROOT/package/zirgozar/Makefile"
+	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE' "$ROOT/package/zirgozar/Makefile"
+) && ok "release stage contains provisioner, alias, workflow, JS helper, Go licenses and starts the queue" || bad "release staging is missing a required GitHub provisioner file, license or startup command"
 
 echo "== the x86_64 package build includes a real OpenWrt System-QEMU install gate"
 if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$ROOT/.github/workflows/release.yml" \
