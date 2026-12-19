@@ -317,3 +317,17 @@ Exact preceding failure:
 - Run [50548993491](https://github.com/ysa-py/zirgozar/actions/runs/50548993491), commit `89fab4e1e47f70d313cc19f34fbcff0648756cef`, `Test package` remained 365/366 because the QEMU NIC-wait text assertion had two literal backslashes while the guest command has one.
 - The same run's live-smoke reporter saw an empty package-test outcome because `Test package` belongs to the separate `test` job. A `steps.*` context cannot read another job's step. The reporter now uses the declared upstream `needs.test.result` job outcome; the `package-tests` step ID remains useful inside its own job.
 - The NIC assertion now matches the exact one-backslash escaped shell variable in the Expect command. No functional check or timeout was removed.
+
+
+## GEO-001 audit-first milestone — 2026-12-20
+
+Comparison evidence:
+- PR #21 `zgz-geo` has optional `geoip_sha256`, `geosite_sha256`, `geo_sign_key`, `geoip_sig_url`, `geosite_sig_url`, checksum/signature verification, and offline `verify`.
+- PR #23 removed all of those functions and the corresponding UCI defaults; the remaining update gate validates only Xray parsing.
+- The regression is recorded as High severity in `AUDIT.md` before product changes. `PARITY.md` now records the geo integrity feature as a PR21 regression.
+- Backward compatibility requires empty opt-in defaults, not automatic enforcement with a missing public key. Once a key is configured, missing/invalid signature tooling or signature must fail closed.
+
+The same current-head CI failure [50549756372](https://github.com/ysa-py/zirgozar/actions/runs/50549756372) is retained as a failed run:
+- `gofmt` rejected a redundant blank line before `TestSaveAccountPrivateAndDurable` (one-line formatting-only fix required).
+- The live-list reporter is within the `test` job, not a downstream job. It must use `steps.package-tests.outcome`; `needs.test.result` is undefined from within the same job and returned empty.
+No QEMU test ran because the required test job failed.
