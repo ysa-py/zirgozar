@@ -1,15 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Package payload, permissions, executable helpers and live rpcd/ubus contract.
 set -eu
-
 test -s /etc/config/zirgozar
 test -s /etc/config/zirgozar_gt_rotate
 UCI_PERMS="$(ls -ld /etc/config/zirgozar_gt_rotate)"
 UCI_MODE="$(printf '%s\n' "$UCI_PERMS" | awk '{print $1}')"
 [ "$UCI_MODE" = "-rw-------" ]
-printf 'PASS: persistent UCI configuration is present and the rotation config is mode 0600\n'
-
+printf 'PASS: persistent UCI configuration is present and rotation config is mode 0600\n'
 test -x /etc/init.d/zirgozar
 test -x /etc/init.d/zirgozar-gt-provision
 test -x /etc/init.d/zirgozar-gt-rotate
@@ -26,13 +23,12 @@ sh -n /etc/init.d/zirgozar
 sh -n /etc/init.d/zirgozar-gt-provision
 sh -n /etc/init.d/zirgozar-gt-rotate
 sh -n /usr/libexec/rpcd/luci.zirgozar
-[ "$(uci -q get zirgozar.config.enabled)" = "0" ]
+[ "$(uci -q get zirgozar.config.enabled)" = 0 ]
 /usr/libexec/zirgozar/zgz-gt-provision version > /tmp/gt-provision-version.txt
 test -s /tmp/gt-provision-version.txt
 /usr/libexec/zirgozar/zgz-gt-crypto github status > /tmp/gt-github-status.json
 test -s /tmp/gt-github-status.json
 printf 'PASS: init scripts, provisioning alias, Go helper, licences and safe UCI defaults are installed\n'
-
 /usr/libexec/zgz-rpc ensure
 ubus list | grep -Fxq luci.zirgozar
 ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json

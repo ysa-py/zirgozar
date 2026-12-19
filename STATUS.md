@@ -188,3 +188,14 @@ Validation:
 - Exact-head CI for this change is pending; no earlier commit's status is transferred.
 - The SDK hash is pinned to the official 25.12.6 IPQ40xx/generic SDK release archive.
 - Local checkout and `git diff --stat` remain NOT RUN because the current environment cannot resolve github.com.
+
+
+## Dual-version OpenWrt QEMU harness milestone — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `e106232bc3fd28c1e380baeab2a8ed677408a40f`.
+
+- Reworked the existing `test/openwrt-system-qemu.sh` into one parameterized host runner. It selects official 25.12.6/APK or 24.10.8/IPK by explicit environment variables, verifies the official image SHA before boot, serves only the package built in this matrix job, and boots one x86_64 OpenWrt system guest.
+- Guest acceptance is sourced from `ci/openwrt-test/guest-test.sh`, executes allowlisted `custom/zgz-*.sh` scenarios, and returns a marked summary. A host collector extracts the guest text to `summary.txt` and rejects missing/multiple markers, missing terminal RESULT, or contradictory FAIL+PASS.
+- Added real runtime/package/RPC checks and signed APK negative/positive trust tests. 24.10 IPK path emits a narrow WARN because APK signing is not its package-manager contract.
+- QEMU serial and HTTP logs are retained under the job output directory for artifact upload.
+- No QEMU scenario has yet been run on this new source; result remains NOT RUN until exact-head Actions artifacts are retrieved.
