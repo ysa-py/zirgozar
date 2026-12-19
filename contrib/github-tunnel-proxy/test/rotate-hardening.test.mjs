@@ -947,7 +947,7 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
       env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
     });
     assert.equal(run.status, 1, run.stdout);
-    assert.match(run.stderr, /Git must support GIT_CONFIG_COUNT \\(Git 2\\.31 or newer\\); refusing token-bearing argv fallback/);
+    assert.match(run.stderr, /Git must support GIT_CONFIG_COUNT \(Git 2\.31 or newer\); refusing token-bearing argv fallback/);
     assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
     const gitLog = readFileSync(join(capture, "git.log"), "utf8");
     assert.match(gitLog, /config --get gt.rotate.probe/);
