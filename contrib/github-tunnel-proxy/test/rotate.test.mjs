@@ -400,6 +400,7 @@ case "$cmd" in
   commit)
     umask 077
     : > "$RIG_UCI_CONFIG"
+    chmod 0644 "$RIG_UCI_CONFIG"
     exit 0
     ;;
   *) exit 1 ;;
@@ -409,6 +410,9 @@ esac
     const workflow = join(dir, "workflow.yml");
     writeFileSync(helper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(workflow, "# fixture workflow\n");
+    const uciConfig = join(dir, "etc", "config", "zirgozar_gt_rotate");
+    mkdirSync(dirname(uciConfig), { recursive: true });
+    writeFileSync(uciConfig, "existing config\\n", { mode: 0o644 });
     let script = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
     script = script.replace(`[ "$(id -u)" = '0' ] || die 'must be run as root'`, "true")
       .replaceAll("/usr/libexec/zirgozar", join(dir, "lib"))
@@ -417,12 +421,10 @@ esac
       .replaceAll("/etc/zirgozar/gt-tokens", tokens)
       .replaceAll("/etc/zirgozar/gt", state)
       .replaceAll("/usr/share/zirgozar/github-tunnel", share)
+      .replaceAll("/etc/config/zirgozar_gt_rotate", uciConfig)
       .replaceAll("/sbin/procd", procd);
     const installer = join(dir, "installer.sh");
     writeFileSync(installer, script, { mode: 0o755 });
-    const uciConfig = join(dir, "etc", "config", "zirgozar_gt_rotate");
-    mkdirSync(dirname(uciConfig), { recursive: true });
-    writeFileSync(uciConfig, "existing config\\n", { mode: 0o644 });
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uci, RIG_UCI_CONFIG: uciConfig, RIG_INSTALL_LOG: log, GT_CRYPTO_BIN: helper, GT_WORKFLOW_SOURCE: workflow };
     const run = () => spawnSync("sh", [installer, source, "https://control.example.test"], { encoding: "utf8", env, timeout: 15_000 });
     const first = run();
