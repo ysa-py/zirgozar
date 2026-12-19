@@ -170,7 +170,10 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq "ip addr replace 10.0.2.15/24" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "ip route replace default via 10.0.2.2" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "nameserver 10.0.2.3" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "QEMU_NETWORK_READY=0" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "printf 'nameserver 10.0.2.3\\n'" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'QEMU_SMOKE_DONE=\$rc\r"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "could not configure OpenWrt guest networking before script download" "$ROOT/test/openwrt-system-qemu.sh"; then
 	ok "the x86_64 build boots the checksum-pinned OpenWrt 25.12.6 image and installs the built APK"
 else

@@ -204,7 +204,7 @@ expect {
 
 # Configure the guest network BEFORE fetching the smoke script. The same
 # idempotent setup is repeated inside the script to keep it self-verifying.
-send -- "ip link set dev eth0 up; if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; else NETDEV=eth0; fi; ip link set dev \\$NETDEV up && ip addr replace 10.0.2.15/24 dev \\$NETDEV && ip route replace default via 10.0.2.2 dev \\$NETDEV && printf 'nameserver 10.0.2.3\\\\n' > /tmp/zirgozar-resolv.conf && ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf; echo QEMU_NETWORK_READY=\\$?\\r"
+send -- "ip link set dev eth0 up; if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; else NETDEV=eth0; fi; ip link set dev \$NETDEV up && ip addr replace 10.0.2.15/24 dev \$NETDEV && ip route replace default via 10.0.2.2 dev \$NETDEV && printf 'nameserver 10.0.2.3\\n' > /tmp/zirgozar-resolv.conf && ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf; echo QEMU_NETWORK_READY=\$?\r"
 expect {
 	-re {QEMU_NETWORK_READY=0} {}
 	-re {QEMU_NETWORK_READY=[1-9][0-9]*} {
@@ -216,7 +216,7 @@ expect {
 		exit 1
 	}
 }
-send -- "uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:$env(HTTP_PORT)/guest-smoke.sh && sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; rc=\\$?; cat /tmp/guest-smoke.log; echo QEMU_SMOKE_DONE=\\$rc\\r"
+send -- "uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:$env(HTTP_PORT)/guest-smoke.sh && sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; rc=\$?; cat /tmp/guest-smoke.log; echo QEMU_SMOKE_DONE=\$rc\r"
 expect {
 	-re {QEMU_SMOKE_DONE=0} {}
 	-re {QEMU_SMOKE_DONE=[1-9][0-9]*} {
