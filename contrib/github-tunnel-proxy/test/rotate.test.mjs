@@ -64,10 +64,12 @@ test("rotation: control-plane agent key never appears in argv and clear-text rem
     const bin = join(dir, "bin");
     const argsFile = join(dir, "curl.args");
     const stdinFile = join(dir, "curl.stdin");
+    const envFile = join(dir, "curl.env");
     mkdirSync(bin, { recursive: true });
     const fakeCurl = join(bin, "curl");
     writeFileSync(fakeCurl, `#!/bin/sh
 printf '%s\\n' "$@" > "$RIG_CURL_ARGS"
+env > "$RIG_CURL_ENV"
 cat > "$RIG_CURL_STDIN"
 printf '{"ok":true}\\n'
 `, { mode: 0o755 });
@@ -91,6 +93,7 @@ http_post /api/rotation/claim '{"idempotencyKey":"test"}'
         GT_AGENT_KEY: secret,
         RIG_CURL_ARGS: argsFile,
         RIG_CURL_STDIN: stdinFile,
+        RIG_CURL_ENV: envFile,
       },
       timeout: 5000,
     });
@@ -99,17 +102,20 @@ http_post /api/rotation/claim '{"idempotencyKey":"test"}'
     assert.equal(remote.status, 0, remote.stderr);
     const argv = readFileSync(argsFile, "utf8");
     assert.doesNotMatch(argv, /unit-test-agent-shared-key/, "shared key must not be visible in curl argv");
+    assert.doesNotMatch(readFileSync(envFile, "utf8"), /GT_AGENT_KEY=unit-test-agent-shared-key/, "shared key must not be exported to child environments");
     assert.match(argv, /-H\n@-\n/, "curl must read the auth header from stdin");
     assert.equal(readFileSync(stdinFile, "utf8"), "x-gt-key: unit-test-agent-shared-key\n");
 
     rmSync(argsFile, { force: true });
     rmSync(stdinFile, { force: true });
+    rmSync(envFile, { force: true });
     const loopback = run("http://127.0.0.1:3000");
     assert.equal(loopback.status, 0, loopback.stderr);
     assert.ok(existsSync(argsFile), "loopback HTTP must remain available for a local control plane");
 
     rmSync(argsFile, { force: true });
     rmSync(stdinFile, { force: true });
+    rmSync(envFile, { force: true });
     const clearRemote = run("http://192.168.1.10:3000");
     assert.equal(clearRemote.status, 2, "remote clear-text HTTP must fail closed");
     assert.match(clearRemote.stderr, /refusing insecure or malformed control_url/);

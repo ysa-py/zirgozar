@@ -218,7 +218,12 @@ cfg() {
 
 load_config() {
 	GT_CONTROL_URL="$(cfg control_url "${GT_CONTROL_URL:-}" 'http://127.0.0.1:3000')"
-	GT_AGENT_KEY="$(cfg agent_key "${GT_AGENT_KEY:-}" '')"
+	# A key inherited from procd or a caller must not be inherited by curl.
+	unset _GT_AGENT_KEY_INTERNAL
+	_GT_AGENT_KEY_INTERNAL="$(cfg agent_key "${GT_AGENT_KEY:-}" '')"
+	unset GT_AGENT_KEY
+	GT_AGENT_KEY="$_GT_AGENT_KEY_INTERNAL"
+	unset _GT_AGENT_KEY_INTERNAL
 	GT_LABEL="$(cfg label "${GT_LABEL:-}" 'openwrt-router')"
 	GT_LEASE_TTL="$(num_or "$(cfg lease_ttl "${GT_LEASE_TTL:-}" '300')" 300 30 86400)"
 	GT_ROTATE_AFTER="$(num_or "$(cfg rotate_after "${GT_ROTATE_AFTER:-}" '600')" 600 1 2592000)"

@@ -170,8 +170,9 @@ ssh root@192.168.1.1 'sh /tmp/gt-rotate/install-gt-rotate.sh /tmp/gt-rotate http
 # one token per account, mode 0600; the file name is the account label
 ssh root@192.168.1.1 'umask 077; printf %s "<token>" > /etc/zirgozar/gt-tokens/gt-alpha'
 
-# shared secret (only needed when the control plane requires x-gt-key)
-ssh root@192.168.1.1 'uci set zirgozar_gt_rotate.rotation.agent_key=<secret> && uci commit zirgozar_gt_rotate && /etc/init.d/zirgozar-gt-rotate restart'
+# Set the shared key using a hidden prompt. It is sent through uci batch stdin,
+# not included in the ssh command line or any uci process argument.
+ssh -t root@192.168.1.1 'printf "Shared key (hidden): " >&2; IFS= read -r -s GT_AGENT_KEY; printf "\\n"; case "$GT_AGENT_KEY" in ""|*[!A-Za-z0-9_-]*) echo "use a non-empty alphanumeric/_/- key" >&2; exit 1 ;; esac; printf "set zirgozar_gt_rotate.rotation.agent_key=%s\\ncommit zirgozar_gt_rotate\\n" "$GT_AGENT_KEY" | uci batch; unset GT_AGENT_KEY; chmod 0600 /etc/config/zirgozar_gt_rotate; /etc/init.d/zirgozar-gt-rotate restart'
 
 # observe
 ssh root@192.168.1.1 'logread -f -e gt-rotate'
