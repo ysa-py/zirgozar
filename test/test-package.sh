@@ -126,6 +126,8 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 	&& grep -Fq '/etc/init.d/zirgozar-gt-provision start || true' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq 'golang-x-crypto.LICENSE' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'golang-x-sys.LICENSE' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq 'install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq '$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
 	ok "builder and OpenWrt Makefile install identical GitHub provisioning assets"
@@ -184,6 +186,8 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq 'NETDEV=br-lan' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'UCI_CONFIG_PERMS=$UCI_PERMS' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'unexpected GitHub rotation UCI mode:' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'UCI_MODE="$(ls -ld /etc/config/zirgozar_gt_rotate | awk' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_SMOKE_DONE=\$rc\r"' "$ROOT/test/openwrt-system-qemu.sh" \

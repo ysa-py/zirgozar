@@ -281,6 +281,10 @@ postinst_step 15 /etc/init.d/zirgozar-brain-recover enable
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 postinst_step 15 /usr/libexec/zgz-rules ks apply
+# uci commit during service startup may rewrite the file with the default 0644 mode.
+if [ -f /etc/config/zirgozar_gt_rotate ]; then
+	chmod 0600 /etc/config/zirgozar_gt_rotate || { echo 'zirgozar: could not secure GitHub rotation UCI config' >&2; exit 1; }
+fi
 exit 0
 EOF
 

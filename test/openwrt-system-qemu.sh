@@ -97,8 +97,10 @@ echo "PASS: installed the real Zirgozar APK and resolved its OpenWrt dependencie
 
 test -s /etc/config/zirgozar
 test -s /etc/config/zirgozar_gt_rotate
-UCI_MODE="$(ls -ld /etc/config/zirgozar_gt_rotate | awk '{print $1}')"
-[ "$UCI_MODE" = "-rw-------" ]
+UCI_PERMS="$(ls -ld /etc/config/zirgozar_gt_rotate)"
+UCI_MODE="$(printf '%s\n' "$UCI_PERMS" | awk '{print $1}')"
+echo "UCI_CONFIG_PERMS=$UCI_PERMS"
+[ "$UCI_MODE" = "-rw-------" ] || { echo "unexpected GitHub rotation UCI mode: $UCI_PERMS"; exit 1; }
 test -x /etc/init.d/zirgozar
 test -x /etc/init.d/zirgozar-gt-provision
 test -x /etc/init.d/zirgozar-gt-rotate

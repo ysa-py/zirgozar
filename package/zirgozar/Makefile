@@ -326,6 +326,10 @@ bounded 15 /usr/libexec/zgz-router schedule sync >/dev/null 2>&1 || true
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 /usr/libexec/zgz-rules ks apply >/dev/null 2>&1
+# uci commit during service startup may rewrite the file with the default 0644 mode.
+if [ -f /etc/config/zirgozar_gt_rotate ]; then
+	chmod 0600 /etc/config/zirgozar_gt_rotate || { echo 'zirgozar: could not secure GitHub rotation UCI config' >&2; exit 1; }
+fi
 rm -f /tmp/luci-indexcache* 2>/dev/null
 rm -rf /tmp/luci-modulecache 2>/dev/null
 # Static LuCI assets and caches do not require restarting the web server.
