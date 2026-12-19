@@ -928,7 +928,7 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
   ].join("\n"), { mode: 0o755 });
   writeFileSync(join(bin, "gh"), [
     "#!/bin/sh",
-    'printf \'%s\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
     'case "$1:$2" in',
     '  api:user) printf "acct-alpha\\n" ;;',
     '  api:-i) exit 0 ;;',
