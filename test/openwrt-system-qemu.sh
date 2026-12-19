@@ -103,6 +103,12 @@ GUEST
 chmod 0755 "$WEBROOT/guest-smoke.sh"
 
 HTTP_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1]); s.close()')"
+# Substitute the dynamically selected host port into the guest-side smoke script.
+sed -i "s/__HTTP_PORT__/$HTTP_PORT/g" "$WEBROOT/guest-smoke.sh"
+if grep -q '__HTTP_PORT__' "$WEBROOT/guest-smoke.sh"; then
+	echo "guest smoke script still contains an unresolved HTTP port placeholder" >&2
+	exit 1
+fi
 HTTP_LOG="$WORK_DIR/http.log"
 python3 -m http.server "$HTTP_PORT" --bind 0.0.0.0 --directory "$WEBROOT" >"$HTTP_LOG" 2>&1 &
 HTTP_PID=$!
