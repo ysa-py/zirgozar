@@ -153,6 +153,9 @@ done
 IMAGE_GZ="$WORK_DIR/openwrt.img.gz"
 DISK="$WORK_DIR/openwrt.img"
 QEMU_LOG="$WORK_DIR/qemu-serial.log"
+# The guest clock is not guaranteed to match the CI host; set it before HTTPS feeds.
+QEMU_NOW="$(date -u '+%Y-%m-%d %H:%M:%S')"
+[ -n "$QEMU_NOW" ] || { echo "could not read CI host UTC clock"; exit 1; }
 curl -fsSL --http1.1 --connect-timeout 20 --max-time 180 \
 	--retry 5 --retry-all-errors --retry-delay 5 \
 	-o "$IMAGE_GZ" "$OPENWRT_URL"
@@ -201,11 +204,6 @@ expect {
 		exit 1
 	}
 }
-
-# Set the guest clock from the CI host before HTTPS/APK feed verification.
-# OpenWrt x86 guests have no emulated RTC; the default epoch can invalidate TLS.
-QEMU_NOW="$(date -u '+%Y-%m-%d %H:%M:%S')"
-[ -n "$QEMU_NOW" ] || { echo "could not read CI host UTC clock"; exit 1; }
 
 # The guest has no RTC device: set valid UTC before any HTTPS/APK operation.
 send -- "date -u -s '$env(QEMU_NOW)' >/dev/null 2>&1; echo QEMU_CLOCK_READY=\$?\r"
