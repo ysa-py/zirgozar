@@ -177,6 +177,9 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq 'QEMU_NOW="$(date -u' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NOW="$QEMU_NOW"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "date -u -s '\$env(QEMU_NOW)'" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'NETDEV=br-lan' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_SMOKE_DONE=\$rc\r"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "could not configure OpenWrt guest networking before script download" "$ROOT/test/openwrt-system-qemu.sh"; then
