@@ -364,10 +364,13 @@ def main() -> int:
                 timeout=60,
             )
             guest_command(child, "apk update", timeout=240)
+            # apk-tools treats local archives as relative file
+            # constraints (./name.apk), not arbitrary absolute constraints.
             guest_command(
                 child,
-                f"apk add {shlex.quote(guest_main_package)} "
-                f"{shlex.quote(guest_luci_package)}",
+                "cd /tmp && apk add "
+                f"{shlex.quote('./' + args.main_package.name)} "
+                f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=360,
             )
             guest_command(
@@ -380,8 +383,9 @@ def main() -> int:
             guest_command(child, "opkg update", timeout=300)
             guest_command(
                 child,
-                f"opkg install {shlex.quote(guest_main_package)} "
-                f"{shlex.quote(guest_luci_package)}",
+                "cd /tmp && opkg install "
+                f"{shlex.quote('./' + args.main_package.name)} "
+                f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=360,
             )
             guest_command(
