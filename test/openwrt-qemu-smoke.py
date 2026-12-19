@@ -295,11 +295,32 @@ def main() -> int:
             )
         log("OpenWrt boot confirmed from the guest's own /etc/openwrt_release")
 
+        # The stock x86/64 rootfs is commonly configured with LAN only.
+        # The second QEMU user-mode NIC is eth1; explicitly create the WAN
+        # DHCP interface instead of assuming that "ifup wan" has a UCI target.
         guest_command(
             child,
-            "ifup wan 2>/dev/null || true; sleep 8; "
-            "ip -4 addr show; ip -4 route",
-            timeout=40,
+            "set -e; "
+            "uci -q get network.wan >/dev/null 2>&1 || uci set network.wan='interface'; "
+            "uci set network.wan.device='eth1'; "
+            "uci set network.wan.proto='dhcp'; "
+            "uci set network.wan.auto='1'; "
+            "uci commit network; "
+            "ifdown wan >/dev/null 2>&1 || true; "
+            "ifup wan",
+            timeout=60,
+        )
+        guest_command(
+            child,
+            "set -e; "
+            "for attempt in $(seq 1 30); do "
+            "ip -4 -o addr show dev eth1 | grep -q 'inet 10[.]0[.]2[.]' && break; "
+            "sleep 1; done; "
+            "ip -4 -o addr show dev eth1; "
+            "ip -4 route; "
+            "ip -4 -o addr show dev eth1 | grep -q 'inet 10[.]0[.]2[.]'; "
+            "ip -4 route show default | grep -q 'via 10[.]0[.]2[.]2'",
+            timeout=45,
         )
         # Exercise the guest's real WAN/DNS path before attempting repository
         # access. The package feeds must be reachable from inside OpenWrt.
@@ -316,13 +337,19 @@ def main() -> int:
         luci_url = (
             f"http://192.168.1.2:{asset_port}/{token}/{args.luci_package.name}"
         )
+        # Keep each package's real filename and extension. apk-tools
+        # identifies local APK archives from their .apk path; an extensionless
+        # temporary name is parsed as a package constraint instead.
+        guest_main_package = f"/tmp/{args.main_package.name}"
+        guest_luci_package = f"/tmp/{args.luci_package.name}"
         guest_command(
             child,
-            f"wget -T 30 -q -O /tmp/zirgozar-package "
+            f"wget -T 30 -q -O {shlex.quote(guest_main_package)} "
             f"{shlex.quote(main_url)} && "
-            f"wget -T 30 -q -O /tmp/zirgozar-luci-package "
+            f"wget -T 30 -q -O {shlex.quote(guest_luci_package)} "
             f"{shlex.quote(luci_url)} && "
-            "test -s /tmp/zirgozar-package && test -s /tmp/zirgozar-luci-package",
+            f"test -s {shlex.quote(guest_main_package)} && "
+            f"test -s {shlex.quote(guest_luci_package)}",
             timeout=90,
         )
 
@@ -339,7 +366,8 @@ def main() -> int:
             guest_command(child, "apk update", timeout=240)
             guest_command(
                 child,
-                "apk add /tmp/zirgozar-package /tmp/zirgozar-luci-package",
+                f"apk add {shlex.quote(guest_main_package)} "
+                f"{shlex.quote(guest_luci_package)}",
                 timeout=360,
             )
             guest_command(
@@ -352,7 +380,8 @@ def main() -> int:
             guest_command(child, "opkg update", timeout=300)
             guest_command(
                 child,
-                "opkg install /tmp/zirgozar-package /tmp/zirgozar-luci-package",
+                f"opkg install {shlex.quote(guest_main_package)} "
+                f"{shlex.quote(guest_luci_package)}",
                 timeout=360,
             )
             guest_command(
