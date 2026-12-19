@@ -76,10 +76,10 @@ func legacySetCommon(stateDir, tokenDir, repo, branch, visibility string, rotati
 		return errors.New("state and token directories must be absolute paths without dot-dot components")
 	}
 	for name, value := range map[string]string{
-		"GT_PROVISION_ROOT":      stateDir,
-		"GT_TOKEN_DIR":           tokenDir,
-		"GT_PROVISION_REPO":      repo,
-		"GT_PROVISION_BRANCH":    branch,
+		"GT_PROVISION_ROOT":       stateDir,
+		"GT_TOKEN_DIR":            tokenDir,
+		"GT_PROVISION_REPO":       repo,
+		"GT_PROVISION_BRANCH":     branch,
 		"GT_PROVISION_VISIBILITY": visibility,
 	} {
 		if err := legacySetEnv(name, value); err != nil {
@@ -280,7 +280,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		return errors.New("only an explicitly marked GitHub App Device Flow can be migrated; legacy OAuth App state is preserved")
 	}
 	if !clientIDPattern.MatchString(secret.ClientID) || len(secret.DeviceCode) < 16 ||
-		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0) {
+		len(secret.DeviceCode) > 4096 || strings.IndexFunc(secret.DeviceCode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("legacy GitHub App device credentials are malformed")
 	}
 	if secret.DeviceURL != "https://github.com/login/device/code" ||
@@ -345,7 +345,7 @@ func legacyImportPendingDeviceFlow(stateDir, label string) error {
 		DeviceSecret: secret.DeviceCode, DeviceClientID: secret.ClientID,
 		DeviceExpiresAt: secret.ExpiresAt, UserCode: status.UserCode,
 		VerificationURL: status.VerificationURI, Interval: int(interval),
-		NextAt: time.Now().Unix() + interval,
+		NextAt:   time.Now().Unix() + interval,
 		RepoName: repo, TokenDir: secret.TokenDir, Branch: secret.Branch,
 		BranchConfigured: true, Visibility: visibility,
 		AutoProvisionConfigured: true, AutoProvision: false,

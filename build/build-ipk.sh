@@ -52,6 +52,11 @@ finalize() {
 			find "$idir/$d" -maxdepth 1 -type f -exec chmod 0755 {} +
 		fi
 	done
+	# The server configuration can contain credentials. Keep it root-only
+	# after the package-wide permission normalization above.
+	if [ -f "$idir/etc/config/zirgozar_server" ]; then
+		chmod 0600 "$idir/etc/config/zirgozar_server"
+	fi
 	chown -R 0:0 "$idir"
 
 	size=$(du -sb "$idir" 2>/dev/null | cut -f1 || echo 0)

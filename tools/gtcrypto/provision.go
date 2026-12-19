@@ -814,18 +814,24 @@ func (p *Provisioner) provision(ctx context.Context, job *ProvisionJob) *GitHubE
 	}
 	job.RepoURL = repo.HTMLURL
 	job.RepoCreated = job.RepoCreated || created
+	// A repository's own default branch is authoritative unless this job
+	// carries an explicit branch choice. Config.Branch is only a fallback for
+	// older callers/jobs that did not persist whether the choice was explicit.
 	targetBranch := strings.TrimSpace(job.Branch)
+	if targetBranch == "" && job.BranchConfigured {
+		targetBranch = strings.TrimSpace(p.Config.Branch)
+	}
+	if targetBranch == "" {
+		targetBranch = strings.TrimSpace(repo.DefaultBranch)
+	}
 	if targetBranch == "" {
 		targetBranch = strings.TrimSpace(p.Config.Branch)
 	}
-	if repo.DefaultBranch == "" {
-		if targetBranch == "" {
-			targetBranch = "main"
-		}
-		repo.DefaultBranch = targetBranch
-	}
 	if targetBranch == "" {
-		targetBranch = repo.DefaultBranch
+		targetBranch = "main"
+	}
+	if repo.DefaultBranch == "" {
+		repo.DefaultBranch = targetBranch
 	}
 	if !branchPattern.MatchString(targetBranch) || strings.Contains(targetBranch, "..") || strings.HasSuffix(targetBranch, "/") {
 		return &GitHubError{Code: "invalid_target_branch", Operation: "configuration"}
@@ -1183,7 +1189,6 @@ func (p *Provisioner) validateConfig() error {
 	return nil
 }
 
-
 // refreshOne preserves the PR #21 refresh command's account-scoped behavior.
 // It refreshes only GitHub App Device Flow credentials through the normal
 // single-use refresh journal; PATs and remote Actions-secret synchronization
@@ -1227,9 +1232,9 @@ func (p *Provisioner) refreshOne(label string) error {
 		return errors.New("GitHub App account state was not persisted")
 	}
 	return printJSON(map[string]any{
-		"ok":        true,
-		"label":     label,
-		"refreshed": account != nil && updated.ExpiresAt > before,
+		"ok":         true,
+		"label":      label,
+		"refreshed":  account != nil && updated.ExpiresAt > before,
 		"expires_at": updated.ExpiresAt,
 	})
 }

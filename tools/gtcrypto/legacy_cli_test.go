@@ -163,9 +163,9 @@ func TestLegacyRefreshUsesScopedLocalAppState(t *testing.T) {
 	now := time.Now().Unix()
 	account := &Account{
 		Label: "alpha", Kind: "app", ID: 42, Login: "fixture",
-		AccessToken: "gho_fixture_access_token_0123456789",
+		AccessToken:  "gho_fixture_access_token_0123456789",
 		RefreshToken: "ghr_fixture_refresh_token_0123456789",
-		ExpiresAt: now + 3600, RefreshExpiresAt: now + 7200,
+		ExpiresAt:    now + 3600, RefreshExpiresAt: now + 7200,
 	}
 	if err := store.saveAccount(account); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,6 @@ func TestLegacyRefreshUsesScopedLocalAppState(t *testing.T) {
 	wipe(mirror)
 }
 
-
 func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "state")
 	tokenDir := filepath.Join(t.TempDir(), "tokens")
@@ -195,7 +194,6 @@ func TestLegacyPATImportRequiresAbsoluteSourcePath(t *testing.T) {
 	}
 }
 
-
 func writeLegacyPendingDeviceFixture(t *testing.T, root, label, provider, workflow string) string {
 	t.Helper()
 	tokenDir := filepath.Join(t.TempDir(), "tokens")
@@ -203,8 +201,8 @@ func writeLegacyPendingDeviceFixture(t *testing.T, root, label, provider, workfl
 		Version: 1, AuthProvider: provider, Label: label,
 		ClientID: "Iv1.fixture", DeviceCode: "device_code_fixture_0123456789abcdef",
 		DeviceURL: "https://github.com/login/device/code",
-		TokenURL: "https://github.com/login/oauth/access_token",
-		APIBase: legacyGitHubAPI, TokenDir: tokenDir,
+		TokenURL:  "https://github.com/login/oauth/access_token",
+		APIBase:   legacyGitHubAPI, TokenDir: tokenDir,
 		Repo: "gh-tunnel", Branch: "stable", Visibility: "private",
 		Workflow: workflow, StateDir: root, VerifyRun: true,
 		Interval: 5, ExpiresAt: time.Now().Add(10 * time.Minute).Unix(),
