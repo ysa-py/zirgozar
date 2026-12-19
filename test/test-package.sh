@@ -184,6 +184,8 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq 'NETDEV=br-lan' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_NETWORK_READY=\$?\r"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'UCI_MODE="$(ls -ld /etc/config/zirgozar_gt_rotate | awk' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'QEMU_SMOKE_DONE=\$rc\r"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "could not configure OpenWrt guest networking before script download" "$ROOT/test/openwrt-system-qemu.sh"; then
 	ok "the x86_64 build boots the checksum-pinned OpenWrt 25.12.6 image and installs the built APK"

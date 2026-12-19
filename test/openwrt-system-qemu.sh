@@ -97,7 +97,8 @@ echo "PASS: installed the real Zirgozar APK and resolved its OpenWrt dependencie
 
 test -s /etc/config/zirgozar
 test -s /etc/config/zirgozar_gt_rotate
-[ "$(stat -c %a /etc/config/zirgozar_gt_rotate)" = "600" ]
+UCI_MODE="$(ls -ld /etc/config/zirgozar_gt_rotate | awk '{print $1}')"
+[ "$UCI_MODE" = "-rw-------" ]
 test -x /etc/init.d/zirgozar
 test -x /etc/init.d/zirgozar-gt-provision
 test -x /etc/init.d/zirgozar-gt-rotate
