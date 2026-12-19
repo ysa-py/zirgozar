@@ -754,7 +754,6 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 	}
 }
 
-
 func TestRevokeAppGrantRetainsLocalCredentialsWhenOutcomeIsUnknown(t *testing.T) {
 	requests := 0
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
