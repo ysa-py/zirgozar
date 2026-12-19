@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// Zirgozar managed file: auto-provisioning owns this path; preserve other files.
 /**
  * gh-account-rotator.mjs - one-account-per-run round-robin dispatcher for the
  * GitHub Actions side of the GitHub Tunnel rotation control plane.
@@ -104,6 +105,10 @@ export function redactSecrets(value, tokens = {}) {
   }
   out = out.replace(/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/g, "[redacted]");
   return out.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 400);
+}
+
+function ownValue(object, key, fallback) {
+  return object && Object.prototype.hasOwnProperty.call(object, key) ? object[key] : fallback;
 }
 
 function parseObjectJson(raw, label) {
@@ -518,7 +523,7 @@ export function backoffMs(account, failures) {
 
 export function evaluate(account, state, now) {
   if (account.enabled === false) return { eligible: false, reason: "disabled", until: null };
-  const cooldownUntil = state.cooldowns[account.label];
+  const cooldownUntil = ownValue(state.cooldowns, account.label, 0);
   if (typeof cooldownUntil === "number" && Number.isFinite(cooldownUntil) && cooldownUntil > now) {
     return { eligible: false, reason: "cooldown", until: cooldownUntil };
   }
@@ -647,7 +652,7 @@ export function cmdNext(env = process.env) {
     }
 
     const pick = selection.pick;
-    const token = tokens[pick.label] ?? "";
+    const token = ownValue(tokens, pick.label, "");
     if (!token) {
       // Never count an account as used when there was nothing to dispatch. The
       // cursor still moves past it so the next run can serve the rest of the
@@ -697,7 +702,16 @@ export function cmdPeek(env = process.env) {
   const state = loadState(tokens, configured, env, now);
   state.uses = prune(state.uses, now);
   const forced = forcedAccount(env);
-  if (forced && !state.accounts.some((account) => account.label === forced)) {
+  const forcedConfig = forced ? state.accounts.find((account) => account.label === forced) : null;
+  if (forced && !forcedConfig && env.GT_ACCOUNTS?.trim()) {
+    throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
+  }
+  if (forced && !ownValue(tokens, forced, "")) {
+    log(`account ${forced} has no token in GT_TOKENS_JSON (dry-run)`);
+    writeOutputs({ eligible: "false", dry_run: "true", label: forced, login: forcedConfig?.login ?? "", reason: "missing_token", cursor: state.cursor ?? "", ...usedCounts(state, now) }, env);
+    return EXIT.NO_TOKEN;
+  }
+  if (forced && !forcedConfig) {
     throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
   }
   const selection = selectNext(state, now, forced);
@@ -706,7 +720,7 @@ export function cmdPeek(env = process.env) {
     return EXIT.NO_ELIGIBLE;
   }
   const pick = selection.pick;
-  const token = tokens[pick.label] ?? "";
+  const token = ownValue(tokens, pick.label, "");
   if (!token) {
     log(`account ${pick.label} has no token in GT_TOKENS_JSON (dry-run)`);
     writeOutputs({
@@ -754,7 +768,7 @@ export function cmdReport(label, outcome, error, env = process.env) {
       delete state.lastError[label];
       delete state.failureStreak[label];
     } else {
-      const failures = (state.failureStreak?.[label] ?? 0) + 1;
+      const failures = (ownValue(state.failureStreak, label, 0) ?? 0) + 1;
       state.failureStreak = state.failureStreak ?? {};
       state.failureStreak[label] = Math.min(failures, 1_000_000);
       backoff = backoffMs(account, failures);
@@ -773,9 +787,9 @@ export function cmdReport(label, outcome, error, env = process.env) {
     const values = {
       reported: label,
       outcome,
-      cooldown_until: String(state.cooldowns[label] ?? 0),
+      cooldown_until: String(ownValue(state.cooldowns, label, 0) ?? 0),
       retry_after_ms: String(backoff),
-      failure_streak: String(state.failureStreak?.[label] ?? 0),
+      failure_streak: String(ownValue(state.failureStreak, label, 0) ?? 0),
     };
     writeOutputs(values, env);
     return EXIT.OK;
@@ -791,12 +805,12 @@ export function cmdStatus(env = process.env) {
   for (const account of ring) {
     const verdict = evaluate(account, state, now);
     const mine = state.uses.filter((use) => use.label === account.label);
-    const failures = state.failureStreak?.[account.label] ?? 0;
+    const failures = ownValue(state.failureStreak, account.label, 0) ?? 0;
     process.stdout.write(
       `${account.label.padEnd(16)} ${verdict.eligible ? "eligible" : verdict.reason.padEnd(10)} ` +
         `hour=${mine.filter((use) => use.at > now - HOUR).length}/${account.maxPerHour} ` +
         `day=${mine.filter((use) => use.at > now - DAY).length}/${account.maxPerDay} ` +
-        `failures=${failures} token=${tokens[account.label] ? "present" : "MISSING"}\n`,
+        `failures=${failures} token=${ownValue(tokens, account.label, "") ? "present" : "MISSING"}\n`,
     );
   }
   process.stdout.write(`cursor=${state.cursor ?? "none"}\n`);

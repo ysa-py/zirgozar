@@ -7,6 +7,7 @@ prebuilt/*/sing-box
 prebuilt/*/sing-box-version.txt
 prebuilt/*/zgz-amnezia
 prebuilt/*/zgz-gt-crypto
+prebuilt/*/zgz-brain
 
 # tools downloaded for a test run, never shipped
 .test-tools/
@@ -22,3 +23,9 @@ release/
 # compiled Python is never committed (OpenSSF Scorecard: binary artifacts)
 __pycache__/
 *.pyc
+
+# Optional Rust helper build products
+/tools/zgz-brain/target/
+
+# Rust build outputs for the canonical Brain crate
+/zgz-brain/target/

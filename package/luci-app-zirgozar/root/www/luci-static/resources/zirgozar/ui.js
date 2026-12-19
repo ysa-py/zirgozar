@@ -757,6 +757,7 @@ var PAGES = [
 	[ 'acl',      'lock',     'Access Control' ],
 	[ 'users',    'users',    'User Management' ],
 	[ 'github_tunnel', 'send', 'GitHub Tunnel' ],
+	[ 'brain', 'psychology', 'Adaptive Engine' ],
 	[ 'log',      'book',     'Runtime Logs' ]
 ];
 

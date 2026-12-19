@@ -165,6 +165,11 @@ stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia" "$ROOT/prebuilt/$AR
 stage_luci_assets "$WORK" "$ROOT"
 install -D -m 0644 "$ROOT/build/keys/zirgozar.pem" "$WORK/zirgozar/etc/apk/keys/zirgozar.pem"
 finalize zirgozar "$ARCH" "$ZGZ_DEPS" "$ZGZ_DESC"
+# Optional Rust helper: its own package, present only where a binary was built.
+# A missing binary leaves zirgozar untouched.
+if stage_brain "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-brain"; then
+	finalize zgz-brain "$ARCH" "zirgozar" "Optional bounded offline statistics for Zirgozar (Rust helper; disabled by default)"
+fi
 
 stage_luci "$WORK" "$ROOT"
 # OpenWrt spells an architecture independent package "all" in the Makefile and

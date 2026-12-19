@@ -15,7 +15,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -136,7 +136,11 @@ const UCI_SH = [
   '    mkdir -p "$RIG_UCI" 2>/dev/null || true',
   "    printf '%s' \"$value\" > \"$RIG_UCI/$key\" || exit 1",
   "    ;;",
-  "  commit) exit 0 ;;",
+  "  commit)",
+  '    [ -n "${RIG_UCI_CONFIG:-}" ] || exit 3',
+  '    printf "%s\\n" "committed" > "$RIG_UCI_CONFIG" || exit 1',
+  '    chmod 0644 "$RIG_UCI_CONFIG" || exit 1',
+  "    ;;",
   "  *) exit 1 ;;",
   "esac",
   "",
@@ -147,12 +151,15 @@ function backendRig() {
   const dir = mkdtempSync(join(tmpdir(), "gt-luci-backend-"));
   const bin = join(dir, "bin");
   const uciDir = join(dir, "uci");
+  const configDir = join(dir, "etc", "config");
+  const uciConfig = join(configDir, "zirgozar_gt_rotate");
   const libDir = join(dir, "lib", "zirgozar");
   const runDir = join(dir, "run");
   const tokens = join(dir, "tokens");
   const sessions = join(dir, "sessions");
   const initDir = join(dir, "init.d");
-  for (const d of [bin, uciDir, libDir, runDir, tokens, sessions, initDir]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, uciDir, configDir, libDir, runDir, tokens, sessions, initDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(uciConfig, "initial=fixture\\n", { mode: 0o644 });
   const uci = (key, value) => writeFileSync(join(uciDir, key), value);
   uci("zirgozar_gt_rotate.rotation.token_dir", tokens);
   uci("zirgozar_gt_rotate.rotation.session_dir", sessions);
@@ -243,6 +250,7 @@ esac
   substr(/^\.\s*\/usr\/share\/libubox\/jshn\.sh$/m, `. ${join(dir, "jshn.sh")}`);
   substr(/^GT_INIT=.*$/m, `GT_INIT=${init}`);
   substr(/^GT_ROTATE_DIR=.*$/m, `GT_ROTATE_DIR=${libDir}`);
+  substr(/^GT_CONFIG_FILE=.*$/m, `GT_CONFIG_FILE=${uciConfig}`);
   const backend = join(dir, "luci.zirgozar");
   writeFileSync(backend, src, { mode: 0o755 });
 
@@ -251,12 +259,14 @@ esac
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     RIG_UCI: uciDir,
+    RIG_UCI_CONFIG: uciConfig,
     RIG_RUN: runDir,
     RIG_SESSIONS: sessions,
     RIG_AGENT: agent,
     TMPDIR: dir,
     JSHN_PY: join(dir, "jshn.py"),
     JSHN_STATE: state,
+    ZGZ_LIB: join(ROOT, "package/zirgozar/files"),
     ZGZ_RUN: join(dir, "zgz-run"),
     ZGZ_ETC: join(dir, "zgz-etc"),
   };
@@ -285,7 +295,7 @@ esac
     } catch { /* already gone */ }
   };
   const cleanup = () => { stopAgent(); rmSync(dir, { recursive: true, force: true }); };
-  return { dir, env, run, list, action, stopAgent, cleanup, tokens, sessions, runDir, uci };
+  return { dir, env, run, list, action, stopAgent, cleanup, tokens, sessions, runDir, uci, uciConfig };
 }
 
 function runWithoutRig(method, stdin) {
@@ -407,6 +417,7 @@ test("luci backend end-to-end: token-add persists the account and the page sees 
     assert.equal(again.json && again.json.ok, true, JSON.stringify(again.json));
     assert.equal(again.json.running, true);
     assert.equal(readFileSync(join(rig.dir, "uci", "zirgozar_gt_rotate.rotation.enabled"), "utf8"), "1");
+    assert.equal(statSync(rig.uciConfig).mode & 0o777, 0o600, "start/stop commits must keep the rotation UCI file private");
 
     // 7. Fast switch reaches the agent.
     const switched = rig.action({ action: "switch" });
@@ -471,6 +482,7 @@ test("luci backend end-to-end: control_url validation accepts real control-plane
       const r = rig.action({ action: "set", section: "rotation", option: "control_url", value: url });
       assert.equal(r.json && r.json.ok, true, `${url} must be accepted: ${JSON.stringify(r.json)}`);
       assert.equal(stored(), url);
+      assert.equal(statSync(rig.uciConfig).mode & 0o777, 0o600, "setting commits must keep the rotation UCI file private");
     }
     // Pasted with surrounding blanks: accepted and stored trimmed.
     const padded = rig.action({ action: "set", section: "rotation", option: "control_url", value: `  ${good[0]}  ` });
@@ -628,11 +640,19 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     assert.match(status().stdout, /^health=fail$/m);
 
     // The explicit probe mode still runs the health command and records it.
+    // The child can write at second N and the parent can resume at N+1.
+    // Bound the child's observation by both parent clock edges, without
+    // altering the timestamp written by production or weakening its format.
+    const before = Math.floor(Date.now() / 1000);
     const probed = spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env: { ...env, GT_STATUS_PROBE: "1" }, timeout: 20_000 });
+    const after = Math.floor(Date.now() / 1000);
     assert.equal(probed.status, 0, probed.stderr);
     assert.match(probed.stdout, /^health=fail$/m, probed.stdout);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), /^fail \d+$/m);
-    assert.match(readFileSync(join(stateDir, "health.state"), "utf8"), new RegExp(`^fail ${Math.floor(Date.now() / 1000)}`));
+    const recorded = readFileSync(join(stateDir, "health.state"), "utf8");
+    const match = /^fail (\d+)\n$/.exec(recorded);
+    assert.ok(match, `unexpected health state: ${recorded}`);
+    const timestamp = Number(match[1]);
+    assert.ok(timestamp >= before && timestamp <= after, `probe timestamp ${timestamp} outside [${before}, ${after}]`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -664,4 +684,177 @@ test("luci backend end-to-end: next_account follows the ring order, skips the cu
   } finally {
     rig.cleanup();
   }
+});
+
+test("luci backend: GitHub App RPC queues by label and reports safe status without token arguments", () => {
+  const rig = backendRig();
+  try {
+    const helper = join(rig.dir, "gt-crypto-fixture");
+    const log = join(rig.dir, "github-args.log");
+    writeFileSync(helper, `#!/bin/sh
+printf '%s\n' "$*" >> "$GT_FIXTURE_LOG"
+case "$2" in
+  status) printf '%s\n' '{"ok":true,"accounts":[],"jobs":[]}' ;;
+  connect|provision|diagnose|retry|disconnect) printf '%s\n' '{"ok":true,"job":{"label":"alpha","state":"queued"}}' ;;
+  revoke) printf '%s\n' '{"ok":true,"label":"alpha","removed":true,"remote_revoked":true}' ;;
+  worker) exit 0 ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+    rig.env.GT_CRYPTO = helper;
+    rig.env.GT_FIXTURE_LOG = log;
+    rig.env.GT_PROVISION_ROOT = join(rig.dir, "github-state");
+    const list = rig.list();
+    assert.ok(list.json.gtgithub, "GitHub status is declared to rpcd");
+    assert.ok(list.json.doctor, "doctor is declared to rpcd");
+    const status = rig.run("gtgithub");
+    assert.equal(status.json.ok, true);
+    assert.deepEqual(status.json.jobs, []);
+    const queued = rig.action({ action: "github-connect", label: "alpha" });
+    assert.equal(queued.json.ok, true);
+    assert.equal(queued.json.job.state, "queued");
+    assert.match(readFileSync(log, "utf8"), /github connect alpha/);
+    assert.ok(!readFileSync(log, "utf8").includes(PEER_TOKEN));
+    const revoked = rig.action({ action: "github-revoke", label: "alpha" });
+    assert.equal(revoked.json.ok, true);
+    assert.equal(revoked.json.remote_revoked, true);
+    assert.match(readFileSync(log, "utf8"), /github revoke alpha/);
+    assert.ok(!readFileSync(log, "utf8").includes("client-secret"), "the UI/RPC action must never pass the App client secret");
+    const view = readFileSync(VIEW, "utf8");
+    assert.match(view, /github-revoke/);
+    assert.match(view, /window\.confirm/);
+    const invalid = rig.action({ action: "github-connect", label: "../bad" });
+    assert.equal(invalid.json.ok, false);
+    assert.match(invalid.json.error, /bad account label/);
+  } finally { rig.cleanup(); }
+});
+
+
+test("luci backend: doctor returns bounded offline JSON and token writes refuse symlinks", () => {
+  const rig = backendRig();
+  try {
+    writeFileSync(join(rig.env.ZGZ_ETC, "best.json"), '{"route":"fixture"}\n');
+    writeFileSync(join(rig.env.ZGZ_ETC, "best.meta"), 'tag=fixture\n');
+    const doctor = rig.run("doctor");
+    assert.equal(doctor.json.ok, true, `${doctor.stdout} ${doctor.stderr}`);
+    assert.equal(doctor.json.config_present, true);
+    assert.equal(doctor.json.meta_present, true);
+    assert.equal(doctor.json.brain.available, false);
+    const outside = join(rig.dir, "outside-token");
+    writeFileSync(outside, "untouched");
+    symlinkSync(outside, join(rig.tokens, "alpha"));
+    const refused = rig.action({ action: "token-add", label: "alpha", token: PEER_TOKEN });
+    assert.equal(refused.json.ok, false);
+    assert.match(refused.json.error, /symlink/);
+    assert.equal(readFileSync(outside, "utf8"), "untouched");
+    mkdirSync(join(rig.dir, "target"));
+    symlinkSync(join(rig.dir, "target"), join(rig.dir, "link"));
+    rig.uci("zirgozar_gt_rotate.rotation.token_dir", join(rig.dir, "link", "tokens"));
+    const parent = rig.action({ action: "token-add", label: "bravo", token: PEER_TOKEN });
+    assert.equal(parent.json.ok, false);
+    assert.match(parent.json.error, /symlink/);
+    assert.equal(existsSync(join(rig.dir, "target", "tokens")), false);
+  } finally { rig.cleanup(); }
+});
+
+test("luci backend: capture terminates a wedged helper and its descendants", () => {
+  const rig = backendRig();
+  try {
+    const backend = join(rig.dir, "luci.zirgozar");
+    writeFileSync(backend, readFileSync(backend, "utf8").replaceAll("gt_capture 5", "gt_capture 1"));
+    const agent = join(rig.dir, "lib", "zirgozar", "gt-rotate-agent.sh");
+    writeFileSync(agent, `#!/bin/sh
+case "$1" in
+  status) sleep 20 & echo "$!" > "$RIG_RUN/descendant.pid"; wait ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o755 });
+    const start = Date.now();
+    const result = rig.run("gtrotate");
+    assert.ok(Date.now() - start < 4500, "RPC capture must return promptly");
+    assert.ok(result.json, `gtrotate must still return JSON: ${result.stdout}`);
+    const pid = Number(readFileSync(join(rig.runDir, "descendant.pid"), "utf8").trim());
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      alive = !/\) Z /.test(stat);
+    } catch { alive = false; }
+    assert.equal(alive, false, "the descendant must not survive the capture deadline");
+  } finally { rig.cleanup(); }
+});
+
+
+test("luci backend: capture returns helper failures and removes private temporary state", () => {
+  const rig = backendRig();
+  try {
+    const backend = join(rig.dir, "luci.zirgozar");
+    const fixture = join(rig.dir, "capture-fixture");
+    writeFileSync(fixture, '#!/bin/sh\nprintf "fixture"\nexit "${1:-0}"\n', { mode: 0o755 });
+    const capture = (code) => spawnSync("sh", ["-c", '. "$1"; shift; gt_capture 2 "$@"', "sh", backend, fixture, String(code)], { encoding: "utf8", env: rig.env, timeout: 10_000 });
+    const good = capture(0);
+    assert.equal(good.status, 0, good.stderr);
+    assert.equal(good.stdout.trim(), "fixture");
+    const bad = capture(7);
+    assert.equal(bad.status, 7, bad.stderr);
+    assert.equal(bad.stdout, "", "failed helper output must not become valid RPC data");
+    assert.equal(readdirSync(rig.dir).some((name) => name.startsWith("zgz-gt-cap.")), false);
+  } finally { rig.cleanup(); }
+});
+
+test("luci backend: doctor rejects malformed JSON and failed helpers", () => {
+  const rig = backendRig();
+  try {
+    const backend = join(rig.dir, "luci.zirgozar");
+    writeFileSync(backend, readFileSync(backend, "utf8").replace('gt_capture 8 "$ZGZ_LIB/zgz-doctor"', 'gt_capture 8 "$RIG_DOCTOR"'));
+    const fixture = join(rig.dir, "doctor-fixture");
+    rig.env.RIG_DOCTOR = fixture;
+    for (const [output, code] of [["not-json", 0], ['{"ok":true}', 0], ['{"ok":true,"status":"ready"}', 7]]) {
+      writeFileSync(fixture, `#!/bin/sh\nprintf '%s\\n' '${output}'\nexit ${code}\n`, { mode: 0o755 });
+      const doctor = rig.run("doctor");
+      assert.equal(doctor.json.ok, false, `${doctor.stdout} ${doctor.stderr}`);
+      assert.match(doctor.json.error, /diagnostics are unavailable/);
+    }
+  } finally { rig.cleanup(); }
+});
+
+
+test("luci backend: capture fallback without setsid kills descendants and reports timeout", () => {
+  const rig = backendRig();
+  try {
+    const backend = join(rig.dir, "luci.zirgozar");
+    writeFileSync(backend, readFileSync(backend, "utf8").replaceAll("command -v setsid >/dev/null 2>&1", "false"));
+    const fixture = join(rig.dir, "capture-wedged");
+    writeFileSync(fixture, '#!/bin/sh\nsleep 20 &\necho "$!" > "$RIG_RUN/fallback.pid"\nwait\n', { mode: 0o755 });
+    const start = Date.now();
+    const result = spawnSync("sh", ["-c", '. "$1"; shift; gt_capture 1 "$@"', "sh", backend, fixture], { encoding: "utf8", env: rig.env, timeout: 10_000 });
+    assert.equal(result.status, 124, `${result.stdout} ${result.stderr}`);
+    assert.ok(Date.now() - start < 4500);
+    const pid = Number(readFileSync(join(rig.runDir, "fallback.pid"), "utf8").trim());
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+      alive = !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    } catch { alive = false; }
+    assert.equal(alive, false);
+    assert.equal(readdirSync(rig.dir).some((name) => name.startsWith("zgz-gt-cap.")), false);
+  } finally { rig.cleanup(); }
+});
+
+test("luci backend: token removal reports a failed GitHub disconnect without deleting the token", () => {
+  const rig = backendRig();
+  try {
+    const helper = join(rig.dir, "gt-crypto-fixture");
+    const log = join(rig.dir, "github-disconnect.log");
+    writeFileSync(helper, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$GT_FIXTURE_LOG"\nexit 1\n', { mode: 0o755 });
+    rig.env.GT_CRYPTO = helper;
+    rig.env.GT_FIXTURE_LOG = log;
+    const token = join(rig.tokens, "alpha");
+    writeFileSync(token, PEER_TOKEN, { mode: 0o600 });
+    const result = rig.action({ action: "token-remove", label: "alpha" });
+    assert.equal(result.json.ok, false, `${result.stdout} ${result.stderr}`);
+    assert.match(result.json.error, /cannot safely remove/);
+    assert.equal(readFileSync(token, "utf8"), PEER_TOKEN);
+    assert.match(readFileSync(log, "utf8"), /github disconnect alpha/);
+  } finally { rig.cleanup(); }
 });

@@ -71,7 +71,7 @@ Do not treat public relays as trusted. Keep sensitive command data out of this e
 
 A supplied video frame of the MLMVPN authorization flow displayed requests for public/private repository access, full personal user-data access, and permission to update GitHub Action workflow files. This is much broader than should be requested without a complete operation-by-operation justification. No OAuth application has been created or authorized by this change. A future Device Flow must use a supported application type and the narrowest permissions that actually support each operation; it must not copy the broad consent screen as-is.
 
-No Device Flow or account provisioning code exists in this PR today.
+The current PR #23 follow-up contains GitHub App Device Flow and a Go account/repository provisioning control plane in tools/gtcrypto. This implementation is source-reviewed and exercised against local mock GitHub servers; it has not been authorized or provisioned against a real GitHub account. The implementation is not a router tunnel data plane. See docs/GITHUB_TUNNEL_SETUP.md and docs/PR21-PR23-FEATURE-PARITY.md.
 
 ## 7. Source and licence provenance
 

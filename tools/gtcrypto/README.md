@@ -1,6 +1,6 @@
 # OpenWrt GitHub Tunnel envelope crypto helper
 
-`zgz-gt-crypto` is a small Go standard-library-only helper for the experimental v2 session envelope. It has no network client and does not start or maintain a tunnel.
+`zgz-gt-crypto` is a Go helper for the experimental v2 session envelope and opt-in GitHub App account provisioning. It contains a bounded HTTPS GitHub API/OAuth client for account management; it does not start or maintain a tunnel. The crypto implementation uses the vendored Go `x/crypto` and `x/sys` BSD-3-Clause modules; their licenses are shipped under `/usr/share/doc/zirgozar/`.
 
 ## Commands
 
@@ -20,6 +20,29 @@ Open an already-fetched v2 envelope, binding it to the expected session ID and c
 
 The opener checks canonical base64url, exact envelope fields/version/algorithm/session ID, X25519-HKDF-SHA256-AES-256-GCM authentication, command-key encoding, payload JSON, and `endsAt`. Key and output files are rejected when symlinked, non-regular, accessible to group/other users, or located in a group/world-writable directory. The caller remains responsible for fetching the envelope over an approved authenticated path, durable replay protection, expiry scheduling, and cleaning up prior session state.
 
-This is a cryptographic primitive, **not** a complete OpenWrt client. It does not invoke the HMAC signer, dispatch commands, connect to GitHub, implement OAuth/Device Flow, configure Xray, or establish an end-to-end data path. It must not be presented as production-ready without the remaining integration and target-device acceptance.
+The envelope commands are cryptographic primitives, **not** a complete OpenWrt tunnel client. They do not invoke the HMAC signer, dispatch commands, configure Xray, or establish an end-to-end data path. The separate GitHub provisioning commands below implement Device Flow and repository management; they do not provide tunnel transport. Do not present this as production-ready without target-device and permitted-host acceptance.
 
 The deterministic test vector is generated independently with Node.js `crypto` and verifies the exact X25519/HKDF/AES-GCM envelope protocol emitted by `contrib/github-tunnel-proxy/agent/seal.mjs`.
+
+## GitHub App account management
+
+The account-management commands are intended for the router's detached service and LuCI RPC, not direct use with credentials on the command line:
+
+```sh
+zgz-gt-crypto github status
+zgz-gt-crypto github connect [LABEL]
+zgz-gt-crypto github provision LABEL
+zgz-gt-crypto github diagnose LABEL
+zgz-gt-crypto github retry LABEL
+zgz-gt-crypto github disconnect LABEL
+zgz-gt-crypto github once
+zgz-gt-crypto github worker
+```
+
+The application owner must register a GitHub App, enable Device Flow and configure its repository permissions. The user must approve each account at `https://github.com/login/device`; the public client ID is set through UCI, and private keys/client secrets are never required in LuCI. `GT_GITHUB_CLIENT_ID`, `GT_PROVISION_AUTO`, `GT_PROVISION_REPO`, `GT_PROVISION_BRANCH`, `GT_PROVISION_PRIVATE`, `GT_PROVISION_ROTATE`, `GT_PROVISION_ROOT`, `GT_TOKEN_DIR`, `GT_PROVISION_SOURCE`, `GT_GITHUB_PROXY`, `GT_GITHUB_INTERFACE` and `GT_GITHUB_TIMEOUT` are environment settings supplied by the service/RPC. Access and refresh credentials are private persistent state; status output deliberately redacts them.
+
+Provisioning owns only the managed workflow and rotator script; it preserves unrelated files, verifies GitHub identity and account ownership, and checks the workflow/run/managed job and named step. The App verification step uses GitHub's built-in token; the legacy PAT dry-run parses the pool locally without authenticating to GitHub with that PAT. It does not validate an App user token or a tunnel, and it never hosts user traffic. The router's local tunnel and offline fallback remain independent. No real GitHub account or workflow is touched by tests.
+
+An authorized connect job resumes provisioning after transient failures without asking for another device code. The default branch reported by each repository is kept per job; `GT_PROVISION_BRANCH` is the fallback when GitHub has not reported one. A public random `request_id` is passed to the managed workflow and appears in its run name, so an unrelated manual dispatch cannot be mistaken for the router's dry run. A rejected dispatch is resent on retry; a network/5xx response is ambiguous, so the worker first searches for the same request ID and resends after 30 seconds if it is absent. An accepted dispatch is not resent while GitHub is indexing the run.
+
+In legacy PAT mode, an existing `GT_TOKENS_JSON` secret is never overwritten. The first attempt stops with `existing_secret_unmodified`; GitHub cannot reveal its contents. Pressing **Keep existing secret and retry** explicitly acknowledges it and continues without replacing it. The dispatch forces the requested account label and PAT verification mode in the dry-run so an existing pool or stale App variable cannot silently verify a different label or mode. The managed dry-run checks the named step, not the secret's plaintext or an end-to-end tunnel.

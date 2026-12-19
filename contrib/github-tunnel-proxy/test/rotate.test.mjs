@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { once } from "node:events";
@@ -58,6 +58,72 @@ const ACCOUNTS = [
   { label: "charlie", priority: 10, minGapSeconds: 0, cooldownSeconds: 2, jitterSeconds: 0, maxPerHour: 100, maxPerDay: 100 },
 ];
 
+test("rotation: control-plane agent key never appears in argv and clear-text remote HTTP is refused", () => {
+  const dir = makeStateDir();
+  try {
+    const bin = join(dir, "bin");
+    const argsFile = join(dir, "curl.args");
+    const stdinFile = join(dir, "curl.stdin");
+    const envFile = join(dir, "curl.env");
+    mkdirSync(bin, { recursive: true });
+    const fakeCurl = join(bin, "curl");
+    writeFileSync(fakeCurl, `#!/bin/sh
+printf '%s\\n' "$@" > "$RIG_CURL_ARGS"
+env > "$RIG_CURL_ENV"
+cat > "$RIG_CURL_STDIN"
+printf '{"ok":true}\\n'
+`, { mode: 0o755 });
+
+    const source = readFileSync(AGENT, "utf8");
+    const main = source.lastIndexOf('case "${1:-run}" in');
+    assert.ok(main > 0, "agent command dispatcher must exist");
+    const harness = join(dir, "http-post.sh");
+    writeFileSync(harness, source.slice(0, main) + `
+load_config
+http_post /api/rotation/claim '{"idempotencyKey":"test"}'
+`, { mode: 0o755 });
+
+    const secret = "unit-test-agent-shared-key";
+    const run = (url) => spawnSync("sh", [harness], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: bin + ":" + process.env.PATH,
+        GT_CONTROL_URL: url,
+        GT_AGENT_KEY: secret,
+        RIG_CURL_ARGS: argsFile,
+        RIG_CURL_STDIN: stdinFile,
+        RIG_CURL_ENV: envFile,
+      },
+      timeout: 5000,
+    });
+
+    const remote = run("https://control.example.test");
+    assert.equal(remote.status, 0, remote.stderr);
+    const argv = readFileSync(argsFile, "utf8");
+    assert.doesNotMatch(argv, /unit-test-agent-shared-key/, "shared key must not be visible in curl argv");
+    assert.doesNotMatch(readFileSync(envFile, "utf8"), /GT_AGENT_KEY=unit-test-agent-shared-key/, "shared key must not be exported to child environments");
+    assert.match(argv, /-H\n@-\n/, "curl must read the auth header from stdin");
+    assert.equal(readFileSync(stdinFile, "utf8"), "x-gt-key: unit-test-agent-shared-key\n");
+
+    rmSync(argsFile, { force: true });
+    rmSync(stdinFile, { force: true });
+    rmSync(envFile, { force: true });
+    const loopback = run("http://127.0.0.1:3000");
+    assert.equal(loopback.status, 0, loopback.stderr);
+    assert.ok(existsSync(argsFile), "loopback HTTP must remain available for a local control plane");
+
+    rmSync(argsFile, { force: true });
+    rmSync(stdinFile, { force: true });
+    rmSync(envFile, { force: true });
+    const clearRemote = run("http://192.168.1.10:3000");
+    assert.equal(clearRemote.status, 2, "remote clear-text HTTP must fail closed");
+    assert.equal(existsSync(argsFile), false, "refused clear-text URL must never invoke curl");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rotation: shell helpers are valid POSIX sh and clean under node --check", () => {
   for (const file of [
     "gt-rotate-agent.sh",
@@ -65,6 +131,7 @@ test("rotation: shell helpers are valid POSIX sh and clean under node --check", 
     "gt-rotate-local-rr.sh",
     "install-gt-rotate.sh",
     "zirgozar-gt-rotate.init",
+    "zirgozar-gt-provision.init",
   ]) {
     const check = spawnSync("sh", ["-n", join(ROTATE, file)], { encoding: "utf8" });
     assert.equal(check.status, 0, `sh -n failed for ${file}: ${check.stderr}`);
@@ -368,4 +435,98 @@ test("rotation: the watchdog keeps its state across a respawn", () => {
   assert.match(script, /save_adaptive/);
   // The interval must never fall below interval_min, or the probe would spin.
   assert.match(script, /\[ "\$WD_INTERVAL_MIN" -lt 1 \] && WD_INTERVAL_MIN=1/);
+});
+
+
+test("rotation: standalone installer is idempotent, copies optional assets and refuses symlink state", () => {
+  const dir = makeStateDir();
+  try {
+    const source = join(dir, "source");
+    const bin = join(dir, "bin");
+    const uci = join(dir, "uci");
+    const state = join(dir, "state");
+    const tokens = join(dir, "tokens");
+    const share = join(dir, "share");
+    const init = join(dir, "init.d", "zirgozar-gt-rotate");
+    const provision = join(dir, "init.d", "zirgozar-gt-provision");
+    const procd = join(dir, "procd");
+    const log = join(dir, "install.log");
+    for (const path of [source, bin, uci]) mkdirSync(path, { recursive: true });
+    for (const name of ["gt-rotate-agent.sh", "gt-rotate-watchdog.sh", "gt-rotate-local-rr.sh", "zirgozar-gt-rotate.init", "zirgozar-gt-provision.init"]) {
+      writeFileSync(join(source, name), '#!/bin/sh\nprintf "%s %s\n" "$0" "$1" >> "$RIG_INSTALL_LOG"\nexit 0\n', { mode: 0o755 });
+    }
+    writeFileSync(join(source, "gh-account-rotator.mjs"), "// fixture\n");
+    writeFileSync(procd, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "uci"), `#!/bin/sh
+[ "$1" = "-q" ] && shift
+cmd="$1"; shift
+case "$cmd" in
+  get) file="$RIG_UCI/$1"; [ -f "$file" ] || exit 1; cat "$file" ;;
+  set) key="\${1%%=*}"; value="\${1#*=}"; printf '%s' "$value" > "$RIG_UCI/$key" ;;
+  commit)
+    umask 077
+    : > "$RIG_UCI_CONFIG"
+    chmod 0644 "$RIG_UCI_CONFIG"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const helper = join(dir, "helper");
+    const workflow = join(dir, "workflow.yml");
+    writeFileSync(helper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(workflow, "# fixture workflow\n");
+    const uciConfig = join(dir, "etc", "config", "zirgozar_gt_rotate");
+    mkdirSync(dirname(uciConfig), { recursive: true });
+    writeFileSync(uciConfig, "existing config\\n", { mode: 0o644 });
+    let script = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
+    script = script.replace(`[ "$(id -u)" = '0' ] || die 'must be run as root'`, "true")
+      .replaceAll("/usr/libexec/zirgozar", join(dir, "lib"))
+      .replaceAll("/etc/init.d/zirgozar-gt-rotate", init)
+      .replaceAll("/etc/init.d/zirgozar-gt-provision", provision)
+      .replaceAll("/etc/zirgozar/gt-tokens", tokens)
+      .replaceAll("/etc/zirgozar/gt", state)
+      .replaceAll("/usr/share/zirgozar/github-tunnel", share)
+      .replaceAll("/etc/config/zirgozar_gt_rotate", uciConfig)
+      .replaceAll("/sbin/procd", procd);
+    const installer = join(dir, "installer.sh");
+    writeFileSync(installer, script, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG_UCI: uci, RIG_UCI_CONFIG: uciConfig, RIG_INSTALL_LOG: log, GT_CRYPTO_BIN: helper, GT_WORKFLOW_SOURCE: workflow };
+    const run = () => spawnSync("sh", [installer, source, "https://control.example.test"], { encoding: "utf8", env, timeout: 15_000 });
+    const first = run();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(statSync(tokens).mode & 0o777, 0o700);
+    assert.equal(statSync(state).mode & 0o777, 0o700);
+    assert.equal(statSync(uciConfig).mode & 0o777, 0o600, "UCI rotation config must not expose agent_key");
+    assert.equal(statSync(join(dir, "lib", "zgz-gt-crypto")).mode & 0o777, 0o755);
+    assert.equal(readFileSync(join(share, "gt-rotate-dispatch.yml"), "utf8"), "# fixture workflow\n");
+    assert.ok(existsSync(join(share, "gh-account-rotator.mjs")));
+    assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.control_url"), "utf8"), "https://control.example.test");
+    writeFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "https://proxy.example.test");
+    const second = run();
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "utf8"), "https://proxy.example.test");
+    assert.equal(statSync(uciConfig).mode & 0o777, 0o600, "repeat install must re-secure existing UCI config");
+    assert.match(readFileSync(log, "utf8"), /zirgozar-gt-provision start/);
+    rmSync(tokens, { recursive: true, force: true });
+    const target = join(dir, "target");
+    mkdirSync(target, { mode: 0o700 });
+    writeFileSync(join(target, "sentinel"), "untouched");
+    symlinkSync(target, tokens);
+    const refused = run();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /refusing symlink/);
+    assert.equal(readFileSync(join(target, "sentinel"), "utf8"), "untouched");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("rotation: provisioning worker bridges PR21 UCI settings and detects legacy paths", () => {
+  const provisionInit = readFileSync(join(ROTATE, "zirgozar-gt-provision.init"), "utf8");
+  const backend = readFileSync(join(HERE, "..", "..", "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
+  for (const key of ["provision_visibility", "provision_branch", "provision_repo", "github_paths_json", "github_app_client_id", "provision_state_dir"]) {
+    assert.ok(provisionInit.includes(key) || backend.includes(key), "legacy UCI key is not bridged: " + key);
+  }
+  assert.match(provisionInit, /GT_PATHS_JSON=/);
+  assert.match(backend, /GT_PROVISION_VISIBILITY=/);
+  assert.match(backend, /GT_PROVISION_BRANCH=/);
 });

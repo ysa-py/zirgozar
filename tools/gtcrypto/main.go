@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 //
-// Small, dependency-free X25519/HKDF/AES-GCM envelope opener for OpenWrt.
-// It intentionally has no network functionality and never prints private keys
-// or the command key. Runtime callers must provide the fetched envelope.
+// Small, self-contained X25519/HKDF/AES-GCM envelope opener for OpenWrt.
+// The envelope opener has no network functionality and never prints private
+// keys or the command key. The separate GitHub subcommand handles OAuth and
+// provisioning; it never prints tokens or secrets.
 package main
 
 import (
@@ -39,6 +40,17 @@ const (
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
 
 func main() {
+	if filepath.Base(os.Args[0]) == "zgz-gt-provision" {
+		if len(os.Args) < 2 {
+			fmt.Fprintln(os.Stderr, "usage: zgz-gt-provision <provision|device-start|device-poll|refresh|connectivity|version>")
+			os.Exit(2)
+		}
+		if err := legacyProvisionCommand(os.Args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "zgz-gt-provision: %s\n", err)
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 	}
@@ -54,6 +66,8 @@ func main() {
 			usage()
 		}
 		err = openCommand(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6])
+	case "github":
+		err = githubCommand(os.Args[2:])
 	default:
 		usage()
 	}
@@ -66,6 +80,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: zgz-gt-crypto keygen PRIVATE_KEY_FILE")
 	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto open PRIVATE_KEY_FILE EXPECTED_SESSION_ID ENVELOPE_FILE PAYLOAD_FILE COMMAND_KEY_FILE")
+	githubUsage()
 	os.Exit(2)
 }
 
@@ -483,6 +498,20 @@ func checkSecureDirectory(path string) error {
 	if err != nil || resolved != absolute {
 		return errors.New("directory path must exist and contain no symlinks")
 	}
+	current := string(filepath.Separator)
+	for _, component := range strings.Split(strings.TrimPrefix(absolute, current), current) {
+		if component == "" {
+			continue
+		}
+		current = filepath.Join(current, component)
+		if current == absolute {
+			break
+		}
+		ancestor, err := os.Lstat(current)
+		if err != nil || !ancestor.IsDir() || ancestor.Mode()&os.ModeSymlink != 0 || (ancestor.Mode().Perm()&0022 != 0 && ancestor.Mode()&os.ModeSticky == 0) {
+			return errors.New("directory ancestor is unsafe")
+		}
+	}
 	info, err := os.Stat(absolute)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
 		return errors.New("directory is not a non-writable directory")
@@ -601,13 +630,30 @@ func atomicPrivateWrite(path string, contents []byte) error {
 	return closeErr
 }
 
-func removePrivateFile(path string) error {
+func checkPrivateRemoval(path string) (bool, error) {
 	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := checkSecureDirectory(filepath.Dir(path)); err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return false, errors.New("refusing to remove an unsafe output")
+	}
+	return true, nil
+}
+
+func removePrivateFile(path string) error {
+	exists, err := checkPrivateRemoval(path)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("refusing to remove an unsafe output")
+	if !exists {
+		return os.ErrNotExist
 	}
 	return os.Remove(path)
 }

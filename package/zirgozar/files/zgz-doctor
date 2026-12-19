@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Bounded, offline diagnostics. No credentials, full configs or network probes.
+set -eu
+. "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
+
+present() { [ -e "$1" ] && printf true || printf false; }
+executable() { [ -x "$1" ] && printf true || printf false; }
+json_string() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/[[:cntrl:]]/ /g'; }
+
+BRAIN="${ZGZ_BRAIN_BIN:-$ZGZ_LIB/zirgozar/zgz-brain}"
+LKG="${ZGZ_LIB:-/usr/libexec}/zgz-lkg"
+KEY="$(route_key 2>/dev/null || true)"
+case "$KEY" in ''|*[!A-Fa-f0-9]*) KEY='' ;; esac
+STATUS="$(cat "$ZGZ_STATUS" 2>/dev/null || true)"
+case "$STATUS" in ready|starting|selecting|idle|failed|stopped) ;; *) STATUS=unknown ;; esac
+RULES=false
+if [ -x "$ZGZ_LIB/zgz-rules" ]; then
+	if bounded 5 "$ZGZ_LIB/zgz-rules" status 2>/dev/null | grep -q '^active:[[:space:]]*yes'; then RULES=true; fi
+fi
+LKG_STATUS='{}'
+if [ -x "$LKG" ]; then LKG_STATUS="$("$LKG" status 2>/dev/null || echo '{}')"; fi
+BRAIN_STATUS='{"available":false,"enabled":false}'
+if [ -x "$BRAIN" ]; then
+	if zgz_brain_enabled; then
+		if _brain_result="$("$BRAIN" doctor "$ZGZ_BEST" "$ZGZ_BEST_META" "$ZGZ_LIB/zgz-rules" 2>/dev/null)"; then BRAIN_STATUS="{\"available\":true,\"enabled\":true,\"result\":$_brain_result}"; else BRAIN_STATUS='{"available":true,"enabled":true,"error":"brain_unavailable"}'; fi
+	else BRAIN_STATUS='{"available":true,"enabled":false}'; fi
+fi
+printf '{"ok":true,"status":"%s","route_key":"%s","rules_active":%s,"config_present":%s,"meta_present":%s,"github_helper":%s,"brain":%s,"lkg":%s}\n' \
+	"$(json_string "$STATUS")" "$KEY" "$RULES" "$(present "$ZGZ_BEST")" "$(present "$ZGZ_BEST_META")" "$(executable "$ZGZ_LIB/zirgozar/zgz-gt-crypto")" "$BRAIN_STATUS" "$LKG_STATUS"

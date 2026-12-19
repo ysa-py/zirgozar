@@ -526,6 +526,16 @@ return view.extend({
 
 		routingCoreOption(s, data[3]);
 
+		o = s.taboption('main', form.Flag, 'brain_enabled', _('Local statistical engine'),
+			_('Optional Rust helper: bounded offline statistics and deterministic route recommendations. No network or telemetry; the shell fallback remains available.'));
+		o.default = '0';
+		o.rmempty = false;
+
+		o = s.taboption('main', form.Flag, 'lkg_enabled', _('Restore last known good route'),
+			_('In Auto mode, restore a verified route snapshot after 180 seconds of failure. Explicitly selected nodes are never overridden.'));
+		o.default = '1';
+		o.rmempty = false;
+
 		o = s.taboption('main', form.ListValue, 'node', _('Choose node'),
 			_('Auto measures the nodes and uses the fastest. A node chosen here - added by hand or from a subscription - is used as it is, and nothing is measured. A subscription’s node is found again each time its list is read.'));
 		o.value('', _('Auto (fastest)'));

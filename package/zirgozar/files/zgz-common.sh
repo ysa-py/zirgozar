@@ -18,6 +18,43 @@ ZGZ_RUN="${ZGZ_RUN:-/var/run/zirgozar}"
 ZGZ_OWN_DIR="${ZGZ_OWN_DIR:-/usr/libexec/zirgozar}"
 ZGZ_LIB="${ZGZ_LIB:-/usr/libexec}"
 
+# Prepare a private directory without following symlink ancestors. Existing
+# ancestors may be shared (for example /tmp), but must not be writable by
+# others unless sticky. The leaf must belong to this process and cannot be
+# group/world-writable; non-writable legacy permissions are tightened to 0700.
+zgz_private_dir() {
+	# shellcheck disable=SC3043 # BusyBox ash supports local
+	local _zd_path="$1" _zd_rest _zd_part _zd_current='' _zd_meta _zd_mode _zd_owner _zd_uid
+	case "$_zd_path" in /*) ;; *) return 1 ;; esac
+	case "$_zd_path" in *..*|*' '*|*'	'*|*//*) return 1 ;; esac
+	while [ "${_zd_path%/}" != "$_zd_path" ]; do _zd_path="${_zd_path%/}"; done
+	[ -n "$_zd_path" ] || return 1
+	_zd_uid="$(id -u)" || return 1
+	_zd_rest="${_zd_path#/}"
+	while [ -n "$_zd_rest" ]; do
+		case "$_zd_rest" in */*) _zd_part="${_zd_rest%%/*}"; _zd_rest="${_zd_rest#*/}" ;; *) _zd_part="$_zd_rest"; _zd_rest='' ;; esac
+		[ -n "$_zd_part" ] || continue
+		_zd_current="$_zd_current/$_zd_part"
+		[ ! -L "$_zd_current" ] || return 1
+		if [ ! -e "$_zd_current" ]; then mkdir -m 700 "$_zd_current" 2>/dev/null || return 1; fi
+		[ -d "$_zd_current" ] && [ ! -L "$_zd_current" ] || return 1
+		_zd_meta="$(ls -ldn "$_zd_current" 2>/dev/null)" || return 1
+		_zd_mode="$(printf '%s' "$_zd_meta" | awk '{ print $1; exit }')"
+		_zd_owner="$(printf '%s' "$_zd_meta" | awk '{ print $3; exit }')"
+		if [ -z "$_zd_rest" ] && [ "$_zd_current" = "$_zd_path" ]; then
+			[ "$_zd_owner" = "$_zd_uid" ] || return 1
+			case "$_zd_mode" in ?????w*|????????w*) return 1 ;; esac
+			chmod 700 "$_zd_current" 2>/dev/null || return 1
+		else
+			case "$_zd_mode" in ?????w*|????????w*) case "$_zd_mode" in ?????????[tT]*) ;; *) return 1 ;; esac ;; esac
+		fi
+	done
+	# Explicit status: a bare `[ ... ] && [ ... ]` as the last command returns
+	# 1 for a symlink, which kills any caller running under set -e.
+	if [ -d "$_zd_path" ] && [ ! -L "$_zd_path" ]; then return 0; fi
+	return 1
+}
+
 # Where the pieces live. Kept in one place so that no two scripts can
 # disagree about a path - which is how a lock came to be taken in one
 # directory and looked for in another.
@@ -292,6 +329,18 @@ probe_parallel_limit() {
 		}
 	' "${1:-/proc/meminfo}" 2>/dev/null)" || limit=3
 	printf '%s\n' "$limit"
+}
+
+# The adaptive engine has two switch names for backward compatibility:
+# the older top-level brain_enabled and the section-based brain.enabled.
+zgz_brain_enabled() {
+	[ "$(cfg_bool brain_enabled 0)" = 1 ] && return 0
+	if command -v uci >/dev/null 2>&1; then
+		case "$(uci -q get zirgozar.brain.enabled 2>/dev/null)" in
+			1|on|true|yes|enabled) return 0 ;;
+		esac
+	fi
+	return 1
 }
 
 cfg_bool() {

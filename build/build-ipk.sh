@@ -123,6 +123,11 @@ finalize() {
 stage_zgz "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-amnezia" "$ROOT/prebuilt/$ARCH/zgz-gt-crypto"
 stage_luci_assets "$WORK" "$ROOT"
 finalize zirgozar "$ARCH" "$ZGZ_DEPS" "$ZGZ_DESC"
+# Optional Rust helper: its own package, present only where a binary was built.
+# A missing binary leaves zirgozar untouched.
+if stage_brain "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-brain"; then
+	finalize zgz-brain "$ARCH" "zirgozar" "Optional bounded offline statistics for Zirgozar (Rust helper; disabled by default)"
+fi
 
 stage_luci "$WORK" "$ROOT"
 # opkg spells an architecture independent package "all"

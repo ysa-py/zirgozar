@@ -20,8 +20,7 @@ Nothing in this directory stores or transmits a GitHub token.
 
 ## Rotation contract
 
-The agent talks to a small control plane (any HTTP service that implements
-these three endpoints) and never sends a credential to it:
+The agent talks to a control plane implementing these three endpoints. The URL must use HTTPS for any non-loopback host; clear-text HTTP is accepted only for localhost/127.0.0.1. TLS certificate and hostname validation remain enabled. The shared `agent_key` is read from private UCI configuration and is passed to curl through stdin, never through process arguments. Authenticated calls require curl; unsafe wget/uclient-fetch argv fallbacks are refused:
 
 ```
 POST /api/rotation/claim      {owner, ttlSeconds, idempotencyKey, runId}
@@ -166,13 +165,14 @@ and the installer creates them with `uci set zirgozar_gt_rotate.rotation=rotatio
 
 ```sh
 scp contrib/github-tunnel-proxy/rotate/* root@192.168.1.1:/tmp/gt-rotate/
-ssh root@192.168.1.1 'sh /tmp/gt-rotate/install-gt-rotate.sh /tmp/gt-rotate http://<control-plane>:3000'
+ssh root@192.168.1.1 'sh /tmp/gt-rotate/install-gt-rotate.sh /tmp/gt-rotate https://<control-plane>:3000'
 
 # one token per account, mode 0600; the file name is the account label
 ssh root@192.168.1.1 'umask 077; printf %s "<token>" > /etc/zirgozar/gt-tokens/gt-alpha'
 
-# shared secret (only needed when the control plane requires x-gt-key)
-ssh root@192.168.1.1 'uci set zirgozar_gt_rotate.rotation.agent_key=<secret> && uci commit zirgozar_gt_rotate && /etc/init.d/zirgozar-gt-rotate restart'
+# Set the shared key using a hidden prompt. It is sent through uci batch stdin,
+# not included in the ssh command line or any uci process argument.
+ssh -t root@192.168.1.1 'printf "Shared key (hidden): " >&2; IFS= read -r -s GT_AGENT_KEY; printf "\\n"; case "$GT_AGENT_KEY" in ""|*[!A-Za-z0-9_-]*) echo "use a non-empty alphanumeric/_/- key" >&2; exit 1 ;; esac; printf "set zirgozar_gt_rotate.rotation.agent_key=%s\\ncommit zirgozar_gt_rotate\\n" "$GT_AGENT_KEY" | uci batch; unset GT_AGENT_KEY; chmod 0600 /etc/config/zirgozar_gt_rotate; /etc/init.d/zirgozar-gt-rotate restart'
 
 # observe
 ssh root@192.168.1.1 'logread -f -e gt-rotate'

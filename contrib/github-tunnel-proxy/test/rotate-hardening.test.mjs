@@ -597,6 +597,8 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
 test("hardening: the dispatch workflow uses peek for dry runs and never reports a dry run as success", () => {
   const workflow = readFileSync(DISPATCH, "utf8");
   assert.match(workflow, /gh-account-rotator\.mjs peek/);
+  assert.match(workflow, /run-name:.*inputs\.request_id/, "router dispatches must have a unique public run title");
+  assert.match(workflow, /GT_CONTROL_MODE:.*inputs\.control_mode.*vars\.GT_CONTROL_MODE/, "router dry runs must override a stale persisted mode");
   assert.match(workflow, /dry_run != true/);
   assert.match(workflow, /Report the real credential outcome/);
   assert.doesNotMatch(workflow, /inputs\.dry_run == true && 'success'/, "dry-run must not fabricate a success outcome");
@@ -635,13 +637,19 @@ test("hardening: propagation dry-run is honest, never prints tokens and rejects 
 // Real agent process against a fake HTTP control plane.
 
 async function startFakeControl(leases) {
-  const state = { claims: [], reports: [], heartbeats: [], invalid: [], next: 0 };
+  const state = { claims: [], reports: [], heartbeats: [], invalid: [], authFailures: [], next: 0 };
   const leasesByKey = new Map();
   const server = http.createServer((req, res) => {
     let body = "";
     req.setEncoding("utf8");
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
+      if (req.headers["x-gt-key"] !== "unit-test-control-shared-key") {
+        state.authFailures.push({ path: req.url, present: Boolean(req.headers["x-gt-key"]) });
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end('{"error":"unauthorized"}');
+        return;
+      }
       let parsed = {};
       try {
         parsed = body ? JSON.parse(body) : {};
@@ -709,6 +717,7 @@ function makeAgentFixture(dir, url, hookCommand, extraEnv = {}) {
     ...process.env,
     PATH: `${shimDir}:${process.env.PATH}`,
     GT_CONTROL_URL: url,
+    GT_AGENT_KEY: "unit-test-control-shared-key",
     GT_STATE_DIR: stateDir,
     GT_SESSION_DIR: sessionDir,
     GT_TOKEN_DIR: tokenDir,
@@ -772,6 +781,7 @@ test("hardening+integration: agent stages real sessions, escapes an opaque lease
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
 
     assert.deepEqual(state.invalid, [], "the agent must only send valid JSON");
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     assert.equal(state.claims[0].owner, "openwrt-router");
     assert.equal(typeof state.claims[0].ttlSeconds, "number");
     assert.equal(typeof state.claims[0].idempotencyKey, "string");
@@ -839,6 +849,7 @@ test("hardening+integration: a failing switch hook rolls the link back, reports 
     await waitFor(() => state.reports.some((report) => report.outcome === "aborted" && report.leaseId === "lease-alpha-1"), 8000, `the retained lease was not returned on stop; logs:\n${agent.logs()}`);
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
     assert.deepEqual(state.invalid, []);
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     assert.doesNotMatch(agent.logs(), /unit-test-(?:alpha|bravo)-token/);
   } finally {
     await stopAgent(agent.child);
@@ -881,6 +892,10 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     'if ( push_files "$owner" "$REPO_NAME" "$token" "$label" ); then',
     "share one credential",
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader',
+    'Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback',
+    'install_managed_file()',
+    'refusing to overwrite an existing non-managed file',
+    'git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs',
     'classic token lacks required scope(s)',
     'Xx]-[Oo][Aa]uth-[Ss]copes',
     'token permissions:',
@@ -893,6 +908,8 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     assert.ok(src.includes(needle), `propagate-github-tunnel.sh is missing: ${needle}`);
   }
   assert.ok(!src.includes("token_label"), "the reverse value lookup (label resolved by token value) must be gone");
+  assert.doesNotMatch(src, /git\s+-c\s+http\.extraheader/, "Git credentials must never fall back to argv");
+  assert.doesNotMatch(src, /git add \.github contrib/, "staging must not sweep user-owned repository files");
 
   const agent = readFileSync(AGENT, "utf8");
   const runStart = agent.indexOf("cmd_run() {");
@@ -903,10 +920,103 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
   const idleAt = agent.indexOf('sleep_ms "$((GT_HEALTH_INTERVAL * 1000))" &', runStart);
   assert.ok(idleAt > 0, "the idle sleep must run in the background so a trapped SIGUSR1 interrupts wait(1)");
   assert.ok(agent.includes('_idle_sleep_pid=$!\n\t\twait "$_idle_sleep_pid" 2>/dev/null'), "the idle sleep must be waited for so the loop can react to a trap");
-  for (const file of ["gt-rotate-agent.sh", "gt-rotate-local-rr.sh", "gt-rotate-watchdog.sh", "propagate-github-tunnel.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init"]) {
+  for (const file of ["gt-rotate-agent.sh", "gt-rotate-local-rr.sh", "gt-rotate-watchdog.sh", "propagate-github-tunnel.sh", "install-gt-rotate.sh", "zirgozar-gt-rotate.init", "zirgozar-gt-provision.init"]) {
     const text = readFileSync(join(ROTATE, file), "utf8");
     assert.doesNotMatch(text, /^\s*(?:declare\s|typeset\s|shopt\s|set\s+-o\s+pipefail|local\s+-[aA])/m, `${file} contains a Bash-only construct`);
   }
+});
+
+test("hardening: propagation fails closed when Git cannot keep auth config out of argv", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  writeFileSync(join(bin, "git"), [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) exit 1 ;; esac',
+    "exit 0",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
+    'case "$1:$2" in',
+    '  api:user) printf "acct-alpha\\n" ;;',
+    '  api:-i) exit 0 ;;',
+    "  *) exit 0 ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const token = "unit-test-legacy-git-credential";
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--only", "alpha", "--source", ROOT], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /Git must support GIT_CONFIG_COUNT \(Git 2\.31 or newer\); refusing token-bearing argv fallback/);
+    assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.match(gitLog, /config --get gt.rotate.probe/);
+    assert.doesNotMatch(gitLog, /clone|push/);
+    const ghLog = readFileSync(join(capture, "gh.log"), "utf8");
+    assert.doesNotMatch(ghLog, /repo|secret/, "no repository mutation may happen when secure Git auth is unavailable");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: propagation refuses to overwrite an existing user-owned workflow", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  const fakeGit = [
+    "#!/bin/sh",
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'if [ "$1" = clone ]; then dest="$6"; mkdir -p "$dest/.github/workflows"; printf "%s" "user-owned workflow" > "$dest/.github/workflows/gt-rotate-dispatch.yml"; /bin/cp "$dest/.github/workflows/gt-rotate-dispatch.yml" "$CAPTURE_DIR/workflow.snapshot"; fi',
+    "exit 0",
+    "",
+  ].join("\n");
+  const fakeGh = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
+    'case "$1:$2" in',
+    '  api:user) printf "acct-alpha\\n" ;;',
+    '  api:-i) exit 0 ;;',
+    '  repo:view) exit 0 ;;',
+    "  *) exit 0 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  const fakeCp = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/cp.log"',
+    'exec /bin/cp "$@"',
+    "",
+  ].join("\n");
+  writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
+  writeFileSync(join(bin, "cp"), fakeCp, { mode: 0o755 });
+  const token = "unit-test-user-owned-workflow-token";
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--only", "alpha", "--source", ROOT], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /refusing to overwrite an existing non-managed file/);
+    assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
+    assert.equal(readFileSync(join(capture, "workflow.snapshot"), "utf8"), "user-owned workflow");
+    assert.equal(existsSync(join(capture, "cp.log")), false, "the install must not call cp over the existing file");
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.match(gitLog, /clone/);
+    assert.doesNotMatch(gitLog, /push/);
+    const ghLog = readFileSync(join(capture, "gh.log"), "utf8");
+    assert.doesNotMatch(ghLog, /secret set/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("hardening+integration: propagation stores each repository secret under the explicit label, never a reverse lookup (fake gh/git)", () => {
@@ -921,6 +1031,8 @@ test("hardening+integration: propagation stores each repository secret under the
   const fakeGit = [
     "#!/bin/sh",
     'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
+    'case "$1" in clone) mkdir -p "$6" ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
@@ -980,6 +1092,7 @@ test("hardening+integration: propagation stores each repository secret under the
 
     const gitLog = readFileSync(join(capture, "git.log"), "utf8");
     assert.ok(!gitLog.includes(shared) && !gitLog.includes(charlie), "no raw token may reach git's argv or log");
+    assert.ok(!gitLog.includes(Buffer.from(`x-access-token:${shared}`).toString("base64")), "no encoded credential may reach git's argv or log");
     assert.match(gitLog, /remote add origin https:\/\/github\.com\/acct-alpha\/gh-tunnel\.git/);
     assert.match(gitLog, /push --quiet -u origin HEAD:refs\/heads\/main/);
   } finally {
@@ -1017,6 +1130,7 @@ test("hardening+integration: a fast-switch request interrupts the agent's idle s
     assert.match(readlinkSync(join(fixture.sessionDir, "current")), /\/sessions\/bravo-lease-bravo-2$/);
     await waitFor(() => state.reports.some((report) => report.leaseId === "lease-alpha-1" && report.outcome === "success"), 10_000, `the first lease was not retired as success; logs:\n${agent.logs()}`);
     assert.deepEqual(state.invalid, []);
+    assert.deepEqual(state.authFailures, [], "the agent must authenticate every control-plane request");
     agent.child.kill("SIGTERM");
     await waitFor(() => state.reports.some((report) => report.leaseId === "lease-bravo-2" && report.outcome === "aborted"), 8000, `the second lease was not returned on stop; logs:\n${agent.logs()}`);
     await waitFor(() => agent.child.exitCode !== null, 5000, "agent did not exit after SIGTERM");
@@ -1194,6 +1308,8 @@ test("hardening+integration: --only narrows provisioning to named labels and --e
   const fakeGit = [
     "#!/bin/sh",
     'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
+    'case "$1" in clone) mkdir -p "$6" ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
@@ -1382,4 +1498,43 @@ test("hardening+integration: an account is charged only after its lease has been
     await stopAgent(agent.child);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("hardening: forced PAT dry-run rejects a configured label with no secret even when cooling", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir, { GT_FORCED_ACCOUNT: "alpha", GT_TOKENS_JSON: JSON.stringify({ bravo: "unit-test-bravo-token" }) });
+  writeFileSync(env.GT_ROTATE_STATE, JSON.stringify({ version: 2, cursor: null, accounts: JSON.parse(env.GT_ACCOUNTS), uses: [], cooldowns: { alpha: Date.now() + 60_000 }, failureStreak: {}, lastError: {} }));
+  try {
+    const preview = runRotator(["peek"], env);
+    assert.equal(preview.status, 5, preview.stderr);
+    assert.equal(preview.outputs.reason, "missing_token");
+    assert.equal(preview.outputs.label, "alpha");
+    assert.equal(preview.outputs.token, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: forced labels absent from an implicit ring fail and prototype names cannot masquerade as tokens", () => {
+  const dir = tempDir();
+  const base = rotationEnv(dir, { GT_ACCOUNTS: "", GT_TOKENS_JSON: JSON.stringify({ bravo: "unit-test-bravo-token" }) });
+  try {
+    const missing = runRotator(["peek"], { ...base, GT_FORCED_ACCOUNT: "constructor" });
+    assert.equal(missing.status, 5, missing.stderr);
+    assert.equal(missing.outputs.reason, "missing_token");
+    assert.equal(missing.outputs.token, undefined);
+    const configured = { ...base, GT_ACCOUNTS: JSON.stringify([account("constructor", { priority: 50 })]), GT_FORCED_ACCOUNT: "constructor" };
+    const configuredMissing = runRotator(["peek"], configured);
+    assert.equal(configuredMissing.status, 5, configuredMissing.stderr);
+    assert.equal(configuredMissing.outputs.reason, "missing_token");
+    const present = { ...configured, GT_TOKENS_JSON: JSON.stringify({ constructor: "unit-test-constructor-token" }) };
+    const selected = runRotator(["peek"], present);
+    assert.equal(selected.status, 0, selected.stderr);
+    assert.equal(selected.outputs.label, "constructor");
+    assert.equal(selected.outputs.token, undefined);
+    const reported = runRotator(["report", "constructor", "failure", "fixture"], present);
+    assert.equal(reported.status, 0, reported.stderr);
+    assert.equal(reported.outputs.failure_streak, "1");
+    const status = runRotator(["status"], present);
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stdout, /failures=1 token=present/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
