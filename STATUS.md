@@ -358,3 +358,13 @@ This is source-level restoration plus simulated test coverage; no real release s
 ### GEO-001 signature installation completion
 
 Follow-up source review found the first port restored detached signature verification but omitted the final rename from `.sig.new` to the installed `.sig` path. The verified signature is now installed beside its geo data file, and a failed signature rename is reported as an error instead of leaving a temporary signature file silently behind. The existing last-good limitation for a filesystem failure between the data rename and signature rename remains documented; the cryptographic verification itself happens before the data rename.
+
+
+## GEO-001 dual-version acceptance and rename rollback — 2026-12-20
+
+- `zgz-geo` now stages the old data and old detached signature with same-directory renames while installing a signed replacement. If installing either the new signature or new data fails, it removes the partial new generation and restores the previous pair. It fails closed if stale rollback files from an earlier interrupted attempt already exist.
+- `test/test-geo-integrity.sh` now covers geoip and geosite checksums, valid signatures for both files, missing digest tool, missing signature URL/file, missing `usign`, invalid/HTTP/oversized signatures, and injected failures at both final rename operations. Every injected installation failure checks both old data and old signature bytes and then runs offline verification.
+- The QEMU host harness also serves this same test as a custom scenario; the guest runs it against the installed `/usr/libexec/zgz-geo`, not the source-tree copy. Therefore both OpenWrt 25.12.6/APK and 24.10.8/IPK acceptance paths execute the integrity tests under the guest's BusyBox shell.
+- The production key and actual external detached signatures remain unconfigured; fake `usign` confirms local fail-closed logic only. A power cut between two file renames remains a documented limitation and is not claimed to be fully crash-atomic.
+
+CI for this exact source revision has not completed yet.

@@ -204,6 +204,9 @@ if grep -Fq "Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU" "$QEMU_WOR
 	&& grep -Fq '/usr/libexec/zgz-rpc ensure' "$QEMU_RUNTIME" \
 	&& grep -Fq 'ubus call luci.zirgozar health' "$QEMU_RUNTIME" \
 	&& grep -Fq 'apk add --no-interactive --force-non-repository /tmp/zirgozar.pkg' "$QEMU_SIGNED" \
+	&& grep -Fq 'cp "$ROOT/test/test-geo-integrity.sh" "$WEBROOT/custom/geo-integrity-test.sh"' "$QEMU_HOST" \
+	&& grep -Fq 'export ZGZ_GEO_SCRIPT=/usr/libexec/zgz-geo' "$ROOT/ci/openwrt-test/guest-test.sh" \
+	&& grep -Fq 'SCRIPT="${ZGZ_GEO_SCRIPT:-$ROOT/package/zirgozar/files/zgz-geo}"' "$ROOT/test/test-geo-integrity.sh" \
 	&& grep -Fq 'APK install rejected an unrelated public key' "$QEMU_SIGNED" \
 	&& ! grep -Fq 'apk add --allow-untrusted' "$QEMU_SIGNED" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \

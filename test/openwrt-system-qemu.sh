@@ -117,6 +117,8 @@ for scenario in "$ROOT"/ci/openwrt-test/custom/zgz-*.sh; do
   cp "$scenario" "$WEBROOT/custom/$(basename "$scenario")"
   printf '%s\n' "$(basename "$scenario")" >> "$WEBROOT/custom/index.txt"
 done
+cp "$ROOT/test/test-geo-integrity.sh" "$WEBROOT/custom/geo-integrity-test.sh"
+printf '%s\n' "geo-integrity-test.sh" >> "$WEBROOT/custom/index.txt"
 [ -s "$WEBROOT/custom/index.txt" ] || { fail "custom scenario index is empty"; exit 1; }
 
 HTTP_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1]); s.close()')"

@@ -73,6 +73,7 @@ case "$PACKAGE_FORMAT" in
   *) echo "unsupported package format: $PACKAGE_FORMAT" >&2; exit 1 ;;
 esac
 LAST_CHECK="custom acceptance scenarios"
+export ZGZ_GEO_SCRIPT=/usr/libexec/zgz-geo
 mkdir -p /tmp/zirgozar-custom
 uclient-fetch -q -O /tmp/zirgozar-custom/index.txt "$HOST_BASE/custom/index.txt"
 [ -s /tmp/zirgozar-custom/index.txt ]

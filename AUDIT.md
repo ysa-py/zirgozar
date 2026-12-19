@@ -68,3 +68,17 @@ This source inspection does not establish why the user's network fails in one di
 
 
 | GEO-001 | High | `package/zirgozar/files/zgz-geo` (PR #21 lines 86-124, 127-223, 250-340; PR #23 lines 74-144, 146-200) | PR #21 includes optional `geoip_sha256`/`geosite_sha256` verification and optional detached `usign` checks via `geo_sign_key`, `geoip_sig_url`, `geosite_sig_url`; it verifies checksum/signature before rename and provides offline `zgz-geo verify`. PR #23 removes those functions and the verify command; its `fetch_one` downloads `.new`, checks pair readability only, then renames it over the last-good file. PR #21 UCI defaults define the four keys empty at `zirgozar.config:55-69`; PR #23 removes those defaults. | The current replacement gate validates only whether Xray can parse the two files. It does not authenticate the bytes against a configured digest or signing key. A malicious/compromised mirror can provide parseable but altered routing data and have it become the router's active geo database. The old feature was opt-in: empty checksums/key allowed existing behavior, so removal is an unintended parity/security regression. | Restore the backward-compatible optional SHA-256 and detached usign gates, HTTPS bounded signature download, last-good preservation, offline verify command, and UCI defaults with empty values. Keep signature optional until an administrator configures the public-key path; never auto-enable a nonexistent key for legacy installations. Add regression tests for correct/wrong digest, absent sha256sum, valid/bad/missing usign signature, HTTPS-only URL/4 KiB cap, and preservation of old files on every failure. | Shell tests on BusyBox ash in QEMU using test-only fake curl/usign under `test/`; require PASS evidence for both APK and IPK package paths. No claim of provider authenticity until the owner configures a trusted usign public key and real release signatures are published. |
+
+
+## GEO-001 remediation and residual limits — 2026-12-20
+
+The source regression is restored at the current work head:
+- Optional SHA-256 and detached OpenWrt `usign` checks are present again, with empty UCI defaults so legacy installations are not silently forced to use a nonexistent key.
+- Both geoip and geosite digest/signature setting paths are covered.
+- A failed final rename of either the data file or detached signature rolls the previous pair back; rollback uses same-directory renames rather than copying multi-megabyte databases to a second flash allocation.
+- The same integrity suite is copied into the x86_64 QEMU custom scenario list and runs against the package-installed `/usr/libexec/zgz-geo` on both OpenWrt 25.12.6/APK and 24.10.8/IPK paths.
+
+Residual limits are explicit:
+- The data and detached signature are two directory entries; a sudden power loss between their two renames is not one atomic filesystem transaction. The new rollback covers ordinary command failures and is tested at both rename points, not crash/power-cut recovery.
+- Test `usign` is a local stub that validates the argument/content contract; no real trusted release key or real provider-signed geo database is installed. Production authenticity remains NOT RUN until the operator configures a trusted public key and release signatures.
+- Empty digest/key defaults mean no authenticity check is active on an unchanged legacy configuration.
