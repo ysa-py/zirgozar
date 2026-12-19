@@ -261,6 +261,24 @@ token_for() { # token_for <label>; value is printed to stdout only for capture
 # The repository secret is keyed by the explicit label argument, never by a
 # reverse lookup of a token value in the pool (that picks the wrong key when two
 # labels share a credential).
+
+install_managed_file() { # install_managed_file <source> <target>
+	_im_src="$1"
+	_im_target="$2"
+	if [ -L "$_im_target" ] || { [ -e "$_im_target" ] && [ ! -f "$_im_target" ]; }; then
+		printf 'push_files: refusing unsafe managed-file target %s\n' "$_im_target" >&2
+		return 1
+	fi
+	if [ -e "$_im_target" ]; then
+		if cmp -s "$_im_src" "$_im_target"; then
+			return 0
+		fi
+		printf 'push_files: refusing to overwrite an existing non-managed file: %s\n' "$_im_target" >&2
+		return 1
+	fi
+	cp "$_im_src" "$_im_target"
+}
+
 push_files() { # push_files <owner> <repo> <token> <label>
 	_p_owner="$1"
 	_p_repo="$2"
@@ -298,13 +316,29 @@ push_files() { # push_files <owner> <repo> <token> <label>
 		)
 	fi
 
-	mkdir -p "$_p_dir/.github/workflows" "$_p_dir/contrib/github-tunnel-proxy/rotate" "$_p_dir/contrib/github-tunnel-proxy/test"
-	cp "$WF_SRC" "$_p_dir/.github/workflows/gt-rotate-dispatch.yml"
-	cp "$JS_SRC" "$_p_dir/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+	# Create only real directories beneath the temporary clone. Refuse symlinked
+	# ancestors so a repository cannot redirect writes outside its work tree.
+	for _p_candidate in \
+		"$_p_dir/.github" \
+		"$_p_dir/.github/workflows" \
+		"$_p_dir/contrib" \
+		"$_p_dir/contrib/github-tunnel-proxy" \
+		"$_p_dir/contrib/github-tunnel-proxy/rotate"; do
+		if [ -L "$_p_candidate" ] || { [ -e "$_p_candidate" ] && [ ! -d "$_p_candidate" ]; }; then
+			printf 'push_files: refusing unsafe managed-file directory %s\n' "$_p_candidate" >&2
+			return 1
+		fi
+		[ -d "$_p_candidate" ] || mkdir "$_p_candidate" || return 1
+	done
+
+	_p_workflow="$_p_dir/.github/workflows/gt-rotate-dispatch.yml"
+	_p_helper="$_p_dir/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+	install_managed_file "$WF_SRC" "$_p_workflow" || return 1
+	install_managed_file "$JS_SRC" "$_p_helper" || return 1
 
 	(
 		cd "$_p_dir"
-		git add .github contrib
+		git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs
 		if git diff --cached --quiet; then
 			printf '  = %s/%s already up to date\n' "$_p_owner" "$_p_repo"
 			exit 0

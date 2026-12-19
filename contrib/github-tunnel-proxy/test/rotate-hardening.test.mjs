@@ -884,6 +884,9 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     "share one credential",
     'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader',
     'Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback',
+    'install_managed_file()',
+    'refusing to overwrite an existing non-managed file',
+    'git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs',
     'classic token lacks required scope(s)',
     'Xx]-[Oo][Aa]uth-[Ss]copes',
     'token permissions:',
@@ -897,6 +900,7 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
   }
   assert.ok(!src.includes("token_label"), "the reverse value lookup (label resolved by token value) must be gone");
   assert.doesNotMatch(src, /git\s+-c\s+http\.extraheader/, "Git credentials must never fall back to argv");
+  assert.doesNotMatch(src, /git add \.github contrib/, "staging must not sweep user-owned repository files");
 
   const agent = readFileSync(AGENT, "utf8");
   const runStart = agent.indexOf("cmd_run() {");
@@ -950,6 +954,59 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
     assert.doesNotMatch(gitLog, /clone|push/);
     const ghLog = readFileSync(join(capture, "gh.log"), "utf8");
     assert.doesNotMatch(ghLog, /repo|secret/, "no repository mutation may happen when secure Git auth is unavailable");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: propagation refuses to overwrite an existing user-owned workflow", () => {
+  const dir = tempDir();
+  const bin = join(dir, "bin");
+  const capture = join(dir, "capture");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(capture, { recursive: true });
+  const fakeGit = [
+    "#!/bin/sh",
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'if [ "$1" = clone ]; then dest="$6"; mkdir -p "$dest/.github/workflows"; printf "%s" "user-owned workflow" > "$dest/.github/workflows/gt-rotate-dispatch.yml"; /bin/cp "$dest/.github/workflows/gt-rotate-dispatch.yml" "$CAPTURE_DIR/workflow.snapshot"; fi',
+    "exit 0",
+    "",
+  ].join("\n");
+  const fakeGh = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/gh.log"',
+    'case "$1:$2" in',
+    '  api:user) printf "acct-alpha\\n" ;;',
+    '  api:-i) exit 0 ;;',
+    '  repo:view) exit 0 ;;',
+    "  *) exit 0 ;;",
+    "esac",
+    "",
+  ].join("\n");
+  const fakeCp = [
+    "#!/bin/sh",
+    'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/cp.log"',
+    'exec /bin/cp "$@"',
+    "",
+  ].join("\n");
+  writeFileSync(join(bin, "git"), fakeGit, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
+  writeFileSync(join(bin, "cp"), fakeCp, { mode: 0o755 });
+  const token = "unit-test-user-owned-workflow-token";
+  try {
+    const run = spawnSync("sh", [PROPAGATE, "--apply", "--only", "alpha", "--source", ROOT], {
+      encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
+    });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stderr, /refusing to overwrite an existing non-managed file/);
+    assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
+    assert.equal(readFileSync(join(capture, "workflow.snapshot"), "utf8"), "user-owned workflow");
+    assert.equal(existsSync(join(capture, "cp.log")), false, "the install must not call cp over the existing file");
+    const gitLog = readFileSync(join(capture, "git.log"), "utf8");
+    assert.match(gitLog, /clone/);
+    assert.doesNotMatch(gitLog, /push/);
+    const ghLog = readFileSync(join(capture, "gh.log"), "utf8");
+    assert.doesNotMatch(ghLog, /secret set/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
