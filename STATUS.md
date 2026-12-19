@@ -331,3 +331,10 @@ The same current-head CI failure [50549756372](https://github.com/ysa-py/zirgoza
 - `gofmt` rejected a redundant blank line before `TestSaveAccountPrivateAndDurable` (one-line formatting-only fix required).
 - The live-list reporter is within the `test` job, not a downstream job. It must use `steps.package-tests.outcome`; `needs.test.result` is undefined from within the same job and returned empty.
 No QEMU test ran because the required test job failed.
+
+
+## CI wiring correction — 2026-12-20
+
+Run [50549756372](https://github.com/ysa-py/zirgozar/actions/runs/50549756372), exact source `d3d461938c49f77aab0ed5064904b5cbf30c74ff`, failed before QEMU:
+- Go formatting showed only one redundant blank line before the restored Amnezia durability test. The blank line is removed; no Go code or test is changed.
+- `Report live-list external dependency status` runs in the same `test` job as `Test package`, so its package outcome is a step context, not a job dependency. It now reads `steps.package-tests.outcome` (the step id is already defined in that job).

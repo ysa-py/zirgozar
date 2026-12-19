@@ -379,7 +379,6 @@ func TestHTTPForwardSecrecyPolicy(t *testing.T) {
 	}
 }
 
-
 func TestSaveAccountPrivateAndDurable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "account.json")

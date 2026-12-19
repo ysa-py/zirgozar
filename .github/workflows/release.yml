@@ -699,7 +699,7 @@ jobs:
         if: always()
         env:
           CHECK_OUTCOME: ${{ steps.live-list.outcome }}
-          PACKAGE_TEST_OUTCOME: ${{ needs.test.result }}
+          PACKAGE_TEST_OUTCOME: ${{ steps.package-tests.outcome }}
         run: |
           set -eu
           case "$CHECK_OUTCOME" in
