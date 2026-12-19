@@ -51,7 +51,10 @@ PASS_SUMMARIES = {
         'RESULT: PASS\n'),
 }
 
+LAST_CHILD_OUTPUT = ""
+
 def run(job_list, gate, artifact_names=None, summary_overrides=None, missing_summaries=()):
+    global LAST_CHILD_OUTPUT
     directory = tempfile.mkdtemp()
     shim = os.path.join(directory, 'gh')
     jobs_file = os.path.join(directory, 'jobs.jsonl')
@@ -99,13 +102,22 @@ esac
                SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
     proc = subprocess.run([sys.executable,'.github/scripts/ci_audit.py'],
                           cwd=ROOT,env=env,capture_output=True,text=True)
-    return proc.returncode,proc.stdout+proc.stderr
+    LAST_CHILD_OUTPUT = proc.stdout + proc.stderr
+    return proc.returncode, LAST_CHILD_OUTPUT
 
 passed=failed=0
 def check(condition,label):
     global passed,failed
-    if condition: passed+=1; print('  ok   - '+label)
-    else: failed+=1; print('  FAIL - '+label)
+    if condition:
+        passed+=1
+        print('  ok   - '+label)
+    else:
+        failed+=1
+        print('  FAIL - '+label)
+        if LAST_CHILD_OUTPUT:
+            print('  CHILD OUTPUT BEGIN')
+            print(LAST_CHILD_OUTPUT[-5000:])
+            print('  CHILD OUTPUT END')
 
 rc,out=run(jobs(),'RELEASE NOT REQUESTED')
 check(rc==0 and '**PASSED**' in out,'all mandatory jobs and both QEMU summary artifacts: PASSED')
