@@ -52,6 +52,23 @@ set -eu
 [ "$(uname -m)" = "x86_64" ]
 echo "PASS: booted official OpenWrt 25.12.6 x86_64 system image"
 
+# QEMU user networking uses 10.0.2.2 as the host/gateway and 10.0.2.3
+# as its DNS proxy. Configure the guest explicitly instead of depending on
+# whatever default x86 image network profile happened to be generated.
+ip link set dev eth0 up
+if ip link show dev br-lan >/dev/null 2>&1; then
+	NETDEV=br-lan
+else
+	NETDEV=eth0
+fi
+ip link set dev "$NETDEV" up
+ip addr replace 10.0.2.15/24 dev "$NETDEV"
+ip route replace default via 10.0.2.2 dev "$NETDEV"
+printf 'nameserver 10.0.2.3\n' > /tmp/zirgozar-resolv.conf
+ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf
+ip route get 10.0.2.2 | grep -q 'dev '
+echo "PASS: configured deterministic QEMU guest address, route and DNS"
+
 attempt=0
 while [ "$attempt" -lt 20 ]; do
 	if uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2/__HTTP_PORT__/zirgozar.apk"; then
@@ -148,9 +165,7 @@ spawn $env(QEMU_BIN) \
 	-machine pc,accel=tcg -cpu qemu64 -m 1024 -smp 2 \
 	-drive file=$env(QEMU_DISK),format=raw,if=ide \
 	-boot order=c \
-	-netdev user,id=lan0,net=192.168.10.0/24 \
-	-device e1000,netdev=lan0 \
-	-netdev user,id=wan0 \
+	-netdev user,id=wan0,net=10.0.2.0/24,host=10.0.2.2,dhcpstart=10.0.2.15 \
 	-device e1000,netdev=wan0 \
 	-display none -serial stdio -monitor none -no-reboot
 
