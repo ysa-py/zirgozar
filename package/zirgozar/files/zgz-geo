@@ -293,7 +293,17 @@ fetch_one() {
 		fi
 	fi
 
-	mv -f "$_new" "$DIR/$_what.dat" || return 1
+	mv -f "$_new" "$DIR/$_what.dat" || {
+		rm -f "$_new" "$_sig_new"
+		return 1
+	}
+	if [ -s "$_sig_new" ]; then
+		if ! mv -f "$_sig_new" "$DIR/$_what.dat.sig"; then
+			warn "$_what: could not install the verified signature file"
+			rm -f "$_sig_new"
+			return 1
+		fi
+	fi
 	date -u +%s > "$DIR/$_what.stamp" 2>/dev/null || true
 	log "$_what updated ($(human_size "$(wc -c < "$DIR/$_what.dat")"))"
 	return 0

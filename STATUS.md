@@ -353,3 +353,8 @@ The PR #21 geo integrity capability is being restored with backward-compatible e
 - `test/test-geo-integrity.sh` exercises valid/invalid digest, detached signature, HTTPS enforcement, oversize signature and last-good preservation using fakes confined to the test directory.
 
 This is source-level restoration plus simulated test coverage; no real release signing key or detached release signature has been provisioned, so real authenticity is NOT RUN.
+
+
+### GEO-001 signature installation completion
+
+Follow-up source review found the first port restored detached signature verification but omitted the final rename from `.sig.new` to the installed `.sig` path. The verified signature is now installed beside its geo data file, and a failed signature rename is reported as an error instead of leaving a temporary signature file silently behind. The existing last-good limitation for a filesystem failure between the data rename and signature rename remains documented; the cryptographic verification itself happens before the data rename.
