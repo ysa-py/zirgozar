@@ -237,6 +237,30 @@ EOF
 	return 1
 }
 
+# Restore the previously installed data/signature pair after a failed final rename.
+# Move-aside keeps this rollback from requiring another copy of a multi-megabyte
+# geo database on the router's overlay.
+rollback_verified_pair() {
+	_rv_data="$1"
+	_rv_sig="$2"
+	_rv_had_data="$3"
+	_rv_had_sig="$4"
+	_rv_ok=1
+	rm -f "$_rv_data" "$_rv_sig" || _rv_ok=0
+	if [ "$_rv_had_sig" = 1 ]; then
+		mv -f "$_rv_sig.rollback" "$_rv_sig" || _rv_ok=0
+	fi
+	if [ "$_rv_had_data" = 1 ]; then
+		mv -f "$_rv_data.rollback" "$_rv_data" || _rv_ok=0
+	fi
+	if [ "$_rv_ok" != 1 ]; then
+		warn "geo rollback is incomplete for $_rv_data; inspect the .rollback files before retrying"
+		return 1
+	fi
+	rm -f "$_rv_data.rollback" "$_rv_sig.rollback"
+	return 0
+}
+
 fetch_one() {
 	_what="$1"
 	_url="$(url_for "$_what")"
@@ -293,14 +317,56 @@ fetch_one() {
 		fi
 	fi
 
-	mv -f "$_new" "$DIR/$_what.dat" || {
-		rm -f "$_new" "$_sig_new"
-		return 1
-	}
-	if [ -s "$_sig_new" ]; then
-		if ! mv -f "$_sig_new" "$DIR/$_what.dat.sig"; then
+	_final_data="$DIR/$_what.dat"
+	_final_sig="$_final_data.sig"
+	if sign_required; then
+		_old_data="$_final_data.rollback"
+		_old_sig="$_final_sig.rollback"
+		if [ -e "$_old_data" ] || [ -e "$_old_sig" ]; then
+			warn "$_what: an earlier geo pair update left rollback files; refusing to overwrite them"
+			rm -f "$_new" "$_sig_new"
+			return 1
+		fi
+		_had_old_data=0
+		_had_old_sig=0
+		if [ -e "$_final_data" ]; then
+			if ! mv -f "$_final_data" "$_old_data"; then
+				warn "$_what: could not stage the previous geo file"
+				rm -f "$_new" "$_sig_new"
+				return 1
+			fi
+			_had_old_data=1
+		fi
+		if [ -e "$_final_sig" ]; then
+			if ! mv -f "$_final_sig" "$_old_sig"; then
+				_restore_ok=1
+				if [ "$_had_old_data" = 1 ]; then
+					mv -f "$_old_data" "$_final_data" || _restore_ok=0
+				fi
+				[ "$_restore_ok" = 1 ] || warn "$_what: could not restore the previous geo file after signature staging failed"
+				rm -f "$_new" "$_sig_new"
+				return 1
+			fi
+			_had_old_sig=1
+		fi
+		if ! mv -f "$_sig_new" "$_final_sig"; then
 			warn "$_what: could not install the verified signature file"
-			rm -f "$_sig_new"
+			rollback_verified_pair "$_final_data" "$_final_sig" "$_had_old_data" "$_had_old_sig" || :
+			rm -f "$_new" "$_sig_new"
+			return 1
+		fi
+		if ! mv -f "$_new" "$_final_data"; then
+			warn "$_what: could not install the verified geo data file"
+			rollback_verified_pair "$_final_data" "$_final_sig" "$_had_old_data" "$_had_old_sig" || :
+			rm -f "$_new" "$_sig_new"
+			return 1
+		fi
+		# Normal command failures roll the pair back. A sudden power loss
+		# between the two renames is not a single-file atomic transaction.
+		rm -f "$_old_data" "$_old_sig" || warn "$_what: new pair is installed but stale rollback files remain"
+	else
+		if ! mv -f "$_new" "$_final_data"; then
+			rm -f "$_new" "$_sig_new"
 			return 1
 		fi
 	fi
