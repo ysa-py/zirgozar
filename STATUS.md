@@ -101,3 +101,15 @@ Recent package/QEMU changes on this branch:
 The multi-path manager is present in `tools/gtcrypto/connectivity.go` and is used by GitHub REST/OAuth transport. It is not a user-traffic VPN data plane. Real router interface binding remains NOT_TESTED.
 
 Remaining release blockers: the permitted router-side authenticated session client and traffic data plane are MISSING; live owner-authorized GitHub App operations are BLOCKED; system-QEMU acceptance is pending; physical Gale/IPQ4019 and real-WAN validation are NOT_TESTED. Release remains `NOT_PRODUCTION_READY`.
+
+
+## Live evidence refresh — 2026-12-20
+
+Exact source HEAD: `65ae338f821754dd7f24826b2c0873ac71dee8c9` on `fix/zirgozar-pr22-production-completion`; PR #23 is OPEN / unmerged.
+
+- The seven PR workflows for this exact SHA all completed SUCCESS: Build/Release [50531336778](https://github.com/ysa-py/zirgozar/actions/runs/50531336778), runner [50531336757](https://github.com/ysa-py/zirgozar/actions/runs/50531336757), Go [50531336790](https://github.com/ysa-py/zirgozar/actions/runs/50531336790), fuzz [50531336719](https://github.com/ysa-py/zirgozar/actions/runs/50531336719), Rust Brain [50531336713](https://github.com/ysa-py/zirgozar/actions/runs/50531336713), CodeQL [50531336763](https://github.com/ysa-py/zirgozar/actions/runs/50531336763), coverage [50531336690](https://github.com/ysa-py/zirgozar/actions/runs/50531336690).
+- The x86_64 System-QEMU boot/install/ubus acceptance step passed in job `155921849592` of Build/Release run `50531336778`. It is x86_64 QEMU evidence, not physical router evidence.
+- The previous exact failure on parent `bc8f5b3dc75ddd011a06ac1cfcee1dcb7fc424c2`, run [50529237102](https://github.com/ysa-py/zirgozar/actions/runs/50529237102), was the whitespace-sensitive JSON grep after successful APK install and successful ubus output. The current commit parses JSON and verifies both `ok` and the package version; exact-head rerun passed.
+- CI and x86_64 QEMU status are updated; live GitHub App authorization remains BLOCKED, the permitted router traffic data plane is MISSING, real network/leak and physical Gale tests remain NOT_TESTED.
+
+Release decision: **NOT_PRODUCTION_READY**.

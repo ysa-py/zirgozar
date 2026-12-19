@@ -159,3 +159,60 @@ The release package staging now mirrors the SDK Makefile for provisioner/init/al
 | Real IPv4/IPv6, DNS and tunnel leak/failover probes | NOT_TESTED |
 
 **Release decision: NOT_PRODUCTION_READY.** CI success for Go/Runner/CodeQL is not evidence of a complete VPN or physical-router acceptance.
+
+
+## Authoritative live verification — 2026-12-20
+
+Exact PR #23 source HEAD: `65ae338f821754dd7f24826b2c0873ac71dee8c9`  
+Branch: `fix/zirgozar-pr22-production-completion`; PR #23 is OPEN / unmerged.
+
+### PR ancestry (live GitHub comparison)
+
+- PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` → PR #23: **157 ahead / 0 behind**; merge base is the PR #22 head.
+- PR #21 head `28ef3343c1b00d970782229181a1633b6d1ef92d` → PR #23: **163 ahead / 30 behind**; merge base is `master` at `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
+- PR #21 and PR #22 remain open/unmerged. PR #21 semantic feature parity remains a separate, partial audit; ancestry is not treated as feature parity.
+
+### Exact-head pull-request CI
+
+All seven pull-request workflows were retrieved for exact commit `65ae338f821754dd7f24826b2c0873ac71dee8c9`; each is completed with conclusion SUCCESS:
+
+| Workflow | Run | Result |
+|---|---:|---|
+| Build and release packages | [50531336778](https://github.com/ysa-py/zirgozar/actions/runs/50531336778) | SUCCESS |
+| GitHub Tunnel runner tests | [50531336757](https://github.com/ysa-py/zirgozar/actions/runs/50531336757) | SUCCESS |
+| Go helper gates | [50531336790](https://github.com/ysa-py/zirgozar/actions/runs/50531336790) | SUCCESS |
+| Parser fuzzing | [50531336719](https://github.com/ysa-py/zirgozar/actions/runs/50531336719) | SUCCESS |
+| Optional Rust brain gates | [50531336713](https://github.com/ysa-py/zirgozar/actions/runs/50531336713) | SUCCESS |
+| CodeQL | [50531336763](https://github.com/ysa-py/zirgozar/actions/runs/50531336763) | SUCCESS |
+| Test coverage | [50531336690](https://github.com/ysa-py/zirgozar/actions/runs/50531336690) | SUCCESS |
+
+The exact-head package workflow contains 30 successful jobs. Its `build (x86_64, x86_64)` job (job ID `155921849592`) completed successfully and its step `Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK` is SUCCESS, not skipped. The guest log reports: official OpenWrt boot, deterministic guest network, APK download, official APK index refresh, real APK/dependency installation, package/init/UCI/Go-helper checks, rpcd registration and ubus health response; then `OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS` and `QEMU_SMOKE_DONE=0`.
+
+### Reproduced QEMU failure and correction
+
+On parent commit `bc8f5b3dc75ddd011a06ac1cfcee1dcb7fc424c2`, PR workflow [50529237102](https://github.com/ysa-py/zirgozar/actions/runs/50529237102) failed only in the x86_64 System-QEMU step (job ID `155915444311`). The guest had already installed Zirgozar `5.9.19-r2`, resolved dependencies, validated package/init files and called the ubus health method. Its JSON output was formatted with whitespace:
+
+```json
+{
+  "ok": true,
+  "version": "5.9.19-r2"
+}
+```
+
+The previous smoke script then used the literal-text check `grep -q '"ok":true' /tmp/zirgozar-ubus-health.json`, which rejected valid pretty-printed JSON and caused `QEMU_SMOKE_DONE=1`. The final Actions exit-code line was only the wrapper symptom; package installation was not the failing operation.
+
+Commit `65ae338f821754dd7f24826b2c0873ac71dee8c9` replaces that grep with ucode JSON parsing and requires both `ok == true` and the installed version to equal `/etc/zirgozar/version`. The exact-head QEMU rerun above passed. Regression source assertion was added to `test/test-package.sh`.
+
+### Evidence boundaries and release decision
+
+- Exact-head CI workflows: `CI_VERIFIED`.
+- OpenWrt 25.12.6 x86_64 system boot + package install + rpcd/ubus health in QEMU: `OPENWRT_QEMU_VERIFIED`.
+- Live owner-authorized GitHub App consent/provision/revoke: `BLOCKED`; mock/API tests do not substitute for owner authorization.
+- Router-side permitted tunnel provider/session client and real TCP/UDP traffic-forwarding data plane: `MISSING`.
+- Real-network egress, IPv4/IPv6 forwarding, DNS leak prevention, failover and packet-path verification: `NOT_TESTED`.
+- Physical Google WiFi AC-1304 / Gale / IPQ4019 validation: `NOT_TESTED`.
+- OpenWrt upgrade/rollback lifecycle and physical router resource measurements: `NOT_TESTED`.
+
+The x86_64 QEMU result is not hardware evidence and does not prove a functioning VPN data plane. Release decision remains **`NOT_PRODUCTION_READY`**.
+
+PR #21, #22 and #23 remain open/unmerged. No PR was merged or closed; no branch was deleted; no force-push or direct `master` change was performed.
