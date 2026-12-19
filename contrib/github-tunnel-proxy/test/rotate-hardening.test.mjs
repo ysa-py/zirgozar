@@ -947,7 +947,7 @@ test("hardening: propagation fails closed when Git cannot keep auth config out o
       env: { ...process.env, PATH: bin + ":" + process.env.PATH, GT_TOKENS_JSON: JSON.stringify({ alpha: token }), CAPTURE_DIR: capture },
     });
     assert.equal(run.status, 1, run.stdout);
-    assert.match(run.stderr, /Git 2\.31 or newer; refusing token-bearing argv fallback/);
+    assert.match(run.stderr, /Git must support GIT_CONFIG_COUNT \\(Git 2\\.31 or newer\\); refusing token-bearing argv fallback/);
     assert.doesNotMatch(run.stdout + run.stderr, new RegExp(token));
     const gitLog = readFileSync(join(capture, "git.log"), "utf8");
     assert.match(gitLog, /config --get gt.rotate.probe/);
@@ -965,7 +965,7 @@ test("hardening: propagation refuses to overwrite an existing user-owned workflo
   mkdirSync(capture, { recursive: true });
   const fakeGit = [
     "#!/bin/sh",
-    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "\${GIT_CONFIG_COUNT:-}" = "1" ] && [ "\${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "\${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
     'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
     'if [ "$1" = clone ]; then dest="$6"; mkdir -p "$dest/.github/workflows"; printf "%s" "user-owned workflow" > "$dest/.github/workflows/gt-rotate-dispatch.yml"; /bin/cp "$dest/.github/workflows/gt-rotate-dispatch.yml" "$CAPTURE_DIR/workflow.snapshot"; fi',
     "exit 0",
@@ -1022,7 +1022,8 @@ test("hardening+integration: propagation stores each repository secret under the
   const fakeGit = [
     "#!/bin/sh",
     'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
-    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && exit 0; exit 1 ;; esac',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
+    'case "$1" in clone) mkdir -p "$6" ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
@@ -1297,6 +1298,8 @@ test("hardening+integration: --only narrows provisioning to named labels and --e
   const fakeGit = [
     "#!/bin/sh",
     'printf \'%s\\n\' "$*" >> "$CAPTURE_DIR/git.log"',
+    'case " $* " in *" config --get gt.rotate.probe "*) [ "${GIT_CONFIG_COUNT:-}" = "1" ] && [ "${GIT_CONFIG_KEY_0:-}" = "gt.rotate.probe" ] && [ "${GIT_CONFIG_VALUE_0:-}" = "ok" ] && { printf "ok\\n"; exit 0; }; exit 1 ;; esac',
+    'case "$1" in clone) mkdir -p "$6" ;; esac',
     'case " $* " in *" diff --cached --quiet "*) exit 1 ;; esac',
     "exit 0",
     "",
