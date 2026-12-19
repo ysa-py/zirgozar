@@ -194,6 +194,18 @@ rc,out=run(live_warning,'RELEASE NOT REQUESTED')
 check(rc==0 and 'WARN: the optional live-list check failed' in out,
       'third-party live-list failure is reported as WARN, not silently swallowed')
 
+
+live_skipped=jobs()
+for item in live_skipped:
+    if item['name']=='test':
+        item['steps'].append({
+            'name':'Read the live list (informational, external data)',
+            'outcome':'skipped','conclusion':'skipped'
+        })
+rc,out=run(live_skipped,'RELEASE NOT REQUESTED')
+check(rc==0 and 'legitimate: implicitly skipped after an earlier test failed/cancelled' in out,
+      'live-list skip after an earlier failed step is an explained WARN/NOT RUN, not a second CI failure')
+
 unexpected_continue=jobs()
 for item in unexpected_continue:
     if item['name']=='test':

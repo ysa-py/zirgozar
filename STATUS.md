@@ -368,3 +368,8 @@ Follow-up source review found the first port restored detached signature verific
 - The production key and actual external detached signatures remain unconfigured; fake `usign` confirms local fail-closed logic only. A power cut between two file renames remains a documented limitation and is not claimed to be fully crash-atomic.
 
 CI for this exact source revision has not completed yet.
+
+
+## Live-list reporter failure classification — 2026-12-20
+
+The exact run `50555556926` on commit `914976c3a005e1ddd97b775cfa378648b8249ef4` failed `Test the CI control plane` in the geo test; the live-list step was then implicitly skipped by GitHub's default `success()` condition. Its reporter incorrectly expected a non-empty package-test outcome even though a different earlier test step (the CI control plane) had failed. The reporter now records any implicit live-list skip as an explicit WARN/NOT RUN. The CI audit recognizes only this exact step name as an allowed implicit skip; other unexplained skipped steps remain failures. A regression case covers the skipped-step classification.
