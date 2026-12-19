@@ -113,3 +113,38 @@ Exact source HEAD: `65ae338f821754dd7f24826b2c0873ac71dee8c9` on `fix/zirgozar-p
 - CI and x86_64 QEMU status are updated; live GitHub App authorization remains BLOCKED, the permitted router traffic data plane is MISSING, real network/leak and physical Gale tests remain NOT_TESTED.
 
 Release decision: **NOT_PRODUCTION_READY**.
+
+## Autonomous Phase 0 / 1 milestone — 2026-12-20
+
+Work branch: feat/zirgozar-phase0-audit-ci
+Branch base: PR #23 HEAD 6e284f8fc259f5707f620514d5bc2e083f994206
+Milestone commit 1: 44ae15271b72295aa3f8cfb4ef82e3d6f796cadb — docs: record Phase 0 production and CI audit (parent 6e284f8..., AUDIT.md only).
+
+### Done
+- Re-verified live PR #21/#22/#23 states: all OPEN/unmerged; PR #23 head is 6e284f8...; PR #22 ancestry remains intact; PR #21 remains divergent.
+- Read all seven required Phase 0 files in full before making any product behavior change: release.yml, OpenWrt system-QEMU script, ci_audit.py, STATUS.md, TEST-REPORT.md, production acceptance and release evidence.
+- Committed AUDIT.md as the first change on this feature branch. Findings include floating Go versions, duplicated per-architecture SDK downloads, missing upstream checksums/immutable geo pins, push+PR duplicate workflow triggers, no 24.10 IPK QEMU path, no summary.txt artifacts, incomplete CI audit gates, masked required command failures, unverified Aether nested-carrier runtime, absent router tunnel data plane and architecture/hardware gaps.
+- Verified the source-level Psiphon-reverse + Tor-chain mapping against Aether v2.4.0; the existing Aether test only captures command arguments using a fake executable. The actual user runtime failure is still UNREPRODUCED; no speculative topology change was made.
+
+### In progress
+- PARITY.md: F1–F23 and source-level PR #21/#22 reconciliation.
+- ASSUMPTIONS.md: fixed safe assumptions and provider/consent boundaries.
+- Phase 0 release pipeline hardening: single apk-tool build artifact, pinned toolchains and upstream integrity, current release triggers/concurrency, 25.12 APK + 24.10 IPK system QEMU, versioned summary artifacts and production-code stub scan.
+
+### Next
+1. Complete PARITY.md, ASSUMPTIONS.md and this status refresh in a separate documentation milestone commit.
+2. Implement CI plumbing in the existing release.yml and QEMU harness only; do not create a second OpenWrt pipeline.
+3. Generate and upload openwrt-test-<version> artifacts with verbatim guest summary.txt; make ci_audit.py require both versions and artifact content.
+4. Run both OpenWrt versions from the single release workflow; inspect exact summary artifacts before recording PASS.
+5. Only after audit and CI evidence, continue product fixes. Run actual Aether carrier acceptance before changing runtime topology.
+
+### Blockers (explicit)
+- No local Git working-tree checkout was available through the GitHub connector operation; a literal git diff --stat has not been executed. GitHub API changed-file/commit stats must not be called a shell git diff --stat.
+- No real Gale/IPQ4019 router or owner-run hardware-test artifact is available: HARDWARE-PENDING.
+- No owner GitHub App consent/private App client secret/release key is available: live GitHub App operations that require them are NOT RUN.
+- No independently authorized provider endpoint with an explicit user-traffic permission contract is available: F11 real data plane is NOT RUN; GitHub Actions will not be used as a persistent user-traffic relay.
+- No real Iran-side DPI capture is available: filtering claims remain NOT RUN; only explicitly labelled SIMULATED scenarios may be accepted.
+- No artifact summary.txt exists for historical QEMU run 50531336778, so the historical successful QEMU run is not accepted as satisfying the new summary-artifact requirement.
+
+### Release state
+NOT_PRODUCTION_READY. The previously verified 25.12.6 x86_64 QEMU boot/install/ubus run is useful historical CI evidence but is not physical hardware, not 24.10 opkg acceptance and not a real VPN data plane.
