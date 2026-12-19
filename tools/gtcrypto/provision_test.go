@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -755,9 +756,9 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 }
 
 func TestRevokeAppGrantRetainsLocalCredentialsWhenOutcomeIsUnknown(t *testing.T) {
-	requests := 0
+	var requests atomic.Int32
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		hijacker, ok := w.(http.Hijacker)
 		if !ok {
 			t.Fatal("test server does not support connection hijacking")
@@ -773,8 +774,8 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenOutcomeIsUnknown(t *testing.T)
 	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "revocation_outcome_unknown") {
 		t.Fatalf("expected ambiguous remote outcome, got: %v", err)
 	}
-	if requests != 1 {
-		t.Fatalf("revocation must not be replayed automatically; got %d requests", requests)
+	if requests.Load() != 1 {
+		t.Fatalf("revocation must not be replayed automatically; got %d requests", requests.Load())
 	}
 	if account, err := p.Store.account("alpha"); err != nil || account == nil {
 		t.Fatalf("local account was removed after ambiguous outcome: %#v %v", account, err)
