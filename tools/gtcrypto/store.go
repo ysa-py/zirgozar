@@ -18,8 +18,9 @@ import (
 type ProvisionConfig struct {
 	Root          string `json:"-"`
 	TokenDir      string `json:"-"`
-	SourceDir     string `json:"-"`
-	ClientID      string `json:"client_id"`
+	SourceDir          string `json:"-"`
+	ClientSecretFile   string `json:"-"`
+	ClientID           string `json:"client_id"`
 	AutoProvision bool   `json:"auto_provision"`
 	Repo          string `json:"repo"`
 	Branch        string `json:"branch"`
@@ -115,7 +116,7 @@ func envOr(name, fallback string) string {
 }
 
 func configFromEnv() ProvisionConfig {
-	cfg := ProvisionConfig{Root: envOr("GT_PROVISION_ROOT", "/etc/zirgozar/gt-provision"), TokenDir: envOr("GT_TOKEN_DIR", "/etc/zirgozar/gt-tokens"), SourceDir: envOr("GT_PROVISION_SOURCE", "/usr/share/zirgozar/github-tunnel"), ClientID: os.Getenv("GT_GITHUB_CLIENT_ID"), AutoProvision: boolEnv(os.Getenv("GT_PROVISION_AUTO"), false), Repo: envOr("GT_PROVISION_REPO", "gh-tunnel"), Branch: os.Getenv("GT_PROVISION_BRANCH"), Private: boolEnv(os.Getenv("GT_PROVISION_PRIVATE"), true), Rotate: boolEnv(os.Getenv("GT_PROVISION_ROTATE"), false), Proxy: os.Getenv("GT_GITHUB_PROXY"), Interface: os.Getenv("GT_GITHUB_INTERFACE"), Timeout: 15}
+	cfg := ProvisionConfig{Root: envOr("GT_PROVISION_ROOT", "/etc/zirgozar/gt-provision"), TokenDir: envOr("GT_TOKEN_DIR", "/etc/zirgozar/gt-tokens"), SourceDir: envOr("GT_PROVISION_SOURCE", "/usr/share/zirgozar/github-tunnel"), ClientSecretFile: envOr("GT_GITHUB_APP_CLIENT_SECRET_FILE", "/etc/zirgozar/github-app-client-secret"), ClientID: os.Getenv("GT_GITHUB_CLIENT_ID"), AutoProvision: boolEnv(os.Getenv("GT_PROVISION_AUTO"), false), Repo: envOr("GT_PROVISION_REPO", "gh-tunnel"), Branch: os.Getenv("GT_PROVISION_BRANCH"), Private: boolEnv(os.Getenv("GT_PROVISION_PRIVATE"), true), Rotate: boolEnv(os.Getenv("GT_PROVISION_ROTATE"), false), Proxy: os.Getenv("GT_GITHUB_PROXY"), Interface: os.Getenv("GT_GITHUB_INTERFACE"), Timeout: 15}
 	cfg.Visibility = strings.ToLower(strings.TrimSpace(os.Getenv("GT_PROVISION_VISIBILITY")))
 	if cfg.Visibility == "" {
 		if cfg.Private {

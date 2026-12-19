@@ -16,7 +16,7 @@ import (
 
 func githubCommand(args []string) error {
 	if len(args) == 0 {
-		return errors.New("github requires status, connect, provision, diagnose, connectivity, retry, disconnect, poll, refresh, once or worker")
+		return errors.New("github requires status, connect, provision, diagnose, connectivity, retry, disconnect, revoke, poll, refresh, once or worker")
 	}
 	cfg := configFromEnv()
 	store, err := newProvisionStore(cfg.Root)
@@ -138,7 +138,15 @@ func githubCommand(args []string) error {
 		if err := p.disconnect(label); err != nil {
 			return err
 		}
-		return printJSON(map[string]any{"ok": true, "label": label, "removed": true})
+		return printJSON(map[string]any{"ok": true, "label": label, "removed": true, "remote_revoked": false})
+	case "revoke":
+		if len(args) != 2 || !labelPattern.MatchString(args[1]) {
+			return errors.New("revoke requires a valid account label")
+		}
+		if err := p.revoke(args[1]); err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"ok": true, "label": args[1], "removed": true, "remote_revoked": true})
 	case "once":
 		if err := p.once(); err != nil {
 			return errors.New("cannot read GitHub provisioning queue")
@@ -163,16 +171,96 @@ func (p *Provisioner) disconnect(label string) error {
 		return errors.New("another operation is running for this account")
 	}
 	defer unlock(lock)
+	return p.disconnectLocked(label)
+}
+
+
+func (p *Provisioner) revoke(label string) error {
+	if !labelPattern.MatchString(label) {
+		return errors.New("invalid account label")
+	}
+	lock, err := p.Store.lock(label)
+	if err != nil {
+		return errors.New("another operation is running for this account")
+	}
+	defer unlock(lock)
+
+	account, err := p.Store.account(label)
+	if err != nil || account == nil {
+		return errors.New("GitHub App account state is unavailable")
+	}
+	if account.Kind != "app" {
+		return errors.New("remote GitHub App grant revocation is supported only for GitHub App accounts; use GitHub settings for other credentials")
+	}
+	clientID := account.ClientID
+	if clientID == "" {
+		clientID = p.Config.ClientID
+	}
+	if !clientIDPattern.MatchString(clientID) || p.Config.ClientID == "" || clientID != p.Config.ClientID {
+		return errors.New("configured GitHub App client ID does not match the stored account; local credentials were retained")
+	}
+	if p.Client == nil {
+		return errors.New("GitHub API client is unavailable; local credentials were retained")
+	}
+	if err := p.validateDisconnectFiles(label); err != nil {
+		return errors.New("local credential files are unsafe; remote revocation was not attempted")
+	}
+
+	secretPath := p.Config.ClientSecretFile
+	if secretPath == "" {
+		secretPath = "/etc/zirgozar/github-app-client-secret"
+	}
+	secretBytes, err := readPrivateFile(secretPath, 4096)
+	if err != nil {
+		return errors.New("GitHub App client secret file is missing or unsafe; local credentials were retained")
+	}
+	defer wipe(secretBytes)
+	secret := string(secretBytes)
+	if len(secret) < 8 || strings.ContainsAny(secret, " \t\r\n") {
+		return errors.New("GitHub App client secret file has an invalid value; local credentials were retained")
+	}
+	// The token helper refreshes an expiring App token using the already
+	// authorized refresh grant. No secret is placed in argv, UCI, or job state.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.Config.Timeout)*time.Second)
+	defer cancel()
+	_, accessToken, failure := p.token(ctx, &ProvisionJob{Label: label})
+	if failure != nil || accessToken == "" {
+		code := "github_app_token_unavailable"
+		if failure != nil {
+			code = failure.Code
+		}
+		return fmt.Errorf("cannot obtain a current GitHub App token (%s); local credentials were retained", code)
+	}
+	if failure := p.Client.RevokeAppGrant(ctx, clientID, secret, accessToken); failure != nil {
+		return fmt.Errorf("GitHub App grant revocation failed (%s); local credentials were retained", failure.Code)
+	}
+	// Only a confirmed HTTP 204 reaches local cleanup. Ambiguous transport or
+	// API failures deliberately leave local state intact for safe recovery.
+	if err := p.disconnectLocked(label); err != nil {
+		return errors.New("GitHub confirmed remote revocation, but local credential cleanup failed; run the local disconnect operation after inspecting filesystem permissions")
+	}
+	return nil
+}
+
+func (p *Provisioner) validateDisconnectFiles(label string) error {
+	paths := []string{filepath.Join(p.Store.Root, "accounts", label+".json"), filepath.Join(p.Config.TokenDir, label)}
+	for _, path := range paths {
+		if _, err := checkPrivateRemoval(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Provisioner) disconnectLocked(label string) error {
 	job, err := p.Store.job(label)
 	if err != nil {
 		return errors.New("cannot read GitHub provisioning state")
 	}
-	paths := []string{filepath.Join(p.Store.Root, "accounts", label+".json"), filepath.Join(p.Config.TokenDir, label)}
-	for _, path := range paths {
-		if _, err := checkPrivateRemoval(path); err != nil {
-			return errors.New("cannot safely remove stored account credentials")
-		}
+	if err := p.validateDisconnectFiles(label); err != nil {
+		return errors.New("cannot safely remove stored account credentials")
 	}
+	paths := []string{filepath.Join(p.Store.Root, "accounts", label+".json"), filepath.Join(p.Config.TokenDir, label)}
 	if job != nil {
 		job.State, job.Stage, job.NextAt = "cancelled", "disconnected", 0
 		job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
@@ -226,5 +314,5 @@ func (p *Provisioner) refreshAccounts() {
 }
 
 func githubUsage() {
-	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|connectivity|retry LABEL|disconnect LABEL|poll LABEL|refresh LABEL|once|worker")
+	fmt.Fprintln(os.Stderr, "       zgz-gt-crypto github status|connect [LABEL]|provision LABEL|diagnose LABEL|connectivity|retry LABEL|disconnect LABEL|revoke LABEL|poll LABEL|refresh LABEL|once|worker")
 }

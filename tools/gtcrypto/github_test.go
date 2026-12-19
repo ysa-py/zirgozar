@@ -115,6 +115,51 @@ func TestSecretSealedBoxIsLibsodiumCompatible(t *testing.T) {
 	}
 }
 
+
+func TestRevokeAppGrantUsesBasicAuthAndRequiresNoRedirect(t *testing.T) {
+	const appID = "Iv1.fixture"
+	const appSecret = "fixture-client-secret-value"
+	const accessToken = "ghu_fixture_access_token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/applications/"+appID+"/grant" {
+			t.Fatalf("unexpected revoke request: %s %s", r.Method, r.URL.Path)
+		}
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != appID || pass != appSecret {
+			t.Fatalf("missing App Basic Auth: user=%q ok=%v", user, ok)
+		}
+		if r.Header.Get("Authorization") == "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			t.Fatal("revocation must use App Basic Auth, not a bearer header")
+		}
+		var payload map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["access_token"] != accessToken {
+			t.Fatalf("unexpected revocation payload: %#v %v", payload, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client := &GitHubClient{HTTP: server.Client(), APIBase: server.URL, Timeout: time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if failure := client.RevokeAppGrant(ctx, appID, appSecret, accessToken); failure != nil {
+		t.Fatalf("revoke grant failed: %#v", failure)
+	}
+}
+
+func TestRevokeAppGrantDoesNotFollowRedirectsOrReplay(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	client := &GitHubClient{HTTP: server.Client(), APIBase: server.URL, Timeout: time.Second}
+	failure := client.RevokeAppGrant(context.Background(), "Iv1.fixture", "fixture-client-secret-value", "ghu_fixture_access_token")
+	if failure == nil || failure.Code != "grant_revocation_failed" || requests != 1 {
+		t.Fatalf("revoke followed/replayed a redirect: failure=%#v requests=%d", failure, requests)
+	}
+}
+
 func TestGitHubURLAndProxySafety(t *testing.T) {
 	for _, raw := range []string{"https://example.test:8443", "http://127.0.0.1:7890", ""} {
 		if _, err := parseTrustedProxy(raw); err != nil {

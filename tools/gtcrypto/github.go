@@ -339,6 +339,82 @@ func (c *GitHubClient) api(ctx context.Context, method, path, token, operation s
 	return nil, lastNetworkFailure
 }
 
+// RevokeAppGrant revokes all GitHub App user tokens for this App and user.
+// It deliberately makes one non-replayed DELETE: a dropped response leaves an
+// ambiguous remote outcome, so the caller must retain local state and reconcile.
+func (c *GitHubClient) RevokeAppGrant(ctx context.Context, clientID, clientSecret, accessToken string) *GitHubError {
+	if !clientIDPattern.MatchString(clientID) || len(clientSecret) < 8 || len(clientSecret) > 4096 ||
+		strings.ContainsAny(clientSecret, " \t\r\n") || len(accessToken) < 8 || len(accessToken) > 4096 ||
+		strings.ContainsAny(accessToken, " \t\r\n") {
+		return &GitHubError{Code: "invalid_revocation_input", Operation: "revoke"}
+	}
+	body, err := json.Marshal(map[string]string{"access_token": accessToken})
+	if err != nil {
+		return &GitHubError{Code: "invalid_revocation_input", Operation: "revoke"}
+	}
+	defer wipe(body)
+
+	base := c.APIBase
+	if base == "" {
+		base = githubAPI
+	}
+	endpoint := strings.TrimRight(base, "/") + "/applications/" + url.PathEscape(clientID) + "/grant"
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return &GitHubError{Code: "invalid_request", Operation: "revoke"}
+	}
+	req.SetBasicAuth(clientID, clientSecret)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
+	req.Header.Set("User-Agent", "Zirgozar-GitHub-Tunnel/1")
+	req.Header.Set("Content-Type", "application/json")
+
+	client, pathName, selectErr := c.requestClient()
+	if selectErr != nil {
+		return &GitHubError{Code: selectErr.Code, Operation: "revoke", Status: selectErr.Status, RetryAfter: selectErr.RetryAfter}
+	}
+	safeClient := *client
+	safeClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+
+	started := time.Now()
+	response, err := safeClient.Do(req)
+	elapsed := time.Since(started)
+	if err != nil {
+		if c.paths != nil && pathName != "" {
+			c.paths.Record(pathName, err, elapsed, 0)
+		}
+		return &GitHubError{Code: "revocation_outcome_unknown", Operation: "revoke"}
+	}
+	defer response.Body.Close()
+	limited, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	wipe(limited)
+	if c.paths != nil && pathName != "" {
+		if readErr != nil {
+			c.paths.Record(pathName, readErr, elapsed, 0)
+		} else {
+			c.paths.Record(pathName, nil, elapsed, response.StatusCode)
+		}
+	}
+	if readErr != nil {
+		return &GitHubError{Code: "invalid_github_response", Operation: "revoke"}
+	}
+	if response.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	switch response.StatusCode {
+	case http.StatusUnauthorized:
+		return &GitHubError{Code: "github_app_credentials_rejected", Operation: "revoke", Status: response.StatusCode}
+	case http.StatusForbidden:
+		return &GitHubError{Code: "github_app_revocation_not_authorized", Operation: "revoke", Status: response.StatusCode}
+	case http.StatusNotFound:
+		return &GitHubError{Code: "github_app_grant_not_found", Operation: "revoke", Status: response.StatusCode}
+	case http.StatusTooManyRequests:
+		return classifyGitHub(response.StatusCode, "revoke", response.Header, "")
+	default:
+		return &GitHubError{Code: "grant_revocation_failed", Operation: "revoke", Status: response.StatusCode}
+	}
+}
+
 func networkError(err error, operation string) *GitHubError {
 	code := "github_connectivity_failure"
 	var dns *net.DNSError

@@ -655,6 +655,110 @@ func TestDisconnectRefusesUnsafeTokenWithoutRemovingAccount(t *testing.T) {
 	}
 }
 
+
+func writeAppSecretFixture(t *testing.T, p *Provisioner, mode os.FileMode) {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(p.Config.TokenDir), "app-client-secret")
+	if err := os.WriteFile(path, []byte("fixture-client-secret-value\n"), mode); err != nil {
+		t.Fatal(err)
+	}
+	p.Config.ClientSecretFile = path
+}
+
+func TestRevokeAppGrantRemovesLocalCredentialsOnlyAfterRemoteSuccess(t *testing.T) {
+	var requests int
+	p, server := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodDelete || r.URL.Path != "/applications/Iv1.fixture/grant" {
+			t.Fatalf("unexpected revoke request: %s %s", r.Method, r.URL.Path)
+		}
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "Iv1.fixture" || pass != "fixture-client-secret-value" {
+			t.Fatalf("App Basic Auth mismatch: %q %v", user, ok)
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["access_token"] != "fixture-access" {
+			t.Fatalf("revoke body mismatch: %#v %v", body, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	_ = server
+	fixtureAccount(t, p, "alpha")
+	writeAppSecretFixture(t, p, 0600)
+	if err := p.revoke("alpha"); err != nil {
+		t.Fatalf("revoke failed: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("expected one remote revocation, got %d", requests)
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account != nil {
+		t.Fatalf("local account remains after confirmed revoke: %#v %v", account, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("local token mirror remains: %v", err)
+	}
+}
+
+func TestRevokeAppGrantRetainsLocalCredentialsWhenSecretMissingOrUnsafe(t *testing.T) {
+	for _, unsafeMode := range []os.FileMode{0, 0644} {
+		p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+			t.Fatal("GitHub must not be contacted without a safe App client-secret file")
+		})
+		fixtureAccount(t, p, "alpha")
+		path := filepath.Join(filepath.Dir(p.Config.TokenDir), "app-client-secret")
+		p.Config.ClientSecretFile = path
+		if unsafeMode != 0 {
+			if err := os.WriteFile(path, []byte("fixture-client-secret-value\n"), unsafeMode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.revoke("alpha"); err == nil {
+			t.Fatal("missing or group-readable App secret was accepted")
+		}
+		if account, err := p.Store.account("alpha"); err != nil || account == nil {
+			t.Fatalf("local account was removed on secret failure: %#v %v", account, err)
+		}
+	}
+}
+
+func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
+	requests := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	fixtureAccount(t, p, "alpha")
+	writeAppSecretFixture(t, p, 0600)
+	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "github_app_credentials_rejected") {
+		t.Fatalf("expected sanitized GitHub rejection: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("expected one remote attempt, got %d", requests)
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account == nil {
+		t.Fatalf("local account was removed after failed revocation: %#v %v", account, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatalf("local token mirror was removed after failed revocation: %v", err)
+	}
+}
+
+func TestRevokeAppGrantRefusesPAT(t *testing.T) {
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("PAT must not call the GitHub App grant endpoint")
+	})
+	if err := p.Store.saveAccount(&Account{Label: "alpha", Kind: "pat", AccessToken: "ghp_fixture_token"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAppSecretFixture(t, p, 0600)
+	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "only for GitHub App accounts") {
+		t.Fatalf("PAT was not safely rejected: %v", err)
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account == nil {
+		t.Fatalf("PAT local state was removed: %#v %v", account, err)
+	}
+}
+
 func TestProvisionKeepsRepositoryDefaultBranchPerJob(t *testing.T) {
 	refs := map[string]string{}
 	alphaRepoReads := 0
