@@ -338,3 +338,6 @@ No QEMU test ran because the required test job failed.
 Run [50549756372](https://github.com/ysa-py/zirgozar/actions/runs/50549756372), exact source `d3d461938c49f77aab0ed5064904b5cbf30c74ff`, failed before QEMU:
 - Go formatting showed only one redundant blank line before the restored Amnezia durability test. The blank line is removed; no Go code or test is changed.
 - `Report live-list external dependency status` runs in the same `test` job as `Test package`, so its package outcome is a step context, not a job dependency. It now reads `steps.package-tests.outcome` (the step id is already defined in that job).
+
+
+The subsequent source check confirmed the reporter already reads `steps.package-tests.outcome` from within its own `test` job. The only remaining Go formatting delta was one extra blank line before the restored durability test; this commit removes that formatting-only difference.
