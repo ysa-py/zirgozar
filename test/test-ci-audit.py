@@ -182,5 +182,28 @@ check(rc!=0 and 'architecture builds' in out,'a missing architecture build FAILS
 rc,out=run(jobs(),'PUBLISH ALLOWED')
 check(rc!=0,'a skipped release after PUBLISH ALLOWED fails')
 
+
+live_warning=jobs()
+for item in live_warning:
+    if item['name']=='test':
+        item['steps'].append({
+            'name':'Read the live list (informational, external data)',
+            'outcome':'failure','conclusion':'success'
+        })
+rc,out=run(live_warning,'RELEASE NOT REQUESTED')
+check(rc==0 and 'WARN: the optional live-list check failed' in out,
+      'third-party live-list failure is reported as WARN, not silently swallowed')
+
+unexpected_continue=jobs()
+for item in unexpected_continue:
+    if item['name']=='test':
+        item['steps'].append({
+            'name':'Unexpected must-pass check',
+            'outcome':'failure','conclusion':'success'
+        })
+rc,out=run(unexpected_continue,'RELEASE NOT REQUESTED')
+check(rc!=0 and 'marked continue-on-error' in out,
+      'unexpected continue-on-error failure still fails CI')
+
 print(f'ci-audit: {passed} passed, {failed} failed')
 sys.exit(1 if failed else 0)

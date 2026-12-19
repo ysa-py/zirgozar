@@ -50,7 +50,7 @@ def conditional_skip_reason(job_name, step_name):
     return 'x86_64-only System-QEMU acceptance and evidence upload; intentionally not applicable to this non-x86_64 package build'
 
 MANDATORY = ['test', 'live-smoke', 'apk-tool', 'release-gate']
-rows, skips, problems, blocked_notes = [], [], [], []
+rows, skips, problems, blocked_notes, warnings = [], [], [], [], []
 jobs = [job for job in gh_jobs() if job['name'] != me]
 builds = [job for job in jobs if job['name'].startswith('build (')]
 by_name = {job['name']: job for job in jobs}
@@ -178,6 +178,12 @@ validated_summaries = validate_artifact_summaries()
 for job in jobs:
     if job['conclusion'] == 'failure' and job['name'] not in MANDATORY and not job['name'].startswith('build ('):
         problems.append(f"job '{job['name']}' failed")
+    for step in job.get('steps', []):
+        if step.get('outcome') == 'failure' and step.get('conclusion') == 'success':
+            if job['name'] == 'test' and step['name'] == 'Read the live list (informational, external data)':
+                warnings.append('the optional live-list check failed against external data; deterministic local/package gates remain mandatory')
+            else:
+                problems.append(f"step '{step['name']}' in job '{job['name']}' failed but was marked continue-on-error")
 
 lines = ['', '## CI/CD audit', '', f'Release gate: **{gate_status or "n/a"}**', '',
          f'Architecture builds: **{len(ok_builds)}/{expected_builds} succeeded**', '',
@@ -203,6 +209,10 @@ if problems:
     lines += [f'**FAILED** — {len(problems)} problem(s):'] + [f'- {problem}' for problem in problems]
 elif blocked_notes:
     lines += ['**PASSED with BLOCKED release** — every test and build succeeded and every skip is explained.'] + [f'- BLOCKED: {note}' for note in blocked_notes]
+    lines += [f'- WARN: {warning}' for warning in warnings]
+elif warnings:
+    lines += ['**PASSED with WARN** — required jobs and QEMU artifacts passed; external informational checks failed without suppressing their outcome.']
+    lines += [f'- WARN: {warning}' for warning in warnings]
 else:
     lines.append('**PASSED** — every mandatory job succeeded, required QEMU artifacts contain valid summary.txt, and every skip is explained.')
 report = '\n'.join(lines) + '\n'

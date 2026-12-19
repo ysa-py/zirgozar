@@ -230,3 +230,18 @@ Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `9a1f4094e1623286e30ffc4c6
 
 Validation:
 - Exact-head Actions execution pending after this commit; previous runs do not validate these changes.
+
+
+## Upstream API authentication and external-WARN reporting — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `efe51deba27b8e5fac9bf3ec5167f57aaeec7862`.
+
+- Verified the exact upstream release metadata: Xray v26.11.9, sing-box v1.14.8 and patterniha Xray v26.11.20 expose GitHub release asset SHA-256 digests. The release-asset verifier can fail closed without relying on third-party checksum text files.
+- Added the scoped `github.token` as `GH_TOKEN` to the test and architecture-build jobs so repeated GitHub release metadata lookups use authenticated, contents-read API access rather than exhausting the anonymous API quota. The token is never echoed or passed as a process argument.
+- Corrected the SDK download checksum and source-manifest printf formats to use actual newline delimiters (one escaped newline, not a literal backslash-n).
+- The optional live subscription-list check remains non-gating because it consumes third-party changing data, but its `continue-on-error` outcome is now explicitly reported as PASS or WARN in the job summary. The CI audit rejects any other failed step that is silently marked continue-on-error.
+- Added regression cases for the accepted external WARN and for unexpected continue-on-error failures.
+
+Current exact-head Actions:
+- Run [50547675755](https://github.com/ysa-py/zirgozar/actions/runs/50547675755) is for commit `efe51deba27b8e5fac9bf3ec5167f57aaeec7862` and was IN_PROGRESS at the last API check; it does not include this commit and cannot validate the changes above.
+
