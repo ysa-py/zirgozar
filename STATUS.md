@@ -70,3 +70,5 @@ At the live check snapshot, PR #23 `test` and `go-gates (tools/gtcrypto)` failed
 ## Follow-up CI outcome
 
 PR #25 is open and stacked on PR #23 at base `fix/zirgozar-pr22-production-completion`. Its checks confirm Go formatting and `go vet` pass after the syntax correction, but `go test -race -count=1 ./...` still fails in `tools/gtcrypto` (run `50446683591`); package/release tests fail at the same Go test step (run `50446683676`). The Actions log receiver returned EOF and is inaccessible from this sandbox, so the failing assertion/root cause is unresolved. Security, coverage, runner, and Amnezia Go checks passed in that CI snapshot. Do not mark this follow-up CI verified as a whole. See `TEST-REPORT.md` and `docs/RELEASE-EVIDENCE.md`.
+
+The repeated PR #25 checks on head `c370ffa5dc0b6771d62d07e35a378f84f44e7dee` again pass formatting/vet but fail `tools/gtcrypto` race tests (`50447044267`) and the package Go helper step (`50447044212`). This is a repeated, unresolved failure; the Actions log output remains inaccessible. See evidence docs.
