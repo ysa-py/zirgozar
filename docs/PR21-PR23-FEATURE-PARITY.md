@@ -116,3 +116,9 @@ The compatibility layer also migrates a still-pending PR #21 GitHub App Device F
 
 
 The pending Device Flow state-file migration and per-job auto-provision persistence are also included in the constrained legacy compatibility implementation. Migration only accepts the exact GitHub App Device Flow provider and canonical GitHub endpoints; unsupported/expired source state is retained unchanged. A persisted current job is verified before removing the legacy private device-code file.
+
+## Live ancestry and follow-up correction — 2026-12-19
+
+The live compare API now reports PR #23 at `30108e30e61632d84e87a47657418d1c7962e857`: 100 commits ahead and zero behind PR #22, with PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` as merge base. PR #21 is still a separate/divergent history: PR #23 is 106 ahead and 30 behind, merge base master `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`. All three PRs were OPEN and unmerged at recheck. These live figures supersede older ancestry counts elsewhere in this report.
+
+The Arena worktree began from PR #23's exact head and added commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf`, fixing a Go parser error in pending Device Flow migration and adding a malformed credential regression test. The official Go test suite was not locally available; this change is not CI_VERIFIED until checks execute against the correction commit. CI at the prior head failed on the parser/format gate, before `go vet` or Go tests ran. The correction does not resolve the separate missing router-side data plane or GitHub remote revocation gap; those remain `MISSING`.

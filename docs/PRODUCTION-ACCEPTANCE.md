@@ -70,3 +70,9 @@ Release decision remains `NOT_PRODUCTION_READY`: no actual router session acquis
 
 
 The legacy pending-Device-Flow migration and per-job auto-provision policy have implementation and regression tests in source commit `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`. These tests remain `IMPLEMENTED`, not `CI_VERIFIED`, until the queued latest-head runs complete.
+
+## Live recheck — 2026-12-19
+
+PR #23 at live recheck was open at `30108e30e61632d84e87a47657418d1c7962e857`; PR #22 remained open at `287f6abeffbc3828ce2617a9e65dbac4dac91d28`, and PR #21 remained open at `28ef3343c1b00d970782229181a1633b6d1ef92d`. PR #23 contains PR #22's ancestry (100 ahead, 0 behind; merge base PR #22 head). PR #21 is divergent (106 ahead, 30 behind; merge base master `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`).
+
+A follow-up local commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf` fixes the Go syntax defect found by the prior-head CI gate and adds a regression test. No official Go tests or new-head CI evidence existed at documentation time. The router-side session acquisition and forwarding implementation remains missing; owner-authorized live GitHub, system-QEMU and physical-router validations remain blocked/not tested. Release decision: `NOT_PRODUCTION_READY`.

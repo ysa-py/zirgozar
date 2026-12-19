@@ -180,3 +180,31 @@ The compatibility layer now includes a narrowly scoped migration path for an exi
 
 
 The current source test additions also cover migration of a still-pending PR #21 Device Flow. They validate successful migration and read-back, legacy OAuth App refusal/source retention, custom workflow refusal/source retention, and expired-code refusal/source retention. The source and test commit is `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`; status remains `IMPLEMENTED`, not `UNIT_TESTED` or `CI_VERIFIED` until the latest Go gate completes.
+
+## Live PR #23 recheck and local follow-up — 2026-12-19
+
+Live GitHub state at recheck: PR #23 was open at `30108e30e61632d84e87a47657418d1c7962e857`; PR #22 was open at `287f6abeffbc3828ce2617a9e65dbac4dac91d28`; PR #21 was open at `28ef3343c1b00d970782229181a1633b6d1ef92d`. Compare API results: #23 is 100 ahead/0 behind #22 (merge base #22 head), and 106 ahead/30 behind #21 (merge base `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`).
+
+### Failure found and corrected
+
+The live Go checks identified an extra `)` in `tools/gtcrypto/legacy_cli.go` credential validation (line 283 at the failing head), causing a Go parser error and preventing `go vet`/tests from starting. Commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf` removes the unmatched token, normalizes Go formatting in the affected files, and adds `TestLegacyDevicePollRefusesMalformedDeviceCodeWithoutDeletingSource`. The new test checks that a control character is rejected and that the source credential file remains recoverable.
+
+### Local checks performed
+
+- `git diff --check` — PASS.
+- Go formatting validation using `@wasm-fmt/gofmt@0.8.0`, npm integrity `sha512-QJzbRk5W6vK7DNpK4KK3RGeL7wWYKbcW6JxjH+4FD+zZY6L+9YnB443Jjs4eFd7HWn8e8IpZN14amAjPIrtwYA==`: all 87 tracked Go files formatted and parseable — PASS (formatter substitute, not the official Go toolchain).
+- `python3 compat/inventory.py --check` — PASS (595 baseline files, no removed tracked files/interfaces).
+- `bash -n` over 105 tracked shell files — PASS.
+- Thirty of 34 standalone `node test/*.js` invocations passed. Four direct invocations were invalid/environment-dependent: three tests require arguments/generated fixtures, and `test-aether-scan.js` requires `ucode`, which is absent. These direct runs are not treated as product-test failures or as a complete JS suite.
+- `build/check-language-warnings.py` and `build/check-shell-warnings.py` were initially called without their required workflow arguments; those invocations only reported usage and do not count as test results.
+- Go `go test`, `go vet`, and race tests — NOT_TESTED locally because `go` is not installed. We did not substitute a formatter or mock compiler for those gates.
+
+### GitHub CI snapshot (before the fix)
+
+PR checks observed at the failing PR #23 head:
+- `go-gates (tools/gtcrypto)` failed at the Go formatting/parser gate: [run 50406090679](https://github.com/ysa-py/zirgozar/actions/runs/50406090679).
+- Build/release `test` failed at “Check Go formatting for every helper”; the Go parser reported `expected ';', found ')'` in `tools/gtcrypto/legacy_cli.go:283`: [run 50411989752](https://github.com/ysa-py/zirgozar/actions/runs/50411989752).
+- `ci-summary` failed as a consequence of the preceding required test failure: [job 155541761494](https://github.com/ysa-py/zirgozar/actions/runs/50411989752/job/155541761494).
+- CodeQL, source security, runner tests, coverage, fuzz, Rust Brain supported-target jobs, and the independent Amnezia Go gates passed on that earlier head. These are historical to the fix and are not evidence for commit `ecb48b0`.
+
+Official Go tests, new-head CI, live GitHub authorization, permitted tunnel data plane, QEMU installation/lifecycle, and physical router tests remain BLOCKED or NOT_TESTED. The project remains NOT_PRODUCTION_READY.

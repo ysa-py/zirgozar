@@ -169,3 +169,16 @@ The PR remains open/unmerged. No PR was merged or closed, no branch deleted, no 
 Evidence snapshot `81b25308e14edf5682692ba89df22d5ccb5a357e` (source implementation through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`): PR #23 is 92 commits ahead / 0 behind PR #22 and 98 ahead / 30 behind PR #21. PR #22 is the merge base for PR #23; PR #21 remains divergent with `master` as merge base.
 
 Current-head checks at this evidence snapshot were all queued: Go `50405859571`, runner `50405859416`, package PR `50405859595`, package push `50405851117`, coverage `50405859531`, Rust Brain `50405859534`, fuzz `50405859404`, CodeQL `50405859641`. These are pending, not pass. Earlier successful CI at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` is historical pre-compatibility evidence only.
+
+## Live repository and CI recheck — 2026-12-19
+
+Live GitHub state: PR #21 OPEN at `28ef3343c1b00d970782229181a1633b6d1ef92d`; PR #22 OPEN at `287f6abeffbc3828ce2617a9e65dbac4dac91d28`; PR #23 OPEN at `30108e30e61632d84e87a47657418d1c7962e857`. Compare API: #23 is 100 commits ahead/0 behind #22 (merge base #22 head); #23 is 106 ahead/30 behind #21 (merge base master `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`). No PR was merged or closed.
+
+The current Arena checkout started from the exact PR #23 head. Follow-up commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf` repairs the unmatched parenthesis in legacy pending Device Flow credential validation, formats affected Go source, and adds a malformed-device-code migration regression test. This commit was created locally on `arena/7680ae3b-zirgozar`; it was not part of the live PR checks at recheck time. Go test/vet/race remain NOT_TESTED locally because Go is absent. An integrity-pinned Go `go/format` WASM package validates formatting/parsing only; its result is not CI_VERIFIED.
+
+At the pre-fix PR head, required Go formatting gates failed:
+- Go helper gate: [run 50406090679](https://github.com/ysa-py/zirgozar/actions/runs/50406090679).
+- Package test job: [run 50411989752](https://github.com/ysa-py/zirgozar/actions/runs/50411989752), annotation reported `expected ';', found ')'` in `tools/gtcrypto/legacy_cli.go:283`.
+- Summary job consequence: [job 155541761494](https://github.com/ysa-py/zirgozar/actions/runs/50411989752/job/155541761494).
+
+The prior head had passing source-security, CodeQL, runner, coverage, fuzz, Rust Brain matrix and `tools/amnezia` checks, but those passes predate `ecb48b0`. Current release decision remains `NOT_PRODUCTION_READY`: there is still no implemented router data plane, real owner-authorized GitHub verification, real tunnel forwarding, system-QEMU acceptance or physical-router evidence. Exact local test details are in `TEST-REPORT.md`.

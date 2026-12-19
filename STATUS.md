@@ -8,12 +8,11 @@ Development branch: fix/zirgozar-pr22-production-completion
 
 - PR #21: open and unmerged; head 28ef3343c1b00d970782229181a1633b6d1ef92d.
 - PR #22: open and unmerged; head 287f6abeffbc3828ce2617a9e65dbac4dac91d28.
-- PR #23: open and unmerged; canonical development branch is fix/zirgozar-pr22-production-completion.
-- Latest source implementation snapshot: d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7. Latest evidence/documentation snapshot before this status refresh: 81b25308e14edf5682692ba89df22d5ccb5a357e.
-- Live ancestry at evidence snapshot 81b25308e14edf5682692ba89df22d5ccb5a357e: PR #23 was 92 commits ahead of PR #22, zero behind; PR #22 HEAD (287f6abeffbc3828ce2617a9e65dbac4dac91d28) is the merge base.
-- PR #21 remains a divergent history: PR #23 was 98 commits ahead and 30 behind PR #21; merge base is master (dbe4b51b052d44e7571cf0cecf862f0f5d6af60a). Source-level parity is tracked in docs/PR21-PR23-FEATURE-PARITY.md.
+- PR #23: open and unmerged; head at live recheck 30108e30e61632d84e87a47657418d1c7962e857 on `fix/zirgozar-pr22-production-completion`.
+- Live GitHub compare: PR #23 is 100 commits ahead and zero behind PR #22; merge base is PR #22 HEAD `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #21 remains divergent: PR #23 is 106 commits ahead and 30 behind PR #21; merge base is master `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
+- Current Arena worktree branch is `arena/7680ae3b-zirgozar`, initially based exactly on PR #23 HEAD. A follow-up compile/format defect was corrected in commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf`; this does not change PR #23 until the follow-up branch/PR is published.
 - PR #21, #22 and #23 remain open/unmerged. No master update, PR merge/closure, branch deletion or force-push was performed.
-- Master was not modified. No PR was merged or closed. No branch was deleted or force-pushed.
 
 ## Current implementation status
 
@@ -60,4 +59,10 @@ Latest evidence snapshot 81b25308 CI: Go helper gates run 50405859571; GitHub Tu
 GitHub App owner consent, real repository provisioning, actual permitted endpoint, tunnel forwarding, QEMU system/package lifecycle, and physical router remain BLOCKED or NOT_TESTED. The router-side production data plane remains MISSING; release decision remains NOT_PRODUCTION_READY.
 
 
-The pending Device Flow migration accepts only an unexpired, mode-restricted version-1 state explicitly marked `github_app_device_flow` with canonical GitHub endpoints and matching public status. It verifies the new durable job before removing the old private device-code file. Unsupported OAuth App/custom/expired source state is retained unchanged. Per-job `AutoProvisionConfigured` / `AutoProvision` fields prevent later UCI changes from changing the behavior of already queued operations.
+The pending Device Flow migration accepts only an unexpired, mode-restricted version-1 state explicitly marked `github_app_device_flow` with canonical GitHub endpoints and matching public status. It verifies the new durable job before removing the old private device-code file. Unsupported OAuth App/custom/expired source state is retained unchanged.
+
+## 2026-12-19 live recheck and compile fix
+
+The current PR #23 check suite at head `30108e30e61632d84e87a47657418d1c7962e857` showed a Go parser/formatting failure in `tools/gtcrypto/legacy_cli.go:283`: an unmatched closing parenthesis in pending Device Flow credential validation. Commit `ecb48b030325aad9ae3f6c6120f40e6de21319cf` fixes the expression, gofmts the affected Go sources, and adds a regression test that rejects a control-character device code without deleting its source state. The Go toolchain is not installed in this workspace, so local Go tests were not run. The pinned-integrity-verified Go `go/format` WASM formatter reports all 87 tracked Go files clean. New official CI on the correction commit is required before calling it CI_VERIFIED.
+
+At the live check snapshot, PR #23 `test` and `go-gates (tools/gtcrypto)` failed because Go formatting/parser rejected that syntax; downstream test and summary failures were consequences. CodeQL, source security, Rust Brain matrix, coverage, fuzz, runner-tests and the Amnezia Go gates passed on the prior head. These results do not verify commit `ecb48b0`. See `TEST-REPORT.md` and `docs/RELEASE-EVIDENCE.md` for exact run links and environment limits. Per-job `AutoProvisionConfigured` / `AutoProvision` fields prevent later UCI changes from changing the behavior of already queued operations.
