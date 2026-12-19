@@ -273,3 +273,12 @@ Correction:
 ### Package guard follow-up — 2026-12-20
 
 A source-level assertion check against commit `a0224b84e02c1dc74455337a7510ffcabefe1ff8` found one test expectation whose text was still tied to the old standalone loop. The 60-attempt NIC wait is now embedded in the Expect command sent to the guest. The guard now checks that exact bounded condition (`test $attempt -lt 60 || break`) instead of requiring a line that no longer exists. No timing bound or runtime behavior was changed.
+
+
+## Shell portability warning root-cause repair — 2026-12-20
+
+ShellCheck's retained baseline contained two actionable cases:
+- `SC2125` on package wildcard assignment in `test/openwrt-system-qemu.sh`: a glob assigned to a scalar is not expanded until a later unquoted expansion, which also relied on word-splitting. The runner now expands the matching APK/IPK wildcard directly with `set -- "$ROOT"/dist/...`, validates exactly one match, and never stores a shell glob in a variable.
+- `SC2209` on `MODE=test` in `test/test-tunnel-connect.sh`: the literal is now explicitly quoted as `MODE='test'`.
+
+The remaining retained ShellCheck findings are being separated into (a) BusyBox ash-supported extensions that POSIX-mode ShellCheck cannot model (`local`, `-nt`), (b) variables intentionally shared across sourced shell modules or indirectly assigned by OpenWrt callback APIs, and (c) genuinely actionable function-contract warnings requiring call-site audit. No ignore regex or global ShellCheck suppression was widened.

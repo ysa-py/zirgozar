@@ -66,12 +66,10 @@ case "$OPENWRT_VERSION:$PACKAGE_FORMAT" in
   25.12.6:apk)
     OPENWRT_URL="https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz"
     OPENWRT_SHA256="f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499"
-    package_glob="$ROOT"/dist/zirgozar-*.apk
     ;;
   24.10.8:ipk)
     OPENWRT_URL="https://downloads.openwrt.org/releases/24.10.8/targets/x86/64/openwrt-24.10.8-x86-64-generic-ext4-combined.img.gz"
     OPENWRT_SHA256="23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae"
-    package_glob="$ROOT"/dist/zirgozar_*_x86_64.ipk
     ;;
   *)
     fail "unsupported OpenWrt/package format pair: $OPENWRT_VERSION/$PACKAGE_FORMAT"
@@ -81,8 +79,14 @@ esac
 if [ "$#" -eq 1 ]; then
   PACKAGE_FILE="$1"
 else
-  set -- $package_glob
-  if [ "$#" -ne 1 ]; then fail "expected exactly one package matching $package_glob; found $#"; exit 1; fi
+  case "$PACKAGE_FORMAT" in
+    apk) set -- "$ROOT"/dist/zirgozar-*.apk ;;
+    ipk) set -- "$ROOT"/dist/zirgozar_*_x86_64.ipk ;;
+  esac
+  if [ "$#" -ne 1 ]; then
+    fail "expected exactly one $PACKAGE_FORMAT package for $OPENWRT_VERSION; found $#"
+    exit 1
+  fi
   PACKAGE_FILE="$1"
 fi
 [ -s "$PACKAGE_FILE" ] || { fail "package is missing or empty: $PACKAGE_FILE"; exit 1; }

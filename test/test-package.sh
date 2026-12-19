@@ -194,6 +194,8 @@ if grep -Fq "Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU" "$QEMU_WOR
 	&& grep -Fq 'ip route replace default via 10.0.2.2' "$QEMU_HOST" \
 	&& grep -Fq 'test \\$attempt -lt 60 || break' "$QEMU_HOST" \
 	&& grep -Fq 'NETDEV=eth0' "$QEMU_HOST" \
+	&& grep -Fq 'apk) set -- "$ROOT"/dist/zirgozar-*.apk ;;' "$QEMU_HOST" \
+	&& grep -Fq 'ipk) set -- "$ROOT"/dist/zirgozar_*_x86_64.ipk ;;' "$QEMU_HOST" \
 	&& grep -Fq 'uclient-fetch -q -O /tmp/zirgozar.pkg' "$QEMU_GUEST" \
 	&& grep -Fq 'apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.pkg' "$QEMU_GUEST" \
 	&& grep -Fq 'opkg install /tmp/zirgozar.pkg' "$QEMU_GUEST" \
