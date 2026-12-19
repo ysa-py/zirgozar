@@ -116,3 +116,31 @@ The compatibility layer also migrates a still-pending PR #21 GitHub App Device F
 
 
 The pending Device Flow state-file migration and per-job auto-provision persistence are also included in the constrained legacy compatibility implementation. Migration only accepts the exact GitHub App Device Flow provider and canonical GitHub endpoints; unsupported/expired source state is retained unchanged. A persisted current job is verified before removing the legacy private device-code file.
+
+## Authoritative current-head reconciliation — 2026-12-19
+
+The earlier snapshots and pending-CI notes above are historical records. The current live source/evidence commit checked for this reconciliation is `a187e4626436b6eb47cf19febd17ea2e1c136b73` on `fix/zirgozar-pr22-production-completion`.
+
+### Updated ancestry
+
+- PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` is an ancestor of PR #23: 103 commits ahead, 0 behind; merge base is the PR #22 head.
+- PR #21 head `28ef3343c1b00d970782229181a1633b6d1ef92d` remains on divergent history: compare reports PR #23 109 ahead / 30 behind; merge base is `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
+- The CLI compatibility shim, pending Device Flow migration, per-job configuration persistence and multi-path manager are source-present. The Go, runner, Rust, fuzz, coverage, CodeQL and package CI workflows for `a187e4626436b6eb47cf19febd17ea2e1c136b73` all completed successfully (run IDs: 50461998327, 50461998245, 50461998334, 50461998229, 50461998198, 50461998200, 50461998403 respectively).
+
+### Final classifications
+
+| Feature | Classification | Remaining qualification |
+|---|---|---|
+| PR #22 behavior/history | PRESERVED | Ancestry compare confirms 103 ahead / 0 behind. |
+| PR #21 multi-path path manager | REIMPLEMENTED | CI verifies code tests; actual router interface binding and live network behavior remain untested. |
+| PR #21 constrained legacy CLI aliases | REIMPLEMENTED (constrained) | Unsupported overrides, blocking polling, forced refresh and Actions Secret synchronization remain deliberately rejected. |
+| PR #21 valid pending GitHub App Device Flow migration | REIMPLEMENTED (constrained) | CI now passes on the current evidence commit; legacy OAuth/custom/expired states are intentionally not migrated. |
+| Legacy OAuth App grant conversion | INTENTIONALLY_RETIRED | Requires explicit owner reauthorization; credentials are not relabeled as GitHub App or PAT tokens. |
+| Local disconnect | REPLACED | Local credential cleanup is available; it does not remotely revoke the GitHub App grant. |
+| Remote GitHub App grant revocation | MISSING | Must be implemented with a properly secured App credential contract or documented as owner-mediated; do not claim local disconnect is revocation. |
+| Legacy Actions-secret token sync | INTENTIONALLY_RETIRED | Refreshed App credentials remain local; do not upload them to Actions Secrets without a justified contract. |
+| Router-side session client and data plane | MISSING | No permitted provider adapter, authenticated session fetch, client replay journal integration or complete traffic forwarding. |
+
+### Current release conclusion
+
+PR #21 feature parity remains **PARTIAL**. PR #22 ancestry is preserved. Seven current-head CI workflows pass, but CI does not establish live GitHub owner authorization, remote revocation, a functioning tunnel, OpenWrt system-QEMU installation or physical-router operation. The release remains **NOT_PRODUCTION_READY**.

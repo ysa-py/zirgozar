@@ -220,3 +220,36 @@ The shell suite's `Killed` line is the intentional hung-recovery child terminati
 For exact commit `60ef471b16789e0810b1e36df502110a6c50d674`, both push and pull-request `go-gates (tools/gtcrypto)` jobs completed successfully (`50461080922` and `50461084548`), both runner-test jobs completed successfully, CodeQL completed successfully, and ARMv7 plus x86_64 Brain jobs completed successfully. The AArch64 Brain failure above is retained in this report rather than hidden. The final commit `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f` requires its own completed checks before receiving a final `CI_VERIFIED` classification.
 
 Real GitHub App owner authorization, real repository provisioning, a permitted tunnel endpoint, actual forwarding/leak tests, OpenWrt system-QEMU lifecycle and physical Gale/IPQ4019 validation remain `BLOCKED` or `NOT_TESTED`. Cross-builds and mock APIs are not substitutes for those gates. Release decision remains `NOT_PRODUCTION_READY`.
+
+## Authoritative current-head CI update — 2026-12-19
+
+This section supersedes earlier statements in this report that checks for the compatibility and gate-repair follow-up were still queued. Live GitHub Actions was re-read for exact source/evidence commit `a187e4626436b6eb47cf19febd17ea2e1c136b73` on branch `fix/zirgozar-pr22-production-completion`.
+
+| Workflow | Run | Job summary | Conclusion |
+|---|---:|---|---|
+| CodeQL | [50461998200](https://github.com/ysa-py/zirgozar/actions/runs/50461998200) | 3 analysis jobs | SUCCESS |
+| Optional Rust brain gates | [50461998334](https://github.com/ysa-py/zirgozar/actions/runs/50461998334) | ARMv7, AArch64, x86_64 | SUCCESS |
+| Go helper gates | [50461998327](https://github.com/ysa-py/zirgozar/actions/runs/50461998327) | 2 helper jobs | SUCCESS |
+| Parser fuzzing | [50461998229](https://github.com/ysa-py/zirgozar/actions/runs/50461998229) | 1 fuzz job | SUCCESS |
+| Test coverage | [50461998198](https://github.com/ysa-py/zirgozar/actions/runs/50461998198) | 1 coverage job | SUCCESS |
+| GitHub Tunnel runner tests | [50461998245](https://github.com/ysa-py/zirgozar/actions/runs/50461998245) | 1 runner-test job | SUCCESS |
+| Build and release packages | [50461998403](https://github.com/ysa-py/zirgozar/actions/runs/50461998403) | 30 jobs: test, security, CI smoke job, 27 architecture builds | SUCCESS |
+
+Run details were fetched from the GitHub Actions API. Every listed run has `event=pull_request`, `head_branch=fix/zirgozar-pr22-production-completion`, `head_sha=a187e4626436b6eb47cf19febd17ea2e1c136b73`, `status=completed` and `conclusion=success`. The package run has 30 successful jobs, including 27 architecture builds; the Rust matrix has three successful jobs (ARMv7, AArch64 and x86_64); Go helper gates have two successful jobs. The CodeQL, fuzz, coverage and runner-test workflows each have their expected job completed successfully.
+
+**Interpretation boundary:** the job named `live-smoke` in the package workflow is still a CI job, not a real external provider check. CI success does not establish a real GitHub App authorization, actual session acquisition, VPN traffic forwarding, DNS/leak protection, OpenWrt system-QEMU boot, package lifecycle on a router, or physical Gale/IPQ4019 acceptance.
+
+### Local and cross-build evidence retained
+
+The latest recorded local follow-up results in this report include Go formatting/vet/race tests, Rust 1.85.1 formatting/Clippy/tests (154 library + 15 CLI tests), shell suite, and GitHub Tunnel Node tests (123/123). Linux Go cross-compilation is recorded for ARMv7, AArch64 and x86_64. These are local unit/integration/cross-build evidence, not live GitHub, provider, network or hardware evidence. The earlier gVisor nft/netlink and process-semantics failures remain in the historical record; environment-specific unexecuted tests are not reclassified as passed.
+
+### Current evidence classifications
+
+- Current PR CI: `CI_VERIFIED` on `a187e4626436b6eb47cf19febd17ea2e1c136b73` for the seven linked workflows above.
+- Go fake-server provisioning: `MOCK_GITHUB_VERIFIED`; live owner-authorized GitHub App flow: `BLOCKED`.
+- Session-envelope code: `UNIT_TESTED`; router network client/provider adapter: `MISSING`.
+- Real tunnel and real traffic forwarding: `NOT_TESTED`.
+- OpenWrt system-QEMU installation/lifecycle: `NOT_TESTED`.
+- Physical router and real WAN: `NOT_TESTED`.
+
+Release decision remains **NOT_PRODUCTION_READY**. The principal engineering blocker is the absent permitted router-side data plane, not a failing CI check.

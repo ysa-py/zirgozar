@@ -201,3 +201,47 @@ The observed failing evidence is retained: Go runs `50406090679` / package job `
 Local evidence classes are deliberately bounded: Go tests are `UNIT_TESTED` and `MOCK_GITHUB_VERIFIED`; Node is fixture/simulated `INTEGRATION_TESTED`; Rust is `UNIT_TESTED`; ARMv7/AArch64/x86_64 Go outputs establish cross-compilation only. No real tunnel, live provider, OpenWrt installation, QEMU system boot or physical-router result is inferred.
 
 Release decision remains `NOT_PRODUCTION_READY` because real owner-authorized GitHub App verification, a permitted tunnel data plane, real traffic/leak validation, OpenWrt lifecycle/system-QEMU validation and physical hardware acceptance remain open.
+
+## Authoritative live evidence refresh — 2026-12-19
+
+Evidence source commit: `a187e4626436b6eb47cf19febd17ea2e1c136b73`  
+Branch: `fix/zirgozar-pr22-production-completion`  
+PR #23: OPEN / unmerged.
+
+### Live ancestry
+
+| Comparison | Ahead | Behind | Merge base |
+|---|---:|---:|---|
+| PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` → PR #23 `a187e4626436b6eb47cf19febd17ea2e1c136b73` | 103 | 0 | PR #22 head |
+| PR #21 head `28ef3343c1b00d970782229181a1633b6d1ef92d` → PR #23 `a187e4626436b6eb47cf19febd17ea2e1c136b73` | 109 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
+| `master` → PR #23 `a187e4626436b6eb47cf19febd17ea2e1c136b73` | 109 | 0 | `master` |
+
+### Current-head Actions evidence
+
+| Workflow | Run | Jobs | Result |
+|---|---:|---|---|
+| CodeQL | [50461998200](https://github.com/ysa-py/zirgozar/actions/runs/50461998200) | 3 analysis jobs | SUCCESS |
+| Optional Rust brain gates | [50461998334](https://github.com/ysa-py/zirgozar/actions/runs/50461998334) | ARMv7, AArch64, x86_64 | SUCCESS |
+| Go helper gates | [50461998327](https://github.com/ysa-py/zirgozar/actions/runs/50461998327) | 2 helper jobs | SUCCESS |
+| Parser fuzzing | [50461998229](https://github.com/ysa-py/zirgozar/actions/runs/50461998229) | 1 fuzz job | SUCCESS |
+| Test coverage | [50461998198](https://github.com/ysa-py/zirgozar/actions/runs/50461998198) | 1 coverage job | SUCCESS |
+| GitHub Tunnel runner tests | [50461998245](https://github.com/ysa-py/zirgozar/actions/runs/50461998245) | 1 runner-test job | SUCCESS |
+| Build and release packages | [50461998403](https://github.com/ysa-py/zirgozar/actions/runs/50461998403) | 30 jobs: test, security, CI smoke job, 27 architecture builds | SUCCESS |
+
+All seven runs were re-read via GitHub API and point to exact `head_sha=a187e4626436b6eb47cf19febd17ea2e1c136b73`, `event=pull_request`, and `status=completed`. All job conclusions are `success`. Build/release contains 30 successful jobs, including 27 architecture builds; Rust contains three successful jobs for ARMv7, AArch64 and x86_64.
+
+### Evidence limits and residual blockers
+
+- `CI_VERIFIED`: only the seven workflow runs listed above, for the exact source/evidence commit.
+- `MOCK_GITHUB_VERIFIED`: Go fake-server OAuth, repository and workflow tests. `REAL_GITHUB_VERIFIED` remains `BLOCKED` pending explicit owner authorization and live provisioning.
+- `UNIT_TESTED`: cryptographic envelope primitives. They do not constitute a router-side network client.
+- Router-side session acquisition, permitted provider adapter, durable client replay integration, Xray/profile routing, DNS/firewall control and actual traffic forwarding: `MISSING` / `NOT_TESTED`.
+- Real tunnel, independent egress verification, IPv4/IPv6 leak tests and real-network failover: `NOT_TESTED`.
+- OpenWrt system-QEMU boot, install/upgrade lifecycle and physical Gale/IPQ4019 tests: `NOT_TESTED`.
+- PR #21 feature parity remains partial; remote GitHub App grant revocation is still missing. Local disconnect is not remote revocation.
+
+The CI workflow job named `live-smoke` is not counted as a live provider/network test. Cross-compilation and package-build jobs are not counted as hardware tests.
+
+PR #21, #22 and #23 remain open/unmerged. No merge, closure, branch deletion, force-push or direct `master` change was performed by this evidence refresh.
+
+**Release decision: `NOT_PRODUCTION_READY`.**

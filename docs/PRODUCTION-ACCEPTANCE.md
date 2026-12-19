@@ -70,3 +70,31 @@ Release decision remains `NOT_PRODUCTION_READY`: no actual router session acquis
 
 
 The legacy pending-Device-Flow migration and per-job auto-provision policy have implementation and regression tests in source commit `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`. These tests remain `IMPLEMENTED`, not `CI_VERIFIED`, until the queued latest-head runs complete.
+
+## Authoritative current-head check refresh — 2026-12-19
+
+The following seven GitHub Actions workflows were re-read against exact PR #23 source/evidence commit `a187e4626436b6eb47cf19febd17ea2e1c136b73` (`fix/zirgozar-pr22-production-completion`). All runs completed successfully:
+
+| CodeQL | [50461998200](https://github.com/ysa-py/zirgozar/actions/runs/50461998200) | 3 analysis jobs | SUCCESS |
+| Optional Rust brain gates | [50461998334](https://github.com/ysa-py/zirgozar/actions/runs/50461998334) | ARMv7, AArch64, x86_64 | SUCCESS |
+| Go helper gates | [50461998327](https://github.com/ysa-py/zirgozar/actions/runs/50461998327) | 2 helper jobs | SUCCESS |
+| Parser fuzzing | [50461998229](https://github.com/ysa-py/zirgozar/actions/runs/50461998229) | 1 fuzz job | SUCCESS |
+| Test coverage | [50461998198](https://github.com/ysa-py/zirgozar/actions/runs/50461998198) | 1 coverage job | SUCCESS |
+| GitHub Tunnel runner tests | [50461998245](https://github.com/ysa-py/zirgozar/actions/runs/50461998245) | 1 runner-test job | SUCCESS |
+| Build and release packages | [50461998403](https://github.com/ysa-py/zirgozar/actions/runs/50461998403) | 30 jobs: test, security, CI smoke job, 27 architecture builds | SUCCESS |
+
+The package workflow has 30 successful jobs, including 27 architecture builds. The Rust workflow passed ARMv7, AArch64 and x86_64 jobs. These are CI results only; the job named `live-smoke` does not prove a live VPN endpoint or real Internet forwarding.
+
+| Gate | Current evidence | Status |
+|---|---|---|
+| PR #22 ancestry | 103 ahead / 0 behind; PR #22 head is merge base | CI/ancestry verified |
+| PR #21 feature parity | Constrained CLI and multipath restored; remote App grant revocation absent | PARTIAL / BLOCKED |
+| GitHub App authorization | Fake-server suite only; no owner consent in this run | MOCK_GITHUB_VERIFIED / REAL_GITHUB_VERIFIED: BLOCKED |
+| Go/Rust/runner/fuzz/coverage/CodeQL CI | Seven current-head workflows above | CI_VERIFIED |
+| Router-side session fetcher/provider adapter | No complete deployable client or permitted endpoint implementation | MISSING |
+| Traffic forwarding and end-to-end route/DNS/leak proof | No real tunnel/data path | NOT_TESTED |
+| OpenWrt package matrix | 30 successful package workflow jobs, including target ARMv7 build | CI_VERIFIED |
+| OpenWrt system-QEMU and install/upgrade | No booted target system or lifecycle acceptance evidence | NOT_TESTED |
+| Physical Gale/IPQ4019 router and WAN | No device/network session | NOT_TESTED |
+
+**Release decision remains `NOT_PRODUCTION_READY`.** Green CI is now confirmed for the current source/evidence commit, but mandatory production gates remain open. The missing data plane is an implementation blocker and cannot be resolved by additional documentation or a mock test.
