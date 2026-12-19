@@ -182,3 +182,13 @@ At the pre-fix PR head, required Go formatting gates failed:
 - Summary job consequence: [job 155541761494](https://github.com/ysa-py/zirgozar/actions/runs/50411989752/job/155541761494).
 
 The prior head had passing source-security, CodeQL, runner, coverage, fuzz, Rust Brain matrix and `tools/amnezia` checks, but those passes predate `ecb48b0`. Current release decision remains `NOT_PRODUCTION_READY`: there is still no implemented router data plane, real owner-authorized GitHub verification, real tunnel forwarding, system-QEMU acceptance or physical-router evidence. Exact local test details are in `TEST-REPORT.md`.
+
+## PR #25 follow-up CI result — 2026-12-19
+
+PR #25 (`arena/7680ae3b-zirgozar`, stacked on PR #23's `fix/zirgozar-pr22-production-completion`) was created without merging any PR. At source/doc head `447ff655f0d53a5db00659edbde5d99eb38a7645`:
+
+- Go format gate and Go vet passed; `go test -race -count=1 ./...` failed in `tools/gtcrypto`: [Go helper run 50446683591](https://github.com/ysa-py/zirgozar/actions/runs/50446683591).
+- The package workflow's “Vet and test the Go helpers” step failed: [run 50446683676](https://github.com/ysa-py/zirgozar/actions/runs/50446683676).
+- `tools/amnezia` formatting, vet and tests passed; source-security, coverage, and runner tests passed in the same CI snapshot.
+
+The exact failing Go assertion/log line could not be retrieved: the check API exposed the failing step and generic exit code; `gh run view --log-failed` returned EOF while following the external Actions log host. This sandbox only permits outbound access to GitHub/API endpoints and selected package registries, not that log receiver host. Root cause is therefore unresolved; commit `ecb48b0` fixed the syntax failure but does not yet pass the full Go test gate. This failure remains open and must be addressed before merging or release. See `TEST-REPORT.md`.

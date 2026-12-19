@@ -208,3 +208,13 @@ PR checks observed at the failing PR #23 head:
 - CodeQL, source security, runner tests, coverage, fuzz, Rust Brain supported-target jobs, and the independent Amnezia Go gates passed on that earlier head. These are historical to the fix and are not evidence for commit `ecb48b0`.
 
 Official Go tests, new-head CI, live GitHub authorization, permitted tunnel data plane, QEMU installation/lifecycle, and physical router tests remain BLOCKED or NOT_TESTED. The project remains NOT_PRODUCTION_READY.
+
+### New follow-up CI result — PR #25, commit `447ff655f0d53a5db00659edbde5d99eb38a7645`
+
+The follow-up PR checks ran against the correction and documentation commits:
+
+- Go formatting gate: PASS; `go vet`: PASS; `go test -race -count=1 ./...`: FAIL in `tools/gtcrypto` — [Go helper run 50446683591](https://github.com/ysa-py/zirgozar/actions/runs/50446683591). `tools/amnezia` formatting, vet and race tests all PASS in that run.
+- The package/release test job also stopped at “Vet and test the Go helpers”: [run 50446683676](https://github.com/ysa-py/zirgozar/actions/runs/50446683676).
+- Source security: PASS; coverage: PASS; runner tests: PASS — [coverage run 50446683663](https://github.com/ysa-py/zirgozar/actions/runs/50446683663), [runner run 50446683593](https://github.com/ysa-py/zirgozar/actions/runs/50446683593), [security run 50446683676](https://github.com/ysa-py/zirgozar/actions/runs/50446683676).
+
+The GitHub job API confirms the failing step is `Go tests with the race detector`; the runner returned generic exit code 1. Attempting to retrieve the full Actions log via `gh run view --log-failed` failed with an EOF while following GitHub's external Actions log host, which is outside this workspace's allowed outbound hosts. Thus the specific test/assertion and root cause remain unverified, and the failure is not claimed fixed. Do not treat Go format/vet passes as a successful Go test suite. PR #25 and PR #23 remain unmerged; project release remains NOT_PRODUCTION_READY.
