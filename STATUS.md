@@ -173,3 +173,18 @@ Parent: `a420af2a0368e1dd1196e396de6890cd6abec72f`
 - Parameterize the existing system-QEMU script for OpenWrt 25.12.6 APK and 24.10.8 IPK, including exact guest `summary.txt` artifacts.
 - Extend `ci_audit.py` to require both version artifacts and validate the terminal result.
 - Add production-payload/binary fake-stub scan and explicit QEMU signed-APK install scenario.
+
+
+## Single-SDK CI milestone — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `a10d67914ebc63bf684d66e548e2b7e137f02f6d`.
+
+- Added one prerequisite `apk-tool` job. It downloads the official 25.12.6 IPQ40xx SDK once, verifies the pinned SHA-256 before extraction, and publishes only the host `apk` executable plus its SHA-256 manifest.
+- Each architecture build consumes that shared artifact instead of downloading/extracting a multi-hundred-MB SDK.
+- The build job now requires the `apk-tool` job.
+- Automatic pushes are scoped to `master`, `feat/**` and tags; PR runs are scoped to `master` and the canonical PR23 branch. Concurrency is keyed by source SHA so simultaneous same-source events cannot maintain two running matrices.
+
+Validation:
+- Exact-head CI for this change is pending; no earlier commit's status is transferred.
+- The SDK hash is pinned to the official 25.12.6 IPQ40xx/generic SDK release archive.
+- Local checkout and `git diff --stat` remain NOT RUN because the current environment cannot resolve github.com.

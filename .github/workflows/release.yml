@@ -14,7 +14,7 @@ name: Build and release packages
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'feat/**' ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master, fix/zirgozar-pr22-production-completion ]
@@ -45,7 +45,9 @@ concurrency:
 
 env:
   OPENWRT_RELEASE: '25.12.6'
-  SDK_TARGET: 'ipq40xx/generic'      # only the host apk tool is taken from it
+  SDK_TARGET: 'ipq40xx/generic'
+  APK_SDK_FILE: 'openwrt-sdk-25.12.6-ipq40xx-generic_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst'
+  APK_SDK_SHA256: '72b2a064190a46b8026e192e29b8ff357dc040850eb3309573124509acbb8a05'
 
 jobs:
   security:
@@ -724,8 +726,54 @@ jobs:
           path: live-smoke-diag/
           if-no-files-found: warn
 
+  apk-tool:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned SDK archive decompressor
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Fetch and verify the single OpenWrt SDK host apk tool
+        run: |
+          set -euo pipefail
+          base="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${SDK_TARGET}"
+          archive="$RUNNER_TEMP/${APK_SDK_FILE}"
+          curl -fsSL --http1.1 --connect-timeout 20 --max-time 240 \
+            --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 600 \
+            -o "$archive" "$base/$APK_SDK_FILE"
+          printf '%s  %s\\n' "$APK_SDK_SHA256" "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/openwrt-sdk"
+          tar --use-compress-program=unzstd -xf "$archive" \
+            -C "$RUNNER_TEMP/openwrt-sdk" --strip-components=1
+          source_apk="$RUNNER_TEMP/openwrt-sdk/staging_dir/host/bin/apk"
+          test -x "$source_apk"
+          "$source_apk" --version
+          mkdir -p "$RUNNER_TEMP/apk-tool"
+          install -m 0755 "$source_apk" "$RUNNER_TEMP/apk-tool/apk"
+          ( cd "$RUNNER_TEMP/apk-tool" && sha256sum apk > apk.sha256 )
+          printf 'SDK file: %s\\nSDK SHA-256: %s\\n' "$APK_SDK_FILE" "$APK_SDK_SHA256" > "$RUNNER_TEMP/apk-tool/source.txt"
+
+      - name: Upload the single verified host apk tool
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: openwrt-apk-tool-${{ env.OPENWRT_RELEASE }}
+          path: ${{ runner.temp }}/apk-tool/
+          if-no-files-found: error
+          retention-days: 7
+
   build:
-    needs: [test, security]
+    needs: [test, security, apk-tool]
     timeout-minutes: 60
     runs-on: ubuntu-24.04
     strategy:
@@ -843,36 +891,20 @@ jobs:
           echo "Xray live smoke test: NOT APPLICABLE on ${{ matrix.openwrt_arch }} — it runs once in the dedicated live-smoke job (x86_64 binary)."
           echo "This job: Go helper builds, APK build+sign+verify, IPK build, content/permission/version checks, unified-package migration."
 
-      - name: Fetch the apk tool from an OpenWrt SDK
+      - name: Download the single verified OpenWrt apk tool
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: openwrt-apk-tool-${{ env.OPENWRT_RELEASE }}
+          path: ${{ runner.temp }}/zirgozar-apk-tool
+
+      - name: Verify the shared apk tool artifact
         run: |
           set -euo pipefail
-          base="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${SDK_TARGET}"
-          # Written to a file and read back, for the same reason: grep keeps
-          # writing while head has already closed the pipe.
-          curl -fsSL "$base/" \
-                 | grep -o 'openwrt-sdk-[^"]*\.Linux-x86_64\.tar\.\(xz\|zst\)' \
-                 > "$RUNNER_TEMP/sdk.names"
-          name=$(sed -n '1p' "$RUNNER_TEMP/sdk.names")
-          [ -n "$name" ] || { echo "::error::no SDK found under $base"; exit 1; }
-          echo "SDK: $name"
-
-          # A few hundred megabytes, fetched by every architecture at once:
-          # downloads.openwrt.org has broken one such transfer off mid-way
-          # over HTTP/2 (curl error 92), which --retry alone does not retry.
-          curl -fsSL --http1.1 --connect-timeout 20 --max-time 180 \
-               --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 540 \
-               -o sdk.tar "$base/$name"
-          mkdir -p sdk
-          case "$name" in
-            *.zst) if ! command -v unzstd >/dev/null 2>&1; then
-                     sudo -E sh build/ci-install-apt.sh zstd
-                   fi
-                   tar --use-compress-program=unzstd -xf sdk.tar -C sdk --strip-components=1 ;;
-            *.xz)  tar -xJf sdk.tar -C sdk --strip-components=1 ;;
-          esac
-
-          echo "APK_BIN=$PWD/sdk/staging_dir/host/bin/apk" >> "$GITHUB_ENV"
-          "$PWD/sdk/staging_dir/host/bin/apk" --version
+          APK_BIN="$RUNNER_TEMP/zirgozar-apk-tool/apk"
+          test -x "$APK_BIN"
+          ( cd "$RUNNER_TEMP/zirgozar-apk-tool" && sha256sum --check apk.sha256 )
+          "$APK_BIN" --version
+          echo "APK_BIN=$APK_BIN" >> "$GITHUB_ENV"
 
       - name: Verify Psiphon server entries
         run: python3 build/fetch-psiphon-entries.py package/zirgozar/files/psiphon-server-entries
