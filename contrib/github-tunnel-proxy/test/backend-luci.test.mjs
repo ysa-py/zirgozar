@@ -136,7 +136,11 @@ const UCI_SH = [
   '    mkdir -p "$RIG_UCI" 2>/dev/null || true',
   "    printf '%s' \"$value\" > \"$RIG_UCI/$key\" || exit 1",
   "    ;;",
-  "  commit) exit 0 ;;",
+  "  commit)",
+  '    [ -n "${RIG_UCI_CONFIG:-}" ] || exit 3',
+  '    printf "%s\\n" "committed" > "$RIG_UCI_CONFIG" || exit 1',
+  '    chmod 0644 "$RIG_UCI_CONFIG" || exit 1',
+  "    ;;",
   "  *) exit 1 ;;",
   "esac",
   "",
@@ -147,12 +151,15 @@ function backendRig() {
   const dir = mkdtempSync(join(tmpdir(), "gt-luci-backend-"));
   const bin = join(dir, "bin");
   const uciDir = join(dir, "uci");
+  const configDir = join(dir, "etc", "config");
+  const uciConfig = join(configDir, "zirgozar_gt_rotate");
   const libDir = join(dir, "lib", "zirgozar");
   const runDir = join(dir, "run");
   const tokens = join(dir, "tokens");
   const sessions = join(dir, "sessions");
   const initDir = join(dir, "init.d");
-  for (const d of [bin, uciDir, libDir, runDir, tokens, sessions, initDir]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, uciDir, configDir, libDir, runDir, tokens, sessions, initDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(uciConfig, "initial=fixture\\n", { mode: 0o644 });
   const uci = (key, value) => writeFileSync(join(uciDir, key), value);
   uci("zirgozar_gt_rotate.rotation.token_dir", tokens);
   uci("zirgozar_gt_rotate.rotation.session_dir", sessions);
@@ -243,6 +250,7 @@ esac
   substr(/^\.\s*\/usr\/share\/libubox\/jshn\.sh$/m, `. ${join(dir, "jshn.sh")}`);
   substr(/^GT_INIT=.*$/m, `GT_INIT=${init}`);
   substr(/^GT_ROTATE_DIR=.*$/m, `GT_ROTATE_DIR=${libDir}`);
+  substr(/^GT_CONFIG_FILE=.*$/m, `GT_CONFIG_FILE=${uciConfig}`);
   const backend = join(dir, "luci.zirgozar");
   writeFileSync(backend, src, { mode: 0o755 });
 
@@ -251,6 +259,7 @@ esac
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     RIG_UCI: uciDir,
+    RIG_UCI_CONFIG: uciConfig,
     RIG_RUN: runDir,
     RIG_SESSIONS: sessions,
     RIG_AGENT: agent,
@@ -286,7 +295,7 @@ esac
     } catch { /* already gone */ }
   };
   const cleanup = () => { stopAgent(); rmSync(dir, { recursive: true, force: true }); };
-  return { dir, env, run, list, action, stopAgent, cleanup, tokens, sessions, runDir, uci };
+  return { dir, env, run, list, action, stopAgent, cleanup, tokens, sessions, runDir, uci, uciConfig };
 }
 
 function runWithoutRig(method, stdin) {
@@ -408,6 +417,7 @@ test("luci backend end-to-end: token-add persists the account and the page sees 
     assert.equal(again.json && again.json.ok, true, JSON.stringify(again.json));
     assert.equal(again.json.running, true);
     assert.equal(readFileSync(join(rig.dir, "uci", "zirgozar_gt_rotate.rotation.enabled"), "utf8"), "1");
+    assert.equal(statSync(rig.uciConfig).mode & 0o777, 0o600, "start/stop commits must keep the rotation UCI file private");
 
     // 7. Fast switch reaches the agent.
     const switched = rig.action({ action: "switch" });
@@ -472,6 +482,7 @@ test("luci backend end-to-end: control_url validation accepts real control-plane
       const r = rig.action({ action: "set", section: "rotation", option: "control_url", value: url });
       assert.equal(r.json && r.json.ok, true, `${url} must be accepted: ${JSON.stringify(r.json)}`);
       assert.equal(stored(), url);
+      assert.equal(statSync(rig.uciConfig).mode & 0o777, 0o600, "setting commits must keep the rotation UCI file private");
     }
     // Pasted with surrounding blanks: accepted and stored trimmed.
     const padded = rig.action({ action: "set", section: "rotation", option: "control_url", value: `  ${good[0]}  ` });
