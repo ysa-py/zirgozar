@@ -1,66 +1,66 @@
 # Zirgozar — current engineering status
 
-Updated: 2026-12-19 (live GitHub evidence)  
-Repository: ysa-py/zirgozar  
+Updated: 2026-12-19 (live GitHub API evidence)  
+Repository: `ysa-py/zirgozar`  
 Development branch: `fix/zirgozar-pr22-production-completion`  
-Source + CI evidence commit: `a187e4626436b6eb47cf19febd17ea2e1c136b73`
+Latest source head: `ab74f960d32e52e00288a068ef3722c075ddc581`  
+PR #23: OPEN / unmerged; base `master`
 
-## Live repository state
+## Ancestry and preservation
 
-- PR #21: OPEN, unmerged; head `28ef3343c1b00d970782229181a1633b6d1ef92d`.
-- PR #22: OPEN, unmerged; head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
-- PR #23: OPEN, unmerged; source/evidence head `a187e4626436b6eb47cf19febd17ea2e1c136b73`; base `master` at `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
-- PR #23 is 103 commits ahead / 0 behind PR #22; merge base is the PR #22 head.
-- PR #23 compared with PR #21 is 109 ahead / 30 behind; merge base is `master`. PR #21 parity must be judged by behavior and tests, not commit ancestry.
-- PR #23 compared with `master` is 109 ahead / 0 behind.
-- All three PRs remain open and unmerged. This work does not merge or close a PR, modify `master`, delete a branch, or force-push.
+| Comparison | Ahead | Behind | Merge base |
+|---|---:|---:|---|
+| PR #22 → PR #23 | 116 | 0 | PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` |
+| PR #21 → PR #23 | 122 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
+| `master` → PR #23 | 122 | 0 | `master` |
 
-## Current-head CI — verified against the exact commit above
+PR #22 ancestry remains intact. PR #21 is divergent; its feature parity must be judged by behavior and tests, not commit ancestry. PR #21, #22 and #23 remain open/unmerged. No PR was merged or closed, `master` was not changed, no branch was deleted, and no force-push was performed.
 
-All seven pull-request workflows completed successfully for `a187e4626436b6eb47cf19febd17ea2e1c136b73` on 2026-12-19:
+## Current-head CI — exact commit `ab74f960d32e52e00288a068ef3722c075ddc581`
 
-| Workflow | Run | Jobs | Result |
-|---|---:|---|---|
-| CodeQL | [50461998200](https://github.com/ysa-py/zirgozar/actions/runs/50461998200) | 3 analysis jobs | SUCCESS |
-| Optional Rust brain gates | [50461998334](https://github.com/ysa-py/zirgozar/actions/runs/50461998334) | ARMv7, AArch64, x86_64 | SUCCESS |
-| Go helper gates | [50461998327](https://github.com/ysa-py/zirgozar/actions/runs/50461998327) | 2 helper jobs | SUCCESS |
-| Parser fuzzing | [50461998229](https://github.com/ysa-py/zirgozar/actions/runs/50461998229) | 1 fuzz job | SUCCESS |
-| Test coverage | [50461998198](https://github.com/ysa-py/zirgozar/actions/runs/50461998198) | 1 coverage job | SUCCESS |
-| GitHub Tunnel runner tests | [50461998245](https://github.com/ysa-py/zirgozar/actions/runs/50461998245) | 1 runner-test job | SUCCESS |
-| Build and release packages | [50461998403](https://github.com/ysa-py/zirgozar/actions/runs/50461998403) | 30 jobs: test, security, CI smoke job, 27 architecture builds | SUCCESS |
+All seven PR workflows were triggered for the latest source head and were still queued at the time of this snapshot. None is reported as passed:
 
-The package workflow's 30 successful jobs include 27 architecture builds. The Rust workflow's three target jobs include ARMv7, AArch64 and x86_64. The workflow job named `live-smoke` is a CI job; it is **not** evidence of a live VPN endpoint, real Internet forwarding or physical-router testing.
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50479421816](https://github.com/ysa-py/zirgozar/actions/runs/50479421816) | QUEUED |
+| GitHub Tunnel runner tests | [50479421810](https://github.com/ysa-py/zirgozar/actions/runs/50479421810) | QUEUED |
+| Build and release packages | [50479421923](https://github.com/ysa-py/zirgozar/actions/runs/50479421923) | QUEUED |
+| CodeQL | [50479421832](https://github.com/ysa-py/zirgozar/actions/runs/50479421832) | QUEUED |
+| Optional Rust brain gates | [50479421893](https://github.com/ysa-py/zirgozar/actions/runs/50479421893) | QUEUED |
+| Parser fuzzing | [50479421792](https://github.com/ysa-py/zirgozar/actions/runs/50479421792) | QUEUED |
+| Test coverage | [50479421914](https://github.com/ysa-py/zirgozar/actions/runs/50479421914) | QUEUED |
 
-## Implementation status
+Historical evidence is kept separate:
+- Go helper gates passed on commit `445b96c8bd4c7fce8c84944b3b8ecbe2696f37cc`; the latest commit subsequently changes disconnect cleanup, so the latest Go gate is still pending.
+- Runner tests failed on `445b96c...` because fake-Git fixtures did not emulate the new secure `git config --get` and clone-directory behavior, and one expected-error regex was over-escaped. The fixtures and assertion were corrected in `b1e3c5d...` and `abf0399...`. The latest runner workflow is pending; the fix is not yet CI-verified.
+- An earlier Go formatting failure on `34b82dfff80cd15e42d2dd3bf2b491cb02387f75` was corrected in `445b96c...`. The latest Go run is pending.
+
+## Implementation classification
 
 | Area | Status | Evidence / boundary |
 |---|---|---|
-| PR #22 ancestry | PRESERVED | Live compare: 103 ahead, 0 behind; PR #22 head is merge base. |
-| PR #21 parity | PARTIAL | Multi-path manager, compatibility shim, pending Device Flow migration and UCI bridges exist; remote App grant revocation remains missing and some old behaviors are deliberately retired/restricted. |
-| GitHub App control plane | IMPLEMENTED / MOCK_GITHUB_VERIFIED | Device Flow, stable account identity checks, per-account durable jobs and repository/workflow verification are implemented; live owner consent and real provisioning are not verified. |
-| Multi-path GitHub API connectivity | IMPLEMENTED / CI_VERIFIED | Direct/proxy/VPN/interface path candidates, health probes, scoring, cooldown, hysteresis, recovery and conservative failover are present. Real router/kernel/network behavior is not verified. |
-| Rust Brain | IMPLEMENTED / CI_VERIFIED | Current CI passed ARMv7, AArch64 and x86_64 jobs. This is not a measurement on the target router. |
-| GitHub-hosted persistent user-traffic tunnel | INTENTIONALLY_RETIRED | Actions are restricted to project CI/build/test/deploy/publish. Do not restore the persistent user-traffic workflow. |
-| Router-side tunnel data plane | MISSING | No complete authenticated session-fetch client + permitted provider adapter + runtime route integration + traffic forwarding exists. |
-| Session envelope primitives | IMPLEMENTED / UNIT_TESTED | Go X25519/HKDF/AES-GCM opener and reference vectors exist; they are primitives, not a network client or tunnel. |
-| Remote GitHub App authorization revocation | MISSING | Local disconnect/credential cleanup is not remote grant revocation. |
-| OpenWrt package builds | CI_VERIFIED | Current-head package workflow passed its full 30-job matrix, including the ARM Cortex-A7 target. |
-| OpenWrt install/upgrade lifecycle and system QEMU | NOT_TESTED | A package build is not installation, upgrade, boot or firewall/DNS acceptance. |
-| Physical Gale/IPQ4019 router and WAN | NOT_TESTED | No physical-device session or real network measurements were available. |
+| PR #22 ancestry | PRESERVED | Live compare: 116 ahead, 0 behind. |
+| PR #21 parity | PARTIAL | Multi-path manager and constrained compatibility shim are present; legacy Actions-secret refresh remains intentionally retired; some legacy aliases remain constrained. |
+| GitHub App control plane | IMPLEMENTED / MOCK-TESTED | Device Flow, durable jobs, repository/workflow checks and account identity verification are present. Real owner authorization/provisioning has not been performed. |
+| GitHub App grant revocation | IMPLEMENTED / MOCK-TESTED; latest CI PENDING | Explicit CLI and LuCI action; App secret read from private file; remote grant revoked once; local state removed only after confirmed HTTP 204. Live GitHub revoke requires the owner's client-secret file and authorization. |
+| Legacy workstation propagator GT-003 | IMPLEMENTED / CI PENDING | Git versions without `GIT_CONFIG_COUNT` fail closed; no token-bearing Git argv fallback. |
+| Legacy workstation propagator GT-004 | IMPLEMENTED / CI PENDING | Two-file allowlist staging; symlink and non-identical existing file refusal. |
+| Rust Brain | IMPLEMENTED / CI PENDING | Latest target matrix is queued. |
+| OpenWrt package builds | CI PENDING | Latest architecture/build workflow is queued. |
+| Router-side tunnel data plane | MISSING | No complete authenticated session-fetch client + independently permitted provider adapter + runtime route integration + traffic forwarding. |
+| OpenWrt install/upgrade lifecycle and system QEMU | NOT TESTED | Package build is not install, upgrade, boot or firewall/DNS acceptance. |
+| Physical Gale/IPQ4019 router and WAN | NOT TESTED | No physical-device session or real network measurements. |
 
 ## Remaining release blockers
 
-1. Implement a supported router-side session client and a provider adapter for an independently authorized endpoint that explicitly permits the intended traffic.
-2. Integrate durable client-side session/replay state with the actual Xray/profile, routing, DNS and firewall lifecycle; verify real TCP/UDP capabilities and leak behavior.
-3. Resolve the remaining PR #21 compatibility gap for remote GitHub App grant revocation, or document and test an explicit owner-mediated replacement contract. Never confuse local disconnect with remote revocation.
-4. Run live owner-authorized GitHub App provisioning and workflow-correlation verification.
-5. Run OpenWrt system-QEMU install/upgrade and service/firewall/DNS tests, then physical Gale/IPQ4019 and real-WAN acceptance.
-6. Close the documentation and evidence loop after the above tests, retaining exact commits, run URLs and failure history.
+1. Implement a supported router-side session client and adapter for an independently authorized endpoint that explicitly permits the intended traffic.
+2. Integrate durable client replay/session state with Xray/profile routing, DNS and firewall lifecycle; verify real TCP/UDP capabilities and leak behavior.
+3. Complete the latest seven-workflow CI cycle and automatically repair deterministic failures without weakening security assertions.
+4. Run live owner-authorized GitHub App provisioning/revocation tests only with the account owner's App secret and consent.
+5. Run OpenWrt system-QEMU install/upgrade/service/firewall/DNS tests, then physical Gale/IPQ4019 and real-WAN acceptance.
 
 ## Release decision
 
 **NOT_PRODUCTION_READY**
 
-CI is green on the recorded source/evidence commit. That does not satisfy the missing data-plane, real-provider, real-network, OpenWrt lifecycle or physical-router release gates.
-
-See `TEST-REPORT.md`, `docs/RELEASE-EVIDENCE.md`, `docs/PRODUCTION-ACCEPTANCE.md` and `docs/PR21-PR23-FEATURE-PARITY.md`.
+Green CI, when obtained, will not substitute for the missing router-side data plane, real permitted provider, real-network leak/failover tests or physical-device acceptance.

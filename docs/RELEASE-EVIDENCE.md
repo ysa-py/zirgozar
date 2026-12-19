@@ -245,3 +245,50 @@ The CI workflow job named `live-smoke` is not counted as a live provider/network
 PR #21, #22 and #23 remain open/unmerged. No merge, closure, branch deletion, force-push or direct `master` change was performed by this evidence refresh.
 
 **Release decision: `NOT_PRODUCTION_READY`.**
+
+---
+
+## Latest authoritative source and evidence snapshot — 2026-12-19
+
+Latest source HEAD: `ab74f960d32e52e00288a068ef3722c075ddc581`  
+PR #23: OPEN / unmerged; branch `fix/zirgozar-pr22-production-completion`; base `master`.
+
+| Comparison | Ahead | Behind | Merge base |
+|---|---:|---:|---|
+| PR #22 → PR #23 | 116 | 0 | PR #22 head `287f6abeffbc3828ce2617a9e65dbac4dac91d28` |
+| PR #21 → PR #23 | 122 | 30 | `master` `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a` |
+| `master` → PR #23 | 122 | 0 | `master` |
+
+### Current-head Actions results
+
+All seven pull-request workflows were re-read for exact `head_sha=ab74f960d32e52e00288a068ef3722c075ddc581`. All were queued:
+
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50479421816](https://github.com/ysa-py/zirgozar/actions/runs/50479421816) | QUEUED |
+| GitHub Tunnel runner tests | [50479421810](https://github.com/ysa-py/zirgozar/actions/runs/50479421810) | QUEUED |
+| Build and release packages | [50479421923](https://github.com/ysa-py/zirgozar/actions/runs/50479421923) | QUEUED |
+| CodeQL | [50479421832](https://github.com/ysa-py/zirgozar/actions/runs/50479421832) | QUEUED |
+| Optional Rust brain gates | [50479421893](https://github.com/ysa-py/zirgozar/actions/runs/50479421893) | QUEUED |
+| Parser fuzzing | [50479421792](https://github.com/ysa-py/zirgozar/actions/runs/50479421792) | QUEUED |
+| Test coverage | [50479421914](https://github.com/ysa-py/zirgozar/actions/runs/50479421914) | QUEUED |
+
+### Changes since the earlier evidence snapshots
+
+1. **GT-003:** no fallback to `git -c http.extraheader=...`; unsupported Git fails before clone/push. This avoids placing the encoded Authorization credential in Git's argv.
+2. **GT-004:** the standalone propagator writes only its two allowlisted managed files, refuses symlinked directories and different pre-existing target files, and stages only those two paths.
+3. **Remote App grant revocation:** new explicit `github revoke LABEL`; it reads a private App client-secret file, checks stored App/client/account identity, blocks duplicate local labels for the same App/account, makes one non-redirecting request, and only removes local credentials after confirmed HTTP 204. LuCI exposes distinct local disconnect and remote revoke controls with a confirmation dialog; no secret is passed through LuCI/RPC.
+4. **Disconnect cleanup:** removes the refresh-pending journal after safe preflight as well as account/token files. Network-response-loss regression keeps local credentials and never retries the remote revoke automatically.
+
+### Failure history and validation status
+
+The Go formatting gate failed on earlier head `34b82d...` and was corrected in `445b96c...`; Go helper gates passed on `445b96c...`. Runner tests on `445b96c...` completed 121/125 with four fake-Git fixture/assertion failures. Those test fixtures and the regex were subsequently corrected in `b1e3c5d...` and `abf0399...`. The latest head `ab74f960d32e52e00288a068ef3722c075ddc581` has a new Runner and Go workflow queued; therefore those corrections remain **PENDING CI VERIFICATION**. Historical CI success is not transferred to a later head.
+
+### Residual production gates
+
+- Owner-authorized live GitHub App grant revocation and live provisioning: `BLOCKED` until the owner configures the private App client-secret file and explicitly authorizes the operation.
+- Complete router-side session fetcher, independently permitted provider adapter, replay-safe client runtime and actual TCP/UDP/DNS forwarding: `MISSING`.
+- Real tunnel/e2e route, independent egress, IPv4/IPv6/DNS leak and real-network failover: `NOT_TESTED`.
+- OpenWrt system-QEMU boot/install/upgrade and physical Gale/IPQ4019 validation: `NOT_TESTED`.
+
+No PR was merged/closed, no branch deleted, no force-push performed and `master` was not changed. The release remains **NOT_PRODUCTION_READY**.

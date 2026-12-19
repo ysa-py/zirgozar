@@ -253,3 +253,47 @@ The latest recorded local follow-up results in this report include Go formatting
 - Physical router and real WAN: `NOT_TESTED`.
 
 Release decision remains **NOT_PRODUCTION_READY**. The principal engineering blocker is the absent permitted router-side data plane, not a failing CI check.
+
+---
+
+## Latest autonomous follow-up — 2026-12-19
+
+Latest branch head at this evidence snapshot: `ab74f960d32e52e00288a068ef3722c075ddc581`. The following changes were made after the earlier `a187e462...` green CI snapshot:
+
+- `cd588622cf82d350598ab2ed9e2a2894b10c3115` and subsequent fixture corrections: hardened the standalone workstation propagator. Git without working `GIT_CONFIG_COUNT` now stops before clone/push rather than placing an Authorization header in Git argv. Staging is limited to exact managed workflow/helper files. Symlinked directories and non-identical existing target files are refused.
+- `2902958485f65ffeb6172cec9bd877972ba24424` through `31d78808d5ef35bf408dc97c0f3f96e7aec7d4a5`: added explicit GitHub App grant revocation. The App secret is read from a private file, never UCI/LuCI/argv/Actions; the request is one-shot and non-redirecting; local credentials are removed only after HTTP 204. Duplicate local labels for the same App/account identity are blocked. PATs are not sent to the App grant endpoint.
+- `34b82dfff80cd15e42d2dd3bf2b491cb02387f75`: surfaced separate local disconnect and remote revoke controls in LuCI, with an explicit browser confirmation and no client-secret field in the UI/RPC.
+- `445b96c8bd4c7fce8c84944b3b8ecbe2696f37cc`: corrected Go formatting identified by the Go helper workflow.
+- `b1e3c5d4f83a570eb7718c606be807634b68e56b` and `abf039934a8eb0e0662f1cd824a8dff4f535cf2d`: fixed fake-Git tests to return the value from `git config --get`, create clone destinations, and match the actual fail-closed error.
+- `ab74f960d32e52e00288a068ef3722c075ddc581`: disconnect/revoke now also preflight and remove the interrupted refresh journal; a network-response-loss test verifies the local account/token is retained and the revocation request is not replayed.
+
+### Current exact-head CI
+
+The following PR workflows are linked to `ab74f960d32e52e00288a068ef3722c075ddc581`; all were queued at the evidence check. Their results are **PENDING**, not pass:
+
+| Workflow | Run | Result |
+|---|---:|---|
+| Go helper gates | [50479421816](https://github.com/ysa-py/zirgozar/actions/runs/50479421816) | QUEUED |
+| GitHub Tunnel runner tests | [50479421810](https://github.com/ysa-py/zirgozar/actions/runs/50479421810) | QUEUED |
+| Build and release packages | [50479421923](https://github.com/ysa-py/zirgozar/actions/runs/50479421923) | QUEUED |
+| CodeQL | [50479421832](https://github.com/ysa-py/zirgozar/actions/runs/50479421832) | QUEUED |
+| Optional Rust brain gates | [50479421893](https://github.com/ysa-py/zirgozar/actions/runs/50479421893) | QUEUED |
+| Parser fuzzing | [50479421792](https://github.com/ysa-py/zirgozar/actions/runs/50479421792) | QUEUED |
+| Test coverage | [50479421914](https://github.com/ysa-py/zirgozar/actions/runs/50479421914) | QUEUED |
+
+### Observed earlier failure and correction history
+
+On `445b96c...`, the Go helper gates completed successfully. The Runner workflow on that commit completed with 121 passed / 4 failed of 125 tests. The four failures were in new fake-Git tests: the fixtures did not return `ok` for `git config --get`, did not emulate clone-directory creation, and one regex did not match the actual sanitized error text. The fixtures and regex were corrected in later commits listed above. The corresponding latest Runner run is queued and has not yet verified those corrections. The Go formatting failure on `34b82d...` was fixed by `445b96c...`; the exact latest Go run is queued because `ab74f960...` subsequently changed Go cleanup behavior.
+
+No failure was hidden, downgraded or reclassified as passed. No test assertion was removed to force a green result.
+
+### Current evidence classifications
+
+- Latest full PR CI: `PENDING` on `ab74f960d32e52e00288a068ef3722c075ddc581`.
+- Go implementation of App revocation: mock/unit tests added; prior Go gate on `445b96c...` passed, but the latest Go change remains pending validation.
+- Live owner-authorized GitHub App provisioning/revocation: `BLOCKED` pending owner consent and the private App client-secret file.
+- Router-side session acquisition/provider adapter/traffic forwarding: `MISSING`.
+- Real tunnel, independent egress, IPv4/IPv6 leak and real-network failover: `NOT_TESTED`.
+- OpenWrt system-QEMU installation/lifecycle and physical Gale/IPQ4019 acceptance: `NOT_TESTED`.
+
+Release decision remains **NOT_PRODUCTION_READY**.
