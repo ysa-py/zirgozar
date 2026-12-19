@@ -29,6 +29,19 @@ ALLOWED_STEP_SKIPS = [
     (r'^Post ', 'post-action cleanup that the action itself did not need'),
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
 ]
+
+QEMU_ACCEPTANCE_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
+
+def conditional_skip_reason(job_name, step_name):
+    if step_name != QEMU_ACCEPTANCE_STEP:
+        return None
+    match = re.fullmatch(r'build \\([^,]+,\\s*([^)]+)\\)', job_name)
+    if not match:
+        return None
+    arch = match.group(1).strip()
+    if arch == 'x86_64':
+        return None
+    return 'x86_64-only System-QEMU acceptance; intentionally not applicable to this non-x86_64 build'
 MANDATORY = ['test', 'live-smoke', 'release-gate']
 
 rows, skips, problems, blocked_notes = [], [], [], []
@@ -67,6 +80,8 @@ for j in sorted(jobs, key=lambda x: x['name']):
     for s in j.get('steps', []):
         if s['conclusion'] == 'skipped':
             reason = next((r for p, r in ALLOWED_STEP_SKIPS if re.search(p, s['name'])), None)
+            if reason is None:
+                reason = conditional_skip_reason(j['name'], s['name'])
             if reason is None and j['conclusion'] in ('failure', 'cancelled', 'timed_out') and failed_step:
                 reason = f"consequence of the failure of step '{failed_step}' in this job (the failure itself is reported as FAILED)"
             skips.append((j['name'], s['name'], reason if reason and reason.startswith('consequence') else (('legitimate: ' + reason) if reason else 'UNEXPECTED')))

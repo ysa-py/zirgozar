@@ -16,12 +16,16 @@ assert archs, 'no architecture matrix found'
 def job(name, conclusion='success', steps=None):
     return {'name': name, 'conclusion': conclusion, 'status': 'completed', 'steps': steps or []}
 
+QEMU_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
+
 def jobs(**over):
     base = {'test': 'success', 'live-smoke': 'success', 'release-gate': 'success',
             'release': 'skipped', 'security / source-security': 'success'}
     base.update({k.replace('_', '-') if k in ('release_gate', 'live_smoke') else k: v for k, v in over.items()})
     out = [job(n, c) for n, c in base.items()]
-    out += [job(f'build ({a}, {a})') for a in archs]
+    for arch in archs:
+        qemu_conclusion = 'success' if arch == 'x86_64' else 'skipped'
+        out.append(job(f'build ({arch}, {arch})', steps=[{'name': QEMU_STEP, 'conclusion': qemu_conclusion}]))
     out.append(job('ci-summary', 'in_progress'))
     return out
 
@@ -45,6 +49,25 @@ def check(cond, label):
 
 rc, out = run(jobs(), 'RELEASE NOT REQUESTED')
 check(rc == 0 and '**PASSED**' in out, 'test-only run: PASSED')
+check('legitimate: x86_64-only System-QEMU acceptance' in out,
+      'the x86_64-only QEMU gate is an explained skip on non-x86_64 matrix builds')
+
+x86_skip = jobs()
+for item in x86_skip:
+    if item['name'] == 'build (x86_64, x86_64)':
+        item['steps'][0]['conclusion'] = 'skipped'
+rc, out = run(x86_skip, 'RELEASE NOT REQUESTED')
+check(rc != 0 and 'build (x86_64, x86_64)' in out and 'UNEXPECTED' in out,
+      'skipping the mandatory x86_64 QEMU gate still FAILS')
+
+x86_failure = jobs()
+for item in x86_failure:
+    if item['name'] == 'build (x86_64, x86_64)':
+        item['conclusion'] = 'failure'
+        item['steps'][0]['conclusion'] = 'failure'
+rc, out = run(x86_failure, 'RELEASE NOT REQUESTED')
+check(rc != 0 and f'architecture builds: {len(archs)-1}/{len(archs)} succeeded' in out,
+      'a real x86_64 QEMU failure still fails the architecture build gate')
 check('| RELEASE NOT REQUESTED | release |' in out, 'the skipped release job is labelled RELEASE NOT REQUESTED')
 
 blocked = jobs(); [j.update(conclusion='failure') for j in blocked if j['name'] == 'release-gate']

@@ -123,19 +123,25 @@ sh -n /usr/libexec/rpcd/luci.zirgozar
 test -s /tmp/gt-github-status.json
 echo "PASS: package files, init scripts, UCI defaults and Go helper execute in OpenWrt"
 
-/etc/init.d/rpcd reload >/dev/null 2>&1 || true
-attempt=0
-while [ "$attempt" -lt 30 ]; do
-	if ubus list 2>/dev/null | grep -Fxq luci.zirgozar; then
-		break
-	fi
-	attempt=$((attempt + 1))
-	sleep 1
-done
-ubus list | grep -Fxq luci.zirgozar
-ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json
+if ! /usr/libexec/zgz-rpc ensure; then
+	echo "ERROR: the supported zgz-rpc recovery helper could not register luci.zirgozar" >&2
+	ubus list 2>/dev/null | grep -E '(^|[[:space:]])luci\\.zirgozar([[:space:]]|$)' >&2 || true
+	logread 2>/dev/null | grep -E 'rpcd|luci\\.zirgozar' | tail -n 60 >&2 || true
+	exit 1
+fi
+ubus list 2>/dev/null | grep -Fxq luci.zirgozar || {
+	echo "ERROR: zgz-rpc ensure returned success but the ubus object is absent" >&2
+	logread 2>/dev/null | grep -E 'rpcd|luci\\.zirgozar' | tail -n 60 >&2 || true
+	exit 1
+}
+if ! ubus call luci.zirgozar health '{}' > /tmp/zirgozar-ubus-health.json; then
+	echo "ERROR: registered luci.zirgozar health call failed" >&2
+	cat /tmp/zirgozar-ubus-health.json 2>/dev/null >&2 || true
+	exit 1
+fi
+cat /tmp/zirgozar-ubus-health.json
 grep -q '"ok":true' /tmp/zirgozar-ubus-health.json
-echo "PASS: rpcd registered luci.zirgozar and returned a live ubus health response"
+echo "PASS: zgz-rpc ensure registered luci.zirgozar and returned a live ubus health response"
 
 echo "OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS"
 GUEST
