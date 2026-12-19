@@ -684,6 +684,9 @@ func TestRevokeAppGrantRemovesLocalCredentialsOnlyAfterRemoteSuccess(t *testing.
 	_ = server
 	fixtureAccount(t, p, "alpha")
 	writeAppSecretFixture(t, p, 0600)
+	if err := p.Store.beginRefresh("alpha"); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.revoke("alpha"); err != nil {
 		t.Fatalf("revoke failed: %v", err)
 	}
@@ -695,6 +698,9 @@ func TestRevokeAppGrantRemovesLocalCredentialsOnlyAfterRemoteSuccess(t *testing.
 	}
 	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); !os.IsNotExist(err) {
 		t.Fatalf("local token mirror remains: %v", err)
+	}
+	if _, err := os.Stat(p.Store.refreshJournalPath("alpha")); !os.IsNotExist(err) {
+		t.Fatalf("refresh-pending marker remains after confirmed revoke: %v", err)
 	}
 }
 
@@ -728,6 +734,9 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 	})
 	fixtureAccount(t, p, "alpha")
 	writeAppSecretFixture(t, p, 0600)
+	if err := p.Store.beginRefresh("alpha"); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "github_app_credentials_rejected") {
 		t.Fatalf("expected sanitized GitHub rejection: %v", err)
 	}
@@ -739,6 +748,40 @@ func TestRevokeAppGrantRetainsLocalCredentialsWhenGitHubRejects(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
 		t.Fatalf("local token mirror was removed after failed revocation: %v", err)
+	}
+	if _, err := os.Stat(p.Store.refreshJournalPath("alpha")); err != nil {
+		t.Fatalf("refresh-pending marker was changed after failed revocation: %v", err)
+	}
+}
+
+
+func TestRevokeAppGrantRetainsLocalCredentialsWhenOutcomeIsUnknown(t *testing.T) {
+	requests := 0
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("test server does not support connection hijacking")
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+	})
+	fixtureAccount(t, p, "alpha")
+	writeAppSecretFixture(t, p, 0600)
+	if err := p.revoke("alpha"); err == nil || !strings.Contains(err.Error(), "revocation_outcome_unknown") {
+		t.Fatalf("expected ambiguous remote outcome, got: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("revocation must not be replayed automatically; got %d requests", requests)
+	}
+	if account, err := p.Store.account("alpha"); err != nil || account == nil {
+		t.Fatalf("local account was removed after ambiguous outcome: %#v %v", account, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Config.TokenDir, "alpha")); err != nil {
+		t.Fatalf("local token mirror was removed after ambiguous outcome: %v", err)
 	}
 }
 

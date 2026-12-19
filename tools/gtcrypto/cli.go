@@ -265,7 +265,11 @@ func (p *Provisioner) revoke(label string) error {
 }
 
 func (p *Provisioner) validateDisconnectFiles(label string) error {
-	paths := []string{filepath.Join(p.Store.Root, "accounts", label+".json"), filepath.Join(p.Config.TokenDir, label)}
+	paths := []string{
+		filepath.Join(p.Store.Root, "accounts", label+".json"),
+		filepath.Join(p.Config.TokenDir, label),
+		p.Store.refreshJournalPath(label),
+	}
 	for _, path := range paths {
 		if _, err := checkPrivateRemoval(path); err != nil {
 			return err
@@ -282,7 +286,11 @@ func (p *Provisioner) disconnectLocked(label string) error {
 	if err := p.validateDisconnectFiles(label); err != nil {
 		return errors.New("cannot safely remove stored account credentials")
 	}
-	paths := []string{filepath.Join(p.Store.Root, "accounts", label+".json"), filepath.Join(p.Config.TokenDir, label)}
+	paths := []string{
+		filepath.Join(p.Store.Root, "accounts", label+".json"),
+		filepath.Join(p.Config.TokenDir, label),
+		p.Store.refreshJournalPath(label),
+	}
 	if job != nil {
 		job.State, job.Stage, job.NextAt = "cancelled", "disconnected", 0
 		job.DeviceSecret, job.UserCode, job.VerificationURL, job.DeviceClientID = "", "", "", ""
