@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Strict skipped-step, matrix, QEMU artifact and summary audit for release.yml."""
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, tempfile
+from pathlib import Path
 
 repo, run_id = os.environ['REPO'], os.environ['RUN_ID']
 gate_status = os.environ.get('GATE_STATUS', '')
@@ -26,6 +27,7 @@ def gh_artifacts():
 wf = open('.github/workflows/release.yml').read()
 expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
 QEMU_STEP = 'Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU'
+QEMU_INIT_STEP = 'Initialize versioned OpenWrt QEMU evidence'
 QEMU_UPLOAD_STEPS = {
     'Upload OpenWrt 25.12.6 QEMU evidence',
     'Upload OpenWrt 24.10.8 QEMU evidence',
@@ -37,7 +39,7 @@ ALLOWED_STEP_SKIPS = [
 ]
 
 def conditional_skip_reason(job_name, step_name):
-    if step_name != QEMU_STEP and step_name not in QEMU_UPLOAD_STEPS:
+    if step_name != QEMU_STEP and step_name != QEMU_INIT_STEP and step_name not in QEMU_UPLOAD_STEPS:
         return None
     match = re.fullmatch(r'build \([^,]+,\s*([^)]+)\)', job_name)
     if not match:
@@ -129,6 +131,50 @@ for name in sorted(REQUIRED_ARTIFACTS):
     elif int(artifact.get('size_in_bytes') or 0) <= 0:
         problems.append(f"required OpenWrt QEMU artifact '{name}' is empty")
 
+def validate_artifact_summaries() -> dict[str, str]:
+    contents = {}
+    with tempfile.TemporaryDirectory(prefix='zirgozar-qemu-artifacts-') as temporary:
+        root = Path(temporary)
+        for name in sorted(REQUIRED_ARTIFACTS):
+            if name not in artifact_map:
+                continue
+            destination = root / name
+            command = [
+                'gh', 'run', 'download', str(run_id), '--repo', repo,
+                '--name', name, '--dir', str(destination),
+            ]
+            downloaded = subprocess.run(command, capture_output=True, text=True)
+            if downloaded.returncode != 0:
+                problems.append(f"could not download required QEMU artifact '{name}'")
+                continue
+            summary_file = destination / 'summary.txt'
+            if not summary_file.is_file():
+                problems.append(f"QEMU artifact '{name}' does not contain summary.txt at its root")
+                continue
+            try:
+                raw = summary_file.read_text(encoding='utf-8')
+            except (OSError, UnicodeError):
+                problems.append(f"QEMU artifact '{name}' summary.txt could not be read as UTF-8")
+                continue
+            lines = raw.splitlines()
+            terminal = [line for line in lines if line in ('RESULT: PASS', 'RESULT: FAIL')]
+            if len(terminal) != 1 or not lines or lines[-1] != terminal[0]:
+                problems.append(f"QEMU artifact '{name}' summary.txt lacks exactly one terminal RESULT line")
+                continue
+            if terminal[0] == 'RESULT: FAIL':
+                problems.append(f"QEMU artifact '{name}' reports RESULT: FAIL")
+            else:
+                if any(line.startswith('FAIL:') for line in lines):
+                    problems.append(f"QEMU artifact '{name}' contains FAIL lines but reports RESULT: PASS")
+                if not any(line.startswith('PASS: booted official OpenWrt ') for line in lines):
+                    problems.append(f"QEMU artifact '{name}' lacks the OpenWrt boot PASS line")
+                if not any(line.startswith('PASS:') and 'install' in line.lower() for line in lines):
+                    problems.append(f"QEMU artifact '{name}' lacks the package installation PASS line")
+            contents[name] = raw
+    return contents
+
+validated_summaries = validate_artifact_summaries()
+
 for job in jobs:
     if job['conclusion'] == 'failure' and job['name'] not in MANDATORY and not job['name'].startswith('build ('):
         problems.append(f"job '{job['name']}' failed")
@@ -158,7 +204,7 @@ if problems:
 elif blocked_notes:
     lines += ['**PASSED with BLOCKED release** — every test and build succeeded and every skip is explained.'] + [f'- BLOCKED: {note}' for note in blocked_notes]
 else:
-    lines.append('**PASSED** — every mandatory job succeeded, required QEMU artifacts exist, and every skip is explained.')
+    lines.append('**PASSED** — every mandatory job succeeded, required QEMU artifacts contain valid summary.txt, and every skip is explained.')
 report = '\n'.join(lines) + '\n'
 print(report)
 if summary:

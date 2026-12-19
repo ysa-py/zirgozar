@@ -216,3 +216,17 @@ Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `cb88246d4f719d8ba1c6bded1
 Status:
 - The source commit is not yet CI-verified. QEMU results and exact summary artifacts remain NOT RUN until the Actions run for this exact SHA completes.
 - QEMU is x86_64 system emulation only; Gale/IPQ4019 remains HARDWARE-PENDING.
+
+
+## CI failure visibility and artifact content gate — 2026-12-20
+
+Work branch: `feat/zirgozar-phase0-audit-ci`; parent: `9a1f4094e1623286e30ffc4c6d338cdb18e0039f`.
+
+- Xray and dnsmasq version probes now fail when the executable exits non-zero, emits no output or reports an unexpected version banner; the former `|| true` paths are removed.
+- APK metadata validation now requires `name`, `version` and `arch` for every package; it no longer ignores a failed `adbdump`/grep pipeline.
+- The x86_64 job creates both versioned summary directories with an initial explicit `RESULT: FAIL` before the QEMU acceptance stage. The QEMU run replaces the placeholder only after the actual guest test produces a valid summary. This preserves an artifact when earlier build/test gates prevent QEMU from starting.
+- `ci_audit.py` now downloads each named artifact through GitHub CLI and reads the root `summary.txt`; it verifies one terminal RESULT, rejects FAIL+PASS contradictions, requires the boot/install PASS lines on a PASS summary, and fails if an artifact is missing or reports FAIL.
+- `test/test-ci-audit.py` covers missing artifact, missing summary, malformed/contradictory summary and terminal FAIL cases.
+
+Validation:
+- Exact-head Actions execution pending after this commit; previous runs do not validate these changes.

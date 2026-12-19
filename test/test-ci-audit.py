@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Regression tests for the CI job, skipped-step and QEMU artifact audit."""
+"""Regression tests for the CI job, skipped-step, QEMU artifact and summary audit."""
 import json, os, re, subprocess, sys, tempfile
+from pathlib import Path
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 wf = open(os.path.join(ROOT, '.github/workflows/release.yml')).read()
@@ -9,6 +10,7 @@ archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
 assert archs, 'no architecture matrix found'
 
 QEMU_STEP = 'Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU'
+INIT_STEP = 'Initialize versioned OpenWrt QEMU evidence'
 UPLOAD_25 = 'Upload OpenWrt 25.12.6 QEMU evidence'
 UPLOAD_24 = 'Upload OpenWrt 24.10.8 QEMU evidence'
 REQUIRED_ARTIFACTS = ('openwrt-test-25.12.6', 'openwrt-test-24.10.8')
@@ -27,6 +29,7 @@ def jobs(**over):
     for arch in archs:
         x86 = arch == 'x86_64'
         steps = [
+            {'name': INIT_STEP, 'conclusion': 'success' if x86 else 'skipped'},
             {'name': QEMU_STEP, 'conclusion': 'success' if x86 else 'skipped'},
             {'name': UPLOAD_25, 'conclusion': 'success' if x86 else 'skipped'},
             {'name': UPLOAD_24, 'conclusion': 'success' if x86 else 'skipped'},
@@ -35,21 +38,54 @@ def jobs(**over):
     out.append(job('ci-summary', 'in_progress'))
     return out
 
-def run(job_list, gate, artifact_names=None):
+PASS_SUMMARIES = {
+    'openwrt-test-25.12.6': (
+        'PASS: booted official OpenWrt 25.12.6 x86_64 system image\n'
+        'PASS: baseline APK install completed with --allow-untrusted\n'
+        'PASS: signed APK installed without --allow-untrusted\n'
+        'RESULT: PASS\n'),
+    'openwrt-test-24.10.8': (
+        'PASS: booted official OpenWrt 24.10.8 x86_64 system image\n'
+        'PASS: installed real Zirgozar IPK using OpenWrt opkg\n'
+        'WARN: signed APK path is not applicable to opkg/IPK\n'
+        'RESULT: PASS\n'),
+}
+
+def run(job_list, gate, artifact_names=None, summary_overrides=None, missing_summaries=()):
     directory = tempfile.mkdtemp()
     shim = os.path.join(directory, 'gh')
     jobs_file = os.path.join(directory, 'jobs.jsonl')
     artifacts_file = os.path.join(directory, 'artifacts.jsonl')
+    fixture_root = Path(directory) / 'fixture-artifacts'
+    fixture_root.mkdir()
     with open(jobs_file, 'w') as stream:
         stream.write('\n'.join(json.dumps(item) for item in job_list) + '\n')
     names = REQUIRED_ARTIFACTS if artifact_names is None else artifact_names
     with open(artifacts_file, 'w') as stream:
         for name in names:
             stream.write(json.dumps({'name':name,'expired':False,'size_in_bytes':1234})+'\n')
+            if name not in missing_summaries:
+                (fixture_root/name).mkdir(parents=True,exist_ok=True)
+                content=(summary_overrides or {}).get(name,PASS_SUMMARIES.get(name,''))
+                (fixture_root/name/'summary.txt').write_text(content)
     shim_content = '''#!/bin/sh
 case "$*" in
   *"/actions/runs/"*"/jobs?per_page=100"*) cat "$JOBS_FILE" ;;
   *"/actions/runs/"*"/artifacts?per_page=100"*) cat "$ARTIFACTS_FILE" ;;
+  "run download "*)
+    name=""; dest=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --name) shift; name="$1" ;;
+        --dir) shift; dest="$1" ;;
+      esac
+      shift
+    done
+    mkdir -p "$dest"
+    if [ -f "$ARTIFACT_FIXTURE_DIR/$name/summary.txt" ]; then
+      cp "$ARTIFACT_FIXTURE_DIR/$name/summary.txt" "$dest/summary.txt"
+    fi
+    ;;
   *) echo "unexpected gh arguments" >&2; exit 97 ;;
 esac
 '''
@@ -58,6 +94,7 @@ esac
     os.chmod(shim, 0o755)
     env = dict(os.environ, PATH=directory+os.pathsep+os.environ['PATH'],
                JOBS_FILE=jobs_file, ARTIFACTS_FILE=artifacts_file,
+               ARTIFACT_FIXTURE_DIR=str(fixture_root),
                REPO='x/y', RUN_ID='1', GATE_STATUS=gate,
                SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
     proc = subprocess.run([sys.executable,'.github/scripts/ci_audit.py'],
@@ -71,32 +108,31 @@ def check(condition,label):
     else: failed+=1; print('  FAIL - '+label)
 
 rc,out=run(jobs(),'RELEASE NOT REQUESTED')
-check(rc==0 and '**PASSED**' in out,'all mandatory jobs and both QEMU artifacts: PASSED')
+check(rc==0 and '**PASSED**' in out,'all mandatory jobs and both QEMU summary artifacts: PASSED')
 check('legitimate: x86_64-only System-QEMU acceptance' in out,
       'QEMU and artifact steps are explained skips for non-x86_64 matrix rows')
 
 x86_skip=jobs()
 for item in x86_skip:
-    if item['name']=='build (x86_64, x86_64)':
-        item['steps'][0]['conclusion']='skipped'
+    if item['name']=='build (x86_64, x86_64)': item['steps'][1]['conclusion']='skipped'
 rc,out=run(x86_skip,'RELEASE NOT REQUESTED')
 check(rc!=0 and QEMU_STEP in out and 'UNEXPECTED' in out,
       'skipping the x86_64 System-QEMU acceptance still FAILS')
 
-for step_name in (UPLOAD_25,UPLOAD_24):
-    missing_upload=jobs()
-    for item in missing_upload:
+for step_name in (INIT_STEP,UPLOAD_25,UPLOAD_24):
+    missing_step=jobs()
+    for item in missing_step:
         if item['name']=='build (x86_64, x86_64)':
             for step in item['steps']:
                 if step['name']==step_name: step['conclusion']='skipped'
-    rc,out=run(missing_upload,'RELEASE NOT REQUESTED')
-    check(rc!=0 and step_name in out,'skipping required evidence upload '+step_name+' FAILS')
+    rc,out=run(missing_step,'RELEASE NOT REQUESTED')
+    check(rc!=0 and step_name in out,'skipping required evidence step '+step_name+' FAILS')
 
 x86_failure=jobs()
 for item in x86_failure:
     if item['name']=='build (x86_64, x86_64)':
         item['conclusion']='failure'
-        item['steps'][0]['conclusion']='failure'
+        item['steps'][1]['conclusion']='failure'
 rc,out=run(x86_failure,'RELEASE NOT REQUESTED')
 check(rc!=0 and f'architecture builds: {len(archs)-1} succeeded of {len(archs)} run' in out,
       'a real x86_64 QEMU failure fails the architecture build gate')
@@ -107,6 +143,21 @@ missing_24=[name for name in REQUIRED_ARTIFACTS if name!='openwrt-test-24.10.8']
 rc,out=run(jobs(),'RELEASE NOT REQUESTED',missing_24)
 check(rc!=0 and "required OpenWrt QEMU artifact 'openwrt-test-24.10.8' is missing" in out,
       'missing OpenWrt 24.10.8 summary artifact FAILS')
+
+no_summary={ 'openwrt-test-24.10.8': True }
+rc,out=run(jobs(),'RELEASE NOT REQUESTED',missing_summaries=no_summary)
+check(rc!=0 and "does not contain summary.txt at its root" in out,
+      'an artifact without root summary.txt FAILS')
+
+bad_summary={'openwrt-test-25.12.6':'PASS: booted official OpenWrt 25.12.6 x86_64 system image\nRESULT: PASS\nFAIL: late error\n'}
+rc,out=run(jobs(),'RELEASE NOT REQUESTED',summary_overrides=bad_summary)
+check(rc!=0 and 'lacks exactly one terminal RESULT line' in out,
+      'a non-terminal or contradictory summary fails')
+
+failed_summary={'openwrt-test-24.10.8':'FAIL: opkg install failed\nRESULT: FAIL\n'}
+rc,out=run(jobs(),'RELEASE NOT REQUESTED',summary_overrides=failed_summary)
+check(rc!=0 and "reports RESULT: FAIL" in out,
+      'a QEMU summary with RESULT: FAIL fails the audit')
 
 blocked=jobs(**{'release-gate':'failure'})
 rc,out=run(blocked,'BLOCKED')

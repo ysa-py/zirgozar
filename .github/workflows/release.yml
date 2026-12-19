@@ -607,9 +607,13 @@ jobs:
           # writer is left with a broken pipe, and `set -o pipefail` turns that
           # into exit 141 for the whole step. It happened here once, on a run
           # whose identical pull-request twin passed.
-          "$RIG_XRAY" version > "$RUNNER_TEMP/xray.version" 2>&1 || true
+          "$RIG_XRAY" version > "$RUNNER_TEMP/xray.version" 2>&1
+          test -s "$RUNNER_TEMP/xray.version"
+          grep -Eiq '^Xray([[:space:]]|$)' "$RUNNER_TEMP/xray.version"
           head -1 "$RUNNER_TEMP/xray.version"
-          "$RIG_DNSMASQ" --version > "$RUNNER_TEMP/dnsmasq.version" 2>&1 || true
+          "$RIG_DNSMASQ" --version > "$RUNNER_TEMP/dnsmasq.version" 2>&1
+          test -s "$RUNNER_TEMP/dnsmasq.version"
+          grep -Eiq '^Dnsmasq version([[:space:]]|$)' "$RUNNER_TEMP/dnsmasq.version"
           head -1 "$RUNNER_TEMP/dnsmasq.version"
           run_suite() { # script minimum-checks
             local out n
@@ -961,7 +965,14 @@ jobs:
           for f in dist/*.apk; do
             echo "== $f"
             "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$f"
-            "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" adbdump "$f" | grep -E '^[[:space:]]*(name|version|arch):' || true
+            metadata="$("$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" adbdump "$f")"
+            printf '%s\n' "$metadata"
+            for field in name version arch; do
+              if ! printf '%s\n' "$metadata" | grep -Eq "^[[:space:]]*$field:"; then
+                echo "::error::APK metadata for $f is missing required field $field"
+                exit 1
+              fi
+            done
           done
 
           rm -rf verify && mkdir -p verify/apk verify/ipk
@@ -1075,6 +1086,15 @@ jobs:
           sudo python3 build/package-chunks.py dist
           for package in dist/*.apk; do
             "$APK_BIN" --keys-dir "$ZGZ_APK_KEYS_DIR" verify "$package"
+          done
+
+      - name: Initialize versioned OpenWrt QEMU evidence
+        if: always() && matrix.openwrt_arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          for version in 25.12.6 24.10.8; do
+            mkdir -p "ci-openwrt-output/$version"
+            printf 'FAIL: OpenWrt %s system-QEMU acceptance did not start\nRESULT: FAIL\n' "$version" > "ci-openwrt-output/$version/summary.txt"
           done
 
       - name: Boot OpenWrt 25.12.6 APK and 24.10.8 IPK in System QEMU
