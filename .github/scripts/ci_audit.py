@@ -36,14 +36,16 @@ REQUIRED_ARTIFACTS = {'openwrt-test-25.12.6', 'openwrt-test-24.10.8'}
 ALLOWED_STEP_SKIPS = [
     (r'^Post ', 'post-action cleanup that the action itself did not need'),
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
-    (r'^Read the live list \(informational, external data\)
+]
+
 def conditional_skip_reason(job_name, step_name):
-    if step_name != QEMU_STEP and step_name != QEMU_INIT_STEP and step_name not in QEMU_UPLOAD_STEPS:
+    if job_name == 'test' and step_name == 'Read the live list (informational, external data)':
+        return 'implicitly skipped after an earlier test failed/cancelled; its reporter marks WARN/NOT RUN'
+    if step_name not in {QEMU_STEP, QEMU_INIT_STEP, *QEMU_UPLOAD_STEPS}:
         return None
-    match = re.fullmatch(r'build \([^,]+,\s*([^)]+)\)', job_name)
-    if not match:
+    if not job_name.startswith('build (') or not job_name.endswith(')'):
         return None
-    arch = match.group(1).strip()
+    arch = job_name.rsplit(',', 1)[-1][:-1].strip()
     if arch == 'x86_64':
         return None
     return 'x86_64-only System-QEMU acceptance and evidence upload; intentionally not applicable to this non-x86_64 package build'
