@@ -1,261 +1,65 @@
-# Audit of Zirgozar 1.0.0
+# Zirgozar production and CI audit
 
-What was found wrong before this version was released, how each thing was
-confirmed, and what was done about it.
+**Audit date:** 2026-12-20
+**Repository:** ysa-py/zirgozar
+**Audit base:** 6e284f8fc259f5707f620514d5bc2e083f994206
+**Work branch:** feat/zirgozar-phase0-audit-ci (created from the exact PR #23 head; PR #23 remains unmodified)
+**Scope status:** Phase 0 mandatory-file review complete; source audit is evidence-bounded. This is the first audit milestone and intentionally contains no product behavior changes.
 
-Everything below was measured on a real router — an OpenWrt 25.12.5 build on
-`ipq40xx`, `arm_cortex-a7_neon-vfpv4`, with another proxy program installed alongside — in
-front of a real Xray 26.3.27, a real nftables, real servers and a real browser
-on the network. Nothing here was arrived at by reading the code and reasoning
-about it. Where I suspected something and turned out to be wrong, that is
-written down too: a fix for a problem that does not exist is its own kind of
-bug, and the list of things that turned out to be fine is the more useful half
-of an audit.
+## Executive findings
 
----
+1. The current pipeline has no OpenWrt 24.10 system test, no standard summary.txt artifact, and only one full system-emulation case (25.12.6 x86_64 APK).
+2. The release workflow triggers both on every branch push and on pull requests, so a branch update that belongs to a PR can execute the same large build twice.
+3. Two Go setup steps use the floating toolchain selector stable.
+4. The architecture matrix downloads and unpacks a large OpenWrt SDK independently in each architecture job merely to obtain the host apk executable.
+5. Xray, sing-box, patterniha Xray, four sing-box-lx builds, and geo data are fetched without an immutable SHA-256 verification at the call sites reviewed. Geo data comes from a moving release branch.
+6. ci_audit.py recognizes one hard-coded QEMU step and does not require per-version guest summary.txt artifacts.
+7. The Psiphon-reverse + Tor-chain user report cannot yet be attributed to a proven source-level root cause: the existing test invokes a fake Aether executable and checks CLI arguments/port placement, not real carrier startup or Internet traffic. The runtime failure is therefore an explicit reproduction blocker, not a confirmed root-cause fix.
+8. The GitHub Tunnel Go helper explicitly documents that it decrypts a fetched session envelope but does not fetch sessions, maintain a tunnel, protect a durable replay window, configure Xray, or forward traffic. This remains a production blocker.
+9. No evidence in this audit proves physical Gale/IPQ4019 behavior, Iran DPI resistance, or real GitHub App consent.
 
-## 1. The Iran split made the tunnel impossible to start
+## Findings
 
-**Severity: the tunnel never came up at all.**
+| ID | Severity | File:line | Evidence (source/log) | Root cause | Planned correction | Proof required |
+|---|---|---|---|---|---|---|
+| CI-001 | High | .github/workflows/release.yml:15-18 | push.branches contains ** and pull_request has no base-branch filter. | A branch push and its PR update each start the full test/build/release pipeline; concurrency groups include event type for auto runs, so the two events do not cancel each other. | Restrict automatic PR runs to approved PR base branches and push runs to master/tags; keep workflow_dispatch. Do not add a second OpenWrt workflow. | Trigger test proving a same-commit push+PR does not run two full matrices; verify PR and release-tag paths still run. |
+| CI-002 | Medium | .github/workflows/release.yml:116,790 | Both Go setup steps declare go-version: stable. | The Go compiler can change without a source change, making builds and tests non-reproducible across runs. | Pin the exact verified Go version in one shared workflow variable or pinned setup input; record it in the evidence. | CI assertion that both Go jobs use the same explicit version; run Go formatting, vet, race and builds. |
+| CI-003 | High | .github/workflows/release.yml:831-855 | Every matrix row runs “Fetch the apk tool from an OpenWrt SDK”, enumerates/downloads/extracts a large SDK and sets APK_BIN. The workflow comment explicitly says this download occurs for every architecture. | The host-side package manager is downloaded/extracted N times although all matrix jobs need the same host x86_64 apk tool. This multiplies bandwidth, runner time and download failure probability. | Add one prerequisite job that downloads/verifies/extracts the SDK once, exports only the host apk tool as an artifact, and make all architecture jobs consume that exact artifact. Do not fetch an SDK in each row. | CI job graph proves one SDK download; all architecture jobs use the same artifact digest and complete the package verification gates. |
+| SUP-001 | High | .github/workflows/release.yml:223,260 | Xray and sing-box tar/zip downloads are followed by extraction/version checks but no expected SHA-256 check at the download site. | TLS transport and a versioned URL do not pin the bytes used by CI. | Pin the authoritative release asset digest (or an independently verified checksum file) for every architecture/tool release used; fail closed if digest metadata is absent. | Deliberate one-byte corruption test fails before extraction; pinned artifact download passes. |
+| SUP-002 | High | .github/workflows/release.yml:325-326 | Four sing-box-lx release archives are downloaded in a loop and extracted without SHA-256 verification. | Multiple external executable toolchains are accepted solely on successful download and extraction. | Record and check a digest for each of the four versions; keep the version tags and digests together in a reviewed manifest. | Regression test iterates all four assets and rejects a wrong digest. |
+| SUP-003 | High | .github/workflows/release.yml:339-342 | patterniha Xray v26.11.20 archive is downloaded and extracted without a SHA-256 check. | A separately selected parser/core binary can be altered independently of the official Xray binary; version in URL alone is insufficient integrity proof. | Pin the release asset digest and verify before unzip. | Corrupted archive regression fails; pinned asset passes and binary version is recorded. |
+| SUP-004 | High | .github/workflows/release.yml:299-302 | Geo data URL uses FDeghy/Iran-v2ray-rules/release from raw.githubusercontent.com. | The branch name is mutable; the same source commit can build with different routing data later. | Pin a reviewed immutable upstream commit/tag and verify both geo files against explicit SHA-256 values before use. | CI test checks pinned origin and rejects changed geo file bytes. |
+| CI-004 | High | .github/workflows/release.yml:831-855 | SDK name is selected from a live directory listing; SDK archive has no pinned checksum/signature check before extraction. | The executable apk build tool is taken from a mutable listing/archive without a content pin. | Pin exact SDK filename and SHA-256 from the official OpenWrt release manifest for the selected release/target; verify before tar. | Corrupted SDK download fails before extraction; exact pinned SDK builds the apk tool artifact. |
+| CI-005 | High | test/openwrt-system-qemu.sh:21,94 | OpenWrt image URL/version is hard-coded to 25.12.6; package install is apk add --allow-untrusted. | One test covers only one package manager/version; there is no 24.10 opkg/IPK acceptance and no signed-install scenario. | Parameterize by OPENWRT_VERSION and explicit package format; preserve an unsigned baseline only where required, add a verified-key APK/IPK installation path, and run 25.12.x APK plus 24.10.x IPK in the existing release workflow. | Real system QEMU guest boot + package install + service/RPC acceptance for both versions; signed installation must reject bad keys and succeed with the project release key. |
+| CI-006 | High | test/openwrt-system-qemu.sh:20-285; .github/workflows/release.yml build QEMU step | Guest output has PASS lines and one final OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS, but no generated summary.txt is uploaded as a versioned openwrt-test-<version> artifact. | Release evidence cannot be machine-checked or compared BEFORE/AFTER under the required contract. | Generate a deterministic summary file containing individual PASS/WARN/FAIL lines and exactly one terminal RESULT: PASS|FAIL; upload logs and summary per OpenWrt version from this same workflow. | Artifact inspection retrieves verbatim summary.txt; validator checks terminal result and required sections. |
+| CI-007 | High | .github/scripts/ci_audit.py:25,33,45 | The audit calculates build count, hard-codes a single 25.12.6 QEMU step name, and mandatory jobs are only test, live-smoke, release-gate. | A second OpenWrt version, signed-install case, or missing summary artifact would not be a required acceptance gate. | Validate the expected version matrix, QEMU jobs, artifact names, summary terminal result, and required PASS lines; retain explicit non-applicable reasons for non-x86 matrix rows. | Unit tests for absent, failed, malformed, missing-version and successful artifacts. |
+| CI-008 | High | .github/workflows/release.yml:690-691 | Xray version and dnsmasq --version commands end in || true; the log is later printed. | A binary failing its version command is silently accepted as a passed step even though the value is used as diagnostic evidence. | Treat these as required executables: capture exit status without masking it, print the bounded output, fail on command error or empty version. | Test fake failing binaries and assert the profile validation step fails with the underlying command identified. |
+| CI-009 | Medium | .github/workflows/release.yml:908-912 | APK metadata extraction is piped to grep and followed by || true. | A missing or malformed metadata summary line can be ignored; later package checks catch some but not all metadata inconsistencies. | Parse the metadata with a strict expected field set; fail when name/version/arch are absent or unexpected. | Fixtures with valid metadata pass; missing arch/name/version each fail. |
+| CI-010 | High | .github/workflows/release.yml:15-18,831-855 | 27 architecture rows are combined with a network SDK download in each row and push/PR double triggers. | The current workflow amplifies external download failures and runner usage while not adding target system acceptance for each row. | Phase 0 changes should centralize immutable tools and use the smallest event matrix; do not make unsupported promises about free runner capacity. | Job graph and current-head Actions evidence demonstrate one SDK artifact, reduced duplicate runs, and unchanged package matrix coverage. |
+| QEMU-001 | High | test/openwrt-system-qemu.sh:149-150; .github/scripts/ci_audit.py:33-44 | QEMU assertion is a single literal terminal marker; ci_audit.py has one named step. | There is no dual-version acceptance or standard summary artifact contract. | Implement both version summaries and audit them as required gates. | Two exact artifacts: openwrt-test-25.12.x and openwrt-test-24.10.x, each with verbatim summary.txt and RESULT: PASS. |
+| QEMU-002 | Medium | test/openwrt-system-qemu.sh:31-48,278-281 | Cleanup/diagnostic paths suppress kill, wait, tail, and cat failures with || true. | The script currently cannot distinguish expected process-already-exited cleanup from a diagnostic read failure; raw cleanup status is discarded. | Keep cleanup idempotent but record each cleanup/diagnostic outcome in the summary; distinguish “already exited” from an unexpected kill/wait/log read error. Never mask the primary failure. | Tests for process-running, process-already-exited, missing-log and signal cleanup; original failure remains primary and summary records secondary errors. |
+| AETH-001 | High | test/test-aether.sh:17-34,120-130; package/zirgozar/files/zgz-aether:331-332,386-407 | The test creates a shell fake for Aether that records argv/env and exits; the two pair cases only check listener strings. The special layout assigns an ephemeral reverse-carrier port and moves Aether to the auxiliary listener. | The exact Psiphon-reverse + Tor-chain user failure is not reproduced by a real Aether/Psiphon/Tor stack. The current test proves command construction, not bootstrap, carrier health, routed traffic, or DNS. | Add an acceptance scenario that runs the actual pinned Aether release and verifies process readiness, each SOCKS path, an independently observed egress request, DNS path, and cleanup. Capture the actual Aether/Psiphon/Tor diagnostics. Only then identify and fix a source/runtime root cause. | Both nested directions run with real cores and independent destination checks; if external bootstrap endpoints are unavailable, report NOT RUN rather than a pass. |
+| GT-001 | Critical | tools/gtcrypto/README.md:3,17-23; tools/gtcrypto/main.go:105-161,184-290 | The Go helper has keygen/open primitives. Its README says it does not fetch session envelopes or maintain a tunnel; caller must fetch, provide replay protection and expiry scheduling. | Router-side authenticated session retrieval, durable replay state, session renewal, route/firewall integration and TCP/UDP/DNS forwarding do not exist as a complete deployed runtime. | Design/implement only against a separately authorized provider contract with pinned endpoint identity and an explicit permitted traffic policy. Never resurrect persistent user-traffic relaying on GitHub Actions. If no provider contract exists, mark NOT RUN. | Fake endpoint/runner integration only in test paths plus real provider end-to-end job gated by owner secrets; route, DNS, IPv4/IPv6, TCP/UDP, replay/expiry/renewal and independent egress checks. |
+| GT-002 | Critical | tools/gtcrypto/README.md:23,44,48; docs/PRODUCTION-ACCEPTANCE.md:44-53 | Existing docs explicitly state the helper is not a tunnel and provider must be separate; provisioning tests are mocked. | The product’s historical design relied on persistent GitHub-hosted runner/Quick Tunnel traffic that cannot be treated as a general, unlimited free VPN execution service. | Keep GitHub Actions for repository-related build/test/provision control-plane work only. Introduce a provider abstraction for a host that explicitly permits user traffic; do not promise permanent zero-cost availability or failover around provider quotas. | Policy review and an owner-authorized live test on a provider whose terms permit the intended use; otherwise NOT RUN. |
+| F23-001 | High | test/openwrt-system-qemu.sh:20-285; .github/workflows/release.yml:831-900 | Full system QEMU is run only in the x86_64 row; other architectures are package builds. | Cross-compiling/package-assembling the ARM/MIPS outputs is not boot/install/runtime evidence for those targets. | Add qemu-user smoke for the exact package binaries where supported and an owner-run Gale/IPQ4019 hardware script; keep unsupported user-mode architectures explicitly NOT RUN. | CI summary per package architecture with start/self-test/RSS limits; physical artifact from actual IPQ4019 router is HARDWARE-PENDING until returned. |
 
-Switch on *Send Iranian traffic direct*, and the service failed with:
+## Psiphon/Tor report: what is known and what is not
 
-```
-no xray on this router can run the generated configuration
-```
+The OpenWrt wrapper maps chain:reverse to Tor at the fixed chain listener, Psiphon reverse on an ephemeral port, and Aether's own SOCKS listener on the auxiliary port; reverse:chain uses the mirror mapping. Aether's current v2.4.0 upstream source describes Psiphon run_chain as using the held Aether SOCKS listener and Psiphon start_reverse as using the configured upstream proxy. Tor run_chain uses the held Aether SOCKS listener; Tor reverse starts a Tor listener before the WARP core.
 
-on a router carrying twenty-five megabytes of correct, current routing data in
-`/etc/zirgozar/geo`.
+This source inspection does not establish why the user's network fails in one direction. The current test/test-aether.sh uses a fake executable, so its successful port/argv checks are insufficient evidence. No runtime logs from the failing and working router sessions were included in the repository evidence reviewed here. The exact bug remains UNREPRODUCED until the real runtime scenario is executed. Do not change production topology based on a guessed cause.
 
-A core reads `geoip.dat` and `geosite.dat` from its own asset directory —
-`XRAY_LOCATION_ASSET`, defaulting to `/usr/share/xray` and the directory the
-binary sits in. Ours are in `/etc/zirgozar/geo`. `find_xray` offers each candidate
-core the generated configuration and keeps the first that accepts it, which is
-the right way to choose a core — but it offered that configuration **without
-telling any of them where to look**. So each core went to its default asset
-directory, found either nothing or another front-end's file, and refused the
-whole configuration. Every candidate refused it for the same reason, the list
-of candidates ran out, and the service gave up.
+## Audit limitations at this milestone
 
-Reproduced exactly, with the router's own settings and its own files:
+- Repository content and code paths were read through GitHub source/API. No complete local working-tree checkout was available in this operation; a literal local git diff --stat command has not yet been executed.
+- Physical Gale/IPQ4019 access, the user's carrier, and a real Iran-side DPI-filtering network were not available.
+- Live GitHub App owner consent and a separately authorized tunnel provider/secret are not available.
+- These conditions are evidence blockers, not pass results.
 
-```
-failed to parse domain rule: geosite:ir > failed to load geosite: IR
-  > code not found in geosite.dat: IR
-```
+## First implementation order
 
-The `geosite.dat` it had found was another program's, which carries different
-categories. The right file was thirty centimetres away in `/etc/zirgozar/geo` and
-nothing had told the core about it.
-
-It only bit with the split switched on, because that is the only thing that
-puts a geo category into the configuration. With it off, the same router
-connected perfectly — which is what made this look like a problem with the
-split rather than with where the core had been told to look.
-
-**Fixed** in `find_xray`: the configuration is now offered to each core exactly
-as the service will run it, asset directory included. Confirmed on the router —
-the same configuration that every core refused is now accepted by the first.
-
-**And a second layer**, because a geo file found on a router is not necessarily
-the pair this expects: when every core still refuses a configuration that names
-a geo category, the tunnel is brought up once more without the split, and the
-page says that is what happened and why. Connected without the split beats a
-page reading *could not connect*.
-
----
-
-## 2. Refusing QUIC refused nothing
-
-**Severity: a setting that did nothing, silently, in the one case it exists
-for.**
-
-`block_quic` writes a rule refusing UDP 443 so that browsers fall back to TCP.
-It sat on the `forward` hook. A packet that the `prerouting` chain has handed
-to the local transparent-proxy socket never reaches `forward` at all, so the
-rule was never consulted.
-
-Measured rather than reasoned about. With the setting **on**, a Chromium on the
-network still fetched twenty-two of YouTube's files over `h3` — which is QUIC,
-which is the thing the setting says it refuses:
-
-| | resources over h3 | UDP 443 packets dropped |
-|---|---|---|
-| rule on the forward hook | 22 | 0 |
-| rule in prerouting, ahead of tproxy | falls to reused sessions only | 72 |
-
-The comment above the rule explained why it was on `forward`: nftables has no
-`reject` in `prerouting`, and an earlier attempt to `reject` there made the
-whole ruleset fail to load. Both halves of that are true. The conclusion was
-wrong. `drop` is available in `prerouting`, and is what this needs — a browser
-races QUIC against TCP on a first connection, so a dropped attempt costs the
-race rather than the page.
-
-**Fixed** in both firewall backends: the rule moves into `prerouting`, after
-the reserved-address returns — so QUIC between two machines on the network is
-left alone — and ahead of the tproxy rules, which is the only position where it
-does anything.
-
-**And a test that would have caught it.** Every combination of settings was
-already generated and put in front of a real `nft`, and this rule passed every
-one of those checks the entire time it was doing nothing: it was valid, and
-unreachable. The suite now asserts *where* the rule is, not only that the
-ruleset loads.
-
----
-
-## 3. A warning about the one thing the reader had already done
-
-Stopping PassWall2 leaves its `inet passwall2` table behind, empty. The check
-for a second transparent proxy asked whether that table existed, so on a router
-where the other program had been switched off — exactly what the page was asking for —
-the front page still said:
-
-> PassWall is also redirecting traffic on this router. Two transparent proxies
-> will fight over the same packets.
-
-Confirmed both ways on the router: the table is present with the other program stopped,
-and the rules inside it are only there when it is running. The check now asks
-whether anything in that table is still taking traffic — a `tproxy`, a
-`redirect` or a `dnat` — rather than whether the table exists.
-
----
-
-## 4. The front page reported the wrong failure
-
-On a router that connects perfectly through a server added by hand, the page
-said, before anything had been pressed:
-
-> No subscription could be read, and there is no saved list to fall back on
-
-Reading a subscription and being able to connect are different facts. Opening
-the page starts a measurement, the measurement reads the sources, a source
-failed, and the failure went straight to the front page — past the fact that
-the router had a perfectly good server of its own and was about to connect
-through it.
-
-Which source failed and why belongs beside that source, on the Servers page,
-and was already there. The front page now speaks once, when there is genuinely
-nothing left to connect through, and names the way out of it.
-
----
-
-## 5. The list's own address is blocked by the thing the list exists to fix
-
-The default server list is published on `raw.githubusercontent.com`, which is
-among the first things to disappear on the connection this program exists to
-repair. The circle is real: the list cannot be read until the tunnel is up, and
-the tunnel cannot come up without a server.
-
-A fetch that fails outright is now retried through two public mirrors of the
-same GitHub path — for the server list and for the routing data both. They
-serve the identical file out of the identical public repository. Only
-`raw.githubusercontent.com` addresses have mirrors; a subscription hosted
-anywhere else is fetched exactly as it was written and nowhere else.
-
-This does not remove the need for the cached list on disk, and does not replace
-adding one server by hand, which is still the reliable way out of a cold start.
-
----
-
-## 6. Smaller things, all confirmed
-
-**`xhttp` links carry an `extra` object and it was being dropped.** Padding,
-`xmux`, the separate download connection — all of it travels in the link as one
-JSON object, and none of it was reaching the core, which means connecting on
-terms the server was never told about. Passed through as JSON now. Measured
-against a real server it changes nothing today; that is the good outcome and
-not a reason to keep guessing.
-
-**Several links pasted into one box were split on every space.** A link ending
-`#سرور خانه` became `#سرور` plus a stray word that parsed as nothing, and the
-name was quietly cut in half. They are split where a new link begins instead.
-
-**Names were trimmed to 48 bytes with no regard for where a character ended.**
-The parser runs in the C locale — deliberately, because a UTF-8 locale would
-re-encode every byte above 127 while decoding base64 and corrupt every
-non-English name. But that makes `length()` count bytes, and Persian is two
-bytes a character, so the trim landed mid-character about as often as not. Half
-a character is not a shorter name; it is a byte sequence that is no longer
-UTF-8, and it travelled all the way to the web interface as a broken one. It
-walks back to a character boundary now.
-
-**A link's own name is used when none was typed.** Practically every share link
-ends in `#something`. Someone who pastes one and leaves the name box empty
-meant that name, in percent-encoded UTF-8, or inside the base64 of a `vmess`
-link.
-
-**A test that could not fail.** `geo_dir` deliberately falls back to
-`/usr/share/xray` and `/usr/share/v2ray`, because twenty-five megabytes already
-on the router is not worth downloading twice. That made the test for *no
-routing data present* measure another front-end's files on any router that had
-them. The search path is a variable now and the test empties it, which is the
-only way for that test to mean what it says.
-
----
-
-## Things I suspected and was wrong about
-
-Recorded because each of these was a plausible cause of "it connects but
-YouTube will not open", and each was measured and found innocent. Three of the
-four would have been shipped as fixes if I had trusted the reasoning.
-
-**The server.** Both of the user's own servers were put behind a throwaway
-SOCKS inbound and asked for real pages. Both carried YouTube's front page —
-877 KB of it — plus `i.ytimg.com` and `googlevideo.com`, at about 1.6 MB/s.
-Neither server was the problem, and swapping servers would have "fixed" it for
-exactly as long as the first server happened to be slow.
-
-**`h3` in the ALPN list.** One of the links advertises `h2,http/1.1,h3` on a
-TCP transport, which is nonsense — `h3` is HTTP/3, which is QUIC, which is not
-TCP — and stripping it looked like an obvious correctness fix. Measured with
-and without: no difference at all. A server that is not broken does not select
-it. Left alone; the link says what it says.
-
-**The missing `extra`.** Fixed on principle (§6) and measured before and after:
-no difference on this server today. Worth passing through, not worth claiming
-as a cure.
-
-**QUIC being unusable through the tunnel.** The strongest hypothesis, and the
-one the reporter's symptom fits best — YouTube is the most QUIC-heavy site
-there is, and most free servers carry UDP badly. Wrong here: twenty-two of
-YouTube's resources loaded over `h3` through this server, with everything
-working. `block_quic` therefore stays **off** by default. It is a remedy for a
-server that carries UDP badly, and it now works when it is switched on, which
-is more than it did before.
-
-**The DNS path.** Suspected because a poisoned or lost lookup looks exactly
-like "the tunnel works but that one site does not". Ran the whole generated
-configuration on spare ports and queried its own resolver: `www.youtube.com`,
-`googlevideo.com` and `digikala.ir` all resolved, and the Iranian name came
-back with Iranian addresses, which is the split working. Nothing wrong with it.
-
----
-
-## What is still not covered by a test
-
-Said plainly, because the value of the suite is in knowing where it ends.
-
-**The transparent proxy path, end to end, in CI.** The rules are generated for
-every combination of settings and loaded into a real `nft`, the positions that
-matter are asserted, and the whole path was driven by hand on the router for
-this release — the other program stopped, tunnel up, a browser on the network fetching
-real pages, counters read back. None of that runs on a build machine, because
-it needs a second machine on a LAN behind the router.
-
-**The iptables backend against a real firewall3 router.** Written, and checked
-for the shape of what it emits. Never run on a router that actually uses it —
-every machine to hand runs nftables.
-
-**hysteria2 and tuic carrying real traffic.** The bridge is exercised as far as
-"the helper starts and offers a SOCKS port". Whether a real hysteria2 server
-carries a real page through it is untested.
-
-**The mirrors.** They only run when the primary address fails, which on a
-working connection it does not. The rewriting is unit-tested; the mirrors
-themselves being up is somebody else's uptime.
-
-**dnsmasq on a router with several instances.** Another program may run more, and
-the drop-in is written into the directory the generated configuration names. It
-was correct on the router tested. A router with a different arrangement of
-instances has not been tried.
+1. CI-001–CI-007: make CI single-source, deterministic, and dual-version evidence-producing; keep release.yml as the only OpenWrt pipeline.
+2. CI-008–CI-009 and QEMU-002: remove hidden command failures with explicit, tested error classification.
+3. AETH-001: run the real two-direction Aether acceptance before touching runtime mode/port logic.
+4. GT-001/GT-002: provider contract and authenticated router data plane; do not run user-traffic relays on GitHub-hosted Actions.
+5. F23-001: architecture/runtime and hardware acceptance only with honest platform labels.
