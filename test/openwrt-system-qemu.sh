@@ -80,7 +80,7 @@ echo "PASS: configured deterministic QEMU guest address, route and DNS"
 
 attempt=0
 while [ "$attempt" -lt 20 ]; do
-	if uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2/__HTTP_PORT__/zirgozar.apk"; then
+	if uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2:__HTTP_PORT__/zirgozar.apk"; then
 		break
 	fi
 	attempt=$((attempt + 1))
