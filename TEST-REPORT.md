@@ -180,3 +180,43 @@ The compatibility layer now includes a narrowly scoped migration path for an exi
 
 
 The current source test additions also cover migration of a still-pending PR #21 Device Flow. They validate successful migration and read-back, legacy OAuth App refusal/source retention, custom workflow refusal/source retention, and expired-code refusal/source retention. The source and test commit is `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`; status remains `IMPLEMENTED`, not `UNIT_TESTED` or `CI_VERIFIED` until the latest Go gate completes.
+
+## PR #23 production-gate repair — 2026-12-19
+
+### Reproduced failures and corrections
+
+1. At source head `30108e30e61632d84e87a47657418d1c7962e857`, Go helper run `50406090679` and package test job `155540489475` both stopped at the formatting gate because `tools/gtcrypto/legacy_cli.go:283` contained an unmatched `)`. Later Go vet/test steps were skipped. Commit `60ef471b16789e0810b1e36df502110a6c50d674` removes that token and applies the required gofmt normalization; no assertion was removed or skipped.
+2. With parsing repaired, local `go test -race -count=1 ./...` exposed `TestProvisionKeepsRepositoryDefaultBranchPerJob`: a retry could replace the selected repository branch with the process-wide fallback when GitHub omitted `default_branch`. The same commit resolves explicit per-job branch, repository default, configured fallback, then `main`, and snapshots new-job configuration while holding the account queue lock. `TestProvisionExplicitJobBranchOverridesRepositoryDefault` protects explicit feature-branch behavior.
+3. At `60ef471b...`, optional Rust Brain job `155700593195` failed `core_adapter::tests::warp_without_validator_is_unsupported` because the test coupled a missing-validator assertion to a real shell version probe and hid the earlier diagnostic. Commit `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f` uses deterministic version output, retains every original assertion, also checks the apply error, and fails if a shell hook is unexpectedly executed. Production adapter behavior was not changed.
+
+### Exact local execution evidence
+
+| Command | Result | Classification |
+|---|---|---|
+| `cd tools/gtcrypto && gofmt -l .` | PASS, no unformatted files | UNIT_TESTED |
+| `cd tools/gtcrypto && go vet ./...` | PASS | UNIT_TESTED |
+| `cd tools/gtcrypto && go test -race -count=1 ./...` | PASS (`ok zirgozar/gtcrypto 1.568s`) | UNIT_TESTED / MOCK_GITHUB_VERIFIED |
+| `sh test/run.sh` | PASS, exit 0; 2,401-line preserved log ends `no suite returned failure`; environment-dependent skips remain listed below | INTEGRATION_TESTED for executed mock/host cases only |
+| `cd contrib/github-tunnel-proxy && npm run check && npm test` | PASS; repeat summary 123 tests, 123 pass, 0 fail/skip/todo | INTEGRATION_TESTED (fixture/simulated backend) |
+| `cd zgz-brain && cargo +1.85.1 fmt --check` | PASS | UNIT_TESTED |
+| `cargo +1.85.1 clippy --offline --all-targets -- -D warnings` | PASS | UNIT_TESTED |
+| `cargo +1.85.1 test --offline core_adapter::tests::warp_without_validator_is_unsupported -- --exact` | PASS, 1 test | UNIT_TESTED |
+| `cargo +1.85.1 test --offline` | PASS, 154 library + 15 CLI tests | UNIT_TESTED |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -mod=vendor -trimpath .` | PASS | cross-compilation only, not hardware validation |
+| Same build with `GOARCH=arm64` and `GOARCH=amd64` | PASS | cross-compilation only |
+
+Go 1.27.5 was bootstrapped from the official Go JSON release metadata and its archive SHA-256 was verified. Rust 1.85.1 was installed through the official rustup binary after checking the published rustup SHA-256; rustup verified its toolchain downloads. An initial Python extraction flag and a custom rustup filename caused two bootstrap-only errors before any corresponding project gate ran; both were corrected without changing product tests.
+
+Cross-build artifact SHA-256 values (temporary `/tmp/zirgozar-cross` outputs, not release artifacts):
+
+- ARMv7: `1d834727e89a686cab0eb3b9e71a7fe68a9b2fc277e805e7215ff3c8c26eb3d5`
+- AArch64: `f0fee52f1f8d1fabc82f062c3eda872ad8ac1080568c3958b0fae1389b4474f4`
+- x86_64: `1dfeaed58d0075f0adc4de7c4db5527202aa85e9906b764af3dc289fb624ef08`
+
+The shell suite's `Killed` line is the intentional hung-recovery child termination between passing recovery assertions, not a failed suite. Its 37 skip-matching lines include negative tests that mention skips as well as genuinely unexecuted ucode, nft/netlink, dnsmasq, OpenWrt UCI/jshn, RIG_APK/RIG_PACKAGE_DIST and optional-core checks. These are not silently counted as target-router verification.
+
+### CI evidence after repair
+
+For exact commit `60ef471b16789e0810b1e36df502110a6c50d674`, both push and pull-request `go-gates (tools/gtcrypto)` jobs completed successfully (`50461080922` and `50461084548`), both runner-test jobs completed successfully, CodeQL completed successfully, and ARMv7 plus x86_64 Brain jobs completed successfully. The AArch64 Brain failure above is retained in this report rather than hidden. The final commit `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f` requires its own completed checks before receiving a final `CI_VERIFIED` classification.
+
+Real GitHub App owner authorization, real repository provisioning, a permitted tunnel endpoint, actual forwarding/leak tests, OpenWrt system-QEMU lifecycle and physical Gale/IPQ4019 validation remain `BLOCKED` or `NOT_TESTED`. Cross-builds and mock APIs are not substitutes for those gates. Release decision remains `NOT_PRODUCTION_READY`.

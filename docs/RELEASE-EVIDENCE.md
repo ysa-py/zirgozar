@@ -169,3 +169,35 @@ The PR remains open/unmerged. No PR was merged or closed, no branch deleted, no 
 Evidence snapshot `81b25308e14edf5682692ba89df22d5ccb5a357e` (source implementation through `d95f08c7ff7f12e2590e4335ef64ccd4fa777ed7`): PR #23 is 92 commits ahead / 0 behind PR #22 and 98 ahead / 30 behind PR #21. PR #22 is the merge base for PR #23; PR #21 remains divergent with `master` as merge base.
 
 Current-head checks at this evidence snapshot were all queued: Go `50405859571`, runner `50405859416`, package PR `50405859595`, package push `50405851117`, coverage `50405859531`, Rust Brain `50405859534`, fuzz `50405859404`, CodeQL `50405859641`. These are pending, not pass. Earlier successful CI at commit `1526297479dc5e2e9b287f9b4a6ecabbb3087f6a` is historical pre-compatibility evidence only.
+
+## PR #23 gate-repair ledger — 2026-12-19
+
+| Commit | Parent | Purpose | Evidence |
+|---|---|---|---|
+| `60ef471b16789e0810b1e36df502110a6c50d674` | `30108e30e61632d84e87a47657418d1c7962e857` | Repair Go parse/format blockers; make per-job configuration durable under the queue lock; preserve repository/default and explicit branch selection | Local gofmt/vet/race PASS; both push/PR gtcrypto CI jobs PASS; full shell and Node PASS |
+| `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f` | `60ef471b16789e0810b1e36df502110a6c50d674` | Remove real-process coupling from the Brain missing-validator unit contract and expose diagnostics | Rust 1.85.1 fmt/clippy/focused/full tests PASS locally; new-head CI pending at capture |
+
+Changed source/test files in these commits:
+
+- `tools/gtcrypto/cli.go`
+- `tools/gtcrypto/legacy_cli.go`
+- `tools/gtcrypto/legacy_cli_test.go`
+- `tools/gtcrypto/provision.go`
+- `tools/gtcrypto/provision_test.go`
+- `tools/gtcrypto/store.go`
+- `zgz-brain/src/core_adapter.rs`
+
+Live repository evidence at `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f`:
+
+- PR #21: open/unmerged, `28ef3343c1b00d970782229181a1633b6d1ef92d`.
+- PR #22: open/unmerged, `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #23: open/unmerged, `30c3b2dd0cd4866f36f484b9fceb7cba4caaa76f`; base `master`.
+- PR #22 comparison: 102 ahead, 0 behind; merge base `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #21 comparison: diverged, 108 ahead and 30 behind; merge base `dbe4b51b052d44e7571cf0cecf862f0f5d6af60a`.
+- Both pushes were explicit non-force fast-forwards after checking the unchanged remote head. `master` was not modified; no PR was merged/closed and no branch deleted.
+
+The observed failing evidence is retained: Go runs `50406090679` / package job `155540489475` had the `legacy_cli.go:283` parser failure; Rust job `155700593195` had the missing-validator test failure. At `60ef471b...`, successful checks include push and PR Go helper runs `50461080922` and `50461084548`, runner runs `50461080917` and `50461084490`, and CodeQL run `50461084654`. These successes do not erase the recorded AArch64 failure and do not classify `30c3b2d...` as CI-verified until its own runs finish.
+
+Local evidence classes are deliberately bounded: Go tests are `UNIT_TESTED` and `MOCK_GITHUB_VERIFIED`; Node is fixture/simulated `INTEGRATION_TESTED`; Rust is `UNIT_TESTED`; ARMv7/AArch64/x86_64 Go outputs establish cross-compilation only. No real tunnel, live provider, OpenWrt installation, QEMU system boot or physical-router result is inferred.
+
+Release decision remains `NOT_PRODUCTION_READY` because real owner-authorized GitHub App verification, a permitted tunnel data plane, real traffic/leak validation, OpenWrt lifecycle/system-QEMU validation and physical hardware acceptance remain open.
