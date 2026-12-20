@@ -351,3 +351,11 @@ installation or QEMU boot failure.
 - The other six PR workflows for this same head completed SUCCESS: runner `50577494227`, Go `50577494209`, parser fuzzing `50577494175`, CodeQL `50577494208`, Rust Brain `50577494414`, and coverage `50577494207`.
 - PR #22 remains an ancestor of PR #23 (164 ahead / 0 behind); PR #21 remains divergent (170 ahead / 30 behind). No product code was changed as part of this audit entry.
 - Existing QEMU source already contains the missing-network-interface guard. It is not to be added again or represented as a new fix.
+
+---
+
+## OpenWrt dual-package acceptance gap — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|---|
+| OWRT-004 | High | `.github/workflows/release.yml:1027-1043`; `test/openwrt-system-qemu.sh:10-28,183-250` | The QEMU script already supports `25.12.6:apk` and `24.10.8:ipk`; the latter image SHA-256 `23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae` matches the official OpenWrt 24.10.8 x86/64 image index. The workflow currently invokes only the 25.12.6 APK path and uploads only the general architecture package bundle. It does not invoke the signed-APK subpath or upload per-version QEMU `summary.txt` artifacts. | The test harness gained APK/IPK parameterization and summary generation, but the release workflow was not wired to invoke every supported acceptance path or preserve its results. | In the existing `release.yml` build job, run 25.12.6 APK baseline plus signed reinstall using the generated matching public key; run 24.10.8 IPK/opkg against the package built in the same job; upload separate `openwrt-test-25.12.6` and `openwrt-test-24.10.8` artifacts containing each `summary.txt` and logs. Do not add a second workflow. | Extend `test/test-package.sh` to assert both version-specific steps, signed install mode and artifact names; exact-head Build/Release run must show each guest test `RESULT: PASS` and both artifacts present. Current runs are queued; this new gate is NOT RUN until Actions completes. |
