@@ -37,7 +37,7 @@ function identify(text) {
 		var key = JSON.stringify(canonical(JSON.parse(text)));
 		for (var i = 0; i < finalMasks.length; i++)
 			if (JSON.stringify(canonical(finalMasks[i].value)) == key) return finalMasks[i].id;
-	} catch (e) {}
+	} catch (_e) {}
 	return 'custom';
 }
 function validate(text) {
@@ -53,7 +53,7 @@ function validate(text) {
 			}
 		}
 		return true;
-	} catch (e) { return false; }
+	} catch (_e) { return false; }
 }
 var maskTypes = {
 	tcp: ['fragment', 'merge', 'filter', 'header-custom', 'sudoku', 'xmc', 'borrow', 'proxy-protocol'],
@@ -338,7 +338,7 @@ function withFinalMask(option) {
 function withDialMode(option) {
 	option.value('', _('Default'));
 	option.description = _('Empty uses the core default. Custom dialMode names require a core that implements them.') + ' ' + _('Use oob4/oob6 for separate IPv4/IPv6 settings, for example oob4.0,0;oob6.5,_,8. Requires Xray-patterniha 26.11.20 or newer.');
-	option.validate = function(section, value) {
+	option.validate = function(_section, value) {
 		if (!value) return true;
 		return validDialMode(value) || _('Invalid dialMode name.');
 	};
