@@ -16,7 +16,7 @@ chmod +x "$RIG/bin/sstpc" "$RIG/bin/xl2tpd"
 run_connect() (
  . "$RIG/lib/zgz-common.sh"
  kind="$1"; family="$2"
- MODE=test
+ export MODE='test'
  # shellcheck disable=SC2034 # fixture values are consumed by the dynamically evaluated production connect() function.
  case "$kind" in
   l2tp) DEV=zgzl2tpt; TABLE=19011; NAME=L2TP; PORT=1701 ;;
