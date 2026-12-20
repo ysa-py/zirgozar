@@ -66,6 +66,7 @@ for c in "$RED" "$GREEN" "$BLUE"; do
  [ "$(cat "$c/brightness")" = 42 ]; [ "$(cat "$c/trigger")" = default-on ]
 done
 [ ! -d "$SAVE" ]
+# shellcheck disable=SC2034 # fixture rule string consumed by the LED parser.
 TEST_RULES='500:999:yellow:steady:0'
 ZGZ_STATUS="$ZGZ_RUN/status"
 echo ready > "$ZGZ_STATUS"
