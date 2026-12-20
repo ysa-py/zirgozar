@@ -137,6 +137,21 @@ SIGNED_APK='__SIGNED_APK__'
 HTTP_PORT='__HTTP_PORT__'
 
 pass() { printf 'PASS: %s\n' "$*"; }
+ensure_dnsmasq_full() {
+	test -x /etc/init.d/zirgozar-deps
+	test -L /etc/rc.d/S94zirgozar-deps
+	/etc/init.d/zirgozar-deps start
+	if [ "$PACKAGE_FORMAT" = apk ]; then
+		apk info -e dnsmasq-full >/dev/null 2>&1
+	else
+		opkg list-installed dnsmasq-full 2>/dev/null | grep -q '^dnsmasq-full - '
+		if opkg list-installed dnsmasq 2>/dev/null | grep -q '^dnsmasq - '; then
+			echo "stock dnsmasq still owns files after the dependency bootstrap" >&2
+			return 1
+		fi
+	fi
+	pass "automatic S94 dependency bootstrap installed dnsmasq-full and removed the conflicting stock provider"
+}
 guest_finish() {
 	rc=$?
 	trap - EXIT
@@ -196,6 +211,10 @@ else
 	pass "installed the real x86_64 IPK with opkg"
 fi
 
+# Simulate the enabled S94 service after the package manager has released its
+# install lock. On real routers it runs automatically before the S95 service.
+ensure_dnsmasq_full
+
 verify_runtime() {
 	test -s /etc/config/zirgozar
 	test -s /etc/config/zirgozar_gt_rotate
@@ -206,6 +225,8 @@ verify_runtime() {
 		exit 1
 	}
 	test -x /etc/init.d/zirgozar
+	test -x /etc/init.d/zirgozar-deps
+	test -L /etc/rc.d/S94zirgozar-deps
 	test -x /etc/init.d/zirgozar-gt-provision
 	test -x /etc/init.d/zirgozar-gt-rotate
 	test -x /usr/libexec/zirgozar/zgz-gt-crypto
@@ -245,11 +266,13 @@ if [ "$PACKAGE_FORMAT" = apk ] && [ "$SIGNED_APK" = 1 ]; then
 	uclient-fetch -q -O /tmp/zirgozar-build.pem "http://10.0.2.2:$HTTP_PORT/zirgozar-build.pem"
 	test -s /tmp/zirgozar-build.pem
 	mkdir -p /etc/apk/keys
-	install -m 0644 /tmp/zirgozar-build.pem /etc/apk/keys/zirgozar-build.pem
+	cp /tmp/zirgozar-build.pem /etc/apk/keys/zirgozar-build.pem
+	chmod 0644 /etc/apk/keys/zirgozar-build.pem
 	apk del zirgozar
 	apk add --no-interactive --force-non-repository "/tmp/$PACKAGE_NAME"
 	apk info -e zirgozar >/dev/null
 	pass "verified signed APK installation without --allow-untrusted"
+	ensure_dnsmasq_full
 	verify_runtime
 	pass "signed APK reinstall preserved the expected package and rpcd health"
 fi

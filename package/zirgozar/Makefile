@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zirgozar
 PKG_VERSION:=5.9.19
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_MAINTAINER:=routekernel <https://t.me/routekernel1>
 PKG_LICENSE:=AGPL-3.0-or-later
@@ -23,7 +23,7 @@ define Package/zirgozar
   CATEGORY:=Network
   TITLE:=Transparent proxy client built on Xray
   URL:=https://github.com/dreamboxone/zirgozar
-  DEPENDS:=+dnsmasq-full +jshn +libubox +curl +ca-bundle +nftables +kmod-nft-tproxy +kmod-nft-socket +ip-full +unzip +ucode +ucode-mod-fs +ucode-mod-digest +luci-base +rpcd-mod-iwinfo +conntrack +flock
+  DEPENDS:=+dnsmasq +jshn +libubox +curl +ca-bundle +nftables +kmod-nft-tproxy +kmod-nft-socket +ip-full +unzip +ucode +ucode-mod-fs +ucode-mod-digest +luci-base +rpcd-mod-iwinfo +conntrack +flock
 endef
 
 define Package/zirgozar/description
@@ -78,6 +78,7 @@ define Package/zirgozar/install
 	$(INSTALL_DATA) ./files/ikev2-intermediates/*.pem $(1)/usr/share/zirgozar/ikev2-intermediates/
 
 	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/zirgozar-deps.init $(1)/etc/init.d/zirgozar-deps
 	$(INSTALL_BIN) ./files/zirgozar.init $(1)/etc/init.d/zirgozar
 	$(INSTALL_BIN) ./files/zirgozar-clients.init $(1)/etc/init.d/zirgozar-clients
 	$(INSTALL_BIN) ./files/zirgozar-led.init $(1)/etc/init.d/zirgozar-led
@@ -308,6 +309,9 @@ bounded 15 /usr/libexec/zgz-router schedule sync >/dev/null 2>&1 || true
 /etc/init.d/cron reload >/dev/null 2>&1
 # Verify a real RPC reply and the installed schema; never use SIGHUP reload.
 /usr/libexec/zgz-rpc ensure >/dev/null 2>&1 || true
+# Run before the main tunnel service. The package hook only enables it;
+# provider replacement is deferred until the package transaction has ended.
+/etc/init.d/zirgozar-deps enable >/dev/null 2>&1
 # Always in the boot sequence; the main switch decides whether it runs.
 /etc/init.d/zirgozar enable >/dev/null 2>&1
 /etc/init.d/zirgozar-clients enable >/dev/null 2>&1
@@ -349,6 +353,8 @@ define Package/zirgozar/prerm
 /etc/init.d/zirgozar-led disable >/dev/null 2>&1
 /etc/init.d/zirgozar-server stop >/dev/null 2>&1
 /etc/init.d/zirgozar-server disable >/dev/null 2>&1
+/etc/init.d/zirgozar-deps stop >/dev/null 2>&1
+/etc/init.d/zirgozar-deps disable >/dev/null 2>&1
 /etc/init.d/zirgozar stop >/dev/null 2>&1
 /etc/init.d/zirgozar disable >/dev/null 2>&1
 sed -i '\|/usr/libexec/zgz-|d' /etc/crontabs/root 2>/dev/null

@@ -11,7 +11,7 @@
 # RELEASE starts at 1 each day and increases for further releases that day.
 # The main zirgozar package always includes the complete LuCI interface.
 VERSION=5.9.19
-RELEASE=2
+RELEASE=3
 PKGVER="$VERSION-r$RELEASE"
 LICENSE="AGPL-3.0-or-later"
 URL="https://github.com/dreamboxone/zirgozar"
@@ -34,7 +34,7 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # would drag a second copy onto routers that do not need one, and refusing to
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
-ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
+ZGZ_DEPS="dnsmasq jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
 LUCI_DEPS="zirgozar"
 
 ZGZ_DESC="Transparent proxy client for OpenWrt built on Xray, for Iran. Reads its server list every quarter of an hour, sifts a hundred servers with one handshake each and then measures only the ones that answered, ten at a time, until it finds one fast enough. Optional Iran routing split, per-day traffic accounting, and both nftables and iptables."
@@ -115,6 +115,7 @@ stage_zgz() {
 	fi
 	install -d "$i/usr/share/zirgozar/ikev2-intermediates"
 	install -m 0644 "$f"/ikev2-intermediates/*.pem "$i/usr/share/zirgozar/ikev2-intermediates/"
+	install -m 0755 "$f/zirgozar-deps.init" "$i/etc/init.d/zirgozar-deps"
 	install -m 0755 "$f/zirgozar.init"     "$i/etc/init.d/zirgozar"
 	install -m 0755 "$f/zirgozar-clients.init" "$i/etc/init.d/zirgozar-clients"
 	install -m 0755 "$f/zirgozar-led.init" "$i/etc/init.d/zirgozar-led"
@@ -265,6 +266,7 @@ postinst_step 15 /etc/init.d/cron reload
 # Verify a real RPC reply and the installed schema; never use SIGHUP reload.
 postinst_step 40 /usr/libexec/zgz-rpc ensure
 # Always in the boot sequence; the main switch decides whether it runs.
+postinst_step 15 /etc/init.d/zirgozar-deps enable
 postinst_step 15 /etc/init.d/zirgozar enable
 postinst_step 15 /etc/init.d/zirgozar-clients enable
 postinst_step 15 /etc/init.d/zirgozar-clients start
@@ -336,6 +338,8 @@ bounded 20 /etc/init.d/zirgozar-led stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar-led disable >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar-server stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar-server disable >/dev/null 2>&1 || true
+bounded 20 /etc/init.d/zirgozar-deps stop >/dev/null 2>&1 || true
+bounded 15 /etc/init.d/zirgozar-deps disable >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar stop >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar-dns stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar disable >/dev/null 2>&1 || true

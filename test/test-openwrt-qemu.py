@@ -46,6 +46,18 @@ check('2>/dev/null; then break; fi' in source,
       "transient HTTP readiness-probe errors do not pollute CI output")
 check('qemu_decompress_verified_image "$IMAGE_GZ" "$DISK"' in source,
       "the QEMU harness uses the independently tested image decompressor")
+check("install -m 0644 /tmp/zirgozar-build.pem" not in source and
+      "cp /tmp/zirgozar-build.pem /etc/apk/keys/zirgozar-build.pem" in source and
+      "chmod 0644 /etc/apk/keys/zirgozar-build.pem" in source,
+      "the guest uses BusyBox cp/chmod rather than GNU install")
+check("test -x /etc/init.d/zirgozar-deps" in source and
+      "test -L /etc/rc.d/S94zirgozar-deps" in source and
+      "/etc/init.d/zirgozar-deps start" in source,
+      "both guest installers execute the enabled S94 dependency bootstrap")
+check("apk info -e dnsmasq-full" in source and
+      "opkg list-installed dnsmasq-full" in source and
+      "opkg list-installed dnsmasq " in source,
+      "the guest verifies the full provider and absence of the conflicting stock opkg package")
 
 
 with tempfile.TemporaryDirectory(prefix="zgz-qemu-test-") as directory:

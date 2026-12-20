@@ -282,3 +282,13 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The existing `install_dnsmasq_full` helper already implements safe opkg replacement with download-before-remove, rollback, and user configuration preservation. The package transaction order currently prevents that helper from being reached.
 - Audit findings QEMU-002 and IPK-001 are now recorded. No installation fix is claimed until both guest acceptance tests pass on a new exact HEAD.
 - Release remains **NOT_PRODUCTION_READY**.
+
+## 2026-12-20 milestone — QEMU smoke portability and first-boot dnsmasq migration implemented
+
+- Replaced the guest's GNU-only `install -m 0644` call with BusyBox-compatible `mkdir -p`, `cp` and `chmod 0644`.
+- Changed the package transaction's direct prerequisite from `dnsmasq-full` to the compatible `dnsmasq` provider. The existing `zgz-deps install` path still requires `dnsmasq-full` and uses the download-before-remove, rollback and config-preserving replacement helper.
+- Added `zirgozar-deps.init` at boot order S94. It waits for a usable uplink and invokes the package dependency transaction after the original package-manager transaction has ended. The main tunnel service remains S95 and now refuses to start while `dnsmasq-full` is absent.
+- Enabled/disabled the bootstrap service through both package hooks and added it to both the OpenWrt Makefile and standalone APK/IPK staging builder.
+- The QEMU guest acceptance script now runs the S94 service, verifies `dnsmasq-full` on both apk/opkg, and on opkg also verifies that the conflicting stock `dnsmasq` package no longer owns the provider.
+- Added source/package-control regression assertions for BusyBox portability, package dependency metadata, bootstrap staging/order and the actual IPK control archive. Bumped synchronized package/UI revisions to `5.9.19-r3`.
+- Exact-head CI is pending; neither QEMU install is claimed fixed until both OpenWrt guest runs and their evidence artifacts pass.

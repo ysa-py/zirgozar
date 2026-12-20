@@ -2727,6 +2727,20 @@ ensure_kmods_feed() {
 	return 0
 }
 
+# True only when the replacement provider is installed, not merely when the
+# stock dnsmasq package or its init script exists.
+dnsmasq_full_installed() {
+	if command -v apk >/dev/null 2>&1; then
+		apk info -e dnsmasq-full >/dev/null 2>&1
+		return $?
+	fi
+	if command -v opkg >/dev/null 2>&1; then
+		opkg list-installed dnsmasq-full 2>/dev/null | grep -q '^dnsmasq-full[[:space:]]'
+		return $?
+	fi
+	return 1
+}
+
 # Called with the package lock held and fresh indexes. apk replaces the
 # provider in one transaction; opkg needs all downloads before the old DNS
 # service is removed. Keep an offline rollback package and the user's config.

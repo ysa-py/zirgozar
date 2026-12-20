@@ -20,7 +20,7 @@ ROOT="$RIG_SRC"
 . "$ROOT/build/packages.inc.sh"
 
 echo "== every shell script parses"
-for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
+for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-deps.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
          "$ROOT"/package/zirgozar/files/zirgozar-killswitch.init "$ROOT"/package/zirgozar/files/zirgozar-killswitch.hotplug \
          "$ROOT"/package/zirgozar/files/luci.zirgozar "$ROOT"/package/zirgozar/files/luci.zirgozar_clients "$ROOT"/package/zirgozar/files/zirgozar-clients.init "$ROOT"/build/*.sh "$ROOT"/test/*.sh; do
 	case "$f" in *zgz-parse|*zgz-sbconfig|*zgz-sbstats|*zgz-l2tpconfig|*zgz-ikev2config|*zgz-delta-plan|*zgz-aether-scan-result|*zgz-xray-profile|*zgz-gt-auth) continue ;; esac
@@ -83,6 +83,25 @@ else
 	printf '%s\n' "$MK" > "$RIG/mk.list"
 	printf '%s\n' "$INC" > "$RIG/inc.list"
 	diff "$RIG/mk.list" "$RIG/inc.list" || true
+fi
+
+echo "== dnsmasq provider migration is automatic and shared by both package builders"
+if grep -Fq 'DEPENDS:=+dnsmasq +jshn' "$ROOT/package/zirgozar/Makefile" &&
+   ! grep -Fq 'DEPENDS:=+dnsmasq-full' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'ZGZ_DEPS="dnsmasq jshn' "$ROOT/build/packages.inc.sh" &&
+   ! grep -Fq 'ZGZ_DEPS="dnsmasq-full ' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq '$(INSTALL_BIN) ./files/zirgozar-deps.init $(1)/etc/init.d/zirgozar-deps' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'install -m 0755 "$f/zirgozar-deps.init" "$i/etc/init.d/zirgozar-deps"' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-deps enable' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq '/etc/init.d/zirgozar-deps enable' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'START=94' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'START=95' "$ROOT/package/zirgozar/files/zirgozar.init" &&
+   grep -Fq 'dnsmasq_full_installed()' "$ROOT/package/zirgozar/files/zgz-common.sh" &&
+   grep -Fq 'zgz-deps" install' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'dnsmasq_full_installed' "$ROOT/package/zirgozar/files/zirgozar.init"; then
+	ok "IPK/APK builders defer the dnsmasq-full replacement to the enabled S94 bootstrap before S95"
+else
+	bad "dnsmasq-full provider migration is not staged consistently or is not ordered before the tunnel"
 fi
 
 echo "== optional Rust package is separate from the shell fallback"
@@ -152,6 +171,7 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 	chmod 0755 "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto"
 	stage_zgz "$_stage_root" "$ROOT" "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto" || exit 1
 	for _file in \
+		etc/init.d/zirgozar-deps \
 		etc/init.d/zirgozar-gt-provision \
 		etc/init.d/zirgozar-gt-rotate \
 		usr/libexec/zirgozar/zgz-gt-provision \
@@ -166,6 +186,7 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 	[ "$(stat -c %a "$_stage_root/zirgozar/etc/config/zirgozar_gt_rotate")" = 600 ]
 	grep -Fq '/etc/init.d/zirgozar-gt-provision enable' "$_stage_root/zirgozar.postinst"
 	grep -Fq '/etc/init.d/zirgozar-gt-provision start' "$_stage_root/zirgozar.postinst"
+	grep -Fq '/etc/init.d/zirgozar-deps enable' "$_stage_root/zirgozar.postinst"
 	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE' "$ROOT/package/zirgozar/Makefile"
 	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE' "$ROOT/package/zirgozar/Makefile"
 ) && ok "release stage contains provisioner, alias, workflow, JS helper, Go licenses and starts the queue" || bad "release staging is missing a required GitHub provisioner file, license or startup command"

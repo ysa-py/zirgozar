@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zgz-brain
 PKG_VERSION:=5.9.19
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=AGPL-3.0-or-later
 
 include $(INCLUDE_DIR)/package.mk
