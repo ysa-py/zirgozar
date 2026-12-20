@@ -250,3 +250,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The live suite now runs that reference before the full generated Zirgozar DNS config. This isolates a Sing-box core/runtime behavior from a translator-generated configuration issue.
 - Poisoned and mixed native Sing-box queries now require an actual DNS SERVFAIL RCODE (2); a timeout is no longer accepted as a successful fail-closed result. The original prohibited-address check also remains.
 - Exact-head CI is pending; root cause remains open until the reference and generated cases are observed separately.
+
+- Sing-box version check: official 1.14.10 exists, but upstream v1.14.8→v1.14.10 did not change DNS response matching or the DNS rule walker; only RCODE error classification changed in `dns/client.go`. No version bump was made without evidence that it fixes this NOERROR response-filter failure.
