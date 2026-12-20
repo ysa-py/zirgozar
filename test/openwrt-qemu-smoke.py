@@ -324,11 +324,30 @@ def main() -> int:
         )
         # Exercise the guest's real WAN/DNS path before attempting repository
         # access. The package feeds must be reachable from inside OpenWrt.
-        guest_command(
-            child,
-            "wget -T 25 -q -O /dev/null https://downloads.openwrt.org/",
-            timeout=45,
-        )
+        try:
+            guest_command(
+                child,
+                "wget -T 25 -q -O /dev/null https://downloads.openwrt.org/",
+                timeout=45,
+            )
+        except RuntimeError as network_error:
+            diagnostics = guest_command(
+                child,
+                "set +e; "
+                "echo '=== resolver ==='; cat /etc/resolv.conf; "
+                "echo '=== addresses ==='; ip -4 addr show dev eth1; "
+                "echo '=== routes ==='; ip -4 route; "
+                "echo '=== resolver lookup ==='; nslookup downloads.openwrt.org 10.0.2.3 2>&1; "
+                "echo '=== gateway ping ==='; ping -c 1 -W 2 10.0.2.2 2>&1; "
+                "echo '=== wget binary ==='; command -v wget; "
+                "echo '=== firewall ==='; nft list ruleset 2>&1; "
+                "echo '=== logread ==='; logread 2>&1 | tail -40; true",
+                timeout=60,
+            )
+            raise RuntimeError(
+                f"guest WAN/DNS/HTTPS probe failed: {network_error}\\n"
+                f"guest network diagnostics:\\n{diagnostics[-9000:]}"
+            ) from network_error
         log("Guest WAN + HTTPS/DNS access verified")
 
         main_url = (
