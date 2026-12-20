@@ -13,8 +13,11 @@
 VERSION=5.9.19
 RELEASE=3
 PKGVER="$VERSION-r$RELEASE"
+# shellcheck disable=SC2034 # consumed by build/build-ipk.sh and build/build-apk.sh after sourcing this metadata file.
 LICENSE="AGPL-3.0-or-later"
+# shellcheck disable=SC2034 # consumed by the package builders after this metadata file is sourced.
 URL="https://github.com/dreamboxone/zirgozar"
+# shellcheck disable=SC2034 # consumed by the package builders after this metadata file is sourced.
 MAINTAINER="routekernel <https://t.me/routekernel1>"
 
 # ca-bundle is not decoration. Every address this program fetches from is
@@ -35,9 +38,12 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
 ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base uhttpd uhttpd-mod-ubus rpcd-mod-iwinfo conntrack flock"
+# shellcheck disable=SC2034 # consumed by the APK/IPK compatibility-package builders.
 LUCI_DEPS="zirgozar"
 
+# shellcheck disable=SC2034 # consumed by build/build-ipk.sh and build/build-apk.sh.
 ZGZ_DESC="Transparent proxy client for OpenWrt built on Xray, for Iran. Reads its server list every quarter of an hour, sifts a hundred servers with one handshake each and then measures only the ones that answered, ten at a time, until it finds one fast enough. Optional Iran routing split, per-day traffic accounting, and both nftables and iptables."
+# shellcheck disable=SC2034 # consumed by build/build-ipk.sh and build/build-apk.sh.
 LUCI_DESC="Compatibility package for older updaters; the web interface is included in zirgozar."
 
 # Every quarter of an hour for the list, every five minutes for the counters.
@@ -54,7 +60,7 @@ ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig 
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() (
-	local root="$1" arch="$2" expected have
+	root="$1" arch="$2" expected have
 	expected="$(sh "$root/build/xray-version.sh")" || return 1
 	have="$(cat "$root/prebuilt/$arch/xray-version.txt" 2>/dev/null)" || have=''
 	if [ ! -s "$root/prebuilt/$arch/xray" ] || [ "$have" != "$expected" ]; then
