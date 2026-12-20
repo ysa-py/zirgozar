@@ -13,7 +13,9 @@
 # loads the one rule that closes that - when the setting is on, and removes it
 # when it is off. Nothing here ever takes it away on a stop: its whole purpose
 # is to outlast the tunnel.
+# shellcheck disable=SC2034 # consumed by OpenWrt /etc/rc.common when this init script is loaded.
 START=18
+# shellcheck disable=SC2034 # consumed by OpenWrt /etc/rc.common when this init script is loaded.
 STOP=99
 
 ZGZ_LIB=/usr/libexec
