@@ -406,3 +406,12 @@ The GitHub Actions `download-artifact@v8` log also emits Node's `[DEP0005] Buffe
 ### APK helper TMPDIR portability follow-up
 
 The helper uses `set -u`; it now creates its private staging directory under the guaranteed CI `/tmp` instead of reading `TMPDIR` when that environment variable may be unset. The fixture explicitly runs the helper with `TMPDIR` removed, so this path is regression-tested.
+
+
+## Authenticated native-language release metadata check — 2026-12-20
+
+Exact failure:
+- Run [50560686321](https://github.com/ysa-py/zirgozar/actions/runs/50560686321), commit `6050c3545dd5b6db8f9f2f4485cc382d74618aa9`, passed the security job but stopped at `Prepare native DNS translation checks`.
+- `build/verify-github-release-asset.py` calls GitHub release metadata API for SagerNet/sing-box v1.14.8. The step downloaded the asset but its metadata lookup failed with `could not retrieve release asset metadata from GitHub`, because this consumer did not inherit `GH_TOKEN`.
+- Added the repository's read-only `github.token` to that exact step only. It is not exposed to the whole test job or unrelated scripts. The token is not printed, passed in argv, or written to artifacts.
+- The native-language diagnostics upload had no files because its producer step stopped before creating the report; no warning inventory result exists for this run.

@@ -253,6 +253,8 @@ jobs:
           "$core" version
 
       - name: Prepare native DNS translation checks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tools="$PWD/.test-tools"
