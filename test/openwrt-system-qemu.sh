@@ -314,7 +314,10 @@ expect {
 	timeout { puts stderr "timed out waiting for the OpenWrt serial login shell"; exit 1 }
 	eof { puts stderr "QEMU exited before the OpenWrt serial login shell was ready"; exit 1 }
 }
-set clock_command "date -u -s '$env(QEMU_NOW)' >/dev/null 2>&1 && echo QEMU_CLOCK_READY=0 || echo QEMU_CLOCK_READY=1"
+set clock_command [format {
+if date -u -s '%s' >/dev/null 2>&1; then clock_rc=0; else clock_rc=1; fi
+printf 'QEMU_CLOCK_READY=%%s' "$clock_rc"; echo
+} $env(QEMU_NOW)]
 append clock_command "\r"
 send -- $clock_command
 expect {
@@ -338,10 +341,11 @@ if [ -n "$NETDEV" ] &&
 	echo 'nameserver 10.0.2.3' > /etc/resolv.conf &&
 	ip route get 10.0.2.2 | grep -q 'dev '
 then
-	echo QEMU_NETWORK_READY=0
+	network_rc=0
 else
-	echo QEMU_NETWORK_READY=1
+	network_rc=1
 fi
+printf 'QEMU_NETWORK_READY=%s' "$network_rc"; echo
 }
 append network_command "\r"
 send -- $network_command
@@ -354,17 +358,16 @@ set smoke_command [format {
 if uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:%s/guest-smoke.sh; then
 	if sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; then
 		cat /tmp/guest-smoke.log
-		echo QEMU_SMOKE_DONE=0
+		rc=0
 	else
 		rc=$?
 		cat /tmp/guest-smoke.log
-		echo QEMU_SMOKE_DONE=$rc
 	fi
 else
 	rc=$?
 	echo "could not download guest acceptance script (uclient-fetch status $rc)" >&2
-	echo QEMU_SMOKE_DONE=$rc
 fi
+printf 'QEMU_SMOKE_DONE=%%s' "$rc"; echo
 } $env(HTTP_PORT)]
 append smoke_command "\r"
 send -- $smoke_command

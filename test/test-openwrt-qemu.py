@@ -24,15 +24,20 @@ def check(condition: bool, message: str) -> None:
     print(f"  ok   - {message}")
 
 
-check('set clock_command "date -u -s' in source and
-      "&& echo QEMU_CLOCK_READY=0 || echo QEMU_CLOCK_READY=1" in source,
-      "clock command emits an explicit numeric success/failure marker")
+check("set clock_command [format {" in source and
+      "printf 'QEMU_CLOCK_READY=%%s' \"$clock_rc\"" in source and
+      "if date -u -s '%s'" in source,
+      "clock command emits its numeric marker only after the date command executes")
 check("set network_command {" in source and
-      "echo QEMU_NETWORK_READY=0" in source and "echo QEMU_NETWORK_READY=1" in source,
-      "network setup is a Tcl-braced shell script with explicit markers")
+      "printf 'QEMU_NETWORK_READY=%s' \"$network_rc\"" in source,
+      "network setup is a Tcl-braced shell script with a runtime-only marker")
 check("set smoke_command [format {" in source and
-      "echo QEMU_SMOKE_DONE=0" in source and "echo QEMU_SMOKE_DONE=$rc" in source,
-      "guest smoke command preserves the actual shell exit status")
+      "printf 'QEMU_SMOKE_DONE=%%s' \"$rc\"" in source,
+      "guest smoke command emits its actual exit status after execution")
+check("echo QEMU_CLOCK_READY=0" not in source and
+      "echo QEMU_NETWORK_READY=0" not in source and
+      "echo QEMU_SMOKE_DONE=0" not in source,
+      "expect cannot mistake an echoed command line for a successful marker")
 check(r"QEMU_CLOCK_READY=\\$?" not in source and
       r"QEMU_NETWORK_READY=\\$?" not in source and
       r"QEMU_SMOKE_DONE=\\$?" not in source,

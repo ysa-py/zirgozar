@@ -270,3 +270,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Fixed CI-007's allow-list for all four x86_64-only QEMU/evidence steps. They are explained as NOT APPLICABLE on other architectures; they remain mandatory on x86_64.
 - Added `test/test-openwrt-qemu.py` and extended `test/test-ci-audit.py`; both are now run in the CI control-plane test step.
 - Exact-head CI is pending; no QEMU install PASS is claimed until both guest acceptance scripts finish and upload their complete evidence.
+
+- Follow-up marker hardening: Expect matches numeric clock/network/smoke markers that are generated at runtime with `printf`; those values no longer appear literally in the echoed command text. This prevents a false positive where a terminal echo could satisfy the marker before the shell command actually ran.
