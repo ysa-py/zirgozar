@@ -7,13 +7,13 @@
 //   rotate/gt-rotate-agent.sh      (OpenWrt lease consumer)
 //
 // They are executed by the "GitHub Tunnel runner tests" workflow
-// (npm test in contrib/github-tunnel-proxy), so a change that breaks the
+// (npm test at the repository root), so a change that breaks the
 // one-account-at-a-time rule, the persisted cursor, the anti-ban spacing or the
 // cooldown handling fails CI instead of silently hammering an account.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { once } from "node:events";
@@ -238,7 +238,6 @@ test("rotation: the OpenWrt offline fallback rotates, wraps and honours a cooldo
   const accounts = join(dir, "accounts.list");
   const state = join(dir, "rotation.state");
   writeFileSync(accounts, "a 0 2 100 100 0\nb 0 2 100 100 0\nc 0 2 100 100 0\n");
-  chmodSync(LOCAL_RR, 0o755);
   const env = { ...process.env, GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
   const call = (...args) =>
     spawnSync("sh", [LOCAL_RR, ...args], { encoding: "utf8", env });
@@ -522,7 +521,7 @@ esac
 
 test("rotation: provisioning worker bridges PR21 UCI settings and detects legacy paths", () => {
   const provisionInit = readFileSync(join(ROTATE, "zirgozar-gt-provision.init"), "utf8");
-  const backend = readFileSync(join(HERE, "..", "..", "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
+  const backend = readFileSync(join(HERE, "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
   for (const key of ["provision_visibility", "provision_branch", "provision_repo", "github_paths_json", "github_app_client_id", "provision_state_dir"]) {
     assert.ok(provisionInit.includes(key) || backend.includes(key), "legacy UCI key is not bridged: " + key);
   }

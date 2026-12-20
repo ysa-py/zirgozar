@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function workflowFiles(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -15,29 +15,30 @@ function workflowFiles(directory) {
   });
 }
 
-test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', () => {
-  const directories = [
-    path.join(repositoryRoot, '.github', 'workflows'),
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows'),
-  ];
+test('only the manually dispatched Tunnel workflow may start the persistent runner', () => {
+  const workflows = path.join(repositoryRoot, '.github', 'workflows');
+  const dispatch = path.join(workflows, 'gt-rotate-dispatch.yml');
+  assert.ok(fs.existsSync(dispatch), 'the authorized dispatch workflow must exist');
+  const dispatchSource = fs.readFileSync(dispatch, 'utf8');
+  assert.match(dispatchSource, /\bnode\s+(?:\.\/)?agent\/gt-agent\.mjs\b/i);
+  assert.match(dispatchSource, /workflow_dispatch:/);
+  assert.match(dispatchSource, /inputs\.session_id/);
+  assert.match(dispatchSource, /inputs\.client_pub/);
+  assert.match(dispatchSource, /^  schedule:/m, 'the rotation control-plane schedule must remain intact');
+  assert.doesNotMatch(dispatchSource, /^\s*push:/m, 'the tunnel workflow must not be triggered by push');
   const forbidden = [
     /\bnode\s+(?:\.\/)?agent\/gt-agent\.mjs\b/i,
     /\bKEEP_ALIVE_MINUTES\b/i,
     /\bcloudflared\s+tunnel\s+--url\b/i,
   ];
-  const files = directories.flatMap(workflowFiles);
-  assert.ok(files.length > 0, 'expected repository CI workflows to be present');
+  const files = workflowFiles(workflows).filter((file) => file !== dispatch);
+  assert.ok(files.length > 0, 'expected other repository CI workflows to be present');
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
     for (const pattern of forbidden) {
       assert.doesNotMatch(source, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited long-lived tunnel launch pattern`);
     }
   }
-  assert.equal(
-    fs.existsSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows', 'vip-tunnel-v2.yml')),
-    false,
-    'the long-lived GitHub-hosted tunnel workflow must remain removed',
-  );
 });
 
 test('the retained Tunnel CI workflow pins Node 24-compatible Actions to reviewed full commit SHAs', () => {
@@ -77,6 +78,9 @@ test('Gitleaks tree-scan allowlist is limited to reviewed public keys and synthe
     'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:46',
     'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:47',
     'contrib/github-tunnel-proxy/agent/exits.mjs:generic-api-key:48',
+    'agent/exits.mjs:generic-api-key:46',
+    'agent/exits.mjs:generic-api-key:47',
+    'agent/exits.mjs:generic-api-key:48',
     'test/test-config.sh:generic-api-key:229',
     'test/test-config.sh:generic-api-key:245',
     'test/test-config.sh:generic-api-key:490',
@@ -95,7 +99,7 @@ test('security workflow scans both commit history and the checked-out merge resu
 });
 
 test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbosity', () => {
-  const exits = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'exits.mjs'), 'utf8');
+  const exits = fs.readFileSync(path.join(repositoryRoot, 'agent', 'exits.mjs'), 'utf8');
   assert.match(exits, /xray-exit/);
   assert.match(exits, /setcap', 'cap_net_raw\+ep', exitXrayBin/);
   assert.match(exits, /'--verb', '3'/);
@@ -106,11 +110,11 @@ test('exit runner keeps packet capability off main Xray and bounds OpenVPN verbo
 });
 
 test('runner republishes tunnels recovered after their first health probe failed', () => {
-  const agent = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'), 'utf8');
+  const agent = fs.readFileSync(path.join(repositoryRoot, 'agent', 'gt-agent.mjs'), 'utf8');
   assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
   assert.match(agent, /if \(transition\.recovered\)[\s\S]*?changed = true;/);
   assert.match(agent, /publishCurrentSoon\('health-state publication'\)/);
-  const retry = fs.readFileSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'github-retry.mjs'), 'utf8');
+  const retry = fs.readFileSync(path.join(repositoryRoot, 'agent', 'github-retry.mjs'), 'utf8');
   assert.match(retry, /status === 429/);
   assert.match(retry, /secondary rate limit|abuse detection|rate limit exceeded/);
   assert.match(retry, /providerDelay = Math\.max\(providerDelay \|\| 0, 60_000\)/);
@@ -121,7 +125,7 @@ test('runner republishes tunnels recovered after their first health probe failed
 
 test('late path publication failures are caught and recorded', () => {
   const agent = fs.readFileSync(
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    path.join(repositoryRoot, 'agent', 'gt-agent.mjs'),
     'utf8',
   );
   const start = agent.indexOf('all.then(async () => {');
@@ -137,7 +141,7 @@ test('late path publication failures are caught and recorded', () => {
 
 test('runner distinguishes transport reachability from authenticated end-to-end readiness', () => {
   const agent = fs.readFileSync(
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    path.join(repositoryRoot, 'agent', 'gt-agent.mjs'),
     'utf8',
   );
   assert.ok(agent.includes('endToEndVerified: false'));
@@ -148,7 +152,7 @@ test('runner distinguishes transport reachability from authenticated end-to-end 
 
 test('local named-tunnel connector readiness is not counted as a verified client path', () => {
   const agent = fs.readFileSync(
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    path.join(repositoryRoot, 'agent', 'gt-agent.mjs'),
     'utf8',
   );
   assert.ok(agent.includes('connectorReady: false'));
@@ -160,7 +164,7 @@ test('local named-tunnel connector readiness is not counted as a verified client
 
 test('runner publishes health quarantine and recovery transitions instead of retaining stale paths', () => {
   const agent = fs.readFileSync(
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'gt-agent.mjs'),
+    path.join(repositoryRoot, 'agent', 'gt-agent.mjs'),
     'utf8',
   );
   assert.match(agent, /recordHealth\(t, await healthy\(t\), HEALTH_MISSES\)/);
@@ -172,7 +176,7 @@ test('runner publishes health quarantine and recovery transitions instead of ret
 
 test('relay change callback handles and reports asynchronous publication failures', () => {
   const relays = fs.readFileSync(
-    path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'agent', 'relays.mjs'),
+    path.join(repositoryRoot, 'agent', 'relays.mjs'),
     'utf8',
   );
   const start = relays.indexOf('function changed() {');

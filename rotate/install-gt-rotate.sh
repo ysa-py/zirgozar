@@ -72,7 +72,7 @@ fi
 if [ -r "$SRC_DIR/gh-account-rotator.mjs" ]; then
 	copy_file 0644 "$SRC_DIR/gh-account-rotator.mjs" /usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
 fi
-_workflow="${GT_WORKFLOW_SOURCE:-$SRC_DIR/../../../.github/workflows/gt-rotate-dispatch.yml}"
+_workflow="${GT_WORKFLOW_SOURCE:-$SRC_DIR/../.github/workflows/gt-rotate-dispatch.yml}"
 if [ -r "$_workflow" ]; then
 	copy_file 0644 "$_workflow" /usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
 else

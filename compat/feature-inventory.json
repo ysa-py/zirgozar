@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "baseline_commit": "dbe4b51b052d44e7571cf0cecf862f0f5d6af60a",
-  "tracked_files": 595,
+  "baseline_commit": "f2a1a7f331869ed7c91d949d3e3b4ea7b6650ee1",
+  "tracked_files": 775,
   "files": {
     ".bestpractices.json": {
       "sha256": "5058a906fad64d5ed955fac6a80e7efee16daa6d0cf4540c27811edc9686ada8",
@@ -9,8 +9,8 @@
       "mode": "100644"
     },
     ".github/badges/downloads.svg": {
-      "sha256": "26d4199efce4444e1e3e7c9ef3817e5314991695022af83e63b4fd7f8ecef905",
-      "bytes": 482,
+      "sha256": "395e15db99d5917002fcca1856a8c126e625b0c5a93068fe7d0538ab1b797980",
+      "bytes": 476,
       "mode": "100644"
     },
     ".github/dependabot.yml": {
@@ -908,6 +908,16 @@
       "bytes": 851,
       "mode": "100644"
     },
+    ".github/release-notes/v5.9.19-r3.en.md": {
+      "sha256": "d51d9c201cf23e46ff82cc5f58cac37a1208bbd1c3c76d449e5080e4b9460acd",
+      "bytes": 671,
+      "mode": "100644"
+    },
+    ".github/release-notes/v5.9.19-r3.fa.md": {
+      "sha256": "722688a76f6b2b0022de76cd1aa1f9efd15ba43cd51b6cf998c5803ce16d7e76",
+      "bytes": 939,
+      "mode": "100644"
+    },
     ".github/release-notes/v5.9.2-r1.md": {
       "sha256": "8c9e5f83bc532b645cdeecac0e6cee09bfa38a5a83186f3b1870a79423151938",
       "bytes": 657,
@@ -999,9 +1009,9 @@
       "mode": "100755"
     },
     ".github/scripts/ci_audit.py": {
-      "sha256": "3dae6b99789c8f32df3a83da6139385819e03503506c47dc96205fc01f944ce8",
-      "bytes": 6646,
-      "mode": "100755"
+      "sha256": "b43f71ea723c3e50e0677376072c60c8bb7389695428e041d6af860c5dd20fc9",
+      "bytes": 7438,
+      "mode": "100644"
     },
     ".github/scripts/ci_control.sh": {
       "sha256": "8263fad6bbdb32a9eabd6e11d800be4592af3e2092b31f591dc6ddc9e371d618",
@@ -1039,8 +1049,8 @@
       "mode": "100644"
     },
     ".github/workflows/coverage.yml": {
-      "sha256": "77466bb107de6c5e64bda1993fb3e32dc3089af838650625aa807a54525866da",
-      "bytes": 2340,
+      "sha256": "45716b55247625553907398a6cc5841532a5828689f792e7458c5e8745bbb5fe",
+      "bytes": 2318,
       "mode": "100644"
     },
     ".github/workflows/download-badge.yml": {
@@ -1059,13 +1069,23 @@
       "mode": "100644"
     },
     ".github/workflows/gt-rotate-dispatch.yml": {
-      "sha256": "57ebe95743117015b0369099b167b9a46063939d8c6a7f491078bc2d91f432d5",
-      "bytes": 10474,
+      "sha256": "15f8438e6b7b337789b110b8f73be64bcb72667c20f46f1cfa959f075a1882ad",
+      "bytes": 13651,
+      "mode": "100644"
+    },
+    ".github/workflows/openwrt-qemu-smoke.yml": {
+      "sha256": "f06755e43ddf1ebfb8ef6702d4c597fa00021f5a4ab9b60cb55490ccc8dadf00",
+      "bytes": 6228,
       "mode": "100644"
     },
     ".github/workflows/release.yml": {
-      "sha256": "eb5a93a1a14ee51a6db385828f2c1122b51434980b8b70d8b0c19c9d60024ade",
-      "bytes": 51765,
+      "sha256": "10d4a407a248db5d45dac02254d199d50d26f5bda90f9316a2aff74459d7f5fc",
+      "bytes": 56684,
+      "mode": "100644"
+    },
+    ".github/workflows/rust-brain.yml": {
+      "sha256": "bfeb37f34e14be2c3abd6cd92d0e36ed59af704844866062d4062ca318298bb4",
+      "bytes": 3570,
       "mode": "100644"
     },
     ".github/workflows/scorecard.yml": {
@@ -1074,13 +1094,13 @@
       "mode": "100644"
     },
     ".github/workflows/security.yml": {
-      "sha256": "041c53614843c7cdbe3266cd81f28fb3e227246e16e632a39addcc110f7012b9",
-      "bytes": 13512,
+      "sha256": "2f28cde13d38cad2b53569bcb8317a822592e04336214c77d02cb79e822faa4c",
+      "bytes": 13521,
       "mode": "100644"
     },
     ".github/workflows/test-github-tunnel-runner.yml": {
-      "sha256": "db3501372f70b128284659c773141b48b5996b37a80b8b9219ba831f812d7118",
-      "bytes": 843,
+      "sha256": "fd15986a102a23dfcee1c46914480afabe8c581830f2856cdffbb7638492a153",
+      "bytes": 1811,
       "mode": "100644"
     },
     ".github/workflows/upstream-sync.yml": {
@@ -1089,28 +1109,43 @@
       "mode": "100644"
     },
     ".gitignore": {
-      "sha256": "3669625d78ce883f9679b065ecd2f2b138bb7883878c7a0edc78ad9a1d670d87",
-      "bytes": 494,
+      "sha256": "ec0fa066b0ec5ab96d0577ae88ea950c618b10084e1674ef5dc5ac2005bd2c14",
+      "bytes": 650,
       "mode": "100644"
     },
     ".gitleaks.toml": {
-      "sha256": "b49280283e3080657e184e4c38c9435e1390872094ce41abe33e0c6c763b92dd",
-      "bytes": 24845,
+      "sha256": "5192d9dbcd7f755e26cf375db291b670156078b1d64a92073f29ce4e36689628",
+      "bytes": 24853,
       "mode": "100644"
     },
     ".gitleaksignore": {
-      "sha256": "54e2ececc9a5b4694ac454e8c7453756e8438830d79634fdcc4f6ebd5b671ccc",
-      "bytes": 2711,
+      "sha256": "f609a33b65399358830b9ae3193bb43ca5174ac9199b458c0c93528f75076c81",
+      "bytes": 2906,
+      "mode": "100644"
+    },
+    "ADR-001-unified-integration.md": {
+      "sha256": "2f4f555bebf208cd69b498cc704c1fb2a6cdb12df6351ee82dbf94d545d72d95",
+      "bytes": 2703,
+      "mode": "100644"
+    },
+    "AUDIT-REPORT.md": {
+      "sha256": "b4512653ccddc2d38db71da0416deb3396c9c86d19bd6507760f871d4f341ac9",
+      "bytes": 29093,
       "mode": "100644"
     },
     "AUDIT.md": {
-      "sha256": "6d0c6315e3c7e21b2917e1fd9d845df2f2d8a9016235321b50931efa9a90a248",
-      "bytes": 12658,
+      "sha256": "3d6e1d427347cfa7911a85caf4e69633ee6e9eeb82ff11dab582dde8129855c5",
+      "bytes": 56663,
+      "mode": "100644"
+    },
+    "BENCHMARKS.md": {
+      "sha256": "e978e418e0941d3e54f8709e7cec79cd29f156a5378bba1229c28439f71a4c39",
+      "bytes": 1644,
       "mode": "100644"
     },
     "CHANGELOG.md": {
-      "sha256": "8b5d4dc36e6bb3e885ea7c498fee66a5663684d123d660af43fd1725945d7fea",
-      "bytes": 1835,
+      "sha256": "9680e2c744bbdf6b572bee5809d81e68fe936c571bbbe3776817c0d7faa9ef28",
+      "bytes": 3885,
       "mode": "100644"
     },
     "CONTRIBUTING.md": {
@@ -1118,9 +1153,24 @@
       "bytes": 2927,
       "mode": "100644"
     },
+    "FEATURE-COMPATIBILITY.md": {
+      "sha256": "6a77e9ac64f6b328eb76b917de4b2aa9fee5171f7234dba57d3f56cb11193158",
+      "bytes": 6315,
+      "mode": "100644"
+    },
+    "INTEGRATION-MATRIX.md": {
+      "sha256": "88af3fb03ce5593995198199fc68a0a05a5e3cfd090567c566235fcdf353b4ad",
+      "bytes": 8901,
+      "mode": "100644"
+    },
     "LICENSE": {
       "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
       "bytes": 34523,
+      "mode": "100644"
+    },
+    "MIGRATION.md": {
+      "sha256": "671fffa8b019168fad40a09c1801c910f40251feb67b87c4b604214a65fb2c17",
+      "bytes": 8345,
       "mode": "100644"
     },
     "README.en.md": {
@@ -1148,9 +1198,89 @@
       "bytes": 3617,
       "mode": "100644"
     },
+    "STATUS.md": {
+      "sha256": "8f8ecfed5b7dec3a503b39623d4cf2e4a36a8f0a111e99535309cba264c7be1f",
+      "bytes": 37156,
+      "mode": "100644"
+    },
+    "TEST-REPORT.md": {
+      "sha256": "d943c0416af92b21849cc1f02f76b060d8154d3012b0e42114ffc2e44d8f76b4",
+      "bytes": 38285,
+      "mode": "100644"
+    },
+    "THREAT-MODEL.md": {
+      "sha256": "055087a1ff27e083609e2ab55740eefdb83757aee3ee501a49591baa5b9b6987",
+      "bytes": 9426,
+      "mode": "100644"
+    },
     "UPSTREAM_SYNC.md": {
       "sha256": "6b125b224a6882709028e933d05f83f55e49ff32f67043936094667fc27d2390",
       "bytes": 5354,
+      "mode": "100644"
+    },
+    "agent/command-auth.mjs": {
+      "sha256": "b70e50ab4f78b6bd6957c8a365b40556895e7f0b47185496b1fb4cbb2e86ef2b",
+      "bytes": 14862,
+      "mode": "100644"
+    },
+    "agent/command-server.mjs": {
+      "sha256": "518fd1e89ca7e669abd5e6dd5e26aee709a34f2b2a456132af2a8d7938e3c170",
+      "bytes": 5970,
+      "mode": "100644"
+    },
+    "agent/exits.mjs": {
+      "sha256": "503c51ebc0c5bff6967ae5e0e4a6800e4dbb9da063c824129fe7e170b45cd7b4",
+      "bytes": 40354,
+      "mode": "100644"
+    },
+    "agent/github-retry.mjs": {
+      "sha256": "aa82c1f953d8bd1444822b95b30aa011954e1c7640a2e9205b36571ddf429551",
+      "bytes": 2302,
+      "mode": "100644"
+    },
+    "agent/gt-agent.mjs": {
+      "sha256": "7a7681ce7cbc35806a5615234ad05202b76f5d95f29bc8bfe52f0ca80182c380",
+      "bytes": 36828,
+      "mode": "100644"
+    },
+    "agent/http-bounds.mjs": {
+      "sha256": "597410af002500d66d2bac851fbf903fa0ea6a229508f67034e9f9dc2ebc2ceb",
+      "bytes": 1372,
+      "mode": "100644"
+    },
+    "agent/open-seal.mjs": {
+      "sha256": "b944c7d9ed1df9951b701e8abae0fbf39879c6667c87cc67e54b4db8531c217a",
+      "bytes": 7002,
+      "mode": "100644"
+    },
+    "agent/relays.mjs": {
+      "sha256": "975abd8344cc41c465370b3d42829d811410d5174aa7cb01f97bce533bf6b35f",
+      "bytes": 11817,
+      "mode": "100644"
+    },
+    "agent/seal.mjs": {
+      "sha256": "f12e5c068af5472be29c2fbba76255c4c54ac680bfc8467fc25d91e950070772",
+      "bytes": 1520,
+      "mode": "100644"
+    },
+    "agent/security.mjs": {
+      "sha256": "122d9cca9dd402809cf0ea4fd35c5f96f49a522c9c878f76412c13e4ad144571",
+      "bytes": 11826,
+      "mode": "100644"
+    },
+    "agent/strict-json.mjs": {
+      "sha256": "78a484deb58decd7b4da51e4d360cc1ce36e92dff120608f14f27b9f8e39d9c9",
+      "bytes": 3751,
+      "mode": "100644"
+    },
+    "agent/supervisor-health.mjs": {
+      "sha256": "3f4b864d658b65219828d7dece260d17ee70e0140febcad50c9c5b375bbcb1d2",
+      "bytes": 1124,
+      "mode": "100644"
+    },
+    "agent/xray-config.mjs": {
+      "sha256": "944d5198e5d81a548163b3ae49d4dca82d4e273130db964d6853b831ce1d0d76",
+      "bytes": 4091,
       "mode": "100644"
     },
     "build/build-amnezia.sh": {
@@ -1159,13 +1289,18 @@
       "mode": "100644"
     },
     "build/build-apk.sh": {
-      "sha256": "3dbee03705b14d67950bd7b6b29ccb156e7bda4f6f2adeaf03c8cae07260a4ff",
-      "bytes": 5786,
-      "mode": "100755"
+      "sha256": "cef7af5faaeef97799c75f7c6a0aae3dc1fc8444deb3ac366c7ffee916fad30f",
+      "bytes": 6293,
+      "mode": "100644"
     },
     "build/build-arm-softfloat.sh": {
       "sha256": "55bef6177321f499a8fdaee814d77a7f122faf28620f8e7e0b8c31d44b96b047",
       "bytes": 4546,
+      "mode": "100644"
+    },
+    "build/build-brain.sh": {
+      "sha256": "6a1851a14432619f9b23e7c04e6a290f4f44ba14ed202e4043b2df4c3128ab94",
+      "bytes": 2377,
       "mode": "100644"
     },
     "build/build-core.sh": {
@@ -1174,9 +1309,9 @@
       "mode": "100755"
     },
     "build/build-ipk.sh": {
-      "sha256": "260f452b0b554c95c5b1021a778b22ce1a6a098187fa140ae679849f96293827",
-      "bytes": 4074,
-      "mode": "100755"
+      "sha256": "162e6c8212111fb0fdf8f7b972edeefde6a559e3fb00355f6005991897259de0",
+      "bytes": 4581,
+      "mode": "100644"
     },
     "build/build-warp-softfloat.sh": {
       "sha256": "fc6a8bd0f22cc3b9ab4cc9b0cca6a0558886053cdf309b0d9f808089887128b5",
@@ -1189,13 +1324,13 @@
       "mode": "100644"
     },
     "build/check-native-languages.py": {
-      "sha256": "55fc7561e2df961dba0ba9709a916d63a26268536835326eb276fba7474e1b1c",
-      "bytes": 3757,
+      "sha256": "dce4dabe8d84b0f03a6cdbba2dbc256c4eac73b373277ccea91610d25354a2a5",
+      "bytes": 4311,
       "mode": "100644"
     },
     "build/check-shell-warnings.py": {
-      "sha256": "f4a45307cd87800fced3b65619283970d3b291c944774ac4383947dd731dd2c1",
-      "bytes": 7889,
+      "sha256": "47f5555951c93c3f63487c70ff34185ce3b560c4ba31dc55a79c3285f9d9c314",
+      "bytes": 8197,
       "mode": "100644"
     },
     "build/ci-install-apt.sh": {
@@ -1204,8 +1339,8 @@
       "mode": "100644"
     },
     "build/eslint-ci.config.mjs": {
-      "sha256": "33d3bdde31270d4585d25174b5193db58270d5c6cc7d1e8f869417cc5a070c46",
-      "bytes": 3821,
+      "sha256": "0d3eee3935005c66cf6243eb8e34d5a9e762f61691addd72c93012aef83135cf",
+      "bytes": 3918,
       "mode": "100644"
     },
     "build/fetch-psiphon-entries.py": {
@@ -1229,8 +1364,8 @@
       "mode": "100644"
     },
     "build/packages.inc.sh": {
-      "sha256": "ce917cefba44920975108a2ecad1699f3974dadeedfd5919a9299d542ce830d4",
-      "bytes": 22164,
+      "sha256": "aebe879e0939d2bd31297259208abd6ffb25a97b731886cde7dfc77627ecb1f4",
+      "bytes": 24962,
       "mode": "100644"
     },
     "build/release-notes.sh": {
@@ -1258,189 +1393,19 @@
       "bytes": 1119,
       "mode": "100644"
     },
-    "contrib/github-tunnel-proxy/README.md": {
-      "sha256": "4fe875b2d04865b3370cfaae1747e0f5b43d18a3c97f2f2b75a3a0a20a5de4ee",
-      "bytes": 10373,
+    "compat/feature-inventory.json": {
+      "sha256": "ba6eb16fa95c78a4430a862b5a15b5099e32fe866a82577afb3b26fab56c4482",
+      "bytes": 121859,
       "mode": "100644"
     },
-    "contrib/github-tunnel-proxy/agent/command-auth.mjs": {
-      "sha256": "b70e50ab4f78b6bd6957c8a365b40556895e7f0b47185496b1fb4cbb2e86ef2b",
-      "bytes": 14862,
+    "compat/inventory.py": {
+      "sha256": "33a2cca0a06ec3c0c8dcdffda1678e282476bbd12607dbd7609f585db4646635",
+      "bytes": 4851,
       "mode": "100644"
     },
-    "contrib/github-tunnel-proxy/agent/command-server.mjs": {
-      "sha256": "518fd1e89ca7e669abd5e6dd5e26aee709a34f2b2a456132af2a8d7938e3c170",
-      "bytes": 5970,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/exits.mjs": {
-      "sha256": "7aeca7e98c56ce5bb647f7bec46dbf7f3b43f38c6a728c9681b37b838ad1facd",
-      "bytes": 40355,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/github-retry.mjs": {
-      "sha256": "aa82c1f953d8bd1444822b95b30aa011954e1c7640a2e9205b36571ddf429551",
-      "bytes": 2302,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/gt-agent.mjs": {
-      "sha256": "f32d64f657f774cb6bfea89d71f9ca98b882367633abccffa35b2dbe02489aed",
-      "bytes": 36829,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/http-bounds.mjs": {
-      "sha256": "597410af002500d66d2bac851fbf903fa0ea6a229508f67034e9f9dc2ebc2ceb",
-      "bytes": 1372,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/open-seal.mjs": {
-      "sha256": "b944c7d9ed1df9951b701e8abae0fbf39879c6667c87cc67e54b4db8531c217a",
-      "bytes": 7002,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/relays.mjs": {
-      "sha256": "9d9f830b04b82e7fc0fbdc24dd318700e68703e8e90fdcbb481bfbb815b2028b",
-      "bytes": 11818,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/seal.mjs": {
-      "sha256": "b5d9183b7bd65b618a1b197d84f16275219aaed674b5b76e83bf181eae9c5fac",
-      "bytes": 1521,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/security.mjs": {
-      "sha256": "122d9cca9dd402809cf0ea4fd35c5f96f49a522c9c878f76412c13e4ad144571",
-      "bytes": 11826,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/strict-json.mjs": {
-      "sha256": "78a484deb58decd7b4da51e4d360cc1ce36e92dff120608f14f27b9f8e39d9c9",
-      "bytes": 3751,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/supervisor-health.mjs": {
-      "sha256": "3f4b864d658b65219828d7dece260d17ee70e0140febcad50c9c5b375bbcb1d2",
-      "bytes": 1124,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/agent/xray-config.mjs": {
-      "sha256": "d2923aea55e10d615ac095d23c5e1c451616f0faca424baac881482cf1af7e92",
-      "bytes": 4092,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/package.json": {
-      "sha256": "fae811e3679a16c2231e26aad2ba0b425599857343de007a5f6bf45120c67540",
-      "bytes": 746,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/rotate/README.md": {
-      "sha256": "29bcbe6b066c3c4d349a017569b3afe4606b4f10998afc2dab2b6ccb3b6516f1",
-      "bytes": 22400,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs": {
-      "sha256": "7f543e187767d03a0b52e13db1a9e28bdfc40639dd13bb7623803f77198dcf5c",
-      "bytes": 33421,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh": {
-      "sha256": "b18a0be230bc1ad22e7157322ee2cb172cb5d3830e5df3dc8ff5e3f2d4cbf063",
-      "bytes": 43978,
-      "mode": "100755"
-    },
-    "contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh": {
-      "sha256": "a275767a92fcf8ac1df367470c3a18b1f2d04f13937ef2588c89f047b720a74b",
-      "bytes": 16735,
-      "mode": "100755"
-    },
-    "contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh": {
-      "sha256": "a6ff30ee0a3ef80dd88dfee561ef5e7cb98eeb3ca4372145e1d68aaa8087d6d4",
-      "bytes": 13851,
-      "mode": "100755"
-    },
-    "contrib/github-tunnel-proxy/rotate/install-gt-rotate.sh": {
-      "sha256": "bbddecf3dfdaeb8f78c36272fb9f03184467767f33abf980da6930912967ce80",
-      "bytes": 5205,
-      "mode": "100755"
-    },
-    "contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh": {
-      "sha256": "4c9cc9062cf270b9af7e38a842a05a9ee974c2e0b826529c787c533cf5be857a",
-      "bytes": 17244,
-      "mode": "100755"
-    },
-    "contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init": {
-      "sha256": "f43de83f2d003dac08ee14626b3ac9adc0a0258c4ccb672dd7eb9a59742e5106",
-      "bytes": 3205,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config": {
-      "sha256": "08944d23f517b57eef113c11d397e971f5a20549148631e4f98fab281e7cef93",
-      "bytes": 3477,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/backend-luci.test.mjs": {
-      "sha256": "ba9453bd22c21c4a3c0a3f98553ad18d746d028c6335f2a9c63774c8ca05210d",
-      "bytes": 32477,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/command-auth.test.mjs": {
-      "sha256": "436f5694d9d91a9d91713ffcf646ed265ced46ce723e977e7c46f03c6aedac49",
-      "bytes": 12845,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/command-server.test.mjs": {
-      "sha256": "82c5c7dfe32e7615de59c034d7d56ea67848b4117ca936633ee5a1c8e1b98fc0",
-      "bytes": 10706,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/github-retry.test.mjs": {
-      "sha256": "e704b90c0e81b3a4e6e704707ce27bb5ce861ab7c84454d25065b9dfd8caad4d",
-      "bytes": 2030,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/http-bounds.test.mjs": {
-      "sha256": "5376c739b8c38f04b7f2768d23ceb0d19a5bbadb70f0d49961adfbafa6bb3b04",
-      "bytes": 1488,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/policy.test.mjs": {
-      "sha256": "ded4624894c5419ad8bcf147a1c9a14bd0bd7660389463a0b353251bcd307302",
-      "bytes": 9410,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/relays.test.mjs": {
-      "sha256": "bc072cf1e4b9f6e58dd9ab8bc313529118a8322ec2e01e47563036021671d7f3",
-      "bytes": 2235,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/rotate-hardening.test.mjs": {
-      "sha256": "a41399187d2f5d6e345c4610e87740139e2e271c9eed66b315cbdd48a0032f0c",
-      "bytes": 73633,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/rotate.test.mjs": {
-      "sha256": "61edb38e6954c4a512e9e70b2c06b023dcb1eb6973ee898d997a3eb8202d2115",
-      "bytes": 16074,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/security.test.mjs": {
-      "sha256": "363c5ef196ab8deee116ce1f485348cd792c550f601a981382e5dfe09f2fd9fd",
-      "bytes": 6518,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/strict-json.test.mjs": {
-      "sha256": "b240003232b25d98f138f858f1eb77b92b66179f681be8151d9752dd28d436fa",
-      "bytes": 996,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/supervisor-health.test.mjs": {
-      "sha256": "b2db98b65dc0ecb92654f292b7d9dc431048e069b2439a014940d9911ce5c683",
-      "bytes": 1454,
-      "mode": "100644"
-    },
-    "contrib/github-tunnel-proxy/test/tunnel.test.mjs": {
-      "sha256": "c1fa40406763c56445b920a96ded3dea5552fa3967f05f845561957289987202",
-      "bytes": 13665,
+    "docs/BRAIN.md": {
+      "sha256": "ac0b32e2b773e5c307a4ac37a8952a79a59215ac004e5f4847c331488e8279bb",
+      "bytes": 3649,
       "mode": "100644"
     },
     "docs/BUG_LEDGER.md": {
@@ -1464,8 +1429,8 @@
       "mode": "100644"
     },
     "docs/GITHUB_TUNNEL_SETUP.md": {
-      "sha256": "a3a8f2ba0b08ebe209693629bb7de33ce0a0585531bf340efd68fe8b59c821ee",
-      "bytes": 10999,
+      "sha256": "eefba451f9b1cec15bbafa51180167edeff95d3b0c3e4b60796709152dabda19",
+      "bytes": 10409,
       "mode": "100644"
     },
     "docs/MANUAL_STEPS.md": {
@@ -1474,13 +1439,28 @@
       "mode": "100644"
     },
     "docs/POLICY_RISK.md": {
-      "sha256": "f1830112576db79414774d709cc58d6f19c3e25fc96be2992e6dc760e511f16d",
-      "bytes": 9988,
+      "sha256": "9a273a12d5c1e10a076c3c45352246ddac388d666d809cb54e1f70fed8e371a7",
+      "bytes": 10339,
+      "mode": "100644"
+    },
+    "docs/PR21-PR23-FEATURE-PARITY.md": {
+      "sha256": "8a4e0b92302fc021736bd475441020f74c3b57a08411342bbabfacd152cd808d",
+      "bytes": 27289,
+      "mode": "100644"
+    },
+    "docs/PRODUCTION-ACCEPTANCE.md": {
+      "sha256": "dee5d309d3c4c385392ff30691e9171817628dbf71d286bc06e190f16b744e96",
+      "bytes": 21097,
       "mode": "100644"
     },
     "docs/PROGRESS.md": {
       "sha256": "c755d6268c7ca69a111540cbdf58b19e6407f455dd017b9b016a5d11666b1322",
       "bytes": 34728,
+      "mode": "100644"
+    },
+    "docs/RELEASE-EVIDENCE.md": {
+      "sha256": "8dd5af68f10a39fd23defed027f20446a01b78f089bde7fd05b50490e03ede96",
+      "bytes": 24648,
       "mode": "100644"
     },
     "docs/SAFETY.md": {
@@ -1491,6 +1471,21 @@
     "docs/aether.md": {
       "sha256": "f636ccbae519184734303881b08469e544832e2b445adc5d6a58f6849133f7bb",
       "bytes": 12207,
+      "mode": "100644"
+    },
+    "docs/architecture-decision.md": {
+      "sha256": "36df02fab6d40d2da1fe833e55e3974579031b5760b137259e483a978b664eda",
+      "bytes": 7913,
+      "mode": "100644"
+    },
+    "docs/fa/README.md": {
+      "sha256": "f8989f2d9d28ef8f6459dcdbb58d8335f1ec85d1c21c2d6ff77e6b35718ab84b",
+      "bytes": 3924,
+      "mode": "100644"
+    },
+    "docs/fa/github-tunnel-provision.md": {
+      "sha256": "b45732be55dc687ff9d32a2ef4ab6107d3eafa04979b5c1178ad9befe64d4f6f",
+      "bytes": 17049,
       "mode": "100644"
     },
     "docs/github-tunnel-proxy-audit.md": {
@@ -1506,6 +1501,11 @@
     "docs/profiles.md": {
       "sha256": "1fd3f927f9c7d1f1b095aa635baa9cf14ac1eb634816f6259bc22ebe21e90258",
       "bytes": 39312,
+      "mode": "100644"
+    },
+    "docs/sbom.cdx.json": {
+      "sha256": "f9aaba825b7c93ff71c3e7708a9dcbd91a0f6604e4b6825169478ecb5890b56e",
+      "bytes": 1600,
       "mode": "100644"
     },
     "docs/security/cryptography.md": {
@@ -1528,6 +1528,11 @@
       "bytes": 4616,
       "mode": "100644"
     },
+    "docs/testing/openwrt-qemu.md": {
+      "sha256": "7a9fe55e006928badae7b0f31fbf4f649e0cc3b50a752c603f8fb00f27ffd844",
+      "bytes": 4967,
+      "mode": "100644"
+    },
     "docs/throughput-benchmark.md": {
       "sha256": "3111245825407c8f18ac9ab8bfd3f448db1903370e1c279635fb3e4c0b7efe42",
       "bytes": 5659,
@@ -1538,29 +1543,39 @@
       "bytes": 1447,
       "mode": "100644"
     },
+    "package.json": {
+      "sha256": "134040a3edc5fa1d9d6d554211a2e2df06e721917d36f4244e9eb6ab6c43a3a2",
+      "bytes": 747,
+      "mode": "100644"
+    },
     "package/luci-app-zirgozar/Makefile": {
-      "sha256": "9ec89f1124acc111f64dfbb7d9a454a27d2fd69c10921dd403bf2b72f3693f56",
+      "sha256": "74af9ba93c18138b0c86f53ab29e21b9b7d869621b03508810035e70f6deab65",
       "bytes": 1161,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json": {
-      "sha256": "40394625594fcd890cd3d180f9ed8c90a6047bd6666f49cb781948e70d7e2406",
-      "bytes": 3167,
+      "sha256": "a7f75946eb1637255ea5fc787001b92b4ee88fc605dc2bc80e95cb5ee41912ad",
+      "bytes": 3317,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/usr/share/rpcd/acl.d/luci-app-zirgozar.json": {
-      "sha256": "1fb5d0695e7657952710182df2588af39b8191340265c6a4df86e6e502c27db8",
-      "bytes": 1061,
+      "sha256": "c5c5cc37611c8b7eed53a27be646b043afdaf153f019741f034a6de1a06fd5b1",
+      "bytes": 1108,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js": {
-      "sha256": "41e0f164e377a6c3bd1c2d39626453352671a75688942b7b53e164c346ab7710",
-      "bytes": 8127,
+      "sha256": "99f17557b6bbf63669d214ca7a01fa4fb4d2964fb197513983d1db0d56cda4c4",
+      "bytes": 8129,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/appearance.js": {
-      "sha256": "a2bbaf781fbf57a718619fd3c53ea62f71055e8d5ebb5e16ea1c6b74d4360940",
-      "bytes": 17625,
+      "sha256": "8714f132a282d2cc0b4a05e2566441f092be7b21ec57424fbe5d5dc060e76e90",
+      "bytes": 17628,
+      "mode": "100644"
+    },
+    "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/brain.js": {
+      "sha256": "5c9bec00a863956be63ffcb81c5825b3153259013e14242fbdf566c727fd3e69",
+      "bytes": 5635,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/geoview.js": {
@@ -1569,28 +1584,28 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js": {
-      "sha256": "1f55c41116bbb0fc9b7290279a45988291742608887dc09daf98d902a392013c",
-      "bytes": 22575,
+      "sha256": "8a397245c645dbbfca81c6274d2954dc66d86f20b9c0902d0a33698f3b5f16a4",
+      "bytes": 31001,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/log.js": {
-      "sha256": "0a53b5e3bf18c1aef4c092d5d9cd1f5de1100f7ed7a70b85621bb1b0727ce9d4",
-      "bytes": 5143,
+      "sha256": "dfb4388c8c6b4020403acf3161fbf7bb9c6a6eb5ecf7391809f94fd6b205e221",
+      "bytes": 5146,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/node.js": {
-      "sha256": "387e48e24023afd299edb929af9d4f491f56319425a14c94eed14bce0db34df0",
-      "bytes": 124591,
+      "sha256": "c50f22ca8bbbb6f413ba27f15150bfe60002eab39c0f41b3a086ee9edfc01574",
+      "bytes": 124628,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/nodes.js": {
-      "sha256": "4d7aad9e8e55ef934859c3cb4b93ef1e72c796ab9af19a8a4d31dc9c3a0afa11",
-      "bytes": 58673,
+      "sha256": "19234635a09d6b8d691b049e59e912f5c4196f8bb0a2b2308072b6838d73cbd7",
+      "bytes": 58681,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/other.js": {
-      "sha256": "751baac066d39e2d50cc4d4e0024d798f421294ab2eb99f56bc6129ef598a891",
-      "bytes": 21393,
+      "sha256": "bfefce8ef6edfd5af34a6505521a7cb58dc23f4d9ba180b0ad061bd8418b2ee4",
+      "bytes": 21404,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/profiles.js": {
@@ -1604,28 +1619,28 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js": {
-      "sha256": "c1b505b77ca31e386634aa537dd0ada4ce66a4408cec4be2a9007a70581e748b",
-      "bytes": 55655,
+      "sha256": "30d210b4fa1ed2ab51716c1878a70e27175f248a4120508655efcf74357951ad",
+      "bytes": 56226,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/shunt_rule.js": {
-      "sha256": "0c97160081b3c70e707450eb617a3662d109145270b3e331c5e14730ccc23e15",
-      "bytes": 12457,
+      "sha256": "b0cebe48604afd87b501a6031981f36e10a1ea3db6073e3b5d10627eb6f9edb3",
+      "bytes": 12465,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/subscribe.js": {
-      "sha256": "bed06c1475defa68a52c696bdfde19ac719bcdde09c8b722733d3c910c015eaf",
-      "bytes": 26937,
+      "sha256": "e4dffee1652dcdc3a25a5b0b976208825c63122da7802a3e44e08e10dba77bf2",
+      "bytes": 26940,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/traffic.js": {
-      "sha256": "4fe639fa9fe0a3bdca48ed1c0ec4e7f17e10e1f9b91c85baf2d20a603f987c2f",
-      "bytes": 29318,
+      "sha256": "56758328d6aa45bb14c64468136f1ba506382896e2fdc25b559801ee9f90a6c9",
+      "bytes": 29322,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/update.js": {
-      "sha256": "12e012915b3e1c92d909fe7c5f670c7f56dcbed7b8f08c09721059b9fb2f87a5",
-      "bytes": 34070,
+      "sha256": "4323bca6dc1fbcbe2e82d71dc0946c9985ca02b40554e71512a1522c79c1940e",
+      "bytes": 34072,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/users/bandwidth.js": {
@@ -1664,8 +1679,8 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/connectionchecks.js": {
-      "sha256": "2ef06f543fca001cfd7c87f57df26233e99587af781904d5cc25364bda56d231",
-      "bytes": 2380,
+      "sha256": "53363d47fc23458ff8ed32d4ff9605f97e91de25aefb302bf67ae8d6f05cefe8",
+      "bytes": 2381,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/fonts/OFL.txt": {
@@ -1689,23 +1704,23 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/i18n.js": {
-      "sha256": "15bc107b624b45caed88e0c33fbcb2c8b3255124889de4440aa5cfa0dfb4baef",
-      "bytes": 311395,
+      "sha256": "1b564902e09c860e108dd46d9a6b0a9b2bfd7f2c1e764e8c37d566ad21b158df",
+      "bytes": 319350,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_ru.js": {
-      "sha256": "b75a71c3e963360780a46e2363fd9bdb874d105879cc8607c25985fd2957dba9",
-      "bytes": 321537,
+      "sha256": "eec503979f80304faf16d9328f40c96770f1c7dcae6f7ddfedb94c55d2254eba",
+      "bytes": 330439,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/lang_zh.js": {
-      "sha256": "07f9fbdbd03cdb1985a11b5e574b8a94722a14cfa488774d8facf6b0022a2a35",
-      "bytes": 218625,
+      "sha256": "36b38bfd2d489fe8f00fa408d69d82fd6d41e3448c56f7bdf4a97326c7f7bd46",
+      "bytes": 224489,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logfa.js": {
-      "sha256": "8095412db25ec7a06db550532e00e1aae59e58bfdf87844f23b6b4b984fe5afb",
-      "bytes": 46938,
+      "sha256": "5a37ebfb5ad03865e422d62ba5f809002edf52e86dc8fe2560219dc1dc90f3f0",
+      "bytes": 46940,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/logo-light.png": {
@@ -1719,18 +1734,18 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/navigation.js": {
-      "sha256": "b68564497a2904647253f493ada8f7bb5051b9738f9aaccc077dfbe06a756243",
-      "bytes": 8255,
+      "sha256": "d3b3511f0c34afdab191e20fb99625d357c3c9f452a342351f0dcacd30474328",
+      "bytes": 8264,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/nodelink.js": {
-      "sha256": "9dc9ef16f5a0b3c2c02e02b0ed0f124ca1de1bcb0a6f60216e0d6237abc2e3bd",
-      "bytes": 20759,
+      "sha256": "861308489d0502d1522b79ccdbafc8dccc2c035041e6cd1ee07b33c94c07fdef",
+      "bytes": 20767,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/presets.js": {
-      "sha256": "94158a3cd7af3e58609d1eca4edd12c6b2340c6c5931c230513cbea6432192ec",
-      "bytes": 22458,
+      "sha256": "0680560e4b0d60e5ef3ff4e5b1121b6a45019206a7706e83a8e96fc0ec285299",
+      "bytes": 22461,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/qr.js": {
@@ -1789,8 +1804,8 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/status.js": {
-      "sha256": "6cc8a93ec55e645895d1cd7d1d740ff8e469bd92438024686d98aeae88021afc",
-      "bytes": 35718,
+      "sha256": "81c3e15b036bab76260d389b5ebc7680d919cedfd412f70597be71a91d7af1e0",
+      "bytes": 35726,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/theme.css": {
@@ -1804,18 +1819,23 @@
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/transport.js": {
-      "sha256": "c8442c4e7fbb37e534bd61bcef1265a021461626b3fe5ac412d53c78a4636aa9",
-      "bytes": 5574,
+      "sha256": "b1ffa9af631d143282dcac8e50032e21f5505849e72cc3bd9cab00b5acd3cce7",
+      "bytes": 5575,
       "mode": "100644"
     },
     "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/ui.js": {
-      "sha256": "88174ac7bbd2f5dcdb6d7621b5508a14fa58de071cf96224f596a4cab7d978b7",
-      "bytes": 56748,
+      "sha256": "11b842666357ee58dddf20fccb2cdc6b18db2d7a7b2659976b4965c4218da5bf",
+      "bytes": 56809,
+      "mode": "100644"
+    },
+    "package/zgz-brain/Makefile": {
+      "sha256": "82df192b55c582523f62a89a085f048fe01f1dbdd030d4de317318f6b29374a9",
+      "bytes": 880,
       "mode": "100644"
     },
     "package/zirgozar/Makefile": {
-      "sha256": "e8aef18fd8ad55e80ef0132cbdd80a43da4f4cfd2151aa5451a4b40db58767b3",
-      "bytes": 18833,
+      "sha256": "4aa63290cec0c0e1bb3cf40244201a18a7845bbb35164850dd0139747053c163",
+      "bytes": 20845,
       "mode": "100644"
     },
     "package/zirgozar/files/client-manager/LICENSE": {
@@ -1929,8 +1949,8 @@
       "mode": "100644"
     },
     "package/zirgozar/files/luci.zirgozar": {
-      "sha256": "b3d441af269e483e800e36145d235104a9700a25117e9fa55b024667a6674e8d",
-      "bytes": 95243,
+      "sha256": "0fd6db7b38fd62ac5e27a941c8da48677af817ccaf9b9bdc91aee38a3f56855b",
+      "bytes": 108577,
       "mode": "100755"
     },
     "package/zirgozar/files/luci.zirgozar_clients": {
@@ -1979,8 +1999,8 @@
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-common.sh": {
-      "sha256": "9f7470929338816e7a58b15ab5e8d2a9365c0a39ca12420c232fa0a7f66f0de2",
-      "bytes": 120809,
+      "sha256": "5f05ed48c99ea057d850d94de2571b9ddeb1c078650bc0ad2919611d9d17cc6d",
+      "bytes": 124047,
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-connect": {
@@ -1989,8 +2009,8 @@
       "mode": "100755"
     },
     "package/zirgozar/files/zgz-cores": {
-      "sha256": "9d93e3494d8eef990debe8522b09aecf179c2c48fbd0a0f3cb0425c28158308c",
-      "bytes": 83052,
+      "sha256": "db2d4bdafb3b4b0e608239b8b04f98ad99948bdc584a5cbba8ff25463ab450c1",
+      "bytes": 83032,
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-delta": {
@@ -2016,6 +2036,11 @@
     "package/zirgozar/files/zgz-dns-local": {
       "sha256": "abb814161fc10f50accd8d839cbaafd0dcef9c59bacb8f936bc64d5f88348e50",
       "bytes": 10743,
+      "mode": "100755"
+    },
+    "package/zirgozar/files/zgz-doctor": {
+      "sha256": "7ae21ab08b0b23f4108315420c0a1bffe7f556273c3ea1e82fca15b200a4c078",
+      "bytes": 1749,
       "mode": "100755"
     },
     "package/zirgozar/files/zgz-doh-bootstrap": {
@@ -2068,9 +2093,14 @@
       "bytes": 7970,
       "mode": "100755"
     },
+    "package/zirgozar/files/zgz-lkg": {
+      "sha256": "9caef6e62aff8a0b4f8643dc82810ae9053a1861cd6f2609b1e4c8dbca0f0fb8",
+      "bytes": 5048,
+      "mode": "100755"
+    },
     "package/zirgozar/files/zgz-mkconfig": {
-      "sha256": "6168114815747a88c9f785e9814e718238ae29bd0ad5f87802ebe301562a0a4c",
-      "bytes": 76182,
+      "sha256": "07d8b5c539949e5a73057431be7bb4123e8781bf42d647c51b1941fb777ed368",
+      "bytes": 76220,
       "mode": "100755"
     },
     "package/zirgozar/files/zgz-nodes": {
@@ -2084,9 +2114,9 @@
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-parse": {
-      "sha256": "5bd08d1bf0278fb038527a3e529d073096c8ae231ed052f35b19e5c8b721bfc3",
-      "bytes": 161395,
-      "mode": "100755"
+      "sha256": "69457a4a43348dcc0238a996458dd707b3a1efe51a324c51d6b78ba9c5ae8a80",
+      "bytes": 161534,
+      "mode": "100644"
     },
     "package/zirgozar/files/zgz-pppvpn": {
       "sha256": "078611728a63728ce68e4fc22c96bf42a1052b974fc14ad88d22f6cc03b0f9ed",
@@ -2094,8 +2124,8 @@
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-probe": {
-      "sha256": "15223f4736d121e4915118b15f864e209f2b1739360a50f73223b32a4b8705de",
-      "bytes": 31678,
+      "sha256": "4bf226de0b5a28fec1b5df0439cd01ae7bfef9b38af24eead1225e3dc09b1f2b",
+      "bytes": 35770,
       "mode": "100644"
     },
     "package/zirgozar/files/zgz-profile": {
@@ -2104,8 +2134,8 @@
       "mode": "100755"
     },
     "package/zirgozar/files/zgz-refresh": {
-      "sha256": "b5fc54a90aacad28c95276cc436aee5726f03b7cfe923b3358b26b4e945a7885",
-      "bytes": 7203,
+      "sha256": "8e14132999b7fa72e632b299c2a1319734127653e2461aa9b2c0e8a6d48cd37a",
+      "bytes": 7873,
       "mode": "100755"
     },
     "package/zirgozar/files/zgz-router": {
@@ -2158,14 +2188,29 @@
       "bytes": 2195,
       "mode": "100644"
     },
-    "package/zirgozar/files/zirgozar-clients.init": {
-      "sha256": "ff55a8dbf861580f3779e7b20cecf6e2fb50f92617c621969b74b88c309756f4",
-      "bytes": 218,
+    "package/zirgozar/files/zirgozar-brain-recover.init": {
+      "sha256": "a428c69fd99cbd43274c8e244ecd89f0060c77e087fcf91293fcd62c60743c73",
+      "bytes": 4123,
       "mode": "100755"
     },
+    "package/zirgozar/files/zirgozar-brain.init": {
+      "sha256": "b13e70bea85e92e0fa5181a3dd63d0fee6a7b98301112cb962ee13cbf2126b97",
+      "bytes": 1115,
+      "mode": "100644"
+    },
+    "package/zirgozar/files/zirgozar-clients.init": {
+      "sha256": "4153af4f4bce807294f6f6387c3f09c2cf033cd06eb47f1f14689a35042c35fa",
+      "bytes": 316,
+      "mode": "100755"
+    },
+    "package/zirgozar/files/zirgozar-deps.init": {
+      "sha256": "20b28601f701ac8c3b53fe96f06f9231e26c2baf3c451b429beb180d3333973c",
+      "bytes": 1620,
+      "mode": "100644"
+    },
     "package/zirgozar/files/zirgozar-dns.init": {
-      "sha256": "92fb8a7337a16c3a864b08ec62187665a8be2438b26a1a32386624be765d4354",
-      "bytes": 1039,
+      "sha256": "ddf0938a9ac1402e1ca7104adb8cac3aade8f7605dd0a553479e271d9c9e3ffa",
+      "bytes": 1235,
       "mode": "100755"
     },
     "package/zirgozar/files/zirgozar-killswitch.hotplug": {
@@ -2174,29 +2219,29 @@
       "mode": "100755"
     },
     "package/zirgozar/files/zirgozar-killswitch.init": {
-      "sha256": "716ea8cbe45b978c9e05bd46668ab0746eb136d2fd2c17da68af0c5f1bb9bf74",
-      "bytes": 978,
+      "sha256": "5bb2c22f40e2b37d95c6e27e36d0923bac2057078fc6ceacee47958b1358512c",
+      "bytes": 1174,
       "mode": "100755"
     },
     "package/zirgozar/files/zirgozar-led.init": {
-      "sha256": "ef698cc27280b9ff860a61d7dd8369795fb157bdc2a7da3f7754a92782773980",
-      "bytes": 684,
+      "sha256": "29167956330f421c8aca7f7bd073b923961e910823f375b9e1f7305e7e69b053",
+      "bytes": 978,
       "mode": "100755"
     },
     "package/zirgozar/files/zirgozar-server.init": {
-      "sha256": "03754970dd83de4589eccf6f239e3af83549d8d41ed7c845c05886dbb9eddc55",
-      "bytes": 2341,
+      "sha256": "ff2c45df4abbead4a8207925eca54417940bebf3cbc336ef0a786d9d30f63dc3",
+      "bytes": 2635,
       "mode": "100755"
     },
     "package/zirgozar/files/zirgozar.config": {
-      "sha256": "f7a8c0503d8d500cb412b833201c1e86447799d017fb4a5711248a0cb4d12eb9",
-      "bytes": 28962,
+      "sha256": "4779b07aad4ce297e7951c26e8a3883fa913ff674394a06705dbe550d28b61c8",
+      "bytes": 29762,
       "mode": "100644"
     },
     "package/zirgozar/files/zirgozar.init": {
-      "sha256": "f662910a3473dc2fd84d9e739e4abb9b963f8ce1025a207c66c6b2a7dbd672ae",
-      "bytes": 40555,
-      "mode": "100755"
+      "sha256": "92d1eba502217f33e5b42500c55e6438858b77d0369a735ccd8c4e878b969468",
+      "bytes": 41141,
+      "mode": "100644"
     },
     "package/zirgozar/files/zirgozar_clients.config": {
       "sha256": "999b6f0c4b0fe2bad61d4ab676094a4ac4740619049eb0a57471c5ed24f097d3",
@@ -2208,9 +2253,84 @@
       "bytes": 245,
       "mode": "100644"
     },
+    "rotate/README.md": {
+      "sha256": "0f1a54c06131385b86300ffd429b2ff574cb8ebdcaabd38996067457232960c0",
+      "bytes": 22942,
+      "mode": "100644"
+    },
+    "rotate/gh-account-rotator.mjs": {
+      "sha256": "6ae44e5b7633c2f72767b35b1af02fbed858d987dd679714a78230963b67bb8f",
+      "bytes": 34302,
+      "mode": "100644"
+    },
+    "rotate/gt-rotate-agent.sh": {
+      "sha256": "305184d99c1f749d78f309b016aed49ff2d4bdfa7c1f11c8ac4ee6b1af601eef",
+      "bytes": 44906,
+      "mode": "100644"
+    },
+    "rotate/gt-rotate-local-rr.sh": {
+      "sha256": "a275767a92fcf8ac1df367470c3a18b1f2d04f13937ef2588c89f047b720a74b",
+      "bytes": 16735,
+      "mode": "100644"
+    },
+    "rotate/gt-rotate-watchdog.sh": {
+      "sha256": "a6ff30ee0a3ef80dd88dfee561ef5e7cb98eeb3ca4372145e1d68aaa8087d6d4",
+      "bytes": 13851,
+      "mode": "100644"
+    },
+    "rotate/install-gt-rotate.sh": {
+      "sha256": "e45fbdcd9a4363fc8982958fe99ddee26a0f75af1c35e322b03f143443a1a972",
+      "bytes": 7811,
+      "mode": "100644"
+    },
+    "rotate/propagate-github-tunnel.sh": {
+      "sha256": "21ca57b4d7ba7984fb12a46e18bfb1a0eb6f453ebaf0b23f246dc67a48cd56a3",
+      "bytes": 18022,
+      "mode": "100644"
+    },
+    "rotate/zirgozar-gt-provision.init": {
+      "sha256": "f983ff8f791c875dae6021a2c6fb489820653a8a92a30624ac5780f69f85df35",
+      "bytes": 2905,
+      "mode": "100644"
+    },
+    "rotate/zirgozar-gt-rotate.init": {
+      "sha256": "f43de83f2d003dac08ee14626b3ac9adc0a0258c4ccb672dd7eb9a59742e5106",
+      "bytes": 3205,
+      "mode": "100644"
+    },
+    "rotate/zirgozar_gt_rotate.config": {
+      "sha256": "a9e7887caa8de675bacbe45896440f3e70fca8c06519ed7e2fddf83db803cf84",
+      "bytes": 3837,
+      "mode": "100644"
+    },
+    "scripts/bootstrap-dev-env.sh": {
+      "sha256": "1c5ee1764a1587325324ee82d901d522bed12043080346bcfcb2edbf2a19eb26",
+      "bytes": 5973,
+      "mode": "100755"
+    },
+    "sessions/GM-20261217-94248fc3.json": {
+      "sha256": "aeb788063a6e130e72920c5844c3d4094bc4449dfe462a417e03c13620c2de3f",
+      "bytes": 1664,
+      "mode": "100644"
+    },
+    "test/backend-luci.test.mjs": {
+      "sha256": "88e86684166336166b12819d84f7b54b4c33208fd60859d428c935f8c7be3106",
+      "bytes": 42257,
+      "mode": "100644"
+    },
     "test/benchmark-throughput.py": {
       "sha256": "be8b19853b65c8027cf2ecbacf166100f6517de583f0f7d522d0375bd4aeff7e",
       "bytes": 15825,
+      "mode": "100644"
+    },
+    "test/command-auth.test.mjs": {
+      "sha256": "436f5694d9d91a9d91713ffcf646ed265ced46ce723e977e7c46f03c6aedac49",
+      "bytes": 12845,
+      "mode": "100644"
+    },
+    "test/command-server.test.mjs": {
+      "sha256": "82c5c7dfe32e7615de59c034d7d56ea67848b4117ca936633ee5a1c8e1b98fc0",
+      "bytes": 10706,
       "mode": "100644"
     },
     "test/coverage-luci.cjs": {
@@ -2234,8 +2354,18 @@
       "mode": "100644"
     },
     "test/functions-stub.sh": {
-      "sha256": "448e10458f02b83aa38d1b1783d747ac34c0b57c4526d37347f80f59e9ab1c92",
-      "bytes": 1128,
+      "sha256": "cfafa172b0d537dcb12b5cbcdfba522903cdd115636c53d5fc32bcf59d6f6518",
+      "bytes": 1242,
+      "mode": "100644"
+    },
+    "test/github-retry.test.mjs": {
+      "sha256": "e704b90c0e81b3a4e6e704707ce27bb5ce861ab7c84454d25065b9dfd8caad4d",
+      "bytes": 2030,
+      "mode": "100644"
+    },
+    "test/http-bounds.test.mjs": {
+      "sha256": "5376c739b8c38f04b7f2768d23ceb0d19a5bbadb70f0d49961adfbafa6bb3b04",
+      "bytes": 1488,
       "mode": "100644"
     },
     "test/live/leaks.sh": {
@@ -2248,9 +2378,34 @@
       "bytes": 2528,
       "mode": "100644"
     },
+    "test/openwrt-qemu-smoke.py": {
+      "sha256": "4fd3141855dbfdce7dbb70d5323f88ad047ec1f0113ba1b23d67727ba8340c30",
+      "bytes": 33068,
+      "mode": "100644"
+    },
+    "test/openwrt-system-qemu-lib.sh": {
+      "sha256": "fd967bedb90e229fd075c65984e3e9a7d17559d327e0f928a531ff7f78d515fc",
+      "bytes": 1161,
+      "mode": "100644"
+    },
+    "test/openwrt-system-qemu.sh": {
+      "sha256": "a39dc496b9070a6761b3189be227c020aa23eb504a0fb41f1d4dffda703c0282",
+      "bytes": 15059,
+      "mode": "100644"
+    },
+    "test/policy.test.mjs": {
+      "sha256": "ccbbae0b1b651a1282b13e2b05a604767d18ce9692b00a02450208fc3d16f69f",
+      "bytes": 9629,
+      "mode": "100644"
+    },
     "test/profile-weight-measure.py": {
       "sha256": "dd30de64a1b3cc19b3901caad1e7b137786963ea8f8c47dabe643bbc52e9af46",
       "bytes": 3832,
+      "mode": "100644"
+    },
+    "test/relays.test.mjs": {
+      "sha256": "bc072cf1e4b9f6e58dd9ab8bc313529118a8322ec2e01e47563036021671d7f3",
+      "bytes": 2235,
       "mode": "100644"
     },
     "test/rig.sh": {
@@ -2258,14 +2413,39 @@
       "bytes": 4085,
       "mode": "100644"
     },
+    "test/rotate-hardening.test.mjs": {
+      "sha256": "c198101e7aae08c235f7ab0b8f88b6e3568f1feb6e079857e78f0c84a35239db",
+      "bytes": 82622,
+      "mode": "100644"
+    },
+    "test/rotate.test.mjs": {
+      "sha256": "635d32746f229d8f156e72195b8e2f0ec475a63ffce7d088db5f0eca409253a5",
+      "bytes": 24126,
+      "mode": "100644"
+    },
     "test/run.sh": {
-      "sha256": "495da226f4218ff1fdbdd22731ed4caba83ac3e3a581eca41bf6c361a6cdee4b",
-      "bytes": 4424,
+      "sha256": "84e89b6bf4233fc1994c9a574b5082c618df0f8b207e15b9fe847cecfc1053e3",
+      "bytes": 4495,
+      "mode": "100644"
+    },
+    "test/security.test.mjs": {
+      "sha256": "363c5ef196ab8deee116ce1f485348cd792c550f601a981382e5dfe09f2fd9fd",
+      "bytes": 6518,
+      "mode": "100644"
+    },
+    "test/strict-json.test.mjs": {
+      "sha256": "b240003232b25d98f138f858f1eb77b92b66179f681be8151d9752dd28d436fa",
+      "bytes": 996,
+      "mode": "100644"
+    },
+    "test/supervisor-health.test.mjs": {
+      "sha256": "b2db98b65dc0ecb92654f292b7d9dc431048e069b2439a014940d9911ce5c683",
+      "bytes": 1454,
       "mode": "100644"
     },
     "test/test-acl-l2tp.sh": {
-      "sha256": "0ad307534da57733e77bdc17091277e789882acdb4b505c87029c47c9565bd55",
-      "bytes": 9270,
+      "sha256": "54081bd4531604e79e84021c25a4b9ed3ab5f2298c8ad97dab33ae2719e708fd",
+      "bytes": 9362,
       "mode": "100755"
     },
     "test/test-acl.sh": {
@@ -2299,8 +2479,8 @@
       "mode": "100644"
     },
     "test/test-amnezia-ui.js": {
-      "sha256": "3d36b3f2ae1377bd2d520208e10f49210332cb451f686b1b3e91fe007df6988e",
-      "bytes": 2975,
+      "sha256": "e3c38a849d8710607ec213c13c626f37797996b1c04fc1bc63e68a2eef70c7c9",
+      "bytes": 2976,
       "mode": "100644"
     },
     "test/test-amnezia.sh": {
@@ -2314,13 +2494,13 @@
       "mode": "100644"
     },
     "test/test-balancing-live.sh": {
-      "sha256": "76767dfefc3d051a520f44544c53a997a868e315990843d169b6ed1cb713a4b5",
-      "bytes": 2883,
+      "sha256": "f299ce151b1e18429f13a7e43874cde24640283c67e45d025849bd2e270d09ed",
+      "bytes": 2975,
       "mode": "100644"
     },
     "test/test-balancing-ui.js": {
-      "sha256": "773a6ef42f528d68bf4a2b95847c12fde51270ac6dfc9814efefdb2fd7861187",
-      "bytes": 3262,
+      "sha256": "529874aa17d986fb426e09960fc90ba71d98264aff3167124c9a1e5c200b99cc",
+      "bytes": 3265,
       "mode": "100644"
     },
     "test/test-balancing-worker.sh": {
@@ -2329,13 +2509,18 @@
       "mode": "100644"
     },
     "test/test-balancing.sh": {
-      "sha256": "de3c4427da8a3773c8c7e7a4356b29c4849130d0c59ef687930f6ebde448e6a9",
-      "bytes": 7881,
+      "sha256": "03c2586ef863ff92c479dc4e675093e03d59c65fa26898c25390d3b4833fba61",
+      "bytes": 8054,
       "mode": "100644"
     },
     "test/test-bpf.js": {
       "sha256": "f44077c31ffa7031698ee27ee79cf972ec80053e524d6594dcea90233326391b",
       "bytes": 4344,
+      "mode": "100644"
+    },
+    "test/test-brain-recover-init.sh": {
+      "sha256": "b39564b71b1cdc687077b9323808db95bc5eb15bddedac06262ebcd7ef600de2",
+      "bytes": 6286,
       "mode": "100644"
     },
     "test/test-build-xray-version.py": {
@@ -2344,14 +2529,14 @@
       "mode": "100644"
     },
     "test/test-checksites.js": {
-      "sha256": "d2709c741b01f8e2f6d5c90780520512d686040335c177c35b6f2e6c9c47e8a4",
-      "bytes": 8419,
+      "sha256": "5ada783c5e07b5298d1f12b1fb7631a4f2b71fa5a1c0a96103d0a06a03833cfa",
+      "bytes": 8433,
       "mode": "100644"
     },
     "test/test-ci-audit.py": {
-      "sha256": "caca6dde273e870328ecf3186f34506e7d6e3bbfc63b626c6c68c5116a4c026f",
-      "bytes": 3758,
-      "mode": "100755"
+      "sha256": "9ea5bfa84f09b315f6cd4a66bc6798ac7cf84445cee0915f7b615f3b6e75e7dc",
+      "bytes": 5222,
+      "mode": "100644"
     },
     "test/test-ci-control.sh": {
       "sha256": "63ac62a91bfcd461369b8a28b4c0d1e3bb89775ea084399c8892f46f7eb93227",
@@ -2374,13 +2559,13 @@
       "mode": "100644"
     },
     "test/test-connectivity.sh": {
-      "sha256": "3cb93a580da76170c81dc143ca63fa06d4452b33e8f180329778dc77afbe39a6",
-      "bytes": 4082,
+      "sha256": "9184ccc4bddfbf7aa530aa4f3ac74e2493ef7d077f2bd4242ee58e10f85b16c7",
+      "bytes": 4251,
       "mode": "100644"
     },
     "test/test-core-check.sh": {
-      "sha256": "d283c0816d76e5b7dcae93bd5eb7316e533c0046e68fc73c41e03145a2f95c77",
-      "bytes": 12187,
+      "sha256": "ae5e18349c8f3e56b51b9f74265e4318fa4b9fbf74966b5183888de58d4b16b6",
+      "bytes": 12421,
       "mode": "100644"
     },
     "test/test-country-routing.sh": {
@@ -2404,8 +2589,8 @@
       "mode": "100644"
     },
     "test/test-direct-rules-ui.js": {
-      "sha256": "a6d12caca63bbc89c97a0857a49ba6fb70a1c9962be4691ecc158600eb506eef",
-      "bytes": 1826,
+      "sha256": "624f089f98837383fb855f52f6f94822196f98665172bce76ab6d569c43c48d2",
+      "bytes": 1829,
       "mode": "100644"
     },
     "test/test-direct-rules.sh": {
@@ -2424,8 +2609,8 @@
       "mode": "100644"
     },
     "test/test-dns-form.js": {
-      "sha256": "fb344fd2cb335853a37c3ab034e9354668ff4077074600c78bf74f37394986ce",
-      "bytes": 3678,
+      "sha256": "e74028aac89fe7f5b0589aa64e9f0e03606757ff6fe5d3e38a2bae9a21b5a05d",
+      "bytes": 3686,
       "mode": "100644"
     },
     "test/test-dns-live.py": {
@@ -2454,13 +2639,13 @@
       "mode": "100644"
     },
     "test/test-encrypted-dns-live.py": {
-      "sha256": "a5745a12d72b6080cfc5562d9681ca5a64d3c273ab290336ca637e03198259e4",
-      "bytes": 15517,
+      "sha256": "8a026e24fd71267bccf163da1f96634b701922e17ae95281e281462f041c4837",
+      "bytes": 18906,
       "mode": "100644"
     },
     "test/test-encrypted-dns.sh": {
-      "sha256": "7a74d301c0b5952cfdd09743157c01396abb966791b08438a1bbd2ebde769f8f",
-      "bytes": 11902,
+      "sha256": "0a15097fd82da04711cd50efe8b2915cbdb7073a166ce66a75cd9b08412daa13",
+      "bytes": 12529,
       "mode": "100644"
     },
     "test/test-exit-cache.sh": {
@@ -2483,6 +2668,11 @@
       "bytes": 4199,
       "mode": "100644"
     },
+    "test/test-gt-uci-permissions.sh": {
+      "sha256": "aada513dcec4d280d7172ba6273fa8837388ba0148181df2506a019884da51c5",
+      "bytes": 2416,
+      "mode": "100755"
+    },
     "test/test-haproxy-console.py": {
       "sha256": "174a8789711667129e085e180949a31bb70e2c2f1c8cbdb0884e71e2559c98bf",
       "bytes": 8170,
@@ -2494,8 +2684,8 @@
       "mode": "100644"
     },
     "test/test-home-ui.js": {
-      "sha256": "86a5c8e318fbfeaebf0aaa398948e966f1a0b2f4db45d0d68ca40f2dea6933bc",
-      "bytes": 3349,
+      "sha256": "a2c960836e911e46b2c60d53398eb6015ddf1afc4ac99999adf4e9387953d034",
+      "bytes": 3350,
       "mode": "100644"
     },
     "test/test-i18n.js": {
@@ -2519,8 +2709,8 @@
       "mode": "100644"
     },
     "test/test-ikev2.sh": {
-      "sha256": "72441547b7d0d07f0c1128747874d33cd3737ed7ca15be7cd97ba01929ea9015",
-      "bytes": 7564,
+      "sha256": "2c10ac61fa196be7a6f536402b7682ff188b6708eb2f66868ff6eba336cbcc8c",
+      "bytes": 7653,
       "mode": "100644"
     },
     "test/test-info-cache.js": {
@@ -2529,8 +2719,8 @@
       "mode": "100644"
     },
     "test/test-inuse.sh": {
-      "sha256": "d5d640d4c5a8848adcbe4083593bd5b44924f8c0ce7bce3b8df61ed4fa58bd7f",
-      "bytes": 4178,
+      "sha256": "dbde8e542422874ea60d5f4de0ba65d99e19792edb1e4fb22949f1cee7bb7ac2",
+      "bytes": 4768,
       "mode": "100644"
     },
     "test/test-ipv6-transport.py": {
@@ -2554,19 +2744,24 @@
       "mode": "100644"
     },
     "test/test-language-warnings.py": {
-      "sha256": "2431b8812363e6876a2a86b0087e7105e070c9b1b857538dbd5847d615cf8edc",
-      "bytes": 4573,
+      "sha256": "f31e696f448d773fa83ca6c1702814ecf4f15876f7853d078dc12277cb12ff93",
+      "bytes": 5400,
       "mode": "100644"
     },
     "test/test-led.sh": {
-      "sha256": "2a5e634ad89a3b4cc8118f0e0bbf06fb8ef743f0bb13b144707d91e05917a1a5",
-      "bytes": 3850,
+      "sha256": "e77bb2be878d6390d6c0b1217705d87be15ea237ab764ea5efbd6473b4735b3f",
+      "bytes": 3928,
       "mode": "100755"
     },
     "test/test-legacy-consent.sh": {
       "sha256": "40d530af68304ccf54a52863de5057deb11a7a6e782b5a5588f644741e4555f9",
       "bytes": 4168,
       "mode": "100644"
+    },
+    "test/test-lkg.sh": {
+      "sha256": "3924fb18c3415c74b5ab355378672662ea15edecb1ee3689e2bba9c36531447c",
+      "bytes": 3874,
+      "mode": "100755"
     },
     "test/test-lx-config.py": {
       "sha256": "cdffabcbe8dc179da05b59e1c801d602a91dc0b799862dec6ff1094e660c4c3d",
@@ -2589,8 +2784,8 @@
       "mode": "100644"
     },
     "test/test-navigation.js": {
-      "sha256": "ef25a6c1c1cca1fdfe2c2c4e023b6ca144911dc0b65e202244484ae1059e23fc",
-      "bytes": 4949,
+      "sha256": "966e39cd26136dfe9646adde917a1c18fb4c16ea70b6fae5365936f5584a7d95",
+      "bytes": 4951,
       "mode": "100644"
     },
     "test/test-node-labels.js": {
@@ -2599,8 +2794,8 @@
       "mode": "100644"
     },
     "test/test-node-load.js": {
-      "sha256": "ad77d68eac1cf181298112265c9bd510b6b9ed86ed939b77c3dc6782a02d8591",
-      "bytes": 2345,
+      "sha256": "c374c8c91bc1d72d4c7d7620ad0e63ba75dc7bb22c120a07c204cc0955b8fe96",
+      "bytes": 2346,
       "mode": "100644"
     },
     "test/test-node-picker.js": {
@@ -2609,18 +2804,18 @@
       "mode": "100644"
     },
     "test/test-node-save.js": {
-      "sha256": "7369a7ca879714212d97beac4174cb5f88b5d80865904680b47805dd8b330ffe",
-      "bytes": 1835,
+      "sha256": "5a67f74dff3719efe5fcd17b410ab318dca27668181a693bfad6e4b9b4160736",
+      "bytes": 1837,
       "mode": "100644"
     },
     "test/test-nodes-reload.sh": {
-      "sha256": "4db86da4c3cac0351ac9681c4533a0a0b6b320f9efa3bf4bbc00160388523703",
-      "bytes": 7232,
+      "sha256": "06c97e85d23c7f796ba79904fbe3838d3c9c3ef701a960413c986ae3613f89d8",
+      "bytes": 7425,
       "mode": "100644"
     },
     "test/test-nodes-ui.js": {
-      "sha256": "5bf8ae299e55d202262f71889987f9f1a452060fac585bfb8e93327396e9aa91",
-      "bytes": 8937,
+      "sha256": "c0ff79807de84122655da5a9c925425b54b6590ad10cb21ebde735e42e2a3846",
+      "bytes": 8941,
       "mode": "100644"
     },
     "test/test-openconnect.sh": {
@@ -2638,6 +2833,11 @@
       "bytes": 3687,
       "mode": "100644"
     },
+    "test/test-openwrt-qemu.py": {
+      "sha256": "d37c6cf33969ba7caa5568cd2bd2629612807e60d1c8566edbaf9605fa99ae9d",
+      "bytes": 8579,
+      "mode": "100644"
+    },
     "test/test-package-install.sh": {
       "sha256": "6c0428f0f211ba9480a4d5b9d03ae080eda1cd0274d04c13ba4c6f9eceef44ff",
       "bytes": 4970,
@@ -2649,8 +2849,8 @@
       "mode": "100644"
     },
     "test/test-package.sh": {
-      "sha256": "70af765ec7dd9717e0d018f8d5b1845bfb3768718dda2ac27dbc67d1eec0fb8c",
-      "bytes": 26499,
+      "sha256": "b5afde7589fe571a8eb8899f9c5ed75a9dc633c9e70f247d4f68d282533dffee",
+      "bytes": 40073,
       "mode": "100644"
     },
     "test/test-parser-fuzz.py": {
@@ -2664,8 +2864,8 @@
       "mode": "100644"
     },
     "test/test-presets.js": {
-      "sha256": "8cfb7f2452dd39c734947e1130e4d5afebed91316417f1a17feb9c7d4774dd42",
-      "bytes": 9430,
+      "sha256": "3716f5a3240a4ab96d16a6ca047f86bf559561926f85b69e23e1855e66fc148d",
+      "bytes": 9431,
       "mode": "100644"
     },
     "test/test-probe-coreless.sh": {
@@ -2768,19 +2968,24 @@
       "bytes": 2356,
       "mode": "100755"
     },
+    "test/test-release-toolchain-pins.py": {
+      "sha256": "c9f4dac305f833721470c416d895afed67ce65c32ee056e07cc94390d7178148",
+      "bytes": 3396,
+      "mode": "100644"
+    },
     "test/test-rig-isolation.sh": {
       "sha256": "593b4316cdbbbf731f68a2ce48ff2fe58c73970ddba34009c2c47cc1cbd60e05",
       "bytes": 494,
       "mode": "100644"
     },
     "test/test-routing-settings.sh": {
-      "sha256": "2e6d45617f8942af73972327e2f450277900747934f82347628343cecf292b75",
-      "bytes": 2396,
+      "sha256": "4d156a76d1d5e0490419788e55e71e60d963c4ef95674837ac3ff8f37f25312c",
+      "bytes": 2574,
       "mode": "100644"
     },
     "test/test-routing-ui.js": {
-      "sha256": "23188716a4b30bbb3bf2b32b1493d8e4175d35ee97b2e023d14f6c2d8b515f3b",
-      "bytes": 6951,
+      "sha256": "0f667ac15d46148fc3c6b1369df00a116fe0fb8818aab349715425e485a54f93",
+      "bytes": 6954,
       "mode": "100644"
     },
     "test/test-rpcd-reload.py": {
@@ -2809,8 +3014,8 @@
       "mode": "100644"
     },
     "test/test-start-cancel.sh": {
-      "sha256": "098a99edbb996d16e66dabe232bcb5604724e7e97550f795e5fc32c72eb78578",
-      "bytes": 2642,
+      "sha256": "d43dc2d8fa46c49033191092610cff68a35439db202df594632c80c527fb75ce",
+      "bytes": 2897,
       "mode": "100755"
     },
     "test/test-stats.sh": {
@@ -2829,8 +3034,8 @@
       "mode": "100644"
     },
     "test/test-subs-ui.js": {
-      "sha256": "5f459f53cc1b21a8f924bb6abad294c7a323a966f26332e76826756527960f85",
-      "bytes": 5706,
+      "sha256": "84f2975d5475f6a67ad56b54dae2130e1f8c16668c0f9ca83e96b150109ea973",
+      "bytes": 5712,
       "mode": "100644"
     },
     "test/test-toml.js": {
@@ -2844,8 +3049,8 @@
       "mode": "100644"
     },
     "test/test-transport-ui.js": {
-      "sha256": "d9d08d07975c10449edbae5f7b99271c60a5f722b1d78d3299782af16970419b",
-      "bytes": 4925,
+      "sha256": "bb61c81c6da72878b5813fa7f4d552b4bfc0a9d7e675bfe59ded1dacaa72b458",
+      "bytes": 4926,
       "mode": "100644"
     },
     "test/test-transport.sh": {
@@ -2854,8 +3059,8 @@
       "mode": "100644"
     },
     "test/test-tunnel-connect.sh": {
-      "sha256": "c3852a4f87c23ef9dcdcf1066465e17bf450676d371e24b1e77d634dda5aa260",
-      "bytes": 2888,
+      "sha256": "1d206a124d9a11af96ceaacebd21d854790a88af600e009a3b1df977f32fd647",
+      "bytes": 3403,
       "mode": "100644"
     },
     "test/test-tunnel-endpoints.sh": {
@@ -2864,13 +3069,13 @@
       "mode": "100644"
     },
     "test/test-ui.js": {
-      "sha256": "538c00c26c2b044d45505dce65336975b551d524e51e7a7fcf6eabf1f1cbf11b",
-      "bytes": 16989,
+      "sha256": "7f385a766b272bb8beade88077c680793fb04767981e4bf4c0f2899a0a361fa2",
+      "bytes": 16990,
       "mode": "100644"
     },
     "test/test-unified-packages.py": {
-      "sha256": "422767cba54d6801c86322fd5fe204657735e7a0853f39fe8ec01feb4af46ec6",
-      "bytes": 10651,
+      "sha256": "49e3027208002a826c89158449bc6d4b22d45e01d2449170aea87d58e688a1d5",
+      "bytes": 11729,
       "mode": "100644"
     },
     "test/test-unified-update.py": {
@@ -2894,8 +3099,8 @@
       "mode": "100644"
     },
     "test/test-versions.sh": {
-      "sha256": "f807b4dfa43d77c693378cfe9c50f3e5de9bd808721961ffdba205e109ed05fd",
-      "bytes": 9126,
+      "sha256": "9e5c4ee0e28bbdb25f41892141a4faacbf1d358b7e51167a28e45ab4fc3cd378",
+      "bytes": 9716,
       "mode": "100644"
     },
     "test/test-wan-isp.sh": {
@@ -2921,6 +3126,16 @@
     "test/test-xray-merge-mask.sh": {
       "sha256": "4a9f8acbb0c8064b3791597e7957897bbdeda5623dd442679a38ef8ecf5fb97b",
       "bytes": 3829,
+      "mode": "100644"
+    },
+    "test/tunnel.test.mjs": {
+      "sha256": "c1fa40406763c56445b920a96ded3dea5552fa3967f05f845561957289987202",
+      "bytes": 13665,
+      "mode": "100644"
+    },
+    "test/workflow-integration.test.mjs": {
+      "sha256": "e698bbbedd539cd5ff7d3ae559a6fe27ced0ed1894992dab7c4f4929b3d71d59",
+      "bytes": 3550,
       "mode": "100644"
     },
     "tools/amnezia/README.md": {
@@ -2954,18 +3169,68 @@
       "mode": "100644"
     },
     "tools/gtcrypto/README.md": {
-      "sha256": "77eb9ff003f1428a6866deaf143961f19792d557692967df23b99c07966dcd56",
-      "bytes": 1966,
+      "sha256": "a0935cf10529a048dcabf926017ac59207479064ecbb89459c3b49c5f343189d",
+      "bytes": 5213,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/bind_linux.go": {
+      "sha256": "4a377c7c7e6d99e6e481db41ba8df684ad36063ed2049acaf48857f46526bbda",
+      "bytes": 925,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/bind_other.go": {
+      "sha256": "ae7e0e1d8a54ea80a36e43afdf8615e73de3d1b29ff13bc6433450913342fe17",
+      "bytes": 510,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/cli.go": {
+      "sha256": "d903c730801b2323a5e2775933003918c37db2e00e436578b315bb4b74e9a6b6",
+      "bytes": 12144,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/connectivity.go": {
+      "sha256": "e7d50f8bd49bfd1dec8a4de668d1154a163a7bcad7f507c20cded68737311466",
+      "bytes": 19339,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/connectivity_test.go": {
+      "sha256": "b2382e821bbab21146538e93297ca0289e5b2a63e37719edbfa63176380ddc07",
+      "bytes": 9663,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/github.go": {
+      "sha256": "1a593dfc138168cba08086b00e7d941da1dc55a62860950f40f2f2a2bce4fb54",
+      "bytes": 22074,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/github_test.go": {
+      "sha256": "bdc71c176301af7c2d067b0bd91906314295c9f7cf588b038d2c46b8f8765df9",
+      "bytes": 11650,
       "mode": "100644"
     },
     "tools/gtcrypto/go.mod": {
-      "sha256": "41c3dd9cf81f87ae60055f7bd7b064acdbf7ac43ad81f6f45bd3e921142b0750",
-      "bytes": 34,
+      "sha256": "21319f832fc6ba5673acbc348b500f8e9d374ed8820fe4af7f03145af289d054",
+      "bytes": 114,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/go.sum": {
+      "sha256": "2be016388ba7a0f4e64e0a029411ee38c335b3026c776e1e0f7b4689a6adf95a",
+      "bytes": 554,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/legacy_cli.go": {
+      "sha256": "b83e4e6a437301c8ac2c2e4b618bc4be37223cffdd0821acc923ac2f3c375605",
+      "bytes": 21472,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/legacy_cli_test.go": {
+      "sha256": "a6def5d6799945644749308ca7f83e994c6f4411659f34d63495aeb7dec8ac61",
+      "bytes": 11547,
       "mode": "100644"
     },
     "tools/gtcrypto/main.go": {
-      "sha256": "2473d47ca8c3897bcf11a860cd53740577125b51dee7462e8f03849c2fe7f207",
-      "bytes": 18191,
+      "sha256": "584165b6f1fcf96cd8abcd400d9766ce8edc0711f5e8cfb5ed624be45bedfb10",
+      "bytes": 19522,
       "mode": "100644"
     },
     "tools/gtcrypto/main_test.go": {
@@ -2973,19 +3238,658 @@
       "bytes": 5846,
       "mode": "100644"
     },
+    "tools/gtcrypto/provision.go": {
+      "sha256": "63c2ed9ba474b6f4ded3b3ff6fad2113d4782a184ad2c354ba90416368675061",
+      "bytes": 45846,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/provision_test.go": {
+      "sha256": "608a8d5f4fea4b80aa521a40d78816e2b38ebb1fe5f133c6a609886c7d52784c",
+      "bytes": 49540,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/store.go": {
+      "sha256": "3d4be2b5c808f561f8ef222e00308992080e3cb1388275e181a24bfaa8cf4a9d",
+      "bytes": 17137,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE": {
+      "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "bytes": 1453,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/PATENTS": {
+      "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+      "bytes": 1303,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2b.go": {
+      "sha256": "f370186a863f5ef09589b842c688747c480dfd4d3d6bb89661e08de78ed49bb8",
+      "bytes": 7503,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2bAVX2_amd64.go": {
+      "sha256": "1a2952821dcf30e5f49a9eec1091ba5f74d6f900cde45eb842bdf36204430982",
+      "bytes": 905,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2bAVX2_amd64.s": {
+      "sha256": "5c29c80d50428e8541c97c6f31846c8d38b646f0f70bfc6325cd7b620b402651",
+      "bytes": 84806,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2b_amd64.s": {
+      "sha256": "f499772b4f15bc364b1c3d862a3c604c1b95a6ca9a11c131f080f31cc6f373bf",
+      "bytes": 30068,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2b_generic.go": {
+      "sha256": "3ca806fe8939d7688d4dfa70003bef7ff55e66088176b6c6b794fb32fe02725f",
+      "bytes": 4131,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2b_ref.go": {
+      "sha256": "d7e3c0c71f323f0226badb07a0a04daba5b40e7d5f8d31ac622608c7d6761f25",
+      "bytes": 328,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/blake2x.go": {
+      "sha256": "0bbc2fbd298ee663cebf28716bd1946682e96abad982fc1a54e2396cb4ca596b",
+      "bytes": 4135,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/blake2b/register.go": {
+      "sha256": "f010131c5e272dde27a5d1d30ce1329d681fdd74b5f5025d197c29448e57deae",
+      "bytes": 594,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/curve25519/curve25519.go": {
+      "sha256": "9e5c452c0bc14d10ece376d5249869addded610b3bb90d895f6efd4a73741003",
+      "bytes": 2847,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/alias/alias.go": {
+      "sha256": "7bb0ef254a7e9360ec43e3129fad11d27edcc611bf87c12dba089f6e381f462e",
+      "bytes": 1130,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/alias/alias_purego.go": {
+      "sha256": "f048d9f5c89a4611ce845d46126445867f434cb746cdc5d7fedc43607fd89b7f",
+      "bytes": 1260,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/mac_noasm.go": {
+      "sha256": "e0a81ec12c0d040f68f9afc29aa14834d753829dc2986c9821b40abb7eb60401",
+      "bytes": 278,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/poly1305.go": {
+      "sha256": "c4b20ab7330e47ee155a775f69ae3b0e432c75d74ad005cf764228a69ddf6da6",
+      "bytes": 3386,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_amd64.go": {
+      "sha256": "df6f5f8e6033b50492a97ee5b2188ed80e5a2e1d7861c8388ce563a1d914f874",
+      "bytes": 1119,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_amd64.s": {
+      "sha256": "f8959555c2e70f460ba88bca1f37705d6c570c0f99f37650a907e9391a960446",
+      "bytes": 1491,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_generic.go": {
+      "sha256": "b0094a2895d5bda42dcaaf57c0b31fc914c3b6c6aa6237aab0100a6d78346933",
+      "bytes": 9788,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_ppc64x.go": {
+      "sha256": "986b604844bfb3eb8697922d36598c5edbd3052d812a607ac8359460b425eb9d",
+      "bytes": 1141,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_ppc64x.s": {
+      "sha256": "b879522e9c8a5650016a967ded7b0895ffa5fd6d6f2875903147840d37ee5705",
+      "bytes": 3390,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_s390x.go": {
+      "sha256": "2c397170a5922ad79a20b44cc8daf82c5a263b9c2578df685f03973f6b1fc931",
+      "bytes": 2026,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/internal/poly1305/sum_s390x.s": {
+      "sha256": "e6e9f457d640052142a2e8ca672498c73d73be426d5262576e2ecb81b5d13d6d",
+      "bytes": 17871,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/nacl/box/box.go": {
+      "sha256": "15bd32db47b24370bcb047bcfd39bff4f9209c19116a0cd6a457bdce557dd1a5",
+      "bytes": 6240,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/nacl/secretbox/secretbox.go": {
+      "sha256": "42680a7c19efb204fe67077063b26e683950677ab3c8d629b52fd646134b7aee",
+      "bytes": 5618,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/hsalsa20.go": {
+      "sha256": "02dea6d5e531658fae152affe456000fdffa46ab680d8f3da70dd3379458446e",
+      "bytes": 4280,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/salsa208.go": {
+      "sha256": "a88fce75eec99f02057992816cbdc1b16821e660743dabb2ea727028377235c0",
+      "bytes": 5211,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/salsa20_amd64.go": {
+      "sha256": "a9f337971f5b94010cd74447d2bf78d66d478da9bf51e8de943d7015d738e08a",
+      "bytes": 769,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/salsa20_amd64.s": {
+      "sha256": "76483bbb543d9e30081bd9981dbcd2679adfc2a9b8978c8f39bd85916e2890f2",
+      "bytes": 15947,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/salsa20_noasm.go": {
+      "sha256": "72dca768c73c6c6f7209081a3b82f2ae7e62bbdb97436ff76ca25f6a5b43a826",
+      "bytes": 538,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/crypto/salsa20/salsa/salsa20_ref.go": {
+      "sha256": "ef71eb019d32e3de6b92a3a7b8839cb8209b9e0d398f0a495a421e06bfcf44d1",
+      "bytes": 5852,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/LICENSE": {
+      "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "bytes": 1453,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/PATENTS": {
+      "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+      "bytes": 1303,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/asm_aix_ppc64.s": {
+      "sha256": "5a50f8f52ea89a7c638bdd6798f576523ecfc1e4ec2cb657d445f1a7dc0dfab2",
+      "bytes": 407,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/asm_darwin_x86_gc.s": {
+      "sha256": "21022bf7461861b3744775075f4a4ef960c036cc469914684f87a4da9fc8b3a8",
+      "bytes": 632,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/byteorder.go": {
+      "sha256": "825146fd4557b1cbd8161fa28bb4be8820089848d695316edeecb7fd5a551f8a",
+      "bytes": 1868,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu.go": {
+      "sha256": "e89f0a437529bf02567adfd164e6ae1a8d673b5b64118ec9e92ffe8d998cab1c",
+      "bytes": 13814,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_aix.go": {
+      "sha256": "1e9265c7703fe4b8b2bd6813e05f2fc15a83eb60e237dcafa0911b5b19a7e25f",
+      "bytes": 605,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_arm.go": {
+      "sha256": "23e6d65d2ba6bf988f6413643cb336b49b438b2b15659c0b22c2d0c63a25e3c0",
+      "bytes": 2163,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_arm64.go": {
+      "sha256": "842a01c897d29744ad926076e3d9184087d4ab16a22cd767f5f603a9cd74c19c",
+      "bytes": 4188,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_arm64.s": {
+      "sha256": "347522286dc35735caef57e37710618296b36051aed54dac38244caffda2a19e",
+      "bytes": 937,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_darwin_x86.go": {
+      "sha256": "4d90cd4b64eed4f9bbfe8e6c4b856f785659d6f22f56f8f6cf1b172c10e9c518",
+      "bytes": 2113,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gc_arm64.go": {
+      "sha256": "58e20a70f4400b4969c85e01f017f36bd6eeb240fb1c49799cd18ccdf8bd8bc2",
+      "bytes": 278,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gc_s390x.go": {
+      "sha256": "9af08f2d1f95402635813d6303faae72ddd1218fc27115252002282da415f7e8",
+      "bytes": 674,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gc_x86.go": {
+      "sha256": "2eec0a58e170f14b054a9d0c006fede8cd5c075c5d7cde1fbab688b4b793588e",
+      "bytes": 505,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gc_x86.s": {
+      "sha256": "74ac7fc7ef9c56c3306238cf031ea8ef7c0312a7116cb9fba6d07f0b1382df80",
+      "bytes": 602,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gccgo_arm64.go": {
+      "sha256": "db9c59162435505021c13a5f0a3c78cb4acbf611032746fa5c637e487789511b",
+      "bytes": 299,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gccgo_s390x.go": {
+      "sha256": "89f09aa36fdb1fef1a4ec171178cc12daf4f49e6ee368fec496c482d04ddf145",
+      "bytes": 1029,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gccgo_x86.c": {
+      "sha256": "50585132982aa1dda61a887bb62f468a1a843cf1993d59a4b0fe6ca2e8a5c8f7",
+      "bytes": 1095,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_gccgo_x86.go": {
+      "sha256": "60315ffb16a8330d4653429d52c60d2b087073487b79366bfd640a858f56453c",
+      "bytes": 630,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux.go": {
+      "sha256": "cf0f4c7211c4cc912689fecbd30bd4747b6dadf577b065ac03823d74ae1ac870",
+      "bytes": 322,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_arm.go": {
+      "sha256": "5c2f68fd8e53218eb96b8d67375564242a6bf825021a4ecbc8347af6f47898c0",
+      "bytes": 1393,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_arm64.go": {
+      "sha256": "1f0f5c5f113cf222529b724855e636312388dc5f2bac1d4b71620422ea9baf4a",
+      "bytes": 3662,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_mips64x.go": {
+      "sha256": "2527fa939ae3ba4ff7a7a5190c865cdde199d079e5f25b7aa52b1b56e4e11016",
+      "bytes": 480,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_noinit.go": {
+      "sha256": "13f8a9910d6a433c24b46c675fe00342692433ec8bfcdd3e0cebedf421099e17",
+      "bytes": 294,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_ppc64x.go": {
+      "sha256": "01d1a98f48bec3bbb204e88898ba6b5441d30671cb502790e9091471d25d304a",
+      "bytes": 775,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_riscv64.go": {
+      "sha256": "2efbaf2e63d83ff824b92f3b9eb17789fe68f9444e91b2a3f24b831c391524f8",
+      "bytes": 5920,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_linux_s390x.go": {
+      "sha256": "290f658b0d8e7e9dd93d3b908cd202f13b3a4f228071d4211f4e1947050dbbcc",
+      "bytes": 890,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_loong64.go": {
+      "sha256": "9e9698be08b0bd12c6f33f9e470c8214b0c597d339e211f4432292a8fcaad76a",
+      "bytes": 242,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_mips64x.go": {
+      "sha256": "77a333aebca444ef9f718d27df30422a9ac88cba29add1029c30d3dc1c6dc781",
+      "bytes": 320,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_mipsx.go": {
+      "sha256": "35bb6ba0d168ee41f3763110d65e39e8f6271995b59e6422dc65690fb69e2a9a",
+      "bytes": 248,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_netbsd_arm64.go": {
+      "sha256": "b250e2406e45f0c972605266c3d67dd7a6ad614cb0fba5467d87facf62464436",
+      "bytes": 4359,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_openbsd_arm64.go": {
+      "sha256": "681c260436ffe0d3d591bc99e9e08a3218e0017589552a7f6a374fcd4a54aad8",
+      "bytes": 1702,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_openbsd_arm64.s": {
+      "sha256": "5ab9396eff64294fd703389dfae36d4d794f6261c79b6cbfc347699b38f361cc",
+      "bytes": 376,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_arm.go": {
+      "sha256": "54da156f719d6aee6e14693c79a062680db425f5580d6222d56e57c53e228ca6",
+      "bytes": 218,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_arm64.go": {
+      "sha256": "615305a105429a427461329ee47fe30ac1e0e7db93edb3a624a2d43069224290",
+      "bytes": 241,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_mips64x.go": {
+      "sha256": "f0ff8ddcebee1e3652369ff24d1f09c22702048266e0c64e0ebac908247c0829",
+      "bytes": 256,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_ppc64x.go": {
+      "sha256": "0baab277f0a08d9b958cd1dc3c06f35ebd63c453bfff47adb65e7bbdbf94cb97",
+      "bytes": 285,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_riscv64.go": {
+      "sha256": "f4595d128c37d0b779b788170d6e7976b0b488644b3df07774c0ffbfb4fac28c",
+      "bytes": 243,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_other_x86.go": {
+      "sha256": "6f447bdafdc6f75593b29977c4f43a39f743043d4f286c542a8b93fa7fad3bf9",
+      "bytes": 322,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_ppc64x.go": {
+      "sha256": "63aa31373ef16a2ca856ca2a1e54496d4cc91602ebf64bf5df99fbdfc334a896",
+      "bytes": 360,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_riscv64.go": {
+      "sha256": "f0e014b8d1a79f9967eff32e02fc2bbcf511d5f29c1ae3bc7a61cfa6a604e4c3",
+      "bytes": 538,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_s390x.go": {
+      "sha256": "0abc36c54a82044ad48a406a2828e522f24b70247c922a79330cf8f616debbef",
+      "bytes": 4993,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_s390x.s": {
+      "sha256": "2ab869aa3b38626aba388fa6db352a3be80f1efdfd2085bdf97c2ef594a5e777",
+      "bytes": 2007,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_wasm.go": {
+      "sha256": "0da8add0ce546dfed3a844f94ce693137b6833712c016561f598e6d8b08c474e",
+      "bytes": 439,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_x86.go": {
+      "sha256": "b3f1841e3f4a9efdd6e2fdd2bfd571a8dae263c6ba34f45fbfaa803cba1afdc1",
+      "bytes": 5267,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_zos.go": {
+      "sha256": "ff82e534d4d81726e13f34919386becdcb65cb9fc24c0f5835314e00fe13070d",
+      "bytes": 223,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/cpu_zos_s390x.go": {
+      "sha256": "53b684a51586ff413570961780bea6526a6eab2568dce27c15efdf0d8e421d05",
+      "bytes": 643,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/endian_big.go": {
+      "sha256": "005d2761cef8d501304f73be92a7f43174bf738a380c9d5d7bc0cac926075f57",
+      "bytes": 397,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/endian_little.go": {
+      "sha256": "c6bc70c372d9e1fe86fcf295f406b17bf04bf8d1af25c2456f58520cdaef3be9",
+      "bytes": 433,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/hwcap_linux.go": {
+      "sha256": "4101df793fddf76dfae477f917928008bc4a797446cd4ad44cde6e906c3f8713",
+      "bytes": 1510,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/parse.go": {
+      "sha256": "2a7609201edd3538f89942ea8a32307c377d7937f6623bcba98d328986010e27",
+      "bytes": 1029,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/proc_cpuinfo_linux.go": {
+      "sha256": "dfdf71a1c8d94e7cc44117cadb1cf6f66fa2e8cdfb873dd5f1d85831d19841aa",
+      "bytes": 1113,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/runtime_auxv.go": {
+      "sha256": "d898ace395866bed261d403c8cd0ea6eab6d6d77f52042204957e389c38938cf",
+      "bytes": 393,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/runtime_auxv_go121.go": {
+      "sha256": "6eee9d1a593dce53d22545dc5d5f6ed9127a43e6568ef5f5521920946510d445",
+      "bytes": 357,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/syscall_aix_gccgo.go": {
+      "sha256": "a384f5e0e1f961a15295f30078e8c8cf16ec28672b659b7ff80829ccf8a2a848",
+      "bytes": 726,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/syscall_aix_ppc64_gc.go": {
+      "sha256": "33f76a8da28ee51d3db32944949fc2ddcb9870ba0f2d22d29732dfcf2a6ba119",
+      "bytes": 988,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/golang.org/x/sys/cpu/syscall_darwin_x86_gc.go": {
+      "sha256": "66059b45534544bdcde771fa793eca91d04de079e21adc4b2732e0912a57900a",
+      "bytes": 2542,
+      "mode": "100644"
+    },
+    "tools/gtcrypto/vendor/modules.txt": {
+      "sha256": "e25926235f529b56b3681bc4759c92191f1f42d9b09ec235fb5f12b56cc208d2",
+      "bytes": 350,
+      "mode": "100644"
+    },
     "tools/make-release-key.sh": {
       "sha256": "d6f2b15a73f7d2391344ab6f84ab392e761a6e1bb9d434c8f6c7c5536f41eadb",
       "bytes": 2793,
       "mode": "100755"
+    },
+    "zgz-brain/Cargo.lock": {
+      "sha256": "0922b3d9ae3c1704613e60ff93723d740c86a36b0f154263cbae5048c0e7989f",
+      "bytes": 153,
+      "mode": "100644"
+    },
+    "zgz-brain/Cargo.toml": {
+      "sha256": "daa6b607e39fcd5630049d7dede2485d536efb00d561f6ac383ab0e282e7e5b3",
+      "bytes": 298,
+      "mode": "100644"
+    },
+    "zgz-brain/README.md": {
+      "sha256": "241edf75e005ee71d79df519be39e23acccbb55c2055fbb0e62e9046188944f8",
+      "bytes": 13684,
+      "mode": "100644"
+    },
+    "zgz-brain/src/apply.rs": {
+      "sha256": "5c76154cc596efdfeff7dfca729986751554374fccdadbff9d3baa8978e09095",
+      "bytes": 61982,
+      "mode": "100644"
+    },
+    "zgz-brain/src/arm.rs": {
+      "sha256": "cd46eb4816f8ab768f91b3f6c8fb45f3a6de828ac9da68957f7ef7ecae851621",
+      "bytes": 6572,
+      "mode": "100644"
+    },
+    "zgz-brain/src/bandit.rs": {
+      "sha256": "5f7204f8cc06a647e69e1ced6f3a8835c620e5bd05e90092c514a431e498059f",
+      "bytes": 30494,
+      "mode": "100644"
+    },
+    "zgz-brain/src/change_point.rs": {
+      "sha256": "5c00138f6234c538537e2ec9a6dddde1e794e1a454b66936e4376dae6bab8817",
+      "bytes": 5575,
+      "mode": "100644"
+    },
+    "zgz-brain/src/classifier.rs": {
+      "sha256": "93dd239897b22075c98871ea36d3e73445ae3d228df58be6eb9b152b5fa45501",
+      "bytes": 15441,
+      "mode": "100644"
+    },
+    "zgz-brain/src/compat.rs": {
+      "sha256": "4b8510379146bc458468fd1b8d49d6929912bb8603c7e8c900014df337fdabec",
+      "bytes": 14664,
+      "mode": "100644"
+    },
+    "zgz-brain/src/config.rs": {
+      "sha256": "b0256a01264469057625c8999c7fa7b7975e980e71a6bfa7220572b5302ac09f",
+      "bytes": 25466,
+      "mode": "100644"
+    },
+    "zgz-brain/src/context.rs": {
+      "sha256": "fef054d4f11ddca376b07823cf5661103ccaabada0cb419ea4e1f21f42ee5abc",
+      "bytes": 4652,
+      "mode": "100644"
+    },
+    "zgz-brain/src/core_adapter.rs": {
+      "sha256": "0167f8f15b41dcc7c7380f190db95a707b2c1b54281cd98ae7751193de686edd",
+      "bytes": 46428,
+      "mode": "100644"
+    },
+    "zgz-brain/src/daemon.rs": {
+      "sha256": "c8ea83cb21f4182b74ed3919a132306f1a0e2fe8ba0dbd0eb8c56ff86963cc13",
+      "bytes": 12431,
+      "mode": "100644"
+    },
+    "zgz-brain/src/doctor.rs": {
+      "sha256": "f6a5f014ae259f7e692e9ece9b29715adf1467135e480728536f13a25ba167d7",
+      "bytes": 23013,
+      "mode": "100644"
+    },
+    "zgz-brain/src/engine.rs": {
+      "sha256": "ba6120b66e2bf59d69803222fb9690875b49662d48d98feff7f07041a35a2685",
+      "bytes": 26853,
+      "mode": "100644"
+    },
+    "zgz-brain/src/explain.rs": {
+      "sha256": "e2d7ffcea8f66fab9d84e12a4958a3877f42af8f3f1dfbb81e5396dab6d57ff3",
+      "bytes": 4192,
+      "mode": "100644"
+    },
+    "zgz-brain/src/json.rs": {
+      "sha256": "e48b85180cd907b657222364860a506e2f758e81968cd232ff4f1694f17e37d3",
+      "bytes": 14163,
+      "mode": "100644"
+    },
+    "zgz-brain/src/lib.rs": {
+      "sha256": "3fb6db2cd054cf3655b8d1f6fad781a9ad6cb9d9d61893747ddebb39b9032e70",
+      "bytes": 1097,
+      "mode": "100644"
+    },
+    "zgz-brain/src/main.rs": {
+      "sha256": "8fb53e9d32d705b024834d16fc1066b3efe66d64222d41b84c05738d76754b06",
+      "bytes": 31094,
+      "mode": "100644"
+    },
+    "zgz-brain/src/privacy.rs": {
+      "sha256": "83bb45f0bad3590fad5c73971d5680ffbcd71bd1a915bb27f4f0d85b602798ab",
+      "bytes": 5400,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/active_probe.rs": {
+      "sha256": "29d06de04c0310c428e7730d699cec7e0f7a72c61b0024196e9a618b6c9bb0c4",
+      "bytes": 1249,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/dns.rs": {
+      "sha256": "e2b205d8b82d610e6201563b740e1e683cccd110aa673899c50e29c915f63e18",
+      "bytes": 15829,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/mod.rs": {
+      "sha256": "40fef307e2b7eb6eaef992d4d73f0cfcde6ede82bdd3863a52e9387dd12e25fa",
+      "bytes": 28048,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/rst.rs": {
+      "sha256": "287263cc8d36320f7c4f2070478beede21a8e17fbbd27002071ad106973dbbd8",
+      "bytes": 1580,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/sni.rs": {
+      "sha256": "8d8fcdfb4a5b3e9b5f339ec43c36a5307376a337a3eeab932b569e9d534b0e8a",
+      "bytes": 2271,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/tcp.rs": {
+      "sha256": "d37d60570da46f0154755bf5d82a7a9b6e594eb57449705101aa106373795acb",
+      "bytes": 2083,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/throughput.rs": {
+      "sha256": "c9f30bda83bcd9e6d93d2d75a7ff46d1a07ae0246e3345ca532844192bdf23a8",
+      "bytes": 8141,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/tls.rs": {
+      "sha256": "c1f9c35777c2c5dbf52df3d099755cf311e68a8bf270ed267eeb7e5f2e969332",
+      "bytes": 8526,
+      "mode": "100644"
+    },
+    "zgz-brain/src/probe/udp_quic.rs": {
+      "sha256": "ce5551cc0b3b130947ab40d70d6707d3a444478e96312e8aca515a7f652f8a36",
+      "bytes": 15588,
+      "mode": "100644"
+    },
+    "zgz-brain/src/regime.rs": {
+      "sha256": "a97c53b760b715d29ebf0d4363b94cfd4ce2d855b5449e27a1226ce52aabd5d4",
+      "bytes": 2042,
+      "mode": "100644"
+    },
+    "zgz-brain/src/safety.rs": {
+      "sha256": "9ec74fdeca997516c052928a5e0ec57f2382fee8a8213f3903e2c5402fae9e3d",
+      "bytes": 17864,
+      "mode": "100644"
+    },
+    "zgz-brain/src/sha256.rs": {
+      "sha256": "831c7e146c3ceb613ee633048ac20919a533e4c8f758bc83275cda6bd69dda34",
+      "bytes": 4371,
+      "mode": "100644"
+    },
+    "zgz-brain/src/simulator.rs": {
+      "sha256": "78efaace3625f182493e8a19a18fbf8d54b1970a3cd6588495f57821774e4a21",
+      "bytes": 23113,
+      "mode": "100644"
+    },
+    "zgz-brain/src/state.rs": {
+      "sha256": "7545c36f32f74abc17cd50bf5edca6de69b965f0f4f8ddb9ad9b43a764e14aee",
+      "bytes": 29245,
+      "mode": "100644"
+    },
+    "zgz-brain/src/tuner.rs": {
+      "sha256": "f9bd3cafe8446f0d25f803c7b305b1592f5f451b0e0ee173903e00c44321ea77",
+      "bytes": 18862,
+      "mode": "100644"
+    },
+    "zgz-brain/tests/cli.rs": {
+      "sha256": "72303a103dda1be49e93376e7d3ad1a8426e11af14b2bd2ed27df348f617685b",
+      "bytes": 31919,
+      "mode": "100644"
     }
   },
   "interfaces": {
     "rpc": [
       "action",
       "balancingnodes",
+      "brain",
+      "brain_action",
       "check",
+      "doctor",
       "geo",
       "geoview",
+      "gtgithub",
       "gtrotate",
       "gtrotate_action",
       "health",
@@ -3011,8 +3915,12 @@
     "rpc_handlers": [
       "action",
       "balancingnodes",
+      "brain",
+      "brain_action",
       "check",
+      "doctor",
       "geoview",
+      "gtgithub",
       "gtrotate",
       "gtrotate_action",
       "inuse",
@@ -3033,6 +3941,7 @@
       "warp"
     ],
     "uci_sections": [
+      "brain",
       "config",
       "patterniha"
     ],
@@ -3054,6 +3963,7 @@
       "block_porn",
       "block_quic",
       "block_torrent",
+      "brain_enabled",
       "bridge_port",
       "buffer_size",
       "client_proxy",
@@ -3093,6 +4003,7 @@
       "enabled",
       "encrypted_dns_policy",
       "excluded_domains",
+      "explore",
       "factory_reset",
       "filter_keyword_mode",
       "firewall_backend",
@@ -3104,6 +4015,7 @@
       "freedom_close",
       "freedom_firewall",
       "fresh_seconds",
+      "gamma",
       "geo_dir",
       "geo_update_interval_mode",
       "geo_update_time_mode",
@@ -3126,6 +4038,7 @@
       "led_enabled",
       "led_outage_enabled",
       "led_rules",
+      "lkg_enabled",
       "localhost_proxy",
       "log_node",
       "loglevel",
@@ -3153,6 +4066,7 @@
       "prefilter",
       "preproxy_enabled",
       "preproxy_node",
+      "probe_interval",
       "profile_c_chain_psiphon",
       "profile_c_chain_tor",
       "profile_c_mode",
@@ -3203,6 +4117,7 @@
       "route_ru",
       "route_score_latency_ref",
       "route_stall_secs",
+      "safe_mode",
       "show_node_info",
       "shunt_fakedns",
       "shunt_group",
@@ -3240,6 +4155,15 @@
       "control_url",
       "enabled",
       "fail_limit",
+      "github_auto_provision",
+      "github_branch",
+      "github_client_id",
+      "github_interface",
+      "github_private",
+      "github_proxy",
+      "github_repo",
+      "github_rotate",
+      "github_timeout",
       "grace",
       "health_cmd",
       "health_fail_limit",
@@ -3267,6 +4191,7 @@
     "luci_views": [
       "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/acl.js",
       "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/appearance.js",
+      "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/brain.js",
       "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/geoview.js",
       "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js",
       "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/log.js",
@@ -3290,6 +4215,7 @@
       "admin/services/zirgozar",
       "admin/services/zirgozar/acl",
       "admin/services/zirgozar/appearance",
+      "admin/services/zirgozar/brain",
       "admin/services/zirgozar/geoview",
       "admin/services/zirgozar/github_tunnel",
       "admin/services/zirgozar/log",
@@ -3326,6 +4252,7 @@
       "package/zirgozar/files/zgz-deps",
       "package/zirgozar/files/zgz-dns",
       "package/zirgozar/files/zgz-dns-local",
+      "package/zirgozar/files/zgz-doctor",
       "package/zirgozar/files/zgz-doh-bootstrap",
       "package/zirgozar/files/zgz-finalmask-check",
       "package/zirgozar/files/zgz-geo",
@@ -3336,6 +4263,7 @@
       "package/zirgozar/files/zgz-l2tpconfig",
       "package/zirgozar/files/zgz-lb",
       "package/zirgozar/files/zgz-led",
+      "package/zirgozar/files/zgz-lkg",
       "package/zirgozar/files/zgz-mkconfig",
       "package/zirgozar/files/zgz-nodes",
       "package/zirgozar/files/zgz-openvpn",
@@ -3356,38 +4284,122 @@
       "package/zirgozar/files/zgz-xray-profile"
     ],
     "tunnel_scripts": [
-      "contrib/github-tunnel-proxy/agent/command-auth.mjs",
-      "contrib/github-tunnel-proxy/agent/command-server.mjs",
-      "contrib/github-tunnel-proxy/agent/exits.mjs",
-      "contrib/github-tunnel-proxy/agent/github-retry.mjs",
-      "contrib/github-tunnel-proxy/agent/gt-agent.mjs",
-      "contrib/github-tunnel-proxy/agent/http-bounds.mjs",
-      "contrib/github-tunnel-proxy/agent/open-seal.mjs",
-      "contrib/github-tunnel-proxy/agent/relays.mjs",
-      "contrib/github-tunnel-proxy/agent/seal.mjs",
-      "contrib/github-tunnel-proxy/agent/security.mjs",
-      "contrib/github-tunnel-proxy/agent/strict-json.mjs",
-      "contrib/github-tunnel-proxy/agent/supervisor-health.mjs",
-      "contrib/github-tunnel-proxy/agent/xray-config.mjs",
-      "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs",
-      "contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh",
-      "contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh",
-      "contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh",
-      "contrib/github-tunnel-proxy/rotate/install-gt-rotate.sh",
-      "contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh",
-      "contrib/github-tunnel-proxy/test/backend-luci.test.mjs",
-      "contrib/github-tunnel-proxy/test/command-auth.test.mjs",
-      "contrib/github-tunnel-proxy/test/command-server.test.mjs",
-      "contrib/github-tunnel-proxy/test/github-retry.test.mjs",
-      "contrib/github-tunnel-proxy/test/http-bounds.test.mjs",
-      "contrib/github-tunnel-proxy/test/policy.test.mjs",
-      "contrib/github-tunnel-proxy/test/relays.test.mjs",
-      "contrib/github-tunnel-proxy/test/rotate-hardening.test.mjs",
-      "contrib/github-tunnel-proxy/test/rotate.test.mjs",
-      "contrib/github-tunnel-proxy/test/security.test.mjs",
-      "contrib/github-tunnel-proxy/test/strict-json.test.mjs",
-      "contrib/github-tunnel-proxy/test/supervisor-health.test.mjs",
-      "contrib/github-tunnel-proxy/test/tunnel.test.mjs"
+      "agent/command-auth.mjs",
+      "agent/command-server.mjs",
+      "agent/exits.mjs",
+      "agent/github-retry.mjs",
+      "agent/gt-agent.mjs",
+      "agent/http-bounds.mjs",
+      "agent/open-seal.mjs",
+      "agent/relays.mjs",
+      "agent/seal.mjs",
+      "agent/security.mjs",
+      "agent/strict-json.mjs",
+      "agent/supervisor-health.mjs",
+      "agent/xray-config.mjs",
+      "rotate/gh-account-rotator.mjs",
+      "rotate/gt-rotate-agent.sh",
+      "rotate/gt-rotate-local-rr.sh",
+      "rotate/gt-rotate-watchdog.sh",
+      "rotate/install-gt-rotate.sh",
+      "rotate/propagate-github-tunnel.sh",
+      "test/backend-luci.test.mjs",
+      "test/command-auth.test.mjs",
+      "test/command-server.test.mjs",
+      "test/functions-stub.sh",
+      "test/github-retry.test.mjs",
+      "test/http-bounds.test.mjs",
+      "test/live/leaks.sh",
+      "test/live/rpc-health.sh",
+      "test/openwrt-system-qemu-lib.sh",
+      "test/openwrt-system-qemu.sh",
+      "test/policy.test.mjs",
+      "test/relays.test.mjs",
+      "test/rig.sh",
+      "test/rotate-hardening.test.mjs",
+      "test/rotate.test.mjs",
+      "test/run.sh",
+      "test/security.test.mjs",
+      "test/strict-json.test.mjs",
+      "test/supervisor-health.test.mjs",
+      "test/test-acl-l2tp.sh",
+      "test/test-acl.sh",
+      "test/test-aether.sh",
+      "test/test-amnezia.sh",
+      "test/test-backup.sh",
+      "test/test-balancing-live.sh",
+      "test/test-balancing-worker.sh",
+      "test/test-balancing.sh",
+      "test/test-brain-recover-init.sh",
+      "test/test-ci-control.sh",
+      "test/test-config-modes.sh",
+      "test/test-config.sh",
+      "test/test-connectivity.sh",
+      "test/test-core-check.sh",
+      "test/test-country-routing.sh",
+      "test/test-direct-rules.sh",
+      "test/test-dns-bootstrap.sh",
+      "test/test-dns.sh",
+      "test/test-dnsmasq-install.sh",
+      "test/test-encrypted-dns.sh",
+      "test/test-exit-cache.sh",
+      "test/test-finalmask-check.sh",
+      "test/test-game-routing.sh",
+      "test/test-gt-uci-permissions.sh",
+      "test/test-health.sh",
+      "test/test-ikev2.sh",
+      "test/test-inuse.sh",
+      "test/test-killswitch-iptables.sh",
+      "test/test-l2tp.sh",
+      "test/test-led.sh",
+      "test/test-legacy-consent.sh",
+      "test/test-lkg.sh",
+      "test/test-lx-options.sh",
+      "test/test-native-bootstrap.sh",
+      "test/test-nodes-reload.sh",
+      "test/test-openconnect.sh",
+      "test/test-openvpn-live.sh",
+      "test/test-openvpn-test.sh",
+      "test/test-package-install.sh",
+      "test/test-package-publish.sh",
+      "test/test-package.sh",
+      "test/test-patterniha.sh",
+      "test/test-probe-coreless.sh",
+      "test/test-probe.sh",
+      "test/test-profile-dns.sh",
+      "test/test-profile-dnsgate.sh",
+      "test/test-profile-events.sh",
+      "test/test-profile-health.sh",
+      "test/test-profile-ipv6.sh",
+      "test/test-profile-lock.sh",
+      "test/test-profile-monitor.sh",
+      "test/test-profile-nodes.sh",
+      "test/test-profile-numbers.sh",
+      "test/test-profile-pipes.sh",
+      "test/test-profile-ports.sh",
+      "test/test-profile-routes.sh",
+      "test/test-profile-settings.sh",
+      "test/test-profile-start.sh",
+      "test/test-profile-weighted.sh",
+      "test/test-profiles.sh",
+      "test/test-release-key-tool.sh",
+      "test/test-rig-isolation.sh",
+      "test/test-routing-settings.sh",
+      "test/test-rules.sh",
+      "test/test-schedule.sh",
+      "test/test-sources.sh",
+      "test/test-start-cancel.sh",
+      "test/test-stats.sh",
+      "test/test-transport.sh",
+      "test/test-tunnel-connect.sh",
+      "test/test-tunnel-endpoints.sh",
+      "test/test-update-http.sh",
+      "test/test-update-reach.sh",
+      "test/test-versions.sh",
+      "test/test-wan-isp.sh",
+      "test/test-xray-merge-mask.sh",
+      "test/tunnel.test.mjs",
+      "test/workflow-integration.test.mjs"
     ],
     "workflows": [
       ".github/workflows/codeql.yml",
@@ -3396,7 +4408,9 @@
       ".github/workflows/fuzz.yml",
       ".github/workflows/go-checks.yml",
       ".github/workflows/gt-rotate-dispatch.yml",
+      ".github/workflows/openwrt-qemu-smoke.yml",
       ".github/workflows/release.yml",
+      ".github/workflows/rust-brain.yml",
       ".github/workflows/scorecard.yml",
       ".github/workflows/security.yml",
       ".github/workflows/test-github-tunnel-runner.yml",

@@ -35,3 +35,8 @@ test/test-config.sh:generic-api-key:245
 test/test-config.sh:generic-api-key:490
 test/test-config.sh:generic-api-key:517
 test/test-config.sh:generic-api-key:921
+
+# Same reviewed public Psiphon constants after the runner moved from contrib/ to agent/.
+agent/exits.mjs:generic-api-key:46
+agent/exits.mjs:generic-api-key:47
+agent/exits.mjs:generic-api-key:48

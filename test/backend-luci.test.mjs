@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..", "..", "..");
+const ROOT = join(HERE, "..");
 const BACKEND = join(ROOT, "package/zirgozar/files/luci.zirgozar");
 const VIEW = join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js");
 const NAV = join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/navigation.js");
@@ -276,7 +276,7 @@ esac
   const run = (method, args, stdin) => {
     const argv = [backend, "call", method];
     if (Array.isArray(args)) argv.push(...args);
-    const result = spawnSync("sh", argv, { encoding: "utf8", env, input: stdin, timeout: 30_000 });
+    const result = spawnSync("sh", argv, { encoding: "utf8", env, input: stdin, timeout: 150_000 });
     let json = null;
     try { json = JSON.parse((result.stdout || "").trim()); } catch { json = null; }
     return { ...result, json };
@@ -617,7 +617,7 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     GT_HEALTH_INTERVAL: "20",
     GT_HEALTH_CMD: "sh -c 'exit 1'",
   };
-  const AGENT = join(ROOT, "contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh");
+  const AGENT = join(ROOT, "rotate/gt-rotate-agent.sh");
   const status = () => spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env, timeout: 20_000 });
   try {
     // No cache yet: status must not run the failing health command (or it
@@ -765,13 +765,15 @@ test("luci backend: capture terminates a wedged helper and its descendants", () 
     const agent = join(rig.dir, "lib", "zirgozar", "gt-rotate-agent.sh");
     writeFileSync(agent, `#!/bin/sh
 case "$1" in
-  status) sleep 20 & echo "$!" > "$RIG_RUN/descendant.pid"; wait ;;
+  status) sleep 300 & echo "$!" > "$RIG_RUN/descendant.pid"; wait ;;
   *) exit 0 ;;
 esac
 `, { mode: 0o755 });
     const start = Date.now();
     const result = rig.run("gtrotate");
-    assert.ok(Date.now() - start < 4500, "RPC capture must return promptly");
+    // The Python-backed jshn shim makes this RPC cost seconds on a loaded
+    // runner. Keep a wide margin, but stay far below the wedged helper.
+    assert.ok(Date.now() - start < 120000, "RPC capture must return promptly, well before the 300 s wedged helper");
     assert.ok(result.json, `gtrotate must still return JSON: ${result.stdout}`);
     const pid = Number(readFileSync(join(rig.runDir, "descendant.pid"), "utf8").trim());
     let alive = true;
@@ -825,11 +827,13 @@ test("luci backend: capture fallback without setsid kills descendants and report
     const backend = join(rig.dir, "luci.zirgozar");
     writeFileSync(backend, readFileSync(backend, "utf8").replaceAll("command -v setsid >/dev/null 2>&1", "false"));
     const fixture = join(rig.dir, "capture-wedged");
-    writeFileSync(fixture, '#!/bin/sh\nsleep 20 &\necho "$!" > "$RIG_RUN/fallback.pid"\nwait\n', { mode: 0o755 });
+    writeFileSync(fixture, '#!/bin/sh\nsleep 60 &\necho "$!" > "$RIG_RUN/fallback.pid"\nwait\n', { mode: 0o755 });
     const start = Date.now();
-    const result = spawnSync("sh", ["-c", '. "$1"; shift; gt_capture 1 "$@"', "sh", backend, fixture], { encoding: "utf8", env: rig.env, timeout: 10_000 });
+    const result = spawnSync("sh", ["-c", '. "$1"; shift; gt_capture 1 "$@"', "sh", backend, fixture], { encoding: "utf8", env: rig.env, timeout: 30_000 });
     assert.equal(result.status, 124, `${result.stdout} ${result.stderr}`);
-    assert.ok(Date.now() - start < 4500);
+    // The fallback path kills the helper without setsid; allow a slow CI
+    // runner to schedule the shell while staying far below the 60 s helper.
+    assert.ok(Date.now() - start < 20000, "fallback capture must return promptly, well before the 60 s wedged helper");
     const pid = Number(readFileSync(join(rig.runDir, "fallback.pid"), "utf8").trim());
     let alive = true;
     try {

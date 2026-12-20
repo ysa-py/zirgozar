@@ -47,7 +47,7 @@ def generate(ref=None):
     backend = "package/zirgozar/files/luci.zirgozar"
     clients = "package/zirgozar/files/luci.zirgozar_clients"
     config = "package/zirgozar/files/zirgozar.config"
-    rotation = "contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config"
+    rotation = "rotate/zirgozar_gt_rotate.config"
     ui = "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar"
     menu = "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json"
     def uci_sections(path):
@@ -75,7 +75,12 @@ def generate(ref=None):
             "luci_views": sorted(p for p in files if p.startswith(ui + "/") and p.endswith(".js")),
             "luci_routes": sorted(json.loads(read(menu, ref)).keys()),
             "package_executables": sorted(p for p in files if p.startswith("package/zirgozar/files/zgz-")),
-            "tunnel_scripts": sorted(p for p in files if p.startswith("contrib/github-tunnel-proxy/") and p.endswith((".sh", ".mjs"))),
+            "tunnel_scripts": sorted(
+                p
+                for p in files
+                if p.startswith(("agent/", "rotate/", "test/"))
+                and p.endswith((".sh", ".mjs"))
+            ),
             "workflows": sorted(p for p in files if p.startswith(".github/workflows/") and p.endswith(".yml")),
         },
     }
@@ -87,8 +92,7 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     target = ROOT / "compat/feature-inventory.json"
-    baseline_commit = json.loads(target.read_text())["baseline_commit"] if target.exists() else None
-    generated = generate(baseline_commit if args.write and baseline_commit else None)
+    generated = generate(None)
     if args.write:
         target.write_text(json.dumps(generated, indent=2, ensure_ascii=False) + "\n")
     if args.check:

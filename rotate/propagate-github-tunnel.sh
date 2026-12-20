@@ -23,7 +23,7 @@
 #
 # Per account it verifies the token with `gh api user`, creates the private
 # repository when missing, pushes .github/workflows/gt-rotate-dispatch.yml and
-# contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs, and stores
+# rotate/gh-account-rotator.mjs, and stores
 # GT_TOKENS_JSON as a repository secret containing only that account's token.
 # The secret is keyed by the pool label that was verified for that repository:
 # the label is passed through explicitly and is never looked up by token value.
@@ -39,7 +39,7 @@
 # fallback. gh reads the secret from stdin.
 set -u
 
-SOURCE_DIR="$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd || true)"
+SOURCE_DIR="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd || true)"
 REPO_NAME="gh-tunnel"
 VISIBILITY="--private"
 SHARE_POOL=0
@@ -184,7 +184,7 @@ fi
 
 WF_SRC="$SOURCE_DIR/.github/workflows/gt-rotate-dispatch.yml"
 [ -r "$WF_SRC" ] || WF_SRC="$SOURCE_DIR/public/github/gt-rotate-dispatch.yml"
-JS_SRC="$SOURCE_DIR/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+JS_SRC="$SOURCE_DIR/rotate/gh-account-rotator.mjs"
 [ -r "$JS_SRC" ] || JS_SRC="$SOURCE_DIR/public/scripts/gh-account-rotator.mjs"
 
 for required in "$WF_SRC" "$JS_SRC"; do
@@ -321,9 +321,7 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	for _p_candidate in \
 		"$_p_dir/.github" \
 		"$_p_dir/.github/workflows" \
-		"$_p_dir/contrib" \
-		"$_p_dir/contrib/github-tunnel-proxy" \
-		"$_p_dir/contrib/github-tunnel-proxy/rotate"; do
+		"$_p_dir/rotate"; do
 		if [ -L "$_p_candidate" ] || { [ -e "$_p_candidate" ] && [ ! -d "$_p_candidate" ]; }; then
 			printf 'push_files: refusing unsafe managed-file directory %s\n' "$_p_candidate" >&2
 			return 1
@@ -332,13 +330,13 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	done
 
 	_p_workflow="$_p_dir/.github/workflows/gt-rotate-dispatch.yml"
-	_p_helper="$_p_dir/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+	_p_helper="$_p_dir/rotate/gh-account-rotator.mjs"
 	install_managed_file "$WF_SRC" "$_p_workflow" || return 1
 	install_managed_file "$JS_SRC" "$_p_helper" || return 1
 
 	(
 		cd "$_p_dir"
-		git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs
+		git add .github/workflows/gt-rotate-dispatch.yml rotate/gh-account-rotator.mjs
 		if git diff --cached --quiet; then
 			printf '  = %s/%s already up to date\n' "$_p_owner" "$_p_repo"
 			exit 0
