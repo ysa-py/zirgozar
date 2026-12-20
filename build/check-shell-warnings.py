@@ -132,6 +132,11 @@ def scan(base, output, target_busybox=False, binary="shellcheck"):
         if not path.is_file() or path.is_symlink():
             continue
         source = path.read_bytes()
+        # OpenWrt package scripts target BusyBox ash and are checked by the
+        # dedicated BusyBox profile below. Do not mix ash-only syntax into
+        # the generic POSIX/Bash portability inventory.
+        if not target_busybox and target_shell_type(name, source) == "busybox":
+            continue
         shell = select_shell(name, source)
         if not shell:
             continue
