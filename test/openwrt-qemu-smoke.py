@@ -390,7 +390,7 @@ def main() -> int:
                 "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
                 "nslookup downloads.openwrt.org 10.0.2.3 >/dev/null 2>&1; "
                 f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
-                "wget -4 -Y on -T 25 -S -O /dev/null https://downloads.openwrt.org/",
+                "wget -4 -Y on -T 25 -O /dev/null https://downloads.openwrt.org/",
                 timeout=45,
             )
         except RuntimeError as network_error:
