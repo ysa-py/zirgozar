@@ -71,17 +71,17 @@ return view.extend({
 						fetch(L.env.base_url + '/zirgozar/logfa.js' + v, { cache: 'reload' })
 							.then(function() { location.reload(); }).catch(function() {});
 					}
-				} catch (e) {}
+				} catch (_e) {}
 				return t;
 			}
-			try { return logfa[fn](t); } catch (e) { return t; }
+			try { return logfa[fn](t); } catch (_e) { return t; }
 		}
 
 		function draw(d) {
 			d = d || {};
 			var text = String(said('text', d.text) || '').replace(
 				/^((?:.*?: )?)(Core installation failed for .+)$/gm,
-				function(line, prefix, message) { return prefix + _(message); });
+				function(_line, prefix, message) { return prefix + _(message); });
 			fill(runtime, text, _('Nothing has been logged yet.'));
 			fill(core, said('core', d.core), uci.get('zirgozar', 'config', 'log_node') === '0'
 				? _('The node log is switched off in Settings → Log.')
