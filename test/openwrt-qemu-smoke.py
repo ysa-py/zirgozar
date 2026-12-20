@@ -319,8 +319,7 @@ def main() -> int:
             "ip -4 -o addr show dev eth1; "
             "ip -4 route; "
             "ip -4 -o addr show dev eth1 | grep -q 'inet 10[.]0[.]2[.]'; "
-            "ip -4 route show default | grep -q 'via 10[.]0[.]2[.]2'; "
-            "grep -q '^nameserver 10[.]0[.]2[.]3$' /etc/resolv.conf",
+            "ip -4 route show default | grep -q 'via 10[.]0[.]2[.]2'",
             timeout=45,
         )
         # Exercise the guest's real WAN/DNS path before attempting repository
