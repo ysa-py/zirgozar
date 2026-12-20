@@ -641,6 +641,106 @@ def main() -> int:
             f"GitHub Tunnel view is served ({len(static_body)} bytes)"
         )
 
+        # A LuCI app package is not the LuCI framework. Install the official
+        # meta-package in the disposable guest so the dispatcher, modules and
+        # menu stack are exercised as they would be on a real LuCI router.
+        if args.format == "apk":
+            guest_command(
+                child,
+                f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
+                "apk --timeout 120 add luci uhttpd uhttpd-mod-ubus",
+                timeout=300,
+            )
+            guest_command(
+                child,
+                "apk info -e luci && apk info -e luci-base && "
+                "apk info -e uhttpd && apk info -e uhttpd-mod-ubus",
+                timeout=30,
+            )
+        else:
+            guest_command(
+                child,
+                f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
+                "opkg install luci uhttpd uhttpd-mod-ubus",
+                timeout=360,
+            )
+            guest_command(
+                child,
+                "opkg list-installed | grep -q '^luci - ' && "
+                "opkg list-installed | grep -q '^luci-base - ' && "
+                "opkg list-installed | grep -q '^uhttpd - ' && "
+                "opkg list-installed | grep -q '^uhttpd-mod-ubus - '",
+                timeout=30,
+            )
+        log("Official LuCI meta-package, LuCI base, uhttpd and ubus HTTP module installed")
+
+        guest_command(
+            child,
+            "set -e; "
+            "uci -q delete uhttpd.main.listen_http >/dev/null 2>&1 || true; "
+            "uci add_list uhttpd.main.listen_http='0.0.0.0:80'; "
+            "uci commit uhttpd; "
+            "/etc/init.d/rpcd enable; "
+            "/etc/init.d/uhttpd enable; "
+            "/etc/init.d/rpcd restart; "
+            "/etc/init.d/uhttpd restart; "
+            "sleep 3",
+            timeout=60,
+        )
+
+        luci_home = wait_for_http(
+            f"http://127.0.0.1:{http_port}/cgi-bin/luci",
+            allow_access_denied=True,
+        )
+        if not luci_home or not re.search(rb"luci|login", luci_home, re.I):
+            raise RuntimeError("LuCI CGI endpoint did not return its landing/login document")
+        service_page = wait_for_http(
+            f"http://127.0.0.1:{http_port}/cgi-bin/luci/admin/services/zirgozar/settings",
+            allow_access_denied=True,
+        )
+        if not service_page:
+            raise RuntimeError("Zirgozar LuCI service route returned an empty response")
+
+        view_sizes = {}
+        for view in ("settings", "profiles", "nodes", "github_tunnel"):
+            path = f"/luci-static/resources/view/zirgozar/{view}.js"
+            body = wait_for_http(f"http://127.0.0.1:{http_port}{path}")
+            if not body:
+                raise RuntimeError(f"LuCI view {view}.js was empty")
+            view_sizes[view] = len(body)
+
+        module_sizes = {}
+        for module in ("navigation.js", "i18n.js", "status.js"):
+            path = f"/luci-static/resources/zirgozar/{module}"
+            body = wait_for_http(f"http://127.0.0.1:{http_port}{path}")
+            if not body:
+                raise RuntimeError(f"LuCI shared module {module} was empty")
+            module_sizes[module] = len(body)
+
+        guest_command(
+            child,
+            "test -s /usr/share/luci/menu.d/luci-app-zirgozar.json && "
+            "test -s /usr/share/rpcd/acl.d/luci-app-zirgozar.json && "
+            "grep -q 'admin/services/zirgozar' /usr/share/luci/menu.d/luci-app-zirgozar.json",
+            timeout=30,
+        )
+        rpc_after_web = guest_command(
+            child,
+            "set -e; "
+            "ubus list | grep -Fx 'luci.zirgozar'; "
+            "health=\"$(ubus call luci.zirgozar health '{}')\"; "
+            "printf '%s\\n' \"$health\"; "
+            "printf '%s\\n' \"$health\" | grep -Eq '\\"ok\\"[[:space:]]*:[[:space:]]*true'; "
+            "printf '%s\\n' \"$health\" | grep -Eq '\\"version\\"[[:space:]]*:'",
+            timeout=30,
+        )
+        if '"ok"' not in rpc_after_web or '"version"' not in rpc_after_web:
+            raise RuntimeError("Zirgozar RPC health failed after LuCI web services started")
+        log(
+            "Full LuCI HTTP acceptance passed: CGI landing page, service route, "
+            f"{len(view_sizes)} Zirgozar views and {len(module_sizes)} shared modules"
+        )
+
         summary = {
             "status": "PASS",
             "release": args.release,
@@ -651,6 +751,12 @@ def main() -> int:
             "zirgozar_installed": True,
             "luci_compat_package_installed": True,
             "luci_static_view_http": 200,
+            "luci_meta_package_installed": True,
+            "luci_cgi_http": "responded",
+            "luci_service_route_http": "responded",
+            "luci_views_http": view_sizes,
+            "luci_shared_modules_http": module_sizes,
+            "luci_rpc_health_after_web": True,
             "luci_dispatcher_http": "responded",
             "private_server_config_mode": "0600",
             "serial_log": str(qemu_log_path),
