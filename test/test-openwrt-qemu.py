@@ -152,6 +152,13 @@ check("ls -l /etc/config/zirgozar_server | cut -c 2-10" in smoke_source and
       "timeout=30" in smoke_source and
       "test -x /usr/libexec/rpcd/luci.zirgozar" in smoke_source,
       "short BusyBox-safe guest commands verify the package payload and private config mode without stat")
+check("apk --timeout 120 add luci uhttpd uhttpd-mod-ubus" in smoke_source and
+      "opkg install luci uhttpd uhttpd-mod-ubus" in smoke_source,
+      "the guest installs the official LuCI framework on both package-manager paths")
+check("/cgi-bin/luci/admin/services/zirgozar/settings" in smoke_source and
+      '("settings", "profiles", "nodes", "github_tunnel")' in smoke_source and
+      '("navigation.js", "i18n.js", "status.js")' in smoke_source,
+      "the running LuCI dispatcher, Zirgozar service route, all principal views and shared modules are requested over HTTP")
 check("ubus call luci.zirgozar health '{}'" in smoke_source and
       "luci.zirgozar" in smoke_source and
       "/luci-static/resources/view/zirgozar/github_tunnel.js" in smoke_source,
