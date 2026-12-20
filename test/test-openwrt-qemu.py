@@ -127,12 +127,12 @@ check("nslookup downloads.openwrt.org 10.0.2.3" in smoke_source and
       "proxy.shutdown()" in smoke_source and
       "proxy.server_close()" in smoke_source,
       "the guest performs a real DNS lookup and the temporary proxy is always closed")
-check("apk --timeout 20 --progress=false update" in smoke_source and
+check("apk --timeout 20 update" in smoke_source and
       'for attempt in 1 2 3; do' in smoke_source and
       "exit 1; fi" in smoke_source and
       "timeout=120" in smoke_source,
       "APK feed refresh uses bounded idle time, retries transient failures and fails closed")
-check("apk --timeout 30 --progress=false add" in smoke_source and
+check("apk --timeout 30 add" in smoke_source and
       "opkg update" in smoke_source and
       "for attempt in 1 2 3; do" in smoke_source,
       "both native package managers exercise bounded/retried installation preparation")
