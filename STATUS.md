@@ -200,3 +200,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 
 - The first CI-004 test implementation used over-escaped raw-regex patterns for YAML newlines and whitespace. The error was caught by source review before treating any run as passing.
 - Corrected the parser patterns to match actual newline/whitespace characters while retaining the exact trigger contract checks. The current head's CI run will be the first authoritative execution of this revised guard.
+
+## 2026-12-20 milestone — WARN-001 targeted AWK issues fixed
+
+- Refactored the parser query lookup into a two-argument default wrapper (`qs`) and an explicit three-argument `qs_mode`; every form-decoding call now passes its mode explicitly. Normal query calls no longer read a missing optional AWK argument.
+- Added an empty-string fast return to `jraw` before calling `substr`.
+- Extended `build/check-native-languages.py` so the same existing native-language CI step fails if either exact gawk diagnostic reappears. The rest of `gawk --lint` remains visible and unsuppressed.
+- Validation still pending on the exact new PR head. WARN-002 (intentional local-parameter shadow diagnostics) and WARN-003 (unset optional command-line mode flags) remain explicitly classified in `AUDIT.md`; they have not been claimed fixed.
