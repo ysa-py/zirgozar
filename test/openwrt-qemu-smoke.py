@@ -327,7 +327,8 @@ def main() -> int:
         try:
             guest_command(
                 child,
-                "wget -T 25 -q -O /dev/null https://downloads.openwrt.org/",
+                "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
+                "wget -4 -T 25 -q -O /dev/null https://downloads.openwrt.org/",
                 timeout=45,
             )
         except RuntimeError as network_error:
