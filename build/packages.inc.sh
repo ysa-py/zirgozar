@@ -60,7 +60,8 @@ ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig 
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() (
-	root="$1" arch="$2" expected have
+	root="$1"
+	arch="$2"
 	expected="$(sh "$root/build/xray-version.sh")" || return 1
 	have="$(cat "$root/prebuilt/$arch/xray-version.txt" 2>/dev/null)" || have=''
 	if [ ! -s "$root/prebuilt/$arch/xray" ] || [ "$have" != "$expected" ]; then
