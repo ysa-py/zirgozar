@@ -30,7 +30,7 @@ var _ = i18n.tr;
 function decodeName(s) {
 	s = String(s || '');
 	if (!s) return '';
-	try { s = decodeURIComponent(s.replace(/\+/g, ' ')); } catch (e) { /* raw already */ }
+	try { s = decodeURIComponent(s.replace(/\+/g, ' ')); } catch (_e) { /* raw already */ }
 	s = s.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
 	return s;
 }
@@ -48,7 +48,7 @@ function vmessName(link) {
 		for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
 		var o = JSON.parse(new TextDecoder('utf-8').decode(bytes));
 		return decodeName(o.ps || o.remarks || '');
-	} catch (e) {
+	} catch (_e) {
 		return '';
 	}
 }
@@ -136,7 +136,7 @@ async function readProfileFile(buffer, name) {
   if (bytes.length > limit) throw new Error(_('TOML file is too large.'));
   var parser = await L.require('zirgozar.toml'), parsed;
   try { parsed = parser.parse(plain,{maxDepth:64}); }
-  catch (error) { throw new Error(_('Invalid TOML file.')); }
+  catch (_error) { throw new Error(_('Invalid TOML file.')); }
   if (!['outbounds','endpoints','proxies','nodes','links'].some(function(key) { return Array.isArray(parsed[key]); }) &&
       typeof parsed.type !== 'string' && typeof parsed.protocol !== 'string')
    throw new Error(_('This TOML file does not contain supported server definitions.'));
@@ -174,7 +174,7 @@ async function readProfileFile(buffer, name) {
   } while (value & 128);
   requireBytes(size);
   var text;
-  try { text = decoder.decode(data.subarray(pos,pos + size)); } catch (error) { throw new Error(_('Invalid BPF profile.')); }
+  try { text = decoder.decode(data.subarray(pos,pos + size)); } catch (_error) { throw new Error(_('Invalid BPF profile.')); }
   pos += size; return text;
  }
  string();
@@ -189,7 +189,7 @@ async function readProfileFile(buffer, name) {
  }
  if (pos !== length) throw new Error(_('Invalid BPF profile.'));
  var config;
- try { config = JSON.parse(text); } catch (error) { throw new Error(_('Invalid BPF profile.')); }
+ try { config = JSON.parse(text); } catch (_error) { throw new Error(_('Invalid BPF profile.')); }
  if (!config || Array.isArray(config) || (!Array.isArray(config.outbounds) && !Array.isArray(config.endpoints)))
   throw new Error(_('Invalid BPF profile.'));
  var bpfRepaired = normalizeSingboxProfile(config);
@@ -200,7 +200,7 @@ function validateProfileInput(value) {
  if (!value) return true;
  if (/^\s*[\[{]/.test(value) && !/^\s*\[(interface|peer)\]/im.test(value)) {
   try { var config = JSON.parse(value); return config && typeof config === 'object' ? true : _('Must be JSON text!'); }
-  catch (error) { return _('Must be JSON text!'); }
+  catch (_error) { return _('Must be JSON text!'); }
  }
  if (/^\s*[A-Za-z_][A-Za-z0-9_.-]*:[ \t]/m.test(value)) return true;
  if (/:\/\//.test(value) || /^\s*\[(interface|peer)\]/im.test(value) || /^\s*(client\s*$|remote\s+\S+|<ca>)/im.test(value)) return true;
@@ -271,7 +271,7 @@ function withBrowse(o, hint, options) {
 
 function validateXdrive(value) {
 	var config;
-	try { config = JSON.parse(value); } catch (e) { return _('Must be JSON text!'); }
+	try { config = JSON.parse(value); } catch (_e) { return _('Must be JSON text!'); }
 	function object(v) { return v != null && typeof v === 'object' && !Array.isArray(v); }
 	if (!object(config)) return _('Must be a JSON object.');
 	if (typeof config.remoteFolder !== 'string' || !config.remoteFolder.trim())
@@ -287,7 +287,7 @@ function validateXdrive(value) {
 	if (config.service === 's3') {
 		var s3 = config.s3, endpoint;
 		if (!object(s3)) return _('XDRIVE S3 needs an s3 object.');
-		try { endpoint = new URL(s3.endpoint); } catch (e) { return _('S3 endpoint must be an HTTP or HTTPS URL without credentials, query or fragment.'); }
+		try { endpoint = new URL(s3.endpoint); } catch (_e) { return _('S3 endpoint must be an HTTP or HTTPS URL without credentials, query or fragment.'); }
 		if (typeof s3.endpoint !== 'string' || !/^https?:\/\//.test(s3.endpoint) || !/^https?:$/.test(endpoint.protocol) ||
 			!endpoint.hostname || endpoint.username || endpoint.password || /[?#]/.test(s3.endpoint))
 			return _('S3 endpoint must be an HTTP or HTTPS URL without credentials, query or fragment.');
