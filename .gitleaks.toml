@@ -1521,9 +1521,10 @@ regexes = [
 ]
 
 [[rules.allowlists]]
-description = "Reviewed non-secret fixtures in agent/exits.mjs (including historical contrib path): only when the file path matches AND the secret is exactly one of the 3 reviewed values"
+description = "Reviewed non-secret fixtures in agent/exits.mjs (root and historical contrib path): only when the file path matches AND the secret is exactly one of the 3 reviewed values"
 condition = "AND"
 paths = [
+    '''(^|/)agent/exits\.mjs$''',
     '''(^|/)contrib/github\-tunnel\-proxy/agent/exits\.mjs$''',
 ]
 regexTarget = "secret"

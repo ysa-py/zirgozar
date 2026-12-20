@@ -90,6 +90,12 @@ test('Gitleaks tree-scan allowlist is limited to reviewed public keys and synthe
   for (const fingerprint of expected) assert.ok(ignores.includes(fingerprint), `missing exact reviewed finding: ${fingerprint}`);
 });
 
+test('Gitleaks config allowlists the reviewed public Psiphon constants at both runner paths', () => {
+  const config = fs.readFileSync(path.join(repositoryRoot, '.gitleaks.toml'), 'utf8');
+  assert.ok(config.includes("(^|/)contrib/github\\-tunnel\\-proxy/agent/exits\\.mjs$"), 'historical contrib runner path must stay allowlisted');
+  assert.ok(config.includes("(^|/)agent/exits\\.mjs$"), 'root agent runner path must be allowlisted so history scans stay clean');
+});
+
 test('security workflow scans both commit history and the checked-out merge result', () => {
   const workflow = fs.readFileSync(path.join(repositoryRoot, '.github', 'workflows', 'security.yml'), 'utf8');
   assert.match(workflow, /opts=.*--no-merges/);
