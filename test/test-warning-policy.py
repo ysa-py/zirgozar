@@ -19,6 +19,8 @@ assert policy.shell_type("example.sh", b"# comment\n") == "sh"
 assert policy.shell_type("example", b"#!/usr/bin/awk -f\n") is None
 runtime = "package/zirgozar/files/"
 assert policy.target_shell_type(runtime + "zgz-test", b"#!/bin/sh\n") == "busybox"
+assert policy.shell_type(runtime + "zgz-common.sh", b"#!/bin/sh\n") is None
+assert policy.target_shell_type(runtime + "zgz-common.sh", b"#!/bin/sh\n") == "busybox"
 assert policy.target_shell_type(runtime + "zirgozar.init", b"#!/bin/sh /etc/rc.common\n") == "busybox"
 assert policy.target_shell_type(runtime + "zgz-parse", b"#!/usr/bin/awk -f\n") is None
 assert policy.target_shell_type(runtime + "helper", b"#!/usr/bin/env bash\n") is None

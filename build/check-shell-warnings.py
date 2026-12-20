@@ -17,6 +17,10 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 def shell_type(name, source):
+    # The shipped package scripts run under BusyBox ash and are checked by
+    # the dedicated target-shell profile below, not misclassified as POSIX.
+    if name.startswith("package/zirgozar/files/"):
+        return None
     first = source.split(b"\n", 1)[0].decode("utf-8", errors="replace")
     if first.startswith("#!"):
         if first.endswith(("/sh", "/ash", "env sh", "env ash")):
@@ -30,7 +34,8 @@ def target_shell_type(name, source):
     if not name.startswith("package/zirgozar/files/"):
         return None
     first = source.split(b"\n", 1)[0].decode("utf-8", errors="replace")
-    if first == "#!/bin/sh /etc/rc.common" or shell_type(name, source) == "sh":
+    if (first == "#!/bin/sh /etc/rc.common" or
+            first.endswith(("/sh", "/ash", "env sh", "env ash")) or name.endswith(".sh")):
         return "busybox"
     return None
 
