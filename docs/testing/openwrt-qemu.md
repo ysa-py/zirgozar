@@ -80,6 +80,7 @@ with production secrets or merged automatically.
   modelling, and testing on representative physical hardware.
 
 A green result means the tested release image booted and the tested package
-format installed, automatically bootstrapped `dnsmasq-full`, returned a live
-Zirgozar rpcd health response, and served LuCI assets in that isolated guest. It must not be
+format installed, automatically bootstrapped `dnsmasq-full`, installed the
+official LuCI framework, served the main views/modules and Zirgozar route over
+HTTP, and returned a live rpcd health response in that isolated guest. It must not be
 described as physical-router acceptance or complete production certification.
