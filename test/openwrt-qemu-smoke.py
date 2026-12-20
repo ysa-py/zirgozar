@@ -447,7 +447,7 @@ def main() -> int:
             "health=\"$(ubus call luci.zirgozar health '{}')\"; "
             "printf '%s\\n' \"$health\"; "
             "printf '%s\\n' \"$health\" | grep -Eq '\"ok\"[[:space:]]*:[[:space:]]*true'; "
-            "printf '%s\\n' \"$health\" | grep -Eq '\"version\"[[:space:]]*:'"
+            "printf '%s\\n' \"$health\" | grep -Eq '\"version\"[[:space:]]*:'",
             timeout=30,
         )
         if '"ok"' not in rpc_health or '"version"' not in rpc_health:
