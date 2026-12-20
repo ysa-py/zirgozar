@@ -103,10 +103,17 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
               '--no-scripts', '--no-network']
     command(*prefix, '--initdb', 'add', dependency, old_package('zirgozar', 'apk'),
             old_package('luci-app-zirgozar', 'apk'))
-    assert (work / 'apk-root' / 'etc/init.d/zirgozar-deps').is_file(), 'APK omits the automatic dependency bootstrap'
+    # The legacy fixture predates the new dependency bootstrap.
+    assert not (work / 'apk-root' / 'etc/init.d/zirgozar-deps').exists(), (
+        'legacy APK fixture unexpectedly contains the current dependency bootstrap'
+    )
     config = work / 'apk-root/etc/config/zirgozar'
     config.write_text('user settings preserved\n')
     command(*prefix, 'add', '--upgrade', main_apk)
+    deps_service = work / 'apk-root' / 'etc/init.d/zirgozar-deps'
+    assert deps_service.is_file() and deps_service.stat().st_mode & 0o111, (
+        'upgraded APK does not install an executable automatic dependency bootstrap'
+    )
     assert (work / 'apk-root' / ui).read_bytes() == (ROOT / 'package/luci-app-zirgozar/root' / ui).read_bytes()
     command(*prefix, 'add', '--upgrade', compat_apk)
     assert config.read_text() == 'user settings preserved\n'

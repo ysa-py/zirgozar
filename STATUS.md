@@ -322,3 +322,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Root cause: the test installs an intentionally old fixture containing only the old config, then checks for the new dependency init before installing/upgrading the new `main_apk`. The package staging builder `stage_zgz` and Makefile already include the bootstrap; the IPK archive acceptance assertion also checks it.
 - Finding CI-010 is recorded before modifying the test. Planned correction: assert the init script only after the actual main APK upgrade, require executable mode, and keep the old fixture minimal.
 - Release remains **NOT_PRODUCTION_READY** until the corrected matrix and both QEMU installs pass.
+
+- CI-010 test correction: the legacy APK fixture is explicitly required not to contain the r3 bootstrap. The test verifies `zirgozar-deps` only after upgrading to the real current APK, and requires the installed service to be executable. The IPK archive payload assertion remains unchanged. This tests old-to-current migration at the correct state boundary rather than weakening the requirement.
