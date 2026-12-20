@@ -13,8 +13,8 @@ function E(tag, attrs, children) {
  elements.push(node); return node;
 }
 const open = new Function('E', '_', 'ui', 'pui', 'callAction', 'location', 'window', source.slice(start, end) + '\nreturn addViaLinks;')(
- E, x => x, {showModal:(title, body) => {modal=body;}, hideModal(){}, createHandlerFn:(_, fn) => fn},
- {note:(_,text,kind) => notices.push({text,kind}), listOf:()=>[]},
+ E, x => x, {showModal:(_title, body) => {modal=body;}, hideModal(){}, createHandlerFn:(__, fn) => fn},
+ {note:(__,text,kind) => notices.push({text,kind}), listOf:()=>[]},
  async (name,arg) => {calls.push({name,arg});return reply;}, {reload() {}}, {setTimeout() {}}
 );
 (async () => {
