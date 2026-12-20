@@ -23,6 +23,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 try:
@@ -122,14 +123,78 @@ class AssetHandler(http.server.BaseHTTPRequestHandler):
 
 
 class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
-    """Forward HTTPS CONNECT requests through the GitHub-hosted runner."""
+    """Relay OpenWrt HTTPS with CONNECT or absolute-form GET."""
+
+    protocol_version = "HTTP/1.1"
+
+    @staticmethod
+    def _allowed_host(host: str) -> bool:
+        return host.lower() == "downloads.openwrt.org"
+
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        # Older OpenWrt BusyBox wget uses absolute-form GET through http_proxy
+        # instead of CONNECT for HTTPS URLs.
+        target = urllib.parse.urlsplit(self.path)
+        if not target.scheme:
+            host_header = self.headers.get("Host", "")
+            target = urllib.parse.urlsplit(f"https://{host_header}{self.path}")
+
+        if (
+            target.scheme != "https"
+            or not self._allowed_host(target.hostname or "")
+            or target.port not in (None, 443)
+            or target.username is not None
+            or target.password is not None
+        ):
+            log(f"Guest HTTPS proxy rejected GET target {self.path!r}")
+            self.send_error(403, "Only HTTPS downloads.openwrt.org:443 is allowed")
+            return
+
+        # Do not let an absolute-form request choose a different authority via
+        # a crafted netloc. Only the exact official host is ever fetched.
+        url = urllib.parse.urlunsplit(
+            ("https", "downloads.openwrt.org", target.path or "/", target.query, "")
+        )
+        log(f"Guest HTTPS proxy GET {url}")
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "Zirgozar-OpenWrt-QEMU/1"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as upstream:
+                self.send_response(upstream.status)
+                for header in (
+                    "Content-Type",
+                    "Content-Length",
+                    "Content-Encoding",
+                    "Last-Modified",
+                    "ETag",
+                    "Cache-Control",
+                ):
+                    value = upstream.headers.get(header)
+                    if value is not None:
+                        self.send_header(header, value)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                shutil.copyfileobj(upstream, self.wfile, length=65536)
+                log(
+                    f"Guest HTTPS proxy returned {upstream.status} "
+                    f"for {target.path or '/'}"
+                )
+        except urllib.error.HTTPError as error:
+            log(f"Guest HTTPS proxy upstream HTTP {error.code} for {url}")
+            self.send_error(error.code, "OpenWrt upstream returned an HTTP error")
+        except (OSError, urllib.error.URLError, ValueError) as error:
+            log(f"Guest HTTPS proxy upstream error for {url}: {error}")
+            self.send_error(502, "OpenWrt HTTPS upstream is unavailable")
 
     def do_CONNECT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         host, separator, port = self.path.rpartition(":")
-        if not separator or not host or port != "443":
-            self.send_error(403, "CONNECT only permits HTTPS port 443")
-            return
         host = host.strip("[]")
+        if not separator or not self._allowed_host(host) or port != "443":
+            self.send_error(403, "CONNECT only permits downloads.openwrt.org:443")
+            return
+
         log(f"Guest HTTPS proxy requested CONNECT {host}:443")
         try:
             upstream = socket.create_connection((host, 443), timeout=30)
@@ -157,8 +222,8 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
                     payload = source.recv(65536)
                     if not payload:
                         return
-                    target = upstream if source is client else client
-                    target.sendall(payload)
+                    target_socket = upstream if source is client else client
+                    target_socket.sendall(payload)
         except OSError:
             pass
         finally:
@@ -166,6 +231,7 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
+
 
 
 def guest_command(child: pexpect.spawn, command: str, timeout: int = 90) -> str:

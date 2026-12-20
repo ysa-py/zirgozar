@@ -20,12 +20,14 @@ the router runtime.
 2. The harness configures the second QEMU user-mode NIC (`eth1`) with the
    deterministic SLIRP guest address (`10.0.2.15/24`), gateway (`10.0.2.2`),
    and DNS forwarder (`10.0.2.3`). It verifies the default route, performs a
-   real DNS lookup inside the guest, and fetches the OpenWrt package host over
-   HTTPS through a temporary host-side CONNECT proxy restricted to TCP/443.
-   The guest's own `wget`, `apk`, and `opkg` clients perform the requests;
-   the proxy only relays TLS bytes. This avoids relying on a `wan` UCI section
-   absent from some stock rootfs images and works around runner-level SLIRP
-   egress restrictions without replacing the guest package-manager test.
+   real DNS lookup inside the guest, and tests HTTPS feed access through a
+   temporary host-side relay restricted to `downloads.openwrt.org:443`.
+   Clients using CONNECT get a byte-for-byte TLS tunnel; older BusyBox
+   downloaders using absolute-form GET are relayed through certificate-verified
+   HTTPS on the runner. The relay rejects other hosts and ports. The guest's
+   native `apk` and `opkg` clients still update feeds and install the real
+   packages inside OpenWrt, so signature checks, dependency resolution, and
+   LuCI runtime tests are not mocked.
 3. The built `zirgozar` and `luci-app-zirgozar` packages are copied into the
    guest under their original filenames and installed with the release's native
    package manager. APK archives are passed as relative `./*.apk` file
@@ -53,9 +55,9 @@ checkout does not persist credentials. It does not request repository write,
 Actions write, pull-request write, deployment, or secret permissions. It
 does not use a self-hosted runner, router login, production credentials,
 real VPN profile, or live tunnel. Guest-to-host access is limited to a short-lived HTTP server that serves the
-two packages and, for APK, the temporary public signing key, plus a short-lived
-HTTPS CONNECT relay that only permits outbound TCP port 443. Both listeners
-are shut down when the QEMU test exits.
+two packages and, for APK, the temporary public signing key, plus a short-lived HTTPS relay restricted to `downloads.openwrt.org:443`.
+It supports CONNECT tunnelling and the absolute-form GET used by some BusyBox
+downloaders. Both listeners are shut down when the QEMU test exits.
 
 No model API credential is available to this workflow. It therefore performs
 deterministic build, boot, installation, security-invariant, and UI tests and

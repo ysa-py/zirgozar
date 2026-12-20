@@ -119,11 +119,14 @@ check("ip addr add 10.0.2.15/24 dev eth1" in smoke_source and
       "the guest uses deterministic SLIRP WAN/DNS setup instead of an optional UCI WAN section")
 check("class ConnectProxyHandler" in smoke_source and
       "def do_CONNECT" in smoke_source and
-      'port != "443"' in smoke_source and
-      "https_proxy=" in smoke_source and
-      "http_proxy=" in smoke_source and
-      "uclient-fetch -4 -T 25 -O /dev/null --proxy=" in smoke_source,
-      "external HTTPS uses a temporary host-side CONNECT proxy restricted to TCP/443")
+      "def do_GET" in smoke_source and
+      "def _allowed_host" in smoke_source and
+      'host.lower() == "downloads.openwrt.org"' in smoke_source and
+      "urllib.request.urlopen(request, timeout=60)" in smoke_source and
+      "uclient-fetch -4 -T 25 -O /dev/null --proxy=" in smoke_source and
+      "opkg update" in smoke_source and
+      "apk --timeout 20 update" in smoke_source,
+      "the guest uses a host-TLS or CONNECT relay restricted to official OpenWrt HTTPS feeds")
 check("nslookup downloads.openwrt.org 10.0.2.3" in smoke_source and
       "proxy.shutdown()" in smoke_source and
       "proxy.server_close()" in smoke_source,
