@@ -119,7 +119,8 @@ check("ip addr add 10.0.2.15/24 dev eth1" in smoke_source and
       "the guest uses deterministic SLIRP WAN/DNS setup instead of an optional UCI WAN section")
 check("apk --timeout 20 --progress=false update" in smoke_source and
       'for attempt in 1 2 3; do' in smoke_source and
-      'if [ "$attempt" -eq 3 ]; then exit 1; fi' in smoke_source,
+      "exit 1; fi" in smoke_source and
+      "timeout=120" in smoke_source,
       "APK feed refresh uses bounded idle time, retries transient failures and fails closed")
 check("apk --timeout 30 --progress=false add" in smoke_source and
       "opkg update" in smoke_source and
