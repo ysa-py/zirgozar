@@ -113,3 +113,72 @@ Exact source HEAD: `65ae338f821754dd7f24826b2c0873ac71dee8c9` on `fix/zirgozar-p
 - CI and x86_64 QEMU status are updated; live GitHub App authorization remains BLOCKED, the permitted router traffic data plane is MISSING, real network/leak and physical Gale tests remain NOT_TESTED.
 
 Release decision: **NOT_PRODUCTION_READY**.
+
+
+---
+
+## Live resume checkpoint — 2026-12-20 (PR #23 audit branch)
+
+**Primary PR #23 snapshot:** 6e284f8fc259f5707f620514d5bc2e083f994206 on fix/zirgozar-pr22-production-completion, OPEN / unmerged.
+**Working branch:** feat/zirgozar-pr23-production-audit-20261220; created directly from PR #23 HEAD.
+**Latest working commit:** 4e5f600e3091c73b1dc41c35d776a5cd2101c1d0 — docs(audit): record current PR23 root-cause findings.
+PR #23's branch, PR #21, PR #22 and master have not been modified.
+
+### Live PR and ancestry check
+
+| Comparison | Ahead | Behind | Merge base |
+|---|---:|---:|---|
+| PR #22 HEAD → PR #23 HEAD | 158 | 0 | PR #22 HEAD 287f6abeffbc3828ce2617a9e65dbac4dac91d28 |
+| PR #21 HEAD → PR #23 HEAD | 164 | 30 | master dbe4b51b052d44e7571cf0cecf862f0f5d6af60a |
+| master → PR #23 HEAD | 164 | 0 | master |
+
+PRs #21, #22 and #23 are all OPEN / unmerged. PR #22 ancestry is intact. PR #21 semantic parity is still a separate task; ancestry alone is not feature parity. No merge, close, force-push, branch deletion or direct master change was performed.
+
+### Exact-head PR CI at 6e284f8
+
+All seven workflows returned completed/success for this exact source SHA:
+
+| Workflow | Run | Conclusion |
+|---|---:|---|
+| Build and release packages | [50537650343](https://github.com/ysa-py/zirgozar/actions/runs/50537650343) | SUCCESS |
+| GitHub Tunnel runner tests | [50537650357](https://github.com/ysa-py/zirgozar/actions/runs/50537650357) | SUCCESS |
+| Go helper gates | [50537650280](https://github.com/ysa-py/zirgozar/actions/runs/50537650280) | SUCCESS |
+| Parser fuzzing | [50537650286](https://github.com/ysa-py/zirgozar/actions/runs/50537650286) | SUCCESS |
+| Optional Rust brain gates | [50537650267](https://github.com/ysa-py/zirgozar/actions/runs/50537650267) | SUCCESS |
+| CodeQL | [50537650271](https://github.com/ysa-py/zirgozar/actions/runs/50537650271) | SUCCESS |
+| Test coverage | [50537650274](https://github.com/ysa-py/zirgozar/actions/runs/50537650274) | SUCCESS |
+
+The package run's artifact list does not contain openwrt-test-25.12.6, openwrt-test-24.10.8, or summary.txt. Its current package job list endpoint returns only the first page; I do not attribute an uninspected job ID or guest summary to this run. The last independently recorded System-QEMU PASS is the prior exact source snapshot 65ae338f821754dd7f24826b2c0873ac71dee8c9, run [50531336778](https://github.com/ysa-py/zirgozar/actions/runs/50531336778), x86_64 / OpenWrt 25.12.6 / APK only. It is not a two-version acceptance result.
+
+### Done
+
+- Retrieved live metadata for PR #21/#22/#23 and compared ancestry.
+- Read the required release workflow, QEMU script, audit script, STATUS, TEST-REPORT, production acceptance and release evidence files from the exact PR #23 HEAD.
+- Inspected the Aether mode launcher and its existing pair-order test.
+- Created a non-destructive feat/* branch from exact PR #23 HEAD.
+- Committed the current-head source audit addendum as the branch's first commit. Existing historical AUDIT content was preserved; its physical measurements were not treated as freshly verified.
+
+### In progress
+
+- Refresh the parity matrix and assumptions from live source.
+- Repair CI evidence contract and missing OpenWrt 24.10 opkg coverage.
+- Pin toolchain and external build inputs only where trusted upstream digests can be verified.
+- Remove root-cause error masking and add a prohibited-stub scanner without excluding production paths or weakening existing tests.
+
+### Next
+
+1. Commit PARITY.md and ASSUMPTIONS.md with a current PR ancestry/feature snapshot.
+2. Modify the existing single release workflow (no duplicate workflow) and existing System-QEMU script.
+3. Add signed APK and IPK/opkg test cases plus version-scoped summary.txt artifacts.
+4. Trigger the new branch's CI; capture exact run URLs, artifacts and verbatim summaries.
+5. Continue only on evidence-backed source findings. Keep the data plane NOT DONE until a separately authorized provider permits it.
+
+### Blockers that remain
+
+- **GitHub owner verification:** no App consent, owner-provided App credentials or live provisioning/revocation performed.
+- **Tunnel data plane:** no permitted router-side endpoint adapter, authenticated transport, traffic forwarding or independent TCP/UDP/DNS egress. Do not revive persistent GitHub-hosted user-traffic relays or use account rotation to bypass policy/limits.
+- **Aether mode symptom:** reverse+chain real egress not reproduced; current tests use an argv-recording stand-in. Root cause remains UNCONFIRMED.
+- **Hardware:** no current hashed output from Google WiFi AC-1304 / IPQ4019. HARDWARE-PENDING.
+- **Real network / Iranian DPI:** no packet capture or owner-authorized live network test. NOT RUN.
+
+Release remains NOT_PRODUCTION_READY.
