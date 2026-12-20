@@ -19,7 +19,7 @@ var callServer = rpc.declare({ object: 'luci.zirgozar', method: 'server', expect
 var callAction = rpc.declare({ object: 'luci.zirgozar', method: 'action',
 	params: [ 'name', 'arg' ], expect: { '': {} } });
 
-function keyValid(_section, value) {
+function keyValid(__section, value) {
 	return /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value) &&
 		value !== 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' ||
 		_('Enter a WireGuard key in Base64 format.');

@@ -29,7 +29,7 @@ var callAction = rpc.declare({ object: 'luci.zirgozar', method: 'action',
 
 var PORTS_RE = /^\d+([:-]\d+)?(,\d+([:-]\d+)?)*$/;
 
-function portValidate(section_id, value) {
+function portValidate(_section_id, value) {
 	if (!value || PORTS_RE.test(value.replace(/\s+/g, ''))) return true;
 	return _('The port settings support single ports and ranges. Separate multiple ports with commas (,). Example: 21,80,443,1000:2000.');
 }
@@ -208,10 +208,10 @@ return view.extend({
 		o = s.option(form.DynamicList, 'lx_decoy_outbound', _('QUIC decoy node types'));
 		[ 'masque', 'hysteria2', 'tuic', 'trusttunnel', 'vless', 'vmess', 'trojan', 'wireguard' ].forEach(function(v) { o.value(v); });
 		o.placeholder = 'masque';
-		o.validate = function(section_id, value) { return !value || /^(masque|hysteria2|tuic|trusttunnel|vless|vmess|trojan|wireguard)$/.test(value) || _('Invalid value.'); };
+		o.validate = function(_section_id, value) { return !value || /^(masque|hysteria2|tuic|trusttunnel|vless|vmess|trojan|wireguard)$/.test(value) || _('Invalid value.'); };
 		o = s.option(form.DynamicList, 'lx_decoy_detour', _('QUIC decoy relay types'));
 		o.placeholder = 'vless';
-		o.validate = function(section_id, value) { return !value || (/^[a-z][a-z0-9-]*$/.test(value) && !/^(selector|urltest|chain)$/.test(value)) || _('Invalid value.'); };
+		o.validate = function(_section_id, value) { return !value || (/^[a-z][a-z0-9-]*$/.test(value) && !/^(selector|urltest|chain)$/.test(value)) || _('Invalid value.'); };
 		o = s.option(form.ListValue, 'lx_detour_mode', _('Detour processing'),
 			_('Requires sing-box-lx 1.14.4-lx.37 or newer. Turning this off uses upstream detour behavior.'));
 		o.value('', _('Default')); o.value('on', _('On')); o.value('off', _('Off'));
@@ -226,14 +226,14 @@ return view.extend({
 		[ [ 'lx_masque_idle', 'MASQUE idle timeout' ], [ 'lx_trusttunnel_idle', 'TrustTunnel idle timeout' ] ].forEach(function(item) {
 			o = s.option(form.Value, item[0], _(item[1]), _('Duration such as 30s or 5m. Empty keeps the core default.'));
 			o.placeholder = '5m';
-			o.validate = function(section_id, value) { return !value || /^(0|(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|ms|s|m|h))+)$/.test(value) || _('Invalid value.'); };
+			o.validate = function(_section_id, value) { return !value || /^(0|(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|ms|s|m|h))+)$/.test(value) || _('Invalid value.'); };
 		});
 		o = s.option(form.TextValue, 'singbox_lx_options', _('Advanced sing-box-lx options (JSON)'),
 			_('Root lx object. Fields above override matching JSON settings. Removed awg_masquerade and mobile-only wg idle controls are rejected.'));
 		o.rows = 5; o.monospace = true;
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value) return true;
-			try { var v=JSON.parse(value); if (v && typeof v == 'object' && !Array.isArray(v) && !Object.prototype.hasOwnProperty.call(v,'awg_masquerade') && (!v.wg || Object.keys(v.wg).length == 0)) return true; } catch (e) {}
+			try { var v=JSON.parse(value); if (v && typeof v == 'object' && !Array.isArray(v) && !Object.prototype.hasOwnProperty.call(v,'awg_masquerade') && (!v.wg || Object.keys(v.wg).length == 0)) return true; } catch (_e) {}
 			return _('Enter supported sing-box-lx settings as a JSON object.');
 		};
 
@@ -246,23 +246,23 @@ return view.extend({
 			_('Modify the first HTTP/1.1 request on the direct outbound. Supports rewriteHost, originalHostHeader, setHeaders, overrideHeaders, addHeaders, appendHeaders, removeHeaders, timeoutMs, onTimeout, nonHTTP and noHost. Empty disables it. Requires Xray-patterniha 26.11.12 or newer.') + ' ' + _('Set removeHeaderSpace to true to remove the space after HTTP header names. Requires Xray-patterniha 26.11.20 or newer.'));
 		o.rows = 6; o.monospace = true;
 		o.placeholder = '{"rewriteHost":"example.com","setHeaders":{"Connection":"close"}}';
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value) return true;
-			try { var v = JSON.parse(value); if (v && typeof v == 'object' && !Array.isArray(v)) return true; } catch (e) {}
+			try { var v = JSON.parse(value); if (v && typeof v == 'object' && !Array.isArray(v)) return true; } catch (_e) {}
 			return _('Enter a JSON object.');
 		};
 
 		o = s.option(form.TextValue, 'freedom_firewall', _('Freedom firewall (JSON)'),
 			_('Rules for the direct Xray outbound, optionally with a reply. Enter a JSON array. Requires Xray-patterniha 26.11.22 or newer.'));
 		o.rows = 5; o.monospace = true; o.placeholder = '[]';
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || !value.trim()) return true;
 			try {
 				var rules = JSON.parse(value);
 				if (Array.isArray(rules) && rules.every(function(rule) {
 					return rule && typeof rule === 'object' && !Array.isArray(rule);
 				})) return true;
-			} catch (e) {}
+			} catch (_e) {}
 			return _('Enter a JSON array of firewall rules.');
 		};
 
@@ -376,14 +376,14 @@ return view.extend({
 		o.datatype = 'port';
 		o.depends('balancing_enable', '1');
 		o = s.option(form.Value, 'console_user', _('Console Username'));
-		o.validate = function(_section, value) {
+		o.validate = function(__section, value) {
 			return !value || /^[A-Za-z0-9_.-]{1,64}$/.test(value) || _('Use 1-64 letters, digits, dots, underscores or hyphens.');
 		};
 		o.depends('balancing_enable', '1');
 		o = s.option(form.Value, 'console_password_hash', _('Console password hash (bcrypt)'),
 			_('Generate a bcrypt hash locally with htpasswd -nB -C 12 USER. Paste only the hash after the colon, not the password. Old passwords are not reused.'));
 		o.password = true;
-		o.validate = function(_section, value) {
+		o.validate = function(__section, value) {
 			return !value || (value.length === 60 && /^\$2[aby]\$1[234]\$[./A-Za-z0-9]{53}$/.test(value)) || _('Enter a bcrypt hash with cost 12, 13 or 14.');
 		};
 		o.depends('balancing_enable', '1');
@@ -401,7 +401,7 @@ return view.extend({
 
 		o = s.option(form.Value, 'lbss', _('Server address'), _('host:port'));
 		o.rmempty = false;
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			return /^(\[[0-9a-fA-F:]+\]|[^:\s]+):\d+$/.test(value || '') ? true : _('Expecting: %s').format('host:port');
 		};
 

@@ -131,7 +131,7 @@ function subscriptionAddress(value) {
 	if (hash >= 0) {
 		name = url.slice(hash + 1);
 		url = url.slice(0, hash);
-		try { name = decodeURIComponent(name); } catch (e) {}
+		try { name = decodeURIComponent(name); } catch (_e) {}
 	}
 	return { url: url, name: name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() };
 }
@@ -168,7 +168,7 @@ function subsInFile(text) {
 		});
 	}
 	var json;
-	try { json = JSON.parse(text); } catch (e) { json = undefined; }
+	try { json = JSON.parse(text); } catch (_e) { json = undefined; }
 	if (json !== undefined) walk(json, '');
 	else String(text).split(/\s+/).forEach(function(l) { add(l, ''); });
 	return out;
@@ -296,7 +296,7 @@ return view.extend({
 
 		var urlOption = s.taboption('main', form.Value, 'url', _('Subscribe URL'));
 		o = urlOption;
-		o.onchange = function(ev, section_id, value) {
+		o.onchange = function(_ev, section_id, value) {
 			var name = subscriptionAddress(value).name, field = nameOption.getUIElement(section_id);
 			if (name && field) field.setValue(name);
 		};
