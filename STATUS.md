@@ -243,3 +243,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Exact-head CI is pending; this is test/diagnostic hardening, not a claimed product fix.
 
 - Diagnostic formatting follow-up: the Sing-box log excerpt now uses real newline separators in the assertion text (rather than literal backslash-n characters). No test condition changed.
+
+## 2026-12-20 milestone — DNS-001 differential core-vs-generated-config test
+
+- Added an independent minimal Sing-box reference configuration using the same synthetic TLS resolver, proxy, DNS inbound and blocked CIDR but only three ordered rules: `evaluate(dns-remote)`, `match_response/ip_cidr → predefined SERVFAIL`, and `respond`.
+- The live suite now runs that reference before the full generated Zirgozar DNS config. This isolates a Sing-box core/runtime behavior from a translator-generated configuration issue.
+- Poisoned and mixed native Sing-box queries now require an actual DNS SERVFAIL RCODE (2); a timeout is no longer accepted as a successful fail-closed result. The original prohibited-address check also remains.
+- Exact-head CI is pending; root cause remains open until the reference and generated cases are observed separately.

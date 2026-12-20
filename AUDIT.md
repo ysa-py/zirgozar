@@ -412,3 +412,7 @@ The exact PR merge-test run `50577494193` used synthetic merge commit `5b10d46fa
 ## DNS-001 diagnostic/test coverage update — 2026-12-20
 
 The follow-up regression harness now explicitly asserts that the 1.14+ generated DNS configuration has the ordered `evaluate → match_response/ip_cidr → predefined SERVFAIL → respond` chain and that the resolver remains `dns.final`. The live fixture prints DNS rule JSON and (on failure) DNS response metadata plus the core debug-log tail. The original poisoned-address assertion remains unchanged. This is diagnostic work to identify the production cause; it is not evidence that DNS-001 is resolved.
+
+### DNS-001 differential diagnostic extension — 2026-12-20
+
+A minimal reference Sing-box DNS configuration now runs before the Zirgozar-generated configuration, with the same local TLS DNS transport and proxy but only the three required response-filter rules. Both reference and generated poisoned/mixed queries must return an actual DNS SERVFAIL (RCODE 2); timeouts are not accepted as passing evidence. This separates core behavior from translation/order/other-rule interference.
