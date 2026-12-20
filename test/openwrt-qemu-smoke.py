@@ -14,6 +14,7 @@ import http.server
 import json
 import pathlib
 import re
+import select
 import secrets
 import shlex
 import shutil
@@ -115,6 +116,50 @@ class AssetHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         with file_path.open("rb") as source:
             shutil.copyfileobj(source, self.wfile)
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+
+class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
+    """Forward HTTPS CONNECT requests through the GitHub-hosted runner."""
+
+    def do_CONNECT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        host, separator, port = self.path.rpartition(":")
+        if not separator or not host or port != "443":
+            self.send_error(403, "CONNECT only permits HTTPS port 443")
+            return
+        host = host.strip("[]")
+        try:
+            upstream = socket.create_connection((host, 443), timeout=30)
+        except OSError as error:
+            self.send_error(502, f"upstream connection failed: {error}")
+            return
+
+        self.send_response(200, "Connection Established")
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        client = self.connection
+        client.settimeout(45)
+        upstream.settimeout(45)
+        try:
+            while True:
+                readable, _, exceptional = select.select(
+                    (client, upstream), (), (client, upstream), 45
+                )
+                if exceptional or not readable:
+                    break
+                for source in readable:
+                    payload = source.recv(65536)
+                    if not payload:
+                        return
+                    target = upstream if source is client else client
+                    target.sendall(payload)
+        except OSError:
+            pass
+        finally:
+            upstream.close()
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
@@ -231,6 +276,18 @@ def main() -> int:
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     asset_port = server.server_address[1]
+
+    # QEMU SLIRP in GitHub-hosted runners can permit DNS/ICMP while denying
+    # guest-originated TCP egress. Keep the guest's real HTTPS client and
+    # package managers, but relay their CONNECT stream through this short-lived
+    # host-side proxy. It intentionally permits TCP/443 only.
+    proxy = http.server.ThreadingHTTPServer(("0.0.0.0", 0), ConnectProxyHandler)
+    proxy.daemon_threads = True
+    proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    proxy_thread.start()
+    proxy_port = proxy.server_address[1]
+    proxy_url = f"http://192.168.1.2:{proxy_port}"
+
     http_port = available_tcp_port()
 
     qemu_log_path = work / f"openwrt-{args.release}-serial.log"
@@ -328,7 +385,9 @@ def main() -> int:
             guest_command(
                 child,
                 "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
-                "wget -4 -T 25 -q -O /dev/null https://downloads.openwrt.org/",
+                "nslookup downloads.openwrt.org 10.0.2.3 >/dev/null 2>&1; "
+                f"https_proxy={shlex.quote(proxy_url)} "
+                "wget -4 -Y on -T 25 -q -O /dev/null https://downloads.openwrt.org/",
                 timeout=45,
             )
         except RuntimeError as network_error:
@@ -387,7 +446,7 @@ def main() -> int:
                 child,
                 "set -e; "
                 "for attempt in 1 2 3; do "
-                "if apk --timeout 20 --progress=false update; then exit 0; fi; "
+                f"if https_proxy={shlex.quote(proxy_url)} apk --timeout 20 --progress=false update; then exit 0; fi; "
                 "if [ \"$attempt\" -eq 3 ]; then exit 1; fi; "
                 "sleep 3; "
                 "done; exit 1",
@@ -397,7 +456,7 @@ def main() -> int:
             # constraints (./name.apk), not arbitrary absolute constraints.
             guest_command(
                 child,
-                "cd /tmp && apk --timeout 30 --progress=false add "
+                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} apk --timeout 30 --progress=false add "
                 f"{shlex.quote('./' + args.main_package.name)} "
                 f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=300,
@@ -413,7 +472,7 @@ def main() -> int:
                 child,
                 "set -e; "
                 "for attempt in 1 2 3; do "
-                "if opkg update; then exit 0; fi; "
+                f"if https_proxy={shlex.quote(proxy_url)} opkg update; then exit 0; fi; "
                 "if [ \"$attempt\" -eq 3 ]; then exit 1; fi; "
                 "sleep 3; "
                 "done; exit 1",
@@ -421,7 +480,7 @@ def main() -> int:
             )
             guest_command(
                 child,
-                "cd /tmp && opkg install "
+                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} opkg install "
                 f"{shlex.quote('./' + args.main_package.name)} "
                 f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=360,
@@ -510,6 +569,9 @@ def main() -> int:
             except Exception:
                 pass
         qemu_log.close()
+        proxy.shutdown()
+        proxy.server_close()
+        proxy_thread.join(timeout=3)
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)

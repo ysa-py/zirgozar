@@ -19,10 +19,13 @@ the router runtime.
    exposes its release identity on the serial console.
 2. The harness configures the second QEMU user-mode NIC (`eth1`) with the
    deterministic SLIRP guest address (`10.0.2.15/24`), gateway (`10.0.2.2`),
-   and DNS forwarder (`10.0.2.3`). It verifies that route and resolver
-   configuration inside the guest, then confirms HTTPS access to the OpenWrt
-   package host. This avoids relying on a `wan` UCI section absent from some
-   stock rootfs images.
+   and DNS forwarder (`10.0.2.3`). It verifies the default route, performs a
+   real DNS lookup inside the guest, and fetches the OpenWrt package host over
+   HTTPS through a temporary host-side CONNECT proxy restricted to TCP/443.
+   The guest's own `wget`, `apk`, and `opkg` clients perform the requests;
+   the proxy only relays TLS bytes. This avoids relying on a `wan` UCI section
+   absent from some stock rootfs images and works around runner-level SLIRP
+   egress restrictions without replacing the guest package-manager test.
 3. The built `zirgozar` and `luci-app-zirgozar` packages are copied into the
    guest under their original filenames and installed with the release's native
    package manager. APK archives are passed as relative `./*.apk` file
@@ -47,9 +50,10 @@ TCG user-mode networking. The workflow token has `contents: read` only;
 checkout does not persist credentials. It does not request repository write,
 Actions write, pull-request write, deployment, or secret permissions. It
 does not use a self-hosted runner, router login, production credentials,
-real VPN profile, or live tunnel. The only guest-to-host file transfer is a
-short-lived HTTP server that serves the two packages and, for APK, the
-temporary public signing key.
+real VPN profile, or live tunnel. Guest-to-host access is limited to a short-lived HTTP server that serves the
+two packages and, for APK, the temporary public signing key, plus a short-lived
+HTTPS CONNECT relay that only permits outbound TCP port 443. Both listeners
+are shut down when the QEMU test exits.
 
 No model API credential is available to this workflow. It therefore performs
 deterministic build, boot, installation, security-invariant, and UI tests and

@@ -117,6 +117,16 @@ check("ip addr add 10.0.2.15/24 dev eth1" in smoke_source and
       "nameserver 10.0.2.3" in smoke_source and
       "uci -q get network.wan" not in smoke_source,
       "the guest uses deterministic SLIRP WAN/DNS setup instead of an optional UCI WAN section")
+check("class ConnectProxyHandler" in smoke_source and
+      "def do_CONNECT" in smoke_source and
+      'port != "443"' in smoke_source and
+      "https_proxy=" in smoke_source and
+      "wget -4 -Y on" in smoke_source,
+      "external HTTPS uses a temporary host-side CONNECT proxy restricted to TCP/443")
+check("nslookup downloads.openwrt.org 10.0.2.3" in smoke_source and
+      "proxy.shutdown()" in smoke_source and
+      "proxy.server_close()" in smoke_source,
+      "the guest performs a real DNS lookup and the temporary proxy is always closed")
 check("apk --timeout 20 --progress=false update" in smoke_source and
       'for attempt in 1 2 3; do' in smoke_source and
       "exit 1; fi" in smoke_source and
