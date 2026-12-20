@@ -158,3 +158,11 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The guest still requires the exact `-rw-------` mode for `/etc/config/zirgozar_gt_rotate`; on failure it now reports the observed permission string and expected mode before exiting non-zero.
 - The package-test static contract now checks this diagnostic. The network-interface guard was already present and remains unchanged.
 - Exact-head CI is pending; QEMU/guest behavior is not claimed PASS until the new release workflow reaches the real guest step and its result is inspected.
+
+## 2026-12-20 milestone — OWRT-004 dual-format QEMU audit
+
+- Audit entry committed as `82086265985b0285e649b9a8231e11405b7d8d05`.
+- The current QEMU harness supports OpenWrt 25.12.6/APK and 24.10.8/IPK, and emits a per-version `summary.txt`; the release workflow currently runs only the former and uploads no per-version QEMU evidence.
+- The 24.10.8 ext4-combined x86/64 image digest already present in the harness was matched against the official OpenWrt image index. The test code will reuse that exact digest.
+- The APK build step creates `dist/zirgozar-build.pem` from the exact signing key used for the APK (ephemeral test key on non-release PR builds, configured release key when publishing). The QEMU signed-path test can therefore use the matching public key without introducing a new secret.
+- In progress: wire both guest paths and separate `openwrt-test-<version>` artifacts into the existing `release.yml` workflow, then assert the workflow contract in the package suite.
