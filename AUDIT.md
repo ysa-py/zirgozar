@@ -359,3 +359,15 @@ installation or QEMU boot failure.
 | ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
 |---|---|---|---|---|---|---|
 | OWRT-004 | High | `.github/workflows/release.yml:1027-1043`; `test/openwrt-system-qemu.sh:10-28,183-250` | The QEMU script already supports `25.12.6:apk` and `24.10.8:ipk`; the latter image SHA-256 `23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae` matches the official OpenWrt 24.10.8 x86/64 image index. The workflow currently invokes only the 25.12.6 APK path and uploads only the general architecture package bundle. It does not invoke the signed-APK subpath or upload per-version QEMU `summary.txt` artifacts. | The test harness gained APK/IPK parameterization and summary generation, but the release workflow was not wired to invoke every supported acceptance path or preserve its results. | In the existing `release.yml` build job, run 25.12.6 APK baseline plus signed reinstall using the generated matching public key; run 24.10.8 IPK/opkg against the package built in the same job; upload separate `openwrt-test-25.12.6` and `openwrt-test-24.10.8` artifacts containing each `summary.txt` and logs. Do not add a second workflow. | Extend `test/test-package.sh` to assert both version-specific steps, signed install mode and artifact names; exact-head Build/Release run must show each guest test `RESULT: PASS` and both artifacts present. Current runs are queued; this new gate is NOT RUN until Actions completes. |
+
+---
+
+## CI-004 exact-head duplicate matrix evidence and correction — 2026-12-20
+
+At exact PR #23 head `370d6cd39e88da75aded9c8c2ebe3fc99cdfcf53`, the release workflow created two heavy package matrix runs for the same source commit:
+- pull_request run [50578769531](https://github.com/ysa-py/zirgozar/actions/runs/50578769531), event `pull_request`;
+- push run [50578767472](https://github.com/ysa-py/zirgozar/actions/runs/50578767472), event `push`.
+
+Both had the same `head_sha` and were observed queued. This confirms CI-004 is not merely theoretical. The release workflow currently uses `push.branches: ['**']` plus an unrestricted `pull_request`; its concurrency key includes event/ref, so the duplicate jobs do not supersede each other.
+
+Root cause: feature-branch pushes that already have a PR to `master` invoke the expensive package workflow twice. Correction: limit `push.branches` to `master`, retain version tags `v*`, restrict `pull_request.branches` to `master`, and preserve `workflow_dispatch`. Add a regression test in the existing release CI-control test step. This intentionally means a feature branch without a PR uses manual dispatch for this heavyweight package workflow; it does not silently launch duplicate builds. No product routing/package behavior changes.
