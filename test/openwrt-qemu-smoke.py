@@ -446,7 +446,7 @@ def main() -> int:
                 child,
                 "set -e; "
                 "for attempt in 1 2 3; do "
-                f"if https_proxy={shlex.quote(proxy_url)} apk --timeout 20 --progress=false update; then exit 0; fi; "
+                f"if https_proxy={shlex.quote(proxy_url)} apk --timeout 20 update; then exit 0; fi; "
                 "if [ \"$attempt\" -eq 3 ]; then exit 1; fi; "
                 "sleep 3; "
                 "done; exit 1",
@@ -456,7 +456,7 @@ def main() -> int:
             # constraints (./name.apk), not arbitrary absolute constraints.
             guest_command(
                 child,
-                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} apk --timeout 30 --progress=false add "
+                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} apk --timeout 30 add "
                 f"{shlex.quote('./' + args.main_package.name)} "
                 f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=300,
@@ -492,6 +492,20 @@ def main() -> int:
                 timeout=30,
             )
         log(f"Both {args.format.upper()} packages installed successfully inside OpenWrt")
+
+        # The package depends on the virtual dnsmasq provider so installation
+        # can coexist with stock OpenWrt's dnsmasq. S94 replaces it transactionally
+        # with dnsmasq-full after the package manager has released its lock.
+        guest_command(
+            child,
+            f"https_proxy={shlex.quote(proxy_url)} /etc/init.d/zirgozar-deps start",
+            timeout=600,
+        )
+        if args.format == "apk":
+            guest_command(child, "apk info -e dnsmasq-full", timeout=30)
+        else:
+            guest_command(child, "opkg status dnsmasq-full", timeout=30)
+        log("Automatic S94 dependency bootstrap replaced stock dnsmasq with dnsmasq-full")
 
         guest_command(
             child,
