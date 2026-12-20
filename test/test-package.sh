@@ -733,6 +733,25 @@ else
 	echo "  skip - no node on this machine"
 fi
 
+echo "== APK adbdump metadata checks remain pipefail-safe for large output"
+APK_METADATA_WORKFLOW="$ROOT/.github/workflows/release.yml"
+if grep -Fq 'grep -Eq "$pattern" <<< "$metadata"' "$APK_METADATA_WORKFLOW" \
+  && ! grep -Fq 'printf \\x27%s\\x27 "$metadata" | grep -Eq' "$APK_METADATA_WORKFLOW"; then
+  metadata_fixture="$RIG/apk-adbdump-large.txt"
+  {
+    printf 'info:\\n  name: zirgozar\\n  version: 5.9.19-r2\\n  arch: x86_64\\n'
+    dd if=/dev/zero bs=1048576 count=2 2>/dev/null | tr '\\000' x
+    printf '\\n'
+  } > "$metadata_fixture"
+  if bash -euo pipefail -c 'metadata="$(cat "$1")"; for field in name version arch; do pattern="^[[:space:]]*$field:"; grep -Eq "$pattern" <<< "$metadata"; done' _ "$metadata_fixture"; then
+    ok "large APK metadata fields pass under pipefail without SIGPIPE"
+  else
+    bad "large APK metadata field validation failed under pipefail"
+  fi
+else
+  bad "APK metadata validation still uses a pipe susceptible to grep -q SIGPIPE"
+fi
+
 echo "== one version everywhere"
 _pv="$(sed -n 's/^VERSION=//p' "$ROOT/build/packages.inc.sh")-r$(sed -n 's/^RELEASE=//p' "$ROOT/build/packages.inc.sh")"
 for mk in "$ROOT/package/zirgozar/Makefile" "$ROOT/package/luci-app-zirgozar/Makefile"; do

@@ -415,3 +415,15 @@ Exact failure:
 - `build/verify-github-release-asset.py` calls GitHub release metadata API for SagerNet/sing-box v1.14.8. The step downloaded the asset but its metadata lookup failed with `could not retrieve release asset metadata from GitHub`, because this consumer did not inherit `GH_TOKEN`.
 - Added the repository's read-only `github.token` to that exact step only. It is not exposed to the whole test job or unrelated scripts. The token is not printed, passed in argv, or written to artifacts.
 - The native-language diagnostics upload had no files because its producer step stopped before creating the report; no warning inventory result exists for this run.
+
+
+## APK metadata validation pipeline root-cause repair — 2026-12-20
+
+Exact failure:
+- Run [50561210432](https://github.com/ysa-py/zirgozar/actions/runs/50561210432), source commit `5688454b0a22a404aebc823e1505f4ebaeeba666`, passed the test and security jobs, built the new shared APK runtime, and all architecture jobs reached `Verify the packages`.
+- The APK itself passed cryptographic verification. Its actual `adbdump` output contained all required fields: `name: zirgozar`, `version: 5.9.19-r2`, and `arch: x86_64`.
+- The verifier used `printf '%s\\n' "$metadata" | grep -Eq ...` under `set -o pipefail`. Because grep returned immediately after matching the early `name:` line, printf received SIGPIPE while writing the remaining large metadata block. `pipefail` marked the pipeline failed, and the script incorrectly reported the field as missing.
+- Replaced the pipeline with Bash here-string input (`grep -Eq "$pattern" <<< "$metadata"`), which scans the stored metadata without a producer pipe or SIGPIPE.
+- Added a regression guard and a 2 MiB metadata fixture that runs all three field checks under `bash -euo pipefail`. It also rejects reintroduction of the vulnerable pipeline.
+
+The previous run's OpenWrt 25.12.6 and 24.10.8 summary artifacts contain only the required start-failure placeholders and `RESULT: FAIL`; no QEMU boot/install occurred because package verification failed before the guest step.
