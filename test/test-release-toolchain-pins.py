@@ -67,4 +67,13 @@ if not re.search(r"(?m)^  workflow_dispatch:\s*$", workflow):
     print("FAIL: workflow_dispatch trigger must remain enabled")
     sys.exit(1)
 
-print("PASS: exact Go toolchains and non-duplicating master/PR/tag/manual triggers verified")
+concurrency_group = re.search(r"(?m)^  group:\\s*(.+)$", workflow)
+expected_group = "group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}"
+if not concurrency_group or concurrency_group.group(1).strip() != expected_group.removeprefix("group: "):
+    print("FAIL: concurrency must coalesce revisions per ref and isolate manual runs by run_id")
+    sys.exit(1)
+if "${{ github.sha }}" in concurrency_group.group(1):
+    print("FAIL: commit SHA must not split concurrency groups for the same PR/ref")
+    sys.exit(1)
+
+print("PASS: exact Go toolchains and master/PR/tag/manual triggers and per-ref concurrency verified")

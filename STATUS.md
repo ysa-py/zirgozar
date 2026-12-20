@@ -213,3 +213,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - At current PR ref, `release.yml` concurrency includes the commit SHA. This creates a separate group for each commit on the same PR merge ref, so `cancel-in-progress: true` cannot coalesce stale queued revisions.
 - Audit finding CI-006 was committed before source modification as `bc6493000cada5f3182147776bf57001d73f9896`.
 - Planned correction removes only the commit SHA from the concurrency group and retains a unique run-ID suffix for manual dispatch, preserving manual/automatic isolation.
+
+## 2026-12-20 milestone — CI-006 concurrency coalescing implemented
+
+- Removed `github.sha` from the release workflow concurrency group. Runs for successive revisions of the same PR/ref now share a group and the existing `cancel-in-progress: true` policy can cancel superseded work.
+- Manual dispatch still receives a unique `github.run_id` suffix, so a manual run is not cancelled by automatic push/PR runs and vice versa.
+- Extended the existing release CI-control test to require the exact concurrency expression and forbid `github.sha` in the group. This remains part of `Test the CI control plane`.
+- Exact-head CI is pending; cancellation behavior has not been claimed as live-tested yet.

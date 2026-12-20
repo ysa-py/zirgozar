@@ -38,8 +38,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # a manual run never cancels (or is cancelled by) the push run of the same commit
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
+  # newer revisions supersede older work on the same ref; manual runs are isolated by run ID
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'auto' }}
   cancel-in-progress: true
 
 env:
