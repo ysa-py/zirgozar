@@ -225,3 +225,12 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 
 - Re-inspection found the new concurrency test's whitespace regex was over-escaped and would look for a literal backslash-s. Corrected it to match actual YAML whitespace. This is a test-only correction; the workflow concurrency expression is unchanged.
 - The current exact-head Actions run is the first authoritative run for the corrected policy assertion.
+
+## 2026-12-20 milestone — DNS-001 encrypted DNS failure reproduced
+
+- Current PR #23 head at investigation: `d0a75e7a15f262e59fcba3e92b368dc76869d73c`; PR #23 remains OPEN / unmerged.
+- Run [50579482250](https://github.com/ysa-py/zirgozar/actions/runs/50579482250), job `test` / `156074658815`, failed only at `Test encrypted-dns` after 46 passes and 1 failure. The exact assertion reports that `poisoned.encrypted.example.net` received an answer containing the prohibited address.
+- Sing-box in that job is the official `1.14.8` binary. The immediately preceding authenticated TLS DNS query succeeds and traverses the SOCKS proxy.
+- `AUDIT.md` records DNS-001. In progress: strengthen the generated-config contract and failure diagnostics without weakening the poison check. No DNS product-code fix or PASS claim has been made yet.
+- `security / source-security` in the same run completed SUCCESS; `release-gate` was cancelled, build and live-smoke were skipped, and `ci-summary` was still queued at the last check.
+- Release decision remains **NOT_PRODUCTION_READY**.
