@@ -113,3 +113,21 @@ Exact source HEAD: `65ae338f821754dd7f24826b2c0873ac71dee8c9` on `fix/zirgozar-p
 - CI and x86_64 QEMU status are updated; live GitHub App authorization remains BLOCKED, the permitted router traffic data plane is MISSING, real network/leak and physical Gale tests remain NOT_TESTED.
 
 Release decision: **NOT_PRODUCTION_READY**.
+
+
+---
+
+## 2026-12-20 milestone — deterministic Go toolchains
+
+- Audit-first commit: `dddd26c98b4f87da75b1c2118a2b3dad0512b2a4` (current-head findings appended to `AUDIT.md` before product/CI edits).
+- Regression-test commit: `37ce7c3ce5994af2f9abb39b6da8f67de151d15c` adds `test/test-release-toolchain-pins.py`.
+- CI correction commit: `669077032e2ec7ef1bd423320046693255775565` pins the two general setup-go jobs to Go `1.26.12`, preserves the separately constrained ARM/Psiphon Go `1.22.10`, and runs the new guard in the release workflow.
+- New regression test: `test/test-release-toolchain-pins.py`; exact-head CI result is pending at this milestone. No pass is claimed until GitHub Actions completes.
+- Current source branch: `fix/zirgozar-pr22-production-completion`; expected HEAD after this status update: this documentation commit.
+- PR #21/#22/#23 remain OPEN and unmerged. PR #22 is an ancestor of PR #23 (158 ahead / 0 behind at the pre-change head); PR #23 is 164 ahead / 0 behind master at the pre-change head.
+- Exact-head CI before these three commits (head `6e284f8fc259f5707f620514d5bc2e083f994206`): all seven workflows completed SUCCESS; Build and release packages run `50537650343` had successful test/security/live-smoke and all listed architecture build jobs. This is historical evidence for that head, not evidence for the new commits.
+- Remaining immediate work: verify exact-head CI for the Go pin; pin and hash-verify downloaded Xray/sing-box/patterniha/lx assets; replace moving geo-data branch with immutable inputs and verified hashes; remove duplicate push/PR execution; complete OpenWrt 24.10 IPK/opkg QEMU coverage.
+- Critical release blocker unchanged: no permitted router-side data plane or real TCP/UDP/DNS forwarding/leak proof. Real GitHub App consent and physical Gale/IPQ4019 acceptance are also outstanding.
+- Release decision: **NOT_PRODUCTION_READY**.
+
+No PR was merged or closed, no branch was deleted, no force-push was used, and `master` was not modified.
