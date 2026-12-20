@@ -312,3 +312,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Next: run release-note/CI-control tests, BusyBox warning inventory, and the native AArch64 Rust gate; then continue through the test, QEMU and full 30-architecture matrix.
 
 - Rustfmt follow-up: the first exact-head CI attempt correctly stopped the Rust jobs at formatting validation before compiling/running tests. The single newly-added multi-line assertion is now formatted to the pinned Rustfmt output. No assertion, test scope or product behavior changed; Rust tests must run again before the AArch64 spawn diagnostic can be evaluated.
+
+- Rust target portability follow-up: the first diagnostic run showed the OS message text varies across libc/targets (`entity not found` versus a named kind), while the regression asserted one display string. The implementation and regression now use the stable `Debug` name of `std::io::ErrorKind` (for example `NotFound`) rather than localized/platform-specific display text. No test was removed or relaxed to accept arbitrary failures.

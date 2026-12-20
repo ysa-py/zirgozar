@@ -119,7 +119,7 @@ fn run_bounded(program: &str, args: &[String], timeout_ms: u64) -> Result<RunOut
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("spawn failed: {}", e.kind()))?;
+        .map_err(|e| format!("spawn failed: {:?}", e.kind()))?;
     let mut out = child.stdout.take();
     let mut err = child.stderr.take();
     let out_reader = thread::spawn(move || {
