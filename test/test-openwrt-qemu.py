@@ -126,6 +126,8 @@ check("apk --timeout 30 --progress=false add" in smoke_source and
       "opkg update" in smoke_source and
       "for attempt in 1 2 3; do" in smoke_source,
       "both native package managers exercise bounded/retried installation preparation")
+check('child.sendline(f"( {command} ); __zgz_rc=$?; echo {marker}$__zgz_rc")' in smoke_source,
+      "guest commands run in a subshell so set -e cannot kill the status-reporting shell")
 check("ubus call luci.zirgozar health '{}'" in smoke_source and
       "luci.zirgozar" in smoke_source and
       "/luci-static/resources/view/zirgozar/github_tunnel.js" in smoke_source,
