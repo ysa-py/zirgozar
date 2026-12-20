@@ -37,7 +37,7 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # would drag a second copy onto routers that do not need one, and refusing to
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
-ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base uhttpd uhttpd-mod-ubus rpcd-mod-iwinfo conntrack flock"
+ZGZ_DEPS="dnsmasq jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base uhttpd uhttpd-mod-ubus rpcd-mod-iwinfo conntrack flock"
 # shellcheck disable=SC2034 # consumed by the APK/IPK compatibility-package builders.
 LUCI_DEPS="zirgozar"
 
