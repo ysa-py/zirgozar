@@ -17,6 +17,7 @@ STARTED_FLAG="$ZGZ_RUN/started"
 touch "$STARTED_FLAG"
 RULES="$RIG/bin/rules"
 DNS="$RIG/bin/noop"
+# shellcheck disable=SC2034 # stats helper path read by extracted live-balancing functions.
 STATS="$DNS"
 cat > "$RULES" <<'EOF'
 #!/bin/sh
