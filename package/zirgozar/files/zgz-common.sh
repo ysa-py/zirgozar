@@ -58,13 +58,17 @@ zgz_private_dir() {
 # Where the pieces live. Kept in one place so that no two scripts can
 # disagree about a path - which is how a lock came to be taken in one
 # directory and looked for in another.
+# shellcheck disable=SC2034 # shared runtime global: used by zgz-nodes, zgz-probe and luci.zirgozar.
 ZGZ_CANDIDATES="$ZGZ_RUN/candidates.tsv"
+# shellcheck disable=SC2034 # shared runtime global: used by zgz-probe and luci.zirgozar.
 ZGZ_RANKED="$ZGZ_RUN/ranked.tsv"
 ZGZ_STATUS="$ZGZ_RUN/status"
 ZGZ_MESSAGE="$ZGZ_RUN/message"
+# shellcheck disable=SC2034 # shared runtime global: written by zgz-probe and read by luci.zirgozar.
 ZGZ_PROGRESS="$ZGZ_RUN/progress"
 ZGZ_BEST="$ZGZ_ETC/best.json"
 ZGZ_BEST_META="$ZGZ_ETC/best.meta"
+# shellcheck disable=SC2034 # shared runtime global: used by zgz-nodes.
 ZGZ_NODE_CACHE="$ZGZ_ETC/nodes.cache"
 ZGZ_CONFIG_JSON="${ZGZ_CONFIG_JSON:-/var/etc/zirgozar.json}"
 ZGZ_BRIDGE_JSON="${ZGZ_BRIDGE_JSON:-/var/etc/zirgozar-bridge.json}"
@@ -124,6 +128,7 @@ mkdir -p "$ZGZ_RUN" "$ZGZ_ETC" 2>/dev/null || true
 # alone - so the site stays dead until the device forgets it. Connections to
 # these go to an inbound of their own. If the core recovers a name, it can
 # replace the address and route normally. Otherwise the connection is blocked.
+# shellcheck disable=SC2034 # shared runtime global: used by zgz-rules.
 ZGZ_POISON_V4="10.10.34.0/24"
 poison_port() {
 	echo $(( $(cfg tproxy_port 1082) + 2 ))
@@ -1199,6 +1204,7 @@ warp_dir() {
 # scans. The router reaches them directly even with Localhost Proxy on: a
 # scan sent into the tunnel would measure the tunnel, and while warp-plus is
 # starting again there is no tunnel to measure.
+# shellcheck disable=SC2034 # shared runtime global: used by zgz-rules.
 ZGZ_WARP_V4="162.159.192.0/24 162.159.195.0/24 188.114.96.0/22 162.159.198.0/24"
 
 # Geoview, for the Geo View page - the tool for reading the routing
