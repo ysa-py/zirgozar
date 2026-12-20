@@ -302,7 +302,7 @@ install_and_test_luci() {
 
 	test -x /etc/init.d/rpcd
 	test -x /etc/init.d/uhttpd
-	uci -q get uhttpd.main >/dev/null
+	test -s /etc/config/uhttpd
 	uci -q delete uhttpd.main.listen_http >/dev/null 2>&1 || true
 	uci -q add_list uhttpd.main.listen_http='0.0.0.0:80'
 	uci commit uhttpd
