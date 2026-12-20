@@ -276,6 +276,89 @@ if [ "$PACKAGE_FORMAT" = apk ] && [ "$SIGNED_APK" = 1 ]; then
 	verify_runtime
 	pass "signed APK reinstall preserved the expected package and rpcd health"
 fi
+
+install_and_test_luci() {
+	case "$PACKAGE_FORMAT" in
+		apk)
+			apk add --no-interactive --no-cache luci uhttpd uhttpd-mod-ubus
+			apk info -e luci >/dev/null
+			apk info -e luci-base >/dev/null
+			apk info -e uhttpd >/dev/null
+			apk info -e uhttpd-mod-ubus >/dev/null
+			;;
+		ipk)
+			opkg install luci uhttpd uhttpd-mod-ubus
+			opkg list-installed | grep -q '^luci - '
+			opkg list-installed | grep -q '^luci-base - '
+			opkg list-installed | grep -q '^uhttpd - '
+			opkg list-installed | grep -q '^uhttpd-mod-ubus - '
+			;;
+		*)
+			echo "unsupported package manager for LuCI acceptance: $PACKAGE_FORMAT" >&2
+			return 2
+			;;
+	esac
+	pass "installed the official LuCI meta-package, LuCI core, uhttpd and ubus HTTP module"
+
+	test -x /etc/init.d/rpcd
+	test -x /etc/init.d/uhttpd
+	uci -q get uhttpd.main >/dev/null
+	uci -q delete uhttpd.main.listen_http >/dev/null 2>&1 || true
+	uci -q add_list uhttpd.main.listen_http='0.0.0.0:80'
+	uci commit uhttpd
+	/etc/init.d/rpcd enable
+	/etc/init.d/uhttpd enable
+	/etc/init.d/rpcd start
+	/etc/init.d/uhttpd start
+	pass "enabled and started rpcd and uhttpd inside the OpenWrt guest"
+
+	attempt=0
+	while [ "$attempt" -lt 30 ]; do
+		if uclient-fetch -q -O /tmp/zirgozar-luci-home.html http://127.0.0.1/cgi-bin/luci; then
+			break
+		fi
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	[ "$attempt" -lt 30 ] && [ -s /tmp/zirgozar-luci-home.html ] || {
+		echo "LuCI did not return its local landing/login page" >&2
+		logread | tail -n 80 >&2
+		return 1
+	}
+	grep -Eiq 'luci|login' /tmp/zirgozar-luci-home.html
+	pass "LuCI CGI endpoint returned a non-empty landing/login document over HTTP"
+
+	# The service-specific route may redirect an unauthenticated session to
+	# LuCI's login page; that is acceptable. A missing route or HTTP error is not.
+	uclient-fetch -q -O /tmp/zirgozar-luci-service.html \
+		'http://127.0.0.1/cgi-bin/luci/admin/services/zirgozar/settings'
+	test -s /tmp/zirgozar-luci-service.html
+	test -s /usr/share/luci/menu.d/luci-app-zirgozar.json
+	test -s /usr/share/rpcd/acl.d/luci-app-zirgozar.json
+	grep -q 'admin/services/zirgozar' /usr/share/luci/menu.d/luci-app-zirgozar.json
+	grep -q 'luci-app-zirgozar' /usr/share/rpcd/acl.d/luci-app-zirgozar.json
+	pass "the installed Zirgozar LuCI route, menu entry and rpcd ACL are present"
+
+	for view in settings profiles nodes github_tunnel; do
+		asset="/luci-static/resources/view/zirgozar/$view.js"
+		uclient-fetch -q -O "/tmp/zirgozar-luci-$view.js" "http://127.0.0.1$asset"
+		test -s "/tmp/zirgozar-luci-$view.js"
+	done
+	for asset in navigation.js i18n.js status.js; do
+		uclient-fetch -q -O "/tmp/zirgozar-$asset" \
+			"http://127.0.0.1/luci-static/resources/zirgozar/$asset"
+		test -s "/tmp/zirgozar-$asset"
+	done
+	pass "uhttpd served four real Zirgozar LuCI views and shared frontend modules"
+
+	/usr/libexec/zgz-rpc ensure >/dev/null
+	ubus call luci.zirgozar health '{}' > /tmp/zirgozar-luci-health.json
+	HEALTH_JSON="$(cat /tmp/zirgozar-luci-health.json)"
+	EXPECTED_VERSION="$(cat /etc/zirgozar/version)"
+	ucode -e 'let v=json(ARGV[0]); exit(type(v)=="object" && v.ok==true && v.version==ARGV[1] ? 0 : 1);' "$HEALTH_JSON" "$EXPECTED_VERSION"
+	pass "LuCI backend RPC returned healthy Zirgozar version after web services started"
+}
+install_and_test_luci
 GUEST
 chmod 0755 "$WEBROOT/guest-smoke.sh"
 sed -i \
