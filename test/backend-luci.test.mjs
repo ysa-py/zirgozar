@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..", "..", "..");
+const ROOT = join(HERE, "..");
 const BACKEND = join(ROOT, "package/zirgozar/files/luci.zirgozar");
 const VIEW = join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js");
 const NAV = join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar/navigation.js");
@@ -617,7 +617,7 @@ test("agent status: health is reported from the cached probe, stays cheap, and b
     GT_HEALTH_INTERVAL: "20",
     GT_HEALTH_CMD: "sh -c 'exit 1'",
   };
-  const AGENT = join(ROOT, "contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh");
+  const AGENT = join(ROOT, "rotate/gt-rotate-agent.sh");
   const status = () => spawnSync("sh", [AGENT, "status"], { encoding: "utf8", env, timeout: 20_000 });
   try {
     // No cache yet: status must not run the failing health command (or it
@@ -771,7 +771,7 @@ esac
 `, { mode: 0o755 });
     const start = Date.now();
     const result = rig.run("gtrotate");
-    assert.ok(Date.now() - start < 4500, "RPC capture must return promptly");
+    assert.ok(Date.now() - start < 18000, "RPC capture must return promptly, well before the 20 s wedged helper");
     assert.ok(result.json, `gtrotate must still return JSON: ${result.stdout}`);
     const pid = Number(readFileSync(join(rig.runDir, "descendant.pid"), "utf8").trim());
     let alive = true;

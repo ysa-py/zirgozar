@@ -14,9 +14,9 @@ Nothing in this directory stores or transmits a GitHub token.
 | `install-gt-rotate.sh` | run on the router | idempotent installer |
 | `gh-account-rotator.mjs` | `.github/` workflow helper | Actions side: one account per run, masked token |
 | `propagate-github-tunnel.sh` | workstation | installs the workflow in a repository owned by every account |
-| `../../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point |
-| `../../../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
-| `../../../package/zirgozar/files/luci.zirgozar` | `/usr/libexec/rpcd/luci.zirgozar` | `gtrotate` (read) and `gtrotate_action` (write) ubus methods behind that page |
+| `../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point, including the manual cloud-session job |
+| `../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
+| `../package/zirgozar/files/luci.zirgozar` | `/usr/libexec/rpcd/luci.zirgozar` | `gtrotate` (read) and `gtrotate_action` (write) ubus methods behind that page |
 
 ## Rotation contract
 
@@ -164,7 +164,7 @@ and the installer creates them with `uci set zirgozar_gt_rotate.rotation=rotatio
 ## Router installation
 
 ```sh
-scp contrib/github-tunnel-proxy/rotate/* root@192.168.1.1:/tmp/gt-rotate/
+scp rotate/* root@192.168.1.1:/tmp/gt-rotate/
 ssh root@192.168.1.1 'sh /tmp/gt-rotate/install-gt-rotate.sh /tmp/gt-rotate https://<control-plane>:3000'
 
 # one token per account, mode 0600; the file name is the account label
@@ -241,7 +241,7 @@ notice and exits successfully, so a fork with no pool never produces red runs.
 **This workflow is a control-plane credential check only.** It selects and
 verifies one account credential per run, records the outcome and persists the
 cursor; it does not start a tunnel or carry user traffic. Repository policy
-(`docs/POLICY_RISK.md` and `contrib/github-tunnel-proxy/README.md`) and the
+(`docs/POLICY_RISK.md` and `rotate/README.md`) and the
 GitHub Actions terms do not allow GitHub-hosted runners to host general user
 traffic. `dry_run=true` uses `peek`: it never consumes a use and never reports a
 real success/failure outcome. Exit 4 is reported as a notice, not a failed job;
@@ -271,10 +271,10 @@ To install the control-plane workflow in a repository owned by each selected acc
 ```sh
 export GT_TOKENS_JSON='{"alpha":"<token>","bravo":"<token>"}'
 # Preview only (the default): nothing is cloned, created, pushed or stored.
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --only alpha --apply
+sh rotate/propagate-github-tunnel.sh
+sh rotate/propagate-github-tunnel.sh --only alpha --apply
 # Opt the provisioned repositories into scheduled runs as well:
-sh contrib/github-tunnel-proxy/rotate/propagate-github-tunnel.sh --apply --enable-rotation
+sh rotate/propagate-github-tunnel.sh --apply --enable-rotation
 ```
 
 The script is preview-only unless `--apply` is given; `--dry-run` is still
@@ -324,7 +324,7 @@ identity, but it cannot be provisioned by this script.
 
 ## Tests
 
-`contrib/github-tunnel-proxy/test/rotate.test.mjs` and
+`test/rotate.test.mjs` and
 `rotate-hardening.test.mjs` run in the existing "GitHub Tunnel runner tests"
 workflow (`npm test`). They cover the pure accounting rules (jitter, min gap,
 hourly/daily caps and rollover, bounded exponential backoff, anti-repeat for

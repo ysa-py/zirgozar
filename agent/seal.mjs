@@ -3,7 +3,7 @@
 // ../gt-session-crypto.js. Keep INFO and ALG identical to that file.
 import crypto from 'node:crypto';
 
-export const INFO = 'mlmvpn-gt-session-v2';
+export const INFO = 'vip-gt-session-v2';
 export const ALG = 'x25519-hkdf-sha256-aes256gcm';
 
 const b64u = (buf) => Buffer.from(buf).toString('base64url');

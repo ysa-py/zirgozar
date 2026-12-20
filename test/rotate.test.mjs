@@ -7,7 +7,7 @@
 //   rotate/gt-rotate-agent.sh      (OpenWrt lease consumer)
 //
 // They are executed by the "GitHub Tunnel runner tests" workflow
-// (npm test in contrib/github-tunnel-proxy), so a change that breaks the
+// (npm test at the repository root), so a change that breaks the
 // one-account-at-a-time rule, the persisted cursor, the anti-ban spacing or the
 // cooldown handling fails CI instead of silently hammering an account.
 
@@ -522,7 +522,7 @@ esac
 
 test("rotation: provisioning worker bridges PR21 UCI settings and detects legacy paths", () => {
   const provisionInit = readFileSync(join(ROTATE, "zirgozar-gt-provision.init"), "utf8");
-  const backend = readFileSync(join(HERE, "..", "..", "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
+  const backend = readFileSync(join(HERE, "..", "package/zirgozar/files/luci.zirgozar"), "utf8");
   for (const key of ["provision_visibility", "provision_branch", "provision_repo", "github_paths_json", "github_app_client_id", "provision_state_dir"]) {
     assert.ok(provisionInit.includes(key) || backend.includes(key), "legacy UCI key is not bridged: " + key);
   }

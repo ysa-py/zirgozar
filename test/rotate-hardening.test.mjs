@@ -24,7 +24,7 @@ import {
 } from "../rotate/gh-account-rotator.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..", "..", "..");
+const ROOT = join(HERE, "..");
 const ROTATE = join(HERE, "..", "rotate");
 const ROTATOR = join(ROTATE, "gh-account-rotator.mjs");
 const LOCAL_RR = join(ROTATE, "gt-rotate-local-rr.sh");
@@ -895,7 +895,7 @@ test("hardening: propagation keys secrets by the explicit label and keeps push_f
     'Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback',
     'install_managed_file()',
     'refusing to overwrite an existing non-managed file',
-    'git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs',
+    'git add .github/workflows/gt-rotate-dispatch.yml rotate/gh-account-rotator.mjs',
     'classic token lacks required scope(s)',
     'Xx]-[Oo][Aa]uth-[Ss]copes',
     'token permissions:',

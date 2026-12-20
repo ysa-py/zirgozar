@@ -3,7 +3,11 @@ name: GitHub Tunnel runner tests
 on:
   push:
     paths:
-      - 'contrib/github-tunnel-proxy/**'
+      - 'agent/**'
+      - 'rotate/**'
+      - 'test/**'
+      - 'sessions/**'
+      - 'package.json'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
@@ -15,7 +19,11 @@ on:
       - '.github/workflows/test-github-tunnel-runner.yml'
   pull_request:
     paths:
-      - 'contrib/github-tunnel-proxy/**'
+      - 'agent/**'
+      - 'rotate/**'
+      - 'test/**'
+      - 'sessions/**'
+      - 'package.json'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
@@ -35,7 +43,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: contrib/github-tunnel-proxy
+        working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
