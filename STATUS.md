@@ -207,3 +207,9 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Added an empty-string fast return to `jraw` before calling `substr`.
 - Extended `build/check-native-languages.py` so the same existing native-language CI step fails if either exact gawk diagnostic reappears. The rest of `gawk --lint` remains visible and unsuppressed.
 - Validation still pending on the exact new PR head. WARN-002 (intentional local-parameter shadow diagnostics) and WARN-003 (unset optional command-line mode flags) remain explicitly classified in `AUDIT.md`; they have not been claimed fixed.
+
+## 2026-12-20 milestone — CI-006 stale-run concurrency root cause
+
+- At current PR ref, `release.yml` concurrency includes the commit SHA. This creates a separate group for each commit on the same PR merge ref, so `cancel-in-progress: true` cannot coalesce stale queued revisions.
+- Audit finding CI-006 was committed before source modification as `bc6493000cada5f3182147776bf57001d73f9896`.
+- Planned correction removes only the commit SHA from the concurrency group and retains a unique run-ID suffix for manual dispatch, preserving manual/automatic isolation.
