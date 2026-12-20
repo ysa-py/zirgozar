@@ -2703,7 +2703,7 @@ var CONFIG_KEPT = {
 function nodeWord(s) {
 	if (typeof s !== 'string' || CONFIG_KEPT[s]) return s;
 	/* Not inside a path or a name: /etc/config, zirgozar.config, config.json. */
-	return s.replace(/(^|[^\w\/.-])([Cc])onfig(s?)(?![\w\/-]|\.\w)/g, function(w, before, c, plural) {
+	return s.replace(/(^|[^\w\/.-])([Cc])onfig(s?)(?![\w\/-]|\.\w)/g, function(_w, before, c, plural) {
 		return before + (c === 'C' ? 'Node' : 'node') + plural;
 	});
 }

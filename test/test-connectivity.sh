@@ -44,7 +44,9 @@ exit_identity() { return 1; }
 detach() { :; }
 echo '{}' > "$ZGZ_BEST"
 echo name=xray > "$ZGZ_RUN/core.info"
+# shellcheck disable=SC2034 # test command path read by sourced connectivity helpers.
 TEST="$RIG/lib/zgz-test"
+# shellcheck disable=SC2034 # job-state path read by sourced connectivity helpers.
 JOB="$RIG/run/job"
 for tuple in "new $(date +%s) 1:true" "old $(date +%s) 1:false" "new 1 1:false" "new $(date +%s) 0:false"; do
  printf '%s\n' "${tuple%:*}" > "$RIG/run/connectivity"

@@ -31,6 +31,31 @@ for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zir
 	fi
 done
 
+echo "== a fresh LuCI install brings its own resolver, web server and ubus bridge"
+_ZGZ_DEPS=" $ZGZ_DEPS "
+_MAKE_DEPS="$(sed -n 's/^[[:space:]]*DEPENDS:=//p' "$ROOT/package/zirgozar/Makefile")"
+_DEP_MISSING=0
+for _dep in dnsmasq uhttpd uhttpd-mod-ubus; do
+	case "$_ZGZ_DEPS" in
+		*" $_dep "*) : ;;
+		*) bad "standalone package is missing $_dep dependency"; _DEP_MISSING=1 ;;
+	esac
+	case " $_MAKE_DEPS " in
+		*" +$_dep "*) : ;;
+		*) bad "OpenWrt Makefile package is missing +$_dep dependency"; _DEP_MISSING=1 ;;
+	esac
+done
+[ "$_DEP_MISSING" -ne 0 ] || ok "both package definitions declare the virtual dnsmasq provider plus uhttpd and uhttpd-mod-ubus"
+
+echo "== dnsmasq-full is installed transactionally by the automatic dependency service"
+if grep -Fq 'echo "dnsmasq-full curl ca-bundle ip-full flock"' "$ROOT/package/zirgozar/files/zgz-deps" &&
+   grep -Fq 'install_dnsmasq_full "$_m"' "$ROOT/package/zirgozar/files/zgz-deps" &&
+   grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-deps enable' "$ROOT/build/packages.inc.sh"; then
+	ok "the runtime bootstrap replaces stock dnsmasq with dnsmasq-full after package installation"
+else
+	bad "dnsmasq-full must be installed by the S94 dependency bootstrap, not as a conflicting package-manager prerequisite"
+fi
+
 echo "== the awk parser compiles"
 if echo '' | awk -f "$ROOT/package/zirgozar/files/zgz-parse" >/dev/null 2>&1; then
 	ok "zgz-parse"
@@ -161,6 +186,17 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 else
 	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"
 fi
+
+echo "== both archive builders preserve the private server UCI mode after normalization"
+for _builder in build/build-ipk.sh build/build-apk.sh; do
+	_normalize_line="$(grep -nF 'find "$idir" -type f -exec chmod 0644 {} +' "$ROOT/$_builder" | cut -d: -f1)"
+	_private_line="$(grep -nF 'chmod 0600 "$idir/etc/config/zirgozar_server"' "$ROOT/$_builder" | cut -d: -f1)"
+	if [ -n "$_normalize_line" ] && [ -n "$_private_line" ] && [ "$_private_line" -gt "$_normalize_line" ]; then
+		ok "$_builder restores mode 0600 after generic file normalization"
+	else
+		bad "$_builder can publish the server UCI file with an unsafe mode"
+	fi
+done
 
 echo "== the release builder stages all GitHub provisioner assets and bundled licenses"
 (

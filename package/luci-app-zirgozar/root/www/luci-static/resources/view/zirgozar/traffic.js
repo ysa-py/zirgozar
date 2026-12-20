@@ -550,7 +550,7 @@ return view.extend({
 		var rebindDefaults = data[1];
 		o = s.option(rebindDefaults.length ? form.DynamicList : form.DummyValue, 'rebind_domain', _('Domains'));
 		o.description = _('Some sites answer with a private address — Iranian banks and government services among them, which resolve to 10.x addresses inside the country. The router’s DNS protection against rebind attacks refuses those answers, and the site simply does not open. Every name listed here is excused from that protection, together with everything under it.');
-		o.renderWidget = function(section_id, option_index, cfgvalue) {
+		o.renderWidget = function(_section_id, _option_index, cfgvalue) {
 			return rebindDefaults.length ? renderRebindDomains(this, rebindDefaults, cfgvalue) :
 				E('p', { 'role': 'status' }, _('Could not load settings. Reload this page to retry.'));
 		};
@@ -562,7 +562,7 @@ return view.extend({
 		o = s.option(form.DynamicList, 'direct_ip', _('Direct IP List'),
 			E('span', { 'style': 'color:#ef4444' },
 				_('These had been joined ip addresses will connect directly (not entering the core).')));
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value) return true;
 			value = value.trim();
 			if (/^geoip:!?[a-zA-Z0-9_-]+$/.test(value) || /^ext:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_!@-]+$/.test(value)) return true;
@@ -580,7 +580,7 @@ return view.extend({
 		o = s.option(form.DynamicList, 'direct_domain', _('Domains'));
 		o.description = _('These sites always go straight out, never through the tunnel. A name covers everything under it: example.com also covers www.example.com. Xray’s own forms — full:, regexp:, keyword: — are accepted as written.') + ' ' + _('Use regexp:, geosite: or ext:geosite_IR.dat:ir for domains; use geoip: or ext:geoip_IR.dat:ir for IP rules. External .dat files must exist in the configured geo directory and contain the requested tag.');
 		o.placeholder = 'example.com';
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value) return true;
 			value = value.trim();
 			if (/^geosite:[a-zA-Z0-9_@!-]+$/.test(value) || /^geoip:!?[a-zA-Z0-9_-]+$/.test(value) || /^ext:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_!@-]+$/.test(value)) return true;

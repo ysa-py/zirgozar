@@ -16,7 +16,7 @@ function nativeNode(node) {
 			var json = JSON.parse(link);
 			protocol = (json.outbounds ? json.outbounds[0] : json).protocol;
 		} else protocol = (link.match(/^([a-z0-9]+):\/\//i) || [])[1];
-	} catch (e) { return false; }
+	} catch (_e) { return false; }
 	return /^(vless|vmess|trojan|ss|shadowsocks|socks|socks5|http|https|wireguard|wg|freedom)$/.test(protocol || '');
 }
 function validateFallback(nodes, source, target, read) {

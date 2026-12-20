@@ -14,7 +14,7 @@ for (const language of ['en', 'fa']) {
 	const box = { firstChild: null, appendChild(child) { this.child = child; } };
 	const draw = new Function('document', 'E', '_', render + '\nreturn renderNodes;')(
 		{ getElementById: id => id === 'pwp-nodecount' ? count : id === 'pwp-nodelist' ? box : null },
-		(tag, attrs, text) => ({ text }),
+		(_tag, _attrs, text) => ({ text }),
 		() => ({ format: n => language === 'fa' ? n + ' کانفیگ' : n + ' nodes' })
 	);
 	draw({ nodes: [] });
@@ -34,7 +34,7 @@ const controller = new Function('document', 'E', '_', 'display', helpers + `
 function renderNodes(d) { nodeSnapshot = d; display(renderSourceTabs(d)); }
 return { draw: renderNodes, groups: nodeSourceGroups };`)(
 	{ getElementById: id => ({ 'pwp-source-tabs': tabs, 'pwp-source-clear': clear, 'pwp-nodelist': panel })[id] },
-	(tag, attrs, text) => ({ attrs, text }), text => text, nodes => { visible = nodes; }
+	(_tag, attrs, text) => ({ attrs, text }), text => text, nodes => { visible = nodes; }
 );
 controller.draw(data);
 assert.deepEqual(visible.map(n => n.id), ['manual', 'shared', 'beta'], 'all tab combines manual and subscription nodes');
@@ -116,7 +116,7 @@ const manualCalls = [];
 new Function('s','form','pui','ui','E','_','nodeAct','uci',consentHelpers + manualActions)(
 	mockSection, { GridSection: { prototype: { renderRowActions: () => ({ querySelector: () => actionBox }) } } },
 	{ icon: name => ({icon: name}) }, { createHandlerFn: (_, fn) => fn },
-	(tag, attrs, children) => ({ attrs, children }), s => s, (...args) => manualCalls.push(args), { get: () => 'another-node' }
+	(_tag, attrs, children) => ({ attrs, children }), s => s, (...args) => manualCalls.push(args), { get: () => 'another-node' }
 );
 mockSection.renderRowActions('manual-a');
 assert.ok(actionBox.children.some(child => child.children === 'Security approval'));

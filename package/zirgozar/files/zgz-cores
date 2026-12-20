@@ -1929,9 +1929,7 @@ case "${1:-list}" in
 		# Nor does an install take away what the card was saying.
 		ZGZ_MESSAGE="$ZGZ_RUN/install-message"
 		clear_message
-		rm -f "$ZGZ_RUN/cores.list"
-		ZGZ_ROOM_QUIET=1
-		# How a core's install went, for the page to say under that core:
+		rm -f "$ZGZ_RUN/cores.list"		# How a core's install went, for the page to say under that core:
 		# "<core> room <needed> <free>" when it was short of room, "<core>
 		# error <message>" when it failed for another reason it gave.
 		rm -f "$CORE_RESULT" "$ZGZ_RUN/no-room" "$ZGZ_RUN/core-package.error"

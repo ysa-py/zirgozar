@@ -16,6 +16,7 @@ eval "$(sed -n '/^reload_service() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zi
 say_status() { :; }
 restart() { :; }
 STARTED_FLAG="$RIG/run/not-started"
+# shellcheck disable=SC2034 # DNS helper path read by extracted restart function.
 DNS="$RIG/lib/zgz-dns"
 
 for enabled in 0 1; do
@@ -95,6 +96,7 @@ NODES
 printf '#!/bin/sh\n[ "$1:$2" = pick:measured ]\n' > "$PROBE"
 chmod +x "$NODES" "$PROBE"
 json_load() { :; }
+# shellcheck disable=SC2034,SC2154 # jshn stub assigns method_action dynamic-scope locals from fixture inputs.
 json_get_var() { case "$2" in name) name="$rpc_action" ;; arg) arg="$rpc_arg" ;; esac; }
 json_init() { :; }
 json_add_boolean() { :; }

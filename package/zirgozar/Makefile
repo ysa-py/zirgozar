@@ -23,7 +23,7 @@ define Package/zirgozar
   CATEGORY:=Network
   TITLE:=Transparent proxy client built on Xray
   URL:=https://github.com/dreamboxone/zirgozar
-  DEPENDS:=+dnsmasq +jshn +libubox +curl +ca-bundle +nftables +kmod-nft-tproxy +kmod-nft-socket +ip-full +unzip +ucode +ucode-mod-fs +ucode-mod-digest +luci-base +rpcd-mod-iwinfo +conntrack +flock
+  DEPENDS:=+dnsmasq +jshn +libubox +curl +ca-bundle +nftables +kmod-nft-tproxy +kmod-nft-socket +ip-full +unzip +ucode +ucode-mod-fs +ucode-mod-digest +luci-base +uhttpd +uhttpd-mod-ubus +rpcd-mod-iwinfo +conntrack +flock
 endef
 
 define Package/zirgozar/description

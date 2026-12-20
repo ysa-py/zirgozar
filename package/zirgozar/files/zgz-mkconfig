@@ -1034,7 +1034,8 @@ fi
 
 # OpenWrt's config_load; ZGZ_FUNCTIONS lets the tests hand it a stand-in.
 if [ -r "${ZGZ_FUNCTIONS:-/lib/functions.sh}" ]; then
-	. "${ZGZ_FUNCTIONS:-/lib/functions.sh}"
+	# shellcheck source=/lib/functions.sh
+. "${ZGZ_FUNCTIONS:-/lib/functions.sh}"
 	config_load zirgozar
 	config_foreach shunt_one shunt_rules
 fi

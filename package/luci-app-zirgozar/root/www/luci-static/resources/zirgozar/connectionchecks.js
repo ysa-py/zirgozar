@@ -24,7 +24,7 @@ function normalizeUrl(value) {
 		if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
 		url.hash = '';
 		return url.href;
-	} catch (error) {
+	} catch (_error) {
 		return null;
 	}
 }

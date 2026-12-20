@@ -33,7 +33,7 @@ var callHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', ex
 
 var PORTS_RE = /^\d+([:-]\d+)?(,\d+([:-]\d+)?)*$/;
 
-function portValidate(section_id, value) {
+function portValidate(_section_id, value) {
 	if (!value || PORTS_RE.test(value.replace(/\s+/g, ''))) return true;
 	return _('The port settings support single ports and ranges. Separate multiple ports with commas (,). Example: 21,80,443,1000:2000.');
 }
@@ -138,7 +138,7 @@ return view.extend({
 		}).forEach(function(h) {
 			o.value(h.mac, '%s (%s)'.format(h.mac, h.name ? h.name + ', ' + h.ip : h.ip));
 		});
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || sourceOk(value)) return true;
 			return _('Not true format, please re-enter!');
 		};

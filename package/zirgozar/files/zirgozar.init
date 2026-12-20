@@ -4,8 +4,11 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 # Part of Zirgozar - https://github.com/dreamboxone/zirgozar
 
+# shellcheck disable=SC2034 # consumed by OpenWrt /etc/rc.common when this init script is loaded.
 START=95
+# shellcheck disable=SC2034 # consumed by OpenWrt /etc/rc.common when this init script is loaded.
 STOP=10
+# shellcheck disable=SC2034 # consumed by OpenWrt /etc/rc.common when this init script is loaded.
 USE_PROCD=1
 
 ZGZ_LIB=/usr/libexec

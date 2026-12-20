@@ -127,7 +127,9 @@ check "$(asset_for vwarp)" arm64 'ARM64 still uses the upstream Vwarp artifact'
 check "$(asset_for aether)" aarch64-musl 'ARM64 still uses the upstream Aether artifact'
 
 eval "$(sed -n '/^install_warpplus() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zgz-cores")"
+# shellcheck disable=SC2034 # repository fixture read by install_warpplus.
 SELF_REPO=dreamboxone/zirgozar
+# shellcheck disable=SC2034 # repository fixture read by install_warpplus.
 VWARP_REPO=voidr3aper-anon/Vwarp
 zgz_version() { echo 1.2.3-r4; }
 remote_size() { echo 100; }
@@ -167,7 +169,8 @@ check "$(install_singbox sing-box-lx 2>&1 || :)" \
 	eval "$(sed -n '/^clear_server_files() {/,/^}/p; /^server_failure() {/,/^}/p; /^start_service() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zirgozar-server.init" |
 		sed -e 's|/etc/config/zirgozar_server|$RIG/server.uci|g' -e 's|/var/etc|$RIG/var|g')"
 	SERVER="$RIG/server-generator"
-	SCONF="$RIG/var/singbox.json"
+	# shellcheck disable=SC2034 # config path read by the extracted Sing-box installer.
+SCONF="$RIG/var/singbox.json"
 	uci() { [ "$*" = '-q get zirgozar_server.global.enable' ] && echo 1; }
 	find_singbox() { printf '%s\n' "$RIG/core/rejected-server"; }
 	cat > "$SERVER" <<'EOF'

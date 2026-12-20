@@ -13,7 +13,7 @@ async function check(result) {
 	new Function('m','uci','callAction','sid','showFormNotice','E','_','window','back','pui',source.slice(start,end))(
 		m, {get: () => 'openvpn://profile', sections: () => [{'.name':'current'},{'.name':'new'}]},
 		(action, arg) => {assert.equal(action,'node_dup'); argument=arg; return Promise.resolve(result);},
-		'new', (content, kind) => {notice={content,kind};}, (tag, attrs, text) => text,
+		'new', (content, kind) => {notice={content,kind};}, (_tag, _attrs, text) => text,
 		text => ({format: value => text.replace('%s', value)}), {history:{replaceState(){}}}, '/configs', {listOf:()=>[]}
 	);
 	let error;

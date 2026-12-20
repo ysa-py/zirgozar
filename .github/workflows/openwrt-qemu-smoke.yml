@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Disposable, least-privilege OpenWrt system integration test.
+name: OpenWrt QEMU install and LuCI integration
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openwrt-qemu-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qemu-install:
+    name: OpenWrt ${{ matrix.release }} / ${{ matrix.format }} / x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: "24.10.8"
+            format: ipk
+          - release: "25.12.6"
+            format: apk
+
+    steps:
+      - name: Check out source without persisting credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install disposable QEMU integration-test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 e2fsprogs python3-pexpect zstd
+
+      - name: Set up Go for the cross-compiled router helper
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Fetch the official OpenWrt 25.12.6 SDK host apk tool
+        if: matrix.format == 'apk'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://downloads.openwrt.org/releases/25.12.6/targets/x86/64"
+          curl -fsSL --retry 3 --retry-all-errors "$base/" \
+            > "${RUNNER_TEMP}/openwrt-sdk-index.html"
+          grep -oE 'openwrt-sdk-[^"]+\.Linux-x86_64\.tar\.(zst|xz)' \
+            "${RUNNER_TEMP}/openwrt-sdk-index.html" \
+            | sort -u > "${RUNNER_TEMP}/openwrt-sdk-names.txt"
+          name="$(sed -n '1p' "${RUNNER_TEMP}/openwrt-sdk-names.txt")"
+          test -n "$name" || {
+            echo "::error::Could not discover the official OpenWrt SDK archive"
+            exit 1
+          }
+          echo "SDK archive: $name"
+          curl -fsSL --http1.1 --connect-timeout 20 --max-time 300 \
+            --retry 5 --retry-all-errors --retry-delay 5 \
+            -o "${RUNNER_TEMP}/openwrt-sdk.tar" "$base/$name"
+          mkdir -p "${RUNNER_TEMP}/openwrt-sdk"
+          case "$name" in
+            *.zst) tar --use-compress-program=unzstd -xf "${RUNNER_TEMP}/openwrt-sdk.tar" \
+                     -C "${RUNNER_TEMP}/openwrt-sdk" --strip-components=1 ;;
+            *.xz)  tar -xJf "${RUNNER_TEMP}/openwrt-sdk.tar" \
+                     -C "${RUNNER_TEMP}/openwrt-sdk" --strip-components=1 ;;
+          esac
+          test -x "${RUNNER_TEMP}/openwrt-sdk/staging_dir/host/bin/apk"
+          "${RUNNER_TEMP}/openwrt-sdk/staging_dir/host/bin/apk" --version
+          echo "APK_BIN=${RUNNER_TEMP}/openwrt-sdk/staging_dir/host/bin/apk" >> "$GITHUB_ENV"
+
+      - name: Build signed x86_64 APK packages with a disposable CI key
+        if: matrix.format == 'apk'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${RUNNER_TEMP}/zirgozar-ci-signing-key.pem"
+          public_key="${RUNNER_TEMP}/zirgozar-ci.rsa.pub"
+          openssl genpkey -quiet -algorithm RSA \
+            -pkeyopt rsa_keygen_bits:2048 -out "$key"
+          openssl pkey -in "$key" -pubout -out "$public_key"
+          sudo -E ZGZ_APK_SIGN_KEY="$key" \
+            sh ./build/build-apk.sh x86_64 "$APK_BIN"
+          rm -f "$key"
+          test -s "$public_key"
+          echo "ZGZ_APK_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+
+      - name: Build x86_64 IPK packages
+        if: matrix.format == 'ipk'
+        run: sudo -E sh ./build/build-ipk.sh x86_64
+
+      - name: Compile and regression-test the QEMU harness
+        run: |
+          /usr/bin/python3 -m py_compile test/openwrt-qemu-smoke.py test/test-openwrt-qemu.py
+          /usr/bin/python3 test/test-openwrt-qemu.py
+
+      - name: Boot OpenWrt and install Zirgozar plus LuCI inside the guest
+        env:
+          OPENWRT_RELEASE: ${{ matrix.release }}
+          PACKAGE_FORMAT: ${{ matrix.format }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PUBLIC_KEY="${ZGZ_APK_PUBLIC_KEY:-}"
+          case "$PACKAGE_FORMAT" in
+            apk)
+              main_package="$(find dist -maxdepth 1 -type f -name 'zirgozar-*.apk' -print -quit)"
+              luci_package="$(find dist -maxdepth 1 -type f -name 'luci-app-zirgozar-*.apk' -print -quit)"
+              test -n "$APK_PUBLIC_KEY" && test -s "$APK_PUBLIC_KEY"
+              ;;
+            ipk)
+              main_package="$(find dist -maxdepth 1 -type f -name 'zirgozar_*_x86_64.ipk' -print -quit)"
+              luci_package="$(find dist -maxdepth 1 -type f -name 'luci-app-zirgozar_*_all.ipk' -print -quit)"
+              ;;
+            *) echo "::error::Unsupported package format: $PACKAGE_FORMAT"; exit 2 ;;
+          esac
+          test -n "$main_package" && test -s "$main_package"
+          test -n "$luci_package" && test -s "$luci_package"
+          work="${RUNNER_TEMP}/zirgozar-openwrt-qemu-$OPENWRT_RELEASE"
+          mkdir -p "$work"
+          args=(
+            --release "$OPENWRT_RELEASE"
+            --format "$PACKAGE_FORMAT"
+            --main-package "$main_package"
+            --luci-package "$luci_package"
+            --work-dir "$work"
+          )
+          if [ "$PACKAGE_FORMAT" = apk ]; then
+            args+=(--public-key "$APK_PUBLIC_KEY")
+          fi
+          /usr/bin/python3 test/openwrt-qemu-smoke.py "${args[@]}"
+
+      - name: Upload serial boot and installation evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: openwrt-qemu-${{ matrix.release }}-${{ matrix.format }}-evidence
+          path: |
+            ${{ runner.temp }}/zirgozar-openwrt-qemu-${{ matrix.release }}/openwrt-${{ matrix.release }}-serial.log
+            ${{ runner.temp }}/zirgozar-openwrt-qemu-${{ matrix.release }}/result.json
+          if-no-files-found: warn
+          retention-days: 14

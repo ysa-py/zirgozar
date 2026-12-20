@@ -24,5 +24,6 @@ config_get() {
 config_get_bool() {
 	config_get "$1" "$2" "$3" "$4"
 	eval "_cb=\$$1"
+	# shellcheck disable=SC2154 # config_get_bool assigns this name dynamically from the caller's requested UCI key.
 	case "$_cb" in 1|on|true|yes|enabled) eval "$1=1" ;; *) eval "$1=0" ;; esac
 }
