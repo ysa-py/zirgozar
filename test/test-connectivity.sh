@@ -44,6 +44,7 @@ exit_identity() { return 1; }
 detach() { :; }
 echo '{}' > "$ZGZ_BEST"
 echo name=xray > "$ZGZ_RUN/core.info"
+# shellcheck disable=SC2034 # These paths are consumed by the production connectivity helper under test.
 TEST="$RIG/lib/zgz-test"
 JOB="$RIG/run/job"
 for tuple in "new $(date +%s) 1:true" "old $(date +%s) 1:false" "new 1 1:false" "new $(date +%s) 0:false"; do

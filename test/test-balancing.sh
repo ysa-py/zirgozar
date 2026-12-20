@@ -60,6 +60,7 @@ printf 'tag=native\nprotocol=vless\n' > "$ZGZ_BEST_META"
 check "$(wc -l < "$ZGZ_RUN/balancing.instances" | tr -d ' ')" 0 'ordinary nodes leave no stale balancing worker manifest'
 rig_set group.balancing_node group
 if node_records group 1 >/dev/null; then bad 'recursive group accepted'; else ok 'recursive group rejected'; fi
+# shellcheck disable=SC2034 # The production PPP device selector reads this global from the sourced helper.
 ZGZ_TUNNEL_DEV=zgzb7
 check "$(ppp_dev l2tp)" zgzb7 'the core and PPP helper agree on the member device'
 unset ZGZ_TUNNEL_DEV
@@ -131,6 +132,7 @@ RULES="$WORK/rules"
 printf '#!/bin/sh\nexit 0\n' > "$RULES"
 chmod +x "$RULES"
 STARTED_FLAG="$WORK/started"
+# shellcheck disable=SC2034 # Consumed by the extracted reload_service function from the OpenWrt init script.
 DNS="$RIG/lib/zgz-dns"
 touch "$STARTED_FLAG"
 cp "$WORK/native.json" "$ZGZ_CONFIG_JSON"

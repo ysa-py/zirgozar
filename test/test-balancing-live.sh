@@ -17,6 +17,7 @@ STARTED_FLAG="$ZGZ_RUN/started"
 touch "$STARTED_FLAG"
 RULES="$RIG/bin/rules"
 DNS="$RIG/bin/noop"
+# shellcheck disable=SC2034 # The extracted startup function calls this fixture as its stats backend.
 STATS="$DNS"
 cat > "$RULES" <<'EOF'
 #!/bin/sh
