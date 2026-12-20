@@ -16,17 +16,26 @@ chmod +x "$RIG/bin/sstpc" "$RIG/bin/xl2tpd"
 run_connect() (
  . "$RIG/lib/zgz-common.sh"
  kind="$1"; family="$2"
- # shellcheck disable=SC2034 # fixture globals read by the sourced tunnel functions.
-MODE='test'; STATE="$RIG/run/$kind-$family"
+ MODE=test
+ case "$kind" in
+  l2tp) DEV=zgzl2tpt; TABLE=19011; NAME=L2TP; PORT=1701 ;;
+  sstp) DEV=zgzsstpt; TABLE=19015; NAME=SSTP; PORT=443 ;;
+  *) exit 2 ;;
+ esac
+ STATE="$RIG/run/$kind-$family"
  mkdir -p "$STATE"
  NODE="$STATE/node.json"
- printf '{"type":"l2tp","server":"vpn.example","port":1701,"username":"u","password":"p","mtu":1400,"ipsec":false}' > "$NODE"
+ printf '{"type":"%s","server":"vpn.example","port":%s,"username":"u","password":"p","mtu":1400,"ipsec":false}' "$kind" "$PORT" > "$NODE"
  fail() { echo "$*" >&2; exit 1; }
- # shellcheck disable=SC2034 # profile fixture callback sets fields read by extracted tunnel functions.
-check() { TYPE=sstp; NAME=SSTP; SERVER=vpn.example; PORT=443; USER=u; PASS=p; MTU=1400; }
+ check() {
+  TYPE="$kind"; SERVER=vpn.example; USER=u; PASS=p; MTU=1400
+ }
+ # This fixture has no running tunnel process; liveness ownership is tested
+ # separately against the real /proc cmdline matchers.
+ alive() { return 1; }
  quote() { printf '"%s"' "$1"; }
  field() { [ "$1" != ipv6 ] || echo false; }
- resolve_direct() { [ "$family" != 4 ] || echo 192.0.2.1; }
+ resolve_direct() { [ "$family" = 4 ] && echo 192.0.2.1; }
  resolve_direct_all() { if [ "$family" = 4 ]; then echo 192.0.2.1; else echo 2001:db8::1; fi; }
  tunnel_relay_start() { printf '%s\n' "$*" > "$RIG/relay.args"; }
  ip() {
