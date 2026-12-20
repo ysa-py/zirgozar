@@ -220,3 +220,8 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Manual dispatch still receives a unique `github.run_id` suffix, so a manual run is not cancelled by automatic push/PR runs and vice versa.
 - Extended the existing release CI-control test to require the exact concurrency expression and forbid `github.sha` in the group. This remains part of `Test the CI control plane`.
 - Exact-head CI is pending; cancellation behavior has not been claimed as live-tested yet.
+
+## CI-006 regression-test regex correction
+
+- Re-inspection found the new concurrency test's whitespace regex was over-escaped and would look for a literal backslash-s. Corrected it to match actual YAML whitespace. This is a test-only correction; the workflow concurrency expression is unchanged.
+- The current exact-head Actions run is the first authoritative run for the corrected policy assertion.
