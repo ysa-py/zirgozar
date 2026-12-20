@@ -50,6 +50,8 @@ if len(sys.argv) > 1:
             "package/luci-app-zirgozar/invalid.js": "const = ;\n",
             "test/valid.js": "if (process.argv.length) return;\n",
             "test/valid.cjs": "module.exports = 1;\n",
+            "test/intentional-unused.js": "const callback = (_ignored, used) => used; callback(1, 2); try { throw 1; } catch (_ignoredError) {}\n",
+            "test/unprefixed-unused.js": "const callback = (ignored, used) => used; callback(1, 2);\n",
             "ordinary.js": "return 1;\n",
             "valid.py": "value = 1\nprint(value)\n",
             "undefined.py": "print(unknown_fixture_name)\n",
@@ -73,4 +75,7 @@ if len(sys.argv) > 1:
         for name in ("package/luci-app-zirgozar/invalid.js", "ordinary.js", "invalid.py"):
             assert any(item["fatal"] for item in by_path[name]), by_path[name]
         assert any(item["code"] == "F821" for item in by_path["undefined.py"])
+        assert "test/intentional-unused.js" not in by_path, by_path.get("test/intentional-unused.js")
+        assert any(item["code"] == "no-unused-vars" and "ignored" in item["message"]
+                   for item in by_path["test/unprefixed-unused.js"]), by_path["test/unprefixed-unused.js"]
     print("Real lint fixtures: LuCI and CommonJS returns accepted; genuine syntax and undefined-name errors detected")
