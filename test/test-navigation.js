@@ -13,7 +13,7 @@ function element(){return {parentNode:null,appendChild(child){child.parentNode=t
 const vp=element();vp.appendChild=function(child){child.parentNode=this};
 const document={getElementById:()=>vp,querySelector:()=>null,querySelectorAll:()=>[],addEventListener:(name,fn)=>events[name]=fn};
 const window={location,confirm:()=>confirms,addEventListener:(name,fn)=>events[name]=fn,
- history:{pushState(state,title,value){location.href=value;this.state=state},replaceState(state,title,value){location.href=value;this.state=state},go(delta){this.delta=delta}}};
+ history:{pushState(state,_title,value){location.href=value;this.state=state},replaceState(state,_title,value){location.href=value;this.state=state},go(delta){this.delta=delta}}};
 let api;
 const views={};
 function instance(name){return {load(){poll.queue.push({fn:newPoll});return Promise.resolve(name)},render(){return element()},addFooter(){return element()},handleSave(){return Promise.resolve()}}}

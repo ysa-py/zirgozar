@@ -8,7 +8,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/settings.js'), 'utf8');
 
 const fill = new Function('rpc', 'i18n', 'E', source.slice(0, source.indexOf('\nreturn view.extend(')) + '\nreturn fillNodeChoices;')(
-	{ declare: () => () => {} }, { tr: value => value }, (tag, attrs, text) => ({ value: attrs.value, text })
+	{ declare: () => () => {} }, { tr: value => value }, (_tag, attrs, text) => ({ value: attrs.value, text })
 );
 const select = { tagName: 'SELECT', value: 'edited-choice', options: [{ value: 'edited-choice' }], appendChild(option) { this.options.push(option); } };
 fill({ node: select }, ['new-node', 'edited-choice'], ['Subscription node', 'Existing choice']);

@@ -40,7 +40,7 @@ const picker = new Function('L', 'E', '_', 'i18n', 'pui', 'document', 'window',
 	source.slice(source.indexOf('function nodePicker('), source.indexOf('/* --------------------------------------------------------------- the page */')) + '\nreturn nodePicker;')(
 	L, element, translate, { get: () => 'en' }, oldUI, document, { innerHeight: 900 });
 assert.equal(oldUI.nodePicker, undefined);
-const nodes = Array.from({ length: 30 }, (_, i) => ({ tag: 'node-' + (i + 1),
+const nodes = Array.from({ length: 30 }, (__, i) => ({ tag: 'node-' + (i + 1),
 	label: 'Server ' + String(i + 1).padStart(2, '0'), protocol: i % 3 === 0 ? 'wireguard' : 'l2tp' }));
 const option = { cbid: () => 'picker', keylist: nodes.map(n => n.tag), vallist: nodes.map(n => n.label) };
 picker(option, nodes);
