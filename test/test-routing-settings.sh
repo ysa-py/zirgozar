@@ -9,7 +9,9 @@ WORK="$(mktemp -d /tmp/zgz-routing-test.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/config" "$WORK/staged" "$WORK/empty" "$WORK/run"
 printf "config zirgozar 'config'\n option enabled '0'\n option route_ir '0'\n option block_ads '0'\n" > "$WORK/config/zirgozar"
+# shellcheck disable=SC2034 # runtime state directory read by extracted routing function.
 ZGZ_RUN="$WORK/run"
+# shellcheck disable=SC2034 # UCI fixture directory read by extracted routing function.
 ZGZ_ROUTING_CONFIG_DIR="$WORK/config"
 . /usr/share/libubox/jshn.sh
 sed -n '/^save_routing_setting() {/,/^method_action() {/p' "$SOURCE" | sed '$d' > "$WORK/function.sh"
