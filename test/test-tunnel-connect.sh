@@ -16,11 +16,13 @@ chmod +x "$RIG/bin/sstpc" "$RIG/bin/xl2tpd"
 run_connect() (
  . "$RIG/lib/zgz-common.sh"
  kind="$1"; family="$2"
- MODE=test; STATE="$RIG/run/$kind-$family"; DEV="zgz${kind}t"; TABLE=19015
+ # shellcheck disable=SC2034 # The extracted connection helper reads this fixture state.
+ MODE="test"; STATE="$RIG/run/$kind-$family"; DEV="zgz${kind}t"; TABLE=19015
  mkdir -p "$STATE"
  NODE="$STATE/node.json"
  printf '{"type":"l2tp","server":"vpn.example","port":1701,"username":"u","password":"p","mtu":1400,"ipsec":false}' > "$NODE"
  fail() { echo "$*" >&2; exit 1; }
+ # shellcheck disable=SC2034 # The protocol-specific production helper reads these injected account fields.
  check() { TYPE=sstp; NAME=SSTP; SERVER=vpn.example; PORT=443; USER=u; PASS=p; MTU=1400; }
  quote() { printf '"%s"' "$1"; }
  field() { [ "$1" != ipv6 ] || echo false; }

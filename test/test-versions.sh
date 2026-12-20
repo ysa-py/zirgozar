@@ -38,6 +38,7 @@ sed -n '/^pkg_latest() {/,/^}/p; /^ovpn_latest() {/,/^}/p; /^cmd_latest() (/,/^)
 . "$RIG/run/package-version-functions.sh"
 LATEST_CACHE="$RIG/run/latest"
 CORE_RESULT="$RIG/run/core-result"
+# shellcheck disable=SC2034 # The extracted package-version functions read these cache policy settings.
 APP_CHECKED="$RIG/run/app-checked"
 APP_MAX_AGE=3600
 LATEST_MAX_AGE=43200
@@ -110,6 +111,7 @@ check "$(cat "$RIG/run/package-calls")" '' 'a busy package check does not invoke
 grep -q 'Another package operation is still running' "$CORE_RESULT" &&
 	ok 'the update page reports a busy package manager' || bad 'missing busy package message'
 pkg_unlock
+# shellcheck disable=SC2034 # The extracted core update functions read these upstream and cache settings.
 XRAY_REPO=XTLS/Xray-core
 LX_REPO=Leadaxe/sing-box-lx
 XRAY_VERSIONS="$RIG/run/xray-versions"
