@@ -131,3 +131,16 @@ Release decision: **NOT_PRODUCTION_READY**.
 - Release decision: **NOT_PRODUCTION_READY**.
 
 No PR was merged or closed, no branch was deleted, no force-push was used, and `master` was not modified.
+
+---
+
+## 2026-12-20 milestone — exact-head package-test failure reproduced
+
+- Audit-first milestone committed as `4db760c1de213d1ea8cb12551a7101f74befdfb6`; the current PR #23 head at that audit point was `1432ab7399010eec7480f76e7aa2a65506ba1aba`.
+- Live failure: Build and release packages run [50577494193](https://github.com/ysa-py/zirgozar/actions/runs/50577494193), job `test` ID `156063047323`. `Test package` failed with **365 passed, 1 failed** at the static System-QEMU source-contract check; downstream package-install/QEMU and build jobs were skipped. This run did not execute QEMU.
+- Root cause recorded as CI-005 in `AUDIT.md`: test expectations still require literal APK filename / HTTP-port commands and an obsolete `UCI_CONFIG_PERMS` assignment, while the actual QEMU guest script is parameterized by `PACKAGE_NAME` and `HTTP_PORT`.
+- OWRT-003 records the missing diagnostic for the mode-0600 check. The QEMU network-interface guard is already present; no duplicate change is planned.
+- Six sibling PR workflows for parent `1432ab7...` passed: runner, Go, parser fuzzing, CodeQL, Rust Brain and coverage. They do not override the failed package workflow.
+- In progress: update the stale static contract assertions without removing behavioral checks; add the fail-closed permission diagnostic; re-run the package test and QEMU acceptance on a new exact head.
+- No PR was merged or closed, no branch deleted, no force-push used, and `master` was not modified.
+- Release decision remains **NOT_PRODUCTION_READY**: the policy-compliant router data plane, live owner-authorized GitHub App verification, real-network forwarding/leak/failover and physical Gale/IPQ4019 acceptance remain incomplete.
