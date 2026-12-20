@@ -329,3 +329,25 @@ This section supersedes earlier live-state snapshots in this file. Historical au
 - Action references inspected in the release workflow are full commit SHAs; the requested action pinning issue is not re-reported as a present defect.
 - No fresh on-router Aether reproduction, live GitHub App consent/provisioning, independently permitted data-plane provider, real traffic/leak test or physical Gale/IPQ4019 test was available during this review.
 
+---
+
+## PR #23 exact-head CI failure audit — 2026-12-20 (HEAD `1432ab7399010eec7480f76e7aa2a65506ba1aba`)
+
+The screenshots supplied with this review correspond to Build and release packages run
+[50577494193](https://github.com/ysa-py/zirgozar/actions/runs/50577494193), job
+`test` (job ID `156063047323`). This is a package-test failure, not a package
+installation or QEMU boot failure.
+
+| ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-005 | Medium | `test/test-package.sh:173-202`; `test/openwrt-system-qemu.sh:123,174-195` | Exact job log: `== the x86_64 package build includes a real OpenWrt System-QEMU install gate` followed by `FAIL - the System-QEMU boot/install/permission gate is incomplete`; package test ends `365 passed, 1 failed`. The current QEMU script chooses `PACKAGE_NAME="zirgozar.$PACKAGE_FORMAT"`, then downloads `"/tmp/$PACKAGE_NAME"` using the runtime `$HTTP_PORT`, and installs with `apk add ... "/tmp/$PACKAGE_NAME"`. The static test still requires the former literal `/tmp/zirgozar.apk` and `__HTTP_PORT__` command strings and the retired `UCI_CONFIG_PERMS` assignment. | The System-QEMU harness was parameterized for APK/IPK and dynamic host ports, but its package-contract test was not updated with the same interface. It therefore fails before the dependent package-install/QEMU jobs can run. | Keep every existing behavioral assertion; rewrite only the stale source-string assertions to verify the current dynamic package-name/download/install templates and actual UCI mode extraction. Do not remove the x86_64 job guard, image checksum, baseline `--allow-untrusted` install, health check, or forbidden-rpcd-reload check. | `sh test/test-package.sh` in the release workflow, followed by the actual QEMU step. Exact-head run must show Test package PASS and QEMU guest acceptance PASS. |
+| OWRT-003 | Medium | `test/openwrt-system-qemu.sh:198-204` | The runtime mode check computes `UCI_PERMS` and `UCI_MODE`, then fails via a bare `[ "$UCI_MODE" = "-rw-------" ]`. The package contract already requires a specific diagnostic, `unexpected GitHub rotation UCI mode:`, which is absent from the runtime script. The network-interface failure guard `neither br-lan nor eth0 appeared` is present and is not a finding. | A permissions regression aborts under `set -e` without identifying the observed mode or expected mode in the guest log. | Preserve the exact mode assertion and add a fail-closed diagnostic showing the observed permission string and expected `-rw-------`. Do not print file contents or secrets. | QEMU package test asserts both the exact mode check and its diagnostic; guest run verifies the installed config remains mode 0600. |
+
+### Exact evidence boundary
+
+- Current PR #23 head at audit time: `1432ab7399010eec7480f76e7aa2a65506ba1aba`; PR #23 remains OPEN / unmerged.
+- Run [50577494193](https://github.com/ysa-py/zirgozar/actions/runs/50577494193), job `test` / `156063047323`: FAILED at the `Test package` step. All preceding test steps in that job succeeded; the package test emitted 365 passed and 1 failed.
+- The failing assertion is the static System-QEMU source-contract check described in CI-005. Steps `Test package installation`, and the downstream build/release gates were skipped as a consequence. This run does **not** establish a QEMU installation attempt or QEMU result.
+- The other six PR workflows for this same head completed SUCCESS: runner `50577494227`, Go `50577494209`, parser fuzzing `50577494175`, CodeQL `50577494208`, Rust Brain `50577494414`, and coverage `50577494207`.
+- PR #22 remains an ancestor of PR #23 (164 ahead / 0 behind); PR #21 remains divergent (170 ahead / 30 behind). No product code was changed as part of this audit entry.
+- Existing QEMU source already contains the missing-network-interface guard. It is not to be added again or represented as a new fix.
