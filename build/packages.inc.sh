@@ -53,14 +53,14 @@ CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth zgz-lkg zgz-doctor"
 
 # Fetch the expected Xray build for live tests.
-ensure_xray() {
+ensure_xray() (
 	local root="$1" arch="$2" expected have
 	expected="$(sh "$root/build/xray-version.sh")" || return 1
 	have="$(cat "$root/prebuilt/$arch/xray-version.txt" 2>/dev/null)" || have=''
 	if [ ! -s "$root/prebuilt/$arch/xray" ] || [ "$have" != "$expected" ]; then
 		XRAY_VERSION="$expected" sh "$root/build/build-core.sh" "$arch" || return 1
 	fi
-}
+)
 
 # Publish only a complete, nonempty archive. Keep the previous package on
 # command failure or interruption; the temporary file shares its filesystem.
