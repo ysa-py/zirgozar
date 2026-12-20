@@ -30,10 +30,15 @@ ALLOWED_STEP_SKIPS = [
     (r'^Keep diagnostics', 'failure-only diagnostics upload; skipped when nothing failed'),
 ]
 
-QEMU_ACCEPTANCE_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
+QEMU_X86_ONLY_STEPS = {
+    'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK',
+    'Upload OpenWrt 25.12.6 acceptance evidence',
+    'Boot OpenWrt 24.10.8 in System QEMU and install the x86_64 IPK',
+    'Upload OpenWrt 24.10.8 acceptance evidence',
+}
 
 def conditional_skip_reason(job_name, step_name):
-    if step_name != QEMU_ACCEPTANCE_STEP:
+    if step_name not in QEMU_X86_ONLY_STEPS:
         return None
     match = re.fullmatch(r'build \([^,]+,\s*([^)]+)\)', job_name)
     if not match:
@@ -41,7 +46,7 @@ def conditional_skip_reason(job_name, step_name):
     arch = match.group(1).strip()
     if arch == 'x86_64':
         return None
-    return 'x86_64-only System-QEMU acceptance; intentionally not applicable to this non-x86_64 build'
+    return 'x86_64-only OpenWrt System-QEMU acceptance and evidence; intentionally not applicable to this non-x86_64 build'
 MANDATORY = ['test', 'live-smoke', 'release-gate']
 
 rows, skips, problems, blocked_notes = [], [], [], []

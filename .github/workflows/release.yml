@@ -168,6 +168,7 @@ jobs:
           set -euo pipefail
           sh test/test-ci-control.sh
           python3 test/test-ci-audit.py
+          python3 test/test-openwrt-qemu.py
           python3 test/test-release-toolchain-pins.py
           sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh

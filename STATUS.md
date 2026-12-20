@@ -261,3 +261,12 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - QEMU-001: downloaded acceptance artifacts were inspected. The 25.12.6 serial log shows the clock marker emitted literally as `QEMU_CLOCK_READY=$?`, followed by the 600-second expect timeout; the guest never reached network/setup or its smoke script. The 24.10.8 path stopped before QEMU because GNU gzip returned 2 for the exact `decompression OK, trailing garbage ignored` warning after the pinned archive's SHA-256 had passed. Its artifact contains no serial console log.
 - CI-007: ci-summary's skipped-step allow-list covered only the 25.12.6 QEMU boot step; it omitted the 24.10.8 boot step and both x86_64-only evidence-upload steps, explaining the false skip errors on non-x86_64 architecture jobs.
 - Release remains NOT_PRODUCTION_READY until both QEMU installs complete and the current-head CI summary passes.
+
+## 2026-12-20 milestone — QEMU and CI skip-audit code fixes committed
+
+- Fixed the Expect/Tcl command construction: clock, network and guest-smoke commands now use explicit numeric sentinels, braced shell blocks and a `format` insertion for the HTTP port. Shell `$?` no longer passes through double escaping.
+- Added a testable decompression helper. It accepts gzip exit code 2 only when stderr contains the exact complete-stream/trailing-garbage diagnostic, after the pinned archive SHA-256 check; it then requires a non-empty image and successful `qemu-img info -f raw`. Corrupt/truncated inputs remain failures.
+- Suppressed only transient host HTTP readiness-probe noise and added an early check that the host package server has not exited.
+- Fixed CI-007's allow-list for all four x86_64-only QEMU/evidence steps. They are explained as NOT APPLICABLE on other architectures; they remain mandatory on x86_64.
+- Added `test/test-openwrt-qemu.py` and extended `test/test-ci-audit.py`; both are now run in the CI control-plane test step.
+- Exact-head CI is pending; no QEMU install PASS is claimed until both guest acceptance scripts finish and upload their complete evidence.

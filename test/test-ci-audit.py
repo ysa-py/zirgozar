@@ -16,7 +16,12 @@ assert archs, 'no architecture matrix found'
 def job(name, conclusion='success', steps=None):
     return {'name': name, 'conclusion': conclusion, 'status': 'completed', 'steps': steps or []}
 
-QEMU_STEP = 'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK'
+QEMU_STEPS = [
+    'Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK',
+    'Upload OpenWrt 25.12.6 acceptance evidence',
+    'Boot OpenWrt 24.10.8 in System QEMU and install the x86_64 IPK',
+    'Upload OpenWrt 24.10.8 acceptance evidence',
+]
 
 def jobs(**over):
     base = {'test': 'success', 'live-smoke': 'success', 'release-gate': 'success',
@@ -25,7 +30,9 @@ def jobs(**over):
     out = [job(n, c) for n, c in base.items()]
     for arch in archs:
         qemu_conclusion = 'success' if arch == 'x86_64' else 'skipped'
-        out.append(job(f'build ({arch}, {arch})', steps=[{'name': QEMU_STEP, 'conclusion': qemu_conclusion}]))
+        out.append(job(f'build ({arch}, {arch})', steps=[
+            {'name': name, 'conclusion': qemu_conclusion} for name in QEMU_STEPS
+        ]))
     out.append(job('ci-summary', 'in_progress'))
     return out
 
@@ -49,8 +56,9 @@ def check(cond, label):
 
 rc, out = run(jobs(), 'RELEASE NOT REQUESTED')
 check(rc == 0 and '**PASSED**' in out, 'test-only run: PASSED')
-check('legitimate: x86_64-only System-QEMU acceptance' in out,
-      'the x86_64-only QEMU gate is an explained skip on non-x86_64 matrix builds')
+expected_conditional_skips = (len(archs) - 1) * len(QEMU_STEPS)
+check(out.count('legitimate: x86_64-only OpenWrt System-QEMU acceptance and evidence') == expected_conditional_skips,
+      'both QEMU boots and both evidence uploads are explained skips on every non-x86_64 build')
 
 x86_skip = jobs()
 for item in x86_skip:

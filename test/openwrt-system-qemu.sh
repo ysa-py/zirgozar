@@ -5,6 +5,7 @@
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)"
+. "$ROOT/test/openwrt-system-qemu-lib.sh"
 OPENWRT_VERSION="${OPENWRT_VERSION:-25.12.6}"
 PACKAGE_FORMAT="${PACKAGE_FORMAT:-apk}"
 APK_SIGNED_INSTALL="${APK_SIGNED_INSTALL:-0}"
@@ -270,7 +271,11 @@ HTTP_PID=$!
 
 attempt=0
 while [ "$attempt" -lt 20 ]; do
-	if curl -fsS "http://127.0.0.1:$HTTP_PORT/$PACKAGE_NAME" -o /dev/null; then break; fi
+	if curl -fsS "http://127.0.0.1:$HTTP_PORT/$PACKAGE_NAME" -o /dev/null 2>/dev/null; then break; fi
+	if ! kill -0 "$HTTP_PID" 2>/dev/null; then
+		cat "$HTTP_LOG" >&2
+		die "host package HTTP server exited before becoming ready"
+	fi
 	attempt=$((attempt + 1))
 	sleep 1
 done
@@ -282,7 +287,8 @@ curl -fsSL --http1.1 --connect-timeout 20 --max-time 180 \
 	--retry 5 --retry-all-errors --retry-delay 5 \
 	-o "$IMAGE_GZ" "$OPENWRT_URL"
 printf '%s  %s\n' "$OPENWRT_SHA256" "$IMAGE_GZ" | sha256sum --check
-gzip -dc "$IMAGE_GZ" > "$DISK"
+qemu_decompress_verified_image "$IMAGE_GZ" "$DISK" "$(command -v qemu-img)" "$SUMMARY" "$OUTPUT_DIR/image-gzip.log" ||
+	die "could not decompress the checksum-verified OpenWrt image"
 qemu-img info "$DISK"
 
 echo "Booting official OpenWrt $OPENWRT_VERSION under QEMU; package: $(basename "$PACKAGE_FILE")"
@@ -308,19 +314,60 @@ expect {
 	timeout { puts stderr "timed out waiting for the OpenWrt serial login shell"; exit 1 }
 	eof { puts stderr "QEMU exited before the OpenWrt serial login shell was ready"; exit 1 }
 }
-send -- "date -u -s '$env(QEMU_NOW)' >/dev/null 2>&1; echo QEMU_CLOCK_READY=\\$?\r"
+set clock_command "date -u -s '$env(QEMU_NOW)' >/dev/null 2>&1 && echo QEMU_CLOCK_READY=0 || echo QEMU_CLOCK_READY=1"
+append clock_command "\r"
+send -- $clock_command
 expect {
 	-re {QEMU_CLOCK_READY=0} {}
 	-re {QEMU_CLOCK_READY=[1-9][0-9]*} { puts stderr "could not set OpenWrt guest clock before package operations"; exit 1 }
 	timeout { puts stderr "timed out setting the OpenWrt guest clock"; exit 1 }
 }
-send -- "NETDEV=''; attempt=0; while ! ip link show dev br-lan >/dev/null 2>&1; do attempt=\\$((attempt + 1)); test \\$attempt -lt 60 || break; sleep 1; done; if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; else NETDEV=eth0; fi; ip link set dev \\$NETDEV up && ip addr replace 10.0.2.15/24 dev \\$NETDEV && ip route replace default via 10.0.2.2 dev \\$NETDEV && printf 'nameserver 10.0.2.3\\\\n' > /tmp/zirgozar-resolv.conf && ln -sf /tmp/zirgozar-resolv.conf /etc/resolv.conf; echo QEMU_NETWORK_READY=\\$?\r"
+set network_command {
+NETDEV=''
+attempt=0
+while [ "$attempt" -lt 60 ]; do
+	if ip link show dev br-lan >/dev/null 2>&1; then NETDEV=br-lan; break; fi
+	attempt=$((attempt + 1))
+	sleep 1
+done
+if [ -z "$NETDEV" ] && ip link show dev eth0 >/dev/null 2>&1; then NETDEV=eth0; fi
+if [ -n "$NETDEV" ] &&
+	ip link set dev "$NETDEV" up &&
+	ip addr replace 10.0.2.15/24 dev "$NETDEV" &&
+	ip route replace default via 10.0.2.2 dev "$NETDEV" &&
+	echo 'nameserver 10.0.2.3' > /etc/resolv.conf &&
+	ip route get 10.0.2.2 | grep -q 'dev '
+then
+	echo QEMU_NETWORK_READY=0
+else
+	echo QEMU_NETWORK_READY=1
+fi
+}
+append network_command "\r"
+send -- $network_command
 expect {
 	-re {QEMU_NETWORK_READY=0} {}
 	-re {QEMU_NETWORK_READY=[1-9][0-9]*} { puts stderr "could not configure OpenWrt guest networking before script download"; exit 1 }
 	timeout { puts stderr "timed out configuring OpenWrt guest networking"; exit 1 }
 }
-send -- "uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:$env(HTTP_PORT)/guest-smoke.sh && sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; rc=\\$?; cat /tmp/guest-smoke.log; echo QEMU_SMOKE_DONE=\\$rc\r"
+set smoke_command [format {
+if uclient-fetch -q -O /tmp/guest-smoke.sh http://10.0.2.2:%s/guest-smoke.sh; then
+	if sh /tmp/guest-smoke.sh > /tmp/guest-smoke.log 2>&1; then
+		cat /tmp/guest-smoke.log
+		echo QEMU_SMOKE_DONE=0
+	else
+		rc=$?
+		cat /tmp/guest-smoke.log
+		echo QEMU_SMOKE_DONE=$rc
+	fi
+else
+	rc=$?
+	echo "could not download guest acceptance script (uclient-fetch status $rc)" >&2
+	echo QEMU_SMOKE_DONE=$rc
+fi
+} $env(HTTP_PORT)]
+append smoke_command "\r"
+send -- $smoke_command
 expect {
 	-re {QEMU_SMOKE_DONE=0} {}
 	-re {QEMU_SMOKE_DONE=[1-9][0-9]*} { puts stderr "OpenWrt guest acceptance script reported failure"; exit 1 }
