@@ -170,6 +170,15 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE' "$ROOT/package/zirgozar/Makefile"
 ) && ok "release stage contains provisioner, alias, workflow, JS helper, Go licenses and starts the queue" || bad "release staging is missing a required GitHub provisioner file, license or startup command"
 
+echo "== the single shared host apk-tools artifact is relocatable and complete"
+APK_BUNDLE="$ROOT/build/package-host-apk-tool.sh"
+APK_WORKFLOW="$ROOT/.github/workflows/release.yml"
+if grep -Fq 'install -m 0755 "$sdk_host/bin/.apk.bin" "$stage/bin/.apk.bin"' "$APK_BUNDLE" && grep -Fq 'cp -a "$sdk_host/lib/." "$stage/lib/"' "$APK_BUNDLE" && grep -Fq '"$stage/bin/apk" --version' "$APK_BUNDLE" && grep -Fq 'tar -czf "$tmp_archive" -C "$stage" bin lib' "$APK_BUNDLE" && grep -Fq 'sha256sum --check apk-tool-runtime.tar.gz.sha256' "$APK_BUNDLE" && grep -Fq 'build/package-host-apk-tool.sh' "$APK_WORKFLOW" && grep -Fq 'tar -xzf "$artifact_dir/apk-tool-runtime.tar.gz" -C "$runtime_dir"' "$APK_WORKFLOW" && grep -Fq 'APK_BIN="$runtime_dir/bin/apk"' "$APK_WORKFLOW" && grep -Fq 'test -s "$runtime_dir/lib/runas.so"' "$APK_WORKFLOW"; then
+  ok "the shared APK artifact contains the wrapper, real implementation and complete SDK host runtime"
+else
+  bad "the shared APK artifact is incomplete or is not relocated before execution"
+fi
+
 echo "== the x86_64 package build includes both OpenWrt System-QEMU install gates"
 QEMU_WORKFLOW="$ROOT/.github/workflows/release.yml"
 QEMU_HOST="$ROOT/test/openwrt-system-qemu.sh"

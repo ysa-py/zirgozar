@@ -388,3 +388,16 @@ Exact failure:
 - Removed `feat/**` from the `push` trigger. Feature branches with an open PR are validated by `pull_request`; master pushes and version tags retain their direct trigger.
 - Concurrency now keys PR runs by PR number and non-PR runs by ref. This prevents a push and pull-request event for the same feature-branch HEAD from cancelling each other's required jobs.
 - `cancel-in-progress` remains enabled for superseded commits within the same PR/ref; no tests or release gates were removed.
+
+
+## Shared OpenWrt apk-tools artifact root-cause repair — 2026-12-20
+
+Exact failure:
+- Run [50558121283](https://github.com/ysa-py/zirgozar/actions/runs/50558121283), commit `25540b4d0cc9c431d4cd5a0d4830ca6e0ec64be1`, passed the `apk-tool` producer but all 29 architecture builds failed at `Verify the shared apk tool artifact`.
+- Artifact `openwrt-apk-tool-25.12.6` (ID `17338451901`) was only 713 bytes. Inspection of the actual uploaded ZIP proved `apk` was a 224-byte shell wrapper which executes `../lib/ld-linux-x86-64.so.2`, preloads `../lib/runas.so`, and invokes `.apk.bin` in the same `bin` directory. The producer uploaded only that wrapper; it omitted the actual binary and all runtime libraries.
+- The replacement helper `build/package-host-apk-tool.sh` packages `bin/apk`, `bin/.apk.bin` and the complete `staging_dir/host/lib` tree, preserving permissions and symlinks. It runs the relocated wrapper with `--version` before producing a tar archive and SHA-256 manifest.
+- Each architecture downloads the one small runtime archive, verifies its SHA-256, extracts it preserving `bin/../lib`, asserts the wrapper, implementation, loader and preload library are present, and runs `apk --version` before any APK build.
+- Added `test/test-host-apk-tool-bundle.sh` with a synthetic SDK host layout. It checks wrapper relocation, implementation, dynamic-loader and preload presence, symlink preservation, archive checksum and successful execution after extraction. The existing `test/test-package.sh` also guards the producer/consumer workflow contract.
+- Earlier QEMU artifacts in run 50558121283 contain only `FAIL: ... acceptance did not start / RESULT: FAIL`; no OpenWrt guest boot/install was attempted on that run.
+
+The GitHub Actions `download-artifact@v8` log also emits Node's `[DEP0005] Buffer()` deprecation warning inside that pinned upstream action. It is not emitted by Zirgozar source. It remains an upstream non-blocking warning unless a compatible SHA-pinned action release removes it.

@@ -170,6 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           sh test/test-ci-control.sh
+          sh test/test-host-apk-tool-bundle.sh
           python3 test/test-ci-audit.py
           python3 test/test-openwrt-summary.py
           python3 test/test-release-asset-verifier.py
@@ -792,13 +793,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/openwrt-sdk"
           tar --use-compress-program=unzstd -xf "$archive" \
             -C "$RUNNER_TEMP/openwrt-sdk" --strip-components=1
-          source_apk="$RUNNER_TEMP/openwrt-sdk/staging_dir/host/bin/apk"
-          test -x "$source_apk"
-          "$source_apk" --version
-          mkdir -p "$RUNNER_TEMP/apk-tool"
-          install -m 0755 "$source_apk" "$RUNNER_TEMP/apk-tool/apk"
-          ( cd "$RUNNER_TEMP/apk-tool" && sha256sum apk > apk.sha256 )
-          printf 'SDK file: %s\nSDK SHA-256: %s\n' "$APK_SDK_FILE" "$APK_SDK_SHA256" > "$RUNNER_TEMP/apk-tool/source.txt"
+          sh build/package-host-apk-tool.sh "$RUNNER_TEMP/openwrt-sdk/staging_dir/host" "$RUNNER_TEMP/apk-tool" "$APK_SDK_FILE" "$APK_SDK_SHA256"
 
       - name: Upload the single verified host apk tool
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -936,9 +931,16 @@ jobs:
       - name: Verify the shared apk tool artifact
         run: |
           set -euo pipefail
-          APK_BIN="$RUNNER_TEMP/zirgozar-apk-tool/apk"
+          artifact_dir="$RUNNER_TEMP/zirgozar-apk-tool"
+          ( cd "$artifact_dir" && sha256sum --check apk-tool-runtime.tar.gz.sha256 )
+          runtime_dir="$RUNNER_TEMP/zirgozar-apk-runtime"
+          mkdir -p "$runtime_dir"
+          tar -xzf "$artifact_dir/apk-tool-runtime.tar.gz" -C "$runtime_dir"
+          APK_BIN="$runtime_dir/bin/apk"
           test -x "$APK_BIN"
-          ( cd "$RUNNER_TEMP/zirgozar-apk-tool" && sha256sum --check apk.sha256 )
+          test -x "$runtime_dir/bin/.apk.bin"
+          test -s "$runtime_dir/lib/runas.so"
+          test -x "$runtime_dir/lib/ld-linux-x86-64.so.2"
           "$APK_BIN" --version
           echo "APK_BIN=$APK_BIN" >> "$GITHUB_ENV"
 
