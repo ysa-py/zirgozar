@@ -166,3 +166,14 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The 24.10.8 ext4-combined x86/64 image digest already present in the harness was matched against the official OpenWrt image index. The test code will reuse that exact digest.
 - The APK build step creates `dist/zirgozar-build.pem` from the exact signing key used for the APK (ephemeral test key on non-release PR builds, configured release key when publishing). The QEMU signed-path test can therefore use the matching public key without introducing a new secret.
 - In progress: wire both guest paths and separate `openwrt-test-<version>` artifacts into the existing `release.yml` workflow, then assert the workflow contract in the package suite.
+
+---
+
+## 2026-12-20 milestone — OWRT-004 dual-format QEMU acceptance wired
+
+- Updated `.github/workflows/release.yml` to run the existing 25.12.6 APK QEMU path with both the baseline untrusted install and the matching signed reinstall, using the public key generated from the same package-signing key.
+- Added the 24.10.8 x86_64 IPK/opkg QEMU path, reusing packages built in this same matrix job and the already checksum-pinned official image.
+- Added separate `openwrt-test-25.12.6` and `openwrt-test-24.10.8` artifact uploads. Each path points to the harness's version-specific summary/log directory; uploads run after failed guest tests as well.
+- Added a stable `normalize` step ID so the IPK QEMU check can still execute after an APK QEMU failure, but only when package normalization succeeded. No second workflow was introduced.
+- Extended `test/test-package.sh` to require both version steps, signed APK mode, the matching public key, version-specific artifact names, summary output contract and the pinned 24.10.8 image digest.
+- Source/CI validation is pending on this commit; neither QEMU version is marked PASS until the exact-head guest jobs and artifact contents are inspected.

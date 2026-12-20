@@ -1017,6 +1017,7 @@ jobs:
             --apk-public-key "$ZGZ_APK_KEYS_DIR/zirgozar.pem"
 
       - name: Normalize and verify final signed packages
+        id: normalize
         run: |
           set -euo pipefail
           sudo python3 build/package-chunks.py dist
@@ -1025,13 +1026,51 @@ jobs:
           done
 
       - name: Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK
+        id: qemu_apk
         if: matrix.openwrt_arch == 'x86_64'
         timeout-minutes: 20
+        env:
+          APK_SIGNED_INSTALL: '1'
+          APK_SIGNING_PUBLIC_KEY: dist/zirgozar-build.pem
+          QEMU_OUTPUT_DIR: ${{ runner.temp }}/openwrt-test-25.12.6
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils expect
+          test -s "$APK_SIGNING_PUBLIC_KEY"
+          sh test/openwrt-system-qemu.sh
+
+      - name: Upload OpenWrt 25.12.6 acceptance evidence
+        if: always() && matrix.openwrt_arch == 'x86_64' && steps.qemu_apk.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: openwrt-test-25.12.6
+          path: ${{ runner.temp }}/openwrt-test-25.12.6/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Boot OpenWrt 24.10.8 in System QEMU and install the x86_64 IPK
+        id: qemu_ipk
+        if: matrix.openwrt_arch == 'x86_64' && !cancelled() && steps.normalize.outcome == 'success'
+        timeout-minutes: 20
+        env:
+          OPENWRT_VERSION: '24.10.8'
+          PACKAGE_FORMAT: ipk
+          QEMU_OUTPUT_DIR: ${{ runner.temp }}/openwrt-test-24.10.8
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils expect
           sh test/openwrt-system-qemu.sh
+
+      - name: Upload OpenWrt 24.10.8 acceptance evidence
+        if: always() && matrix.openwrt_arch == 'x86_64' && steps.qemu_ipk.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: openwrt-test-24.10.8
+          path: ${{ runner.temp }}/openwrt-test-24.10.8/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

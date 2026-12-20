@@ -172,6 +172,17 @@ echo "== the release builder stages all GitHub provisioner assets and bundled li
 
 echo "== the x86_64 package build includes a real OpenWrt System-QEMU install gate"
 if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "Boot OpenWrt 24.10.8 in System QEMU and install the x86_64 IPK" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "OPENWRT_VERSION: '24.10.8'" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "PACKAGE_FORMAT: ipk" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "APK_SIGNED_INSTALL: '1'" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "APK_SIGNING_PUBLIC_KEY: dist/zirgozar-build.pem" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "name: openwrt-test-25.12.6" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "name: openwrt-test-24.10.8" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq 'SUMMARY="$OUTPUT_DIR/summary.txt"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "RESULT: PASS" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "RESULT: FAIL" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$ROOT/.github/workflows/release.yml" \
 	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh" \
