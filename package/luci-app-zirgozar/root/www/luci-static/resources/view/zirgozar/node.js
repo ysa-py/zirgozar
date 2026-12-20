@@ -102,8 +102,8 @@ function b64dec(s) {
 		return decodeURIComponent(Array.prototype.map.call(atob(s), function(c) {
 			return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
 		}).join(''));
-	} catch (e) {
-		try { return atob(s); } catch (e2) { return null; }
+	} catch (_e) {
+		try { return atob(s); } catch (_e2) { return null; }
 	}
 }
 
@@ -113,7 +113,7 @@ function b64enc(s) {
 
 function dec(s) {
 	try { return decodeURIComponent(String(s || '').replace(/\+/g, '%20')); }
-	catch (e) { return String(s || ''); }
+	catch (_e) { return String(s || ''); }
 }
 
 function enc(s) {
@@ -203,7 +203,7 @@ function parseLink(link) {
 
 	if (proto == 'vmess') {
 		var j = null;
-		try { j = JSON.parse(b64dec(body) || ''); } catch (e) {}
+		try { j = JSON.parse(b64dec(body) || ''); } catch (_e) {}
 		if (!j) return null;
 		f.address = j.add; f.port = String(j.port || '');
 		f.uuid = j.id; f.alter_id = String(j.aid || '0'); f.vmess_security = j.scy || 'auto';
@@ -510,7 +510,7 @@ function buildLink(f, name) {
 	var p = f.proto, frag = name ? '#' + enc(name) : '', q = {};
 	Object.keys(f.rest || {}).forEach(function(k) { q[k] = f.rest[k]; });
 	if (q.fm) {
-		try { q.fm = JSON.stringify(JSON.parse(q.fm)); } catch (e) {}
+		try { q.fm = JSON.stringify(JSON.parse(q.fm)); } catch (_e) {}
 	}
 	if (/^(vless|vmess|trojan|shadowsocks|socks|http|aether|masque)$/.test(p)) {
 		q.tut = q.tut || q.tcpUserTimeout;
@@ -572,7 +572,7 @@ function buildLink(f, name) {
 		q.publickey = f.masque_peer; q.address = f.masque_address;
 		q.dns = f.masque_dns; q.headers = f.masque_headers;
 		if (q.headers) {
-			try { q.headers = JSON.stringify(JSON.parse(q.headers)); } catch (e) {}
+			try { q.headers = JSON.stringify(JSON.parse(q.headers)); } catch (_e) {}
 		}
 		return 'masque://' + (f.masque_key ? enc(f.masque_key) + '@' : '') + hp + '?' + buildQuery(q) + frag;
 	}
@@ -728,7 +728,7 @@ function copyText(box, b) {
 	box.select();
 	var done = function() { pui.note(b, _('Copied'), 'ok'); };
 	var byHand = function() {
-		try { if (document.execCommand('copy')) return done(); } catch (e) {}
+		try { if (document.execCommand('copy')) return done(); } catch (_e) {}
 		pui.note(b, _('Select the text and copy it by hand.'), 'warn');
 	};
 	/* The clipboard API is only there on https; a router is mostly http. */
@@ -824,7 +824,7 @@ function warpAccount(sid) {
    visibility: selections outside the current search remain selected. */
 function nodePicker(o, nodes) {
 	pui.checkboxes(o);
-	o.renderWidget = function(section_id, option_index, cfgvalue) {
+	o.renderWidget = function(section_id, _option_index, cfgvalue) {
 		var selected = L.toArray(cfgvalue != null ? cfgvalue : this.default);
 		var keys = this.keylist || [], labels = this.vallist || [], metadata = {};
 		(nodes || []).forEach(function(n) { metadata[n.tag] = n; });
@@ -1059,7 +1059,7 @@ return view.extend({
 								return v && v.tag === tag;
 							})) || _('The selected Xray inbound tag does not exist in this profile.');
 						}
-					} catch (e) {}
+					} catch (_e) {}
 					return _('Enter an Xray JSON profile or a single outbound.');
 				}
 				return nodelink.validateProfileInput(value);
@@ -1071,7 +1071,7 @@ return view.extend({
 		function field(type, key, title, desc) {
 			var x = s.option(type, '_' + key, title, desc);
 			x.cfgvalue = function() { return f[key] == null ? '' : String(f[key]); };
-			x.write = function(section_id, value) { f[key] = value; };
+			x.write = function(_section_id, value) { f[key] = value; };
 			x.remove = function() { f[key] = (type === form.Flag) ? '0' : ''; };
 			return x;
 		}
@@ -1099,11 +1099,11 @@ return view.extend({
 			o.rows = 20;
 			o.monospace = true;
 			o.cfgvalue = function() { return JSON.stringify({ protocol: storedRecord[2], host: storedRecord[3], port: +storedRecord[4], config: JSON.parse(storedRecord.slice(5).join('\t')) }, null, 2); };
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				try {
 					var v = JSON.parse(value);
 					if (v && /^[a-z0-9-]+$/.test(v.protocol) && typeof v.host == 'string' && !/[\x00-\x20\x7f]/.test(v.host) && Number.isInteger(v.port) && v.port >= 0 && v.port <= 65535 && v.config && typeof v.config == 'object' && !Array.isArray(v.config)) return true;
-				} catch (e) {}
+				} catch (_e) {}
 				return _('Must be JSON text!');
 			};
 			o.write = function(section_id, value) {
@@ -1230,11 +1230,11 @@ return view.extend({
 				}
 				o.cfgvalue = function(section_id) {
 					var value = uci.get('zirgozar', section_id, 'probeInterval') || this.default;
-					return value.replace(/^([0-9]+)(s|m|h)$/, function(all, number, unit) {
+					return value.replace(/^([0-9]+)(s|m|h)$/, function(_all, number, unit) {
 						return number.replace(/[0-9]/g, function(d) { return '۰۱۲۳۴۵۶۷۸۹'[Number(d)]; }) + ' ' + ({ s: 'ثانیه', m: 'دقیقه', h: 'ساعت' })[unit];
 					});
 				};
-				o.validate = function(section_id, value) { return /^[1-9][0-9]*(s|m|h)$/.test(intervalValue(value)) || 'فاصله را مانند «۱ دقیقه» وارد کنید.'; };
+				o.validate = function(_section_id, value) { return /^[1-9][0-9]*(s|m|h)$/.test(intervalValue(value)) || 'فاصله را مانند «۱ دقیقه» وارد کنید.'; };
 				o.write = function(section_id, value) { uci.set('zirgozar', section_id, 'probeInterval', intervalValue(value)); };
 			}
 
@@ -1293,7 +1293,7 @@ return view.extend({
 			o.rmempty = false;
 			o.depends('_proto', 'openvpn');
 			nodelink.withBrowse(o, _('an .ovpn file'), { accept: '.ovpn' });
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				if (!value) return true;
 				return /^\s*(client\s*$|remote\s+\S+|<ca>)/im.test(value) ? true : _('That is not an OpenVPN profile.');
 			};
@@ -1390,7 +1390,7 @@ return view.extend({
 						x.value('!IR,AZ,RU', _('Exclude Iran, Azerbaijan and Russia'));
 						x.placeholder = 'DE,SE / !IR,AZ,RU';
 						x.description = _('Exit country filter, not a country changer. Empty accepts any country. DE,SE accepts only Germany or Sweden; !IR,AZ,RU rejects these countries. You can enter comma-separated two-letter country codes. If no allowed exit is found, the tunnel will not connect.');
-						x.validate = function(section, value) {
+						x.validate = function(_section, value) {
 							return !value || /^!?[A-Z]{2}(,[A-Z]{2})*$/.test(value) || _('Use uppercase two-letter country codes separated by commas, optionally starting with !.');
 						};
 					} else {
@@ -1400,7 +1400,7 @@ return view.extend({
 							x.value(code, countryNames ? '%s (%s)'.format(countryNames.of(code), code) : code);
 						});
 						x.description = _('Requests a Psiphon exit country. Empty selects automatically. You can enter another uppercase two-letter country code; availability depends on Psiphon servers.');
-						x.validate = function(section, value) {
+						x.validate = function(_section, value) {
 							return !value || /^[A-Z]{2}$/.test(value) || _('Use one uppercase two-letter country code, such as DE.');
 						};
 					}
@@ -1450,10 +1450,10 @@ return view.extend({
 			o.depends('_proto', 'aether');
 			o.rows = 3;
 			o.description = _('Applied to the direct entry of Aether. When an exit node is selected, edit that node’s own settings.');
-			o.validate = function(section, value) {
+			o.validate = function(_section, value) {
 				if (!value || !value.trim()) return true;
 				try { var parsed = JSON.parse(value); return parsed && typeof parsed == 'object' && !Array.isArray(parsed) ? true : _('Expected a JSON object.'); }
-				catch (e) { return _('Expected a JSON object.'); }
+				catch (_e) { return _('Expected a JSON object.'); }
 			};
 			o = presets.withDialMode(aetherEntryField(s.option(form.Value, 'aether_exit_dial_mode', _('Exit-node dialMode')), 'dialMode'));
 			o.depends('_proto', 'aether');
@@ -1559,7 +1559,7 @@ return view.extend({
 			o.rows = 5;
 			nodelink.withBrowse(o, _('Certificate file (PEM / DER)'), { certificate: true, accept: '.pem,.crt,.cer,.der,text/plain,application/x-pem-file,application/pkix-cert' });
 			o.placeholder = '-----BEGIN CERTIFICATE-----';
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return !value || /^\s*-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/.test(value) ? true : _('Paste the whole certificate, from BEGIN CERTIFICATE to END CERTIFICATE.');
 			};
 			o.depends({ '_proto': 'ikev2', '_ikev2_auth': 'eap' });
@@ -1585,13 +1585,13 @@ return view.extend({
 			o = field(form.TextValue, 'masque_headers', _('MASQUE headers (JSON)'));
 			o.rows = 3;
 			o.depends('_proto', 'masque');
-			o.validate = function(section, value) {
+			o.validate = function(_section, value) {
 				if (!value) return true;
 				try {
 					var data = JSON.parse(value);
 					if (data && typeof data === 'object' && !Array.isArray(data) &&
 					    Object.keys(data).every(function(k) { return typeof data[k] === 'string'; })) return true;
-				} catch (e) {}
+				} catch (_e) {}
 				return _('Enter a JSON object with text values for the headers.');
 			};
 
@@ -1616,7 +1616,7 @@ return view.extend({
 			o = field(form.Value, 'wg_reserved', _('Reserved'),
 				_('Three numbers, such as 12,34,56. Empty unless you were told otherwise.'));
 			o.depends('_proto', 'wireguard');
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return (!value || /^\d{1,3},\d{1,3},\d{1,3}$/.test(value)) ? true : _('Three numbers with commas between them.');
 			};
 			o = field(form.Value, 'wg_mtu', 'MTU');
@@ -1693,7 +1693,7 @@ return view.extend({
 				_('Optional. A licence from the 1.1.1.1 app turns the account into WARP+. One licence works on five devices.'));
 			o.password = true;
 			o.depends('_proto', 'warp');
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return (!value || /^[A-Za-z0-9-]+$/.test(value)) ? true : _('A WARP+ licence is letters, digits and dashes.');
 			};
 
@@ -1705,7 +1705,7 @@ return view.extend({
 			o = field(form.Value, 'warp_reserved', _('Reserved'),
 				_('Three numbers, such as 12,34,56. Empty uses the account’s own, which is right unless you were told otherwise.'));
 			o.depends('_proto', 'warp');
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return (!value || /^\d{1,3},\d{1,3},\d{1,3}$/.test(value)) ? true : _('Three numbers with commas between them.');
 			};
 
@@ -1844,7 +1844,7 @@ return view.extend({
 			o.value('UDP', 'UDP');
 			o.depends('_proto', 'mieru');
 			o = field(form.Value, 'mieru_range', _('Port range'), _('Such as 2090-2099, in place of the port. Empty for one port.'));
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return (!value || /^\d+-\d+$/.test(value)) ? true : _('Not valid, please re-enter: %s').format(value);
 			};
 			o.depends('_proto', 'mieru');
@@ -1920,7 +1920,7 @@ return view.extend({
 			   leaves out a value that is not one - say so here, before saving. */
 			o = field(form.Value, 'pqv', _('ML-DSA-65 Verify (pqv)'),
 				_('The post-quantum check of the REALITY server: its ML-DSA-65 public key. Empty connects without the check. sing-box has no such check.'));
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				var v = String(value || '').replace(/=+$/, '');
 				if (v === '' || (/^[A-Za-z0-9_-]+$/.test(v) && v.length == 2603)) return true;
 				return _('Not an ML-DSA-65 key: it has to be 2603 characters of base64url, and this is %d.').format(v.length);
@@ -1961,13 +1961,13 @@ return view.extend({
 			o.password = true;
 			o.depends('_proto', 'hysteria');
 			o = field(form.Value, 'hy_ports', _('Port hopping'), _('Ports the server hops over, such as 20000-30000. Empty for none.'));
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				return (!value || /^\d+([-:]\d+)?(,\d+([-:]\d+)?)*$/.test(value)) ? true : _('Not valid, please re-enter: %s').format(value);
 			};
 			o.depends('_proto', 'hysteria2');
 			o.depends('_proto', 'hysteria');
 			o = field(form.Value, 'hy_hop', _('Hop interval (s)'));
-			o.validate = function(section, value) {
+			o.validate = function(_section, value) {
 				if (!value || /^[1-9][0-9]{0,8}[mh]$/.test(value)) return true;
 				var range = /^([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$/.exec(value);
 				return !!range && (!range[2] || Number(range[1]) <= Number(range[2])) ||
@@ -2023,7 +2023,7 @@ return view.extend({
 				_('S3 requires Xray 26.10.29 or newer: set service to s3, secrets to [AccessKeyID, SecretAccessKey, optional SessionToken], and s3 to {endpoint, region, bucket, pathStyle}. Google Drive slot mode requires compatible cores on both ends.') + ' ' + _('For Google Drive, use Xray 26.11.9 or newer with the same version on both client and server.'));
 			o.rows = 10; o.monospace = true; o.rmempty = false;
 			o.placeholder = '{"service":"google-drive","remoteFolder":"folder-id","secrets":["ClientID","ClientSecret","RefreshToken"]}';
-			o.validate = function(section_id, value) { return nodelink.validateXdrive(value); };
+			o.validate = function(_section_id, value) { return nodelink.validateXdrive(value); };
 			o.depends({ '_proto': 'vless', '_type': 'xdrive' });
 
 			o = field(form.ListValue, 'header_type', _('Camouflage Type'));
@@ -2055,14 +2055,14 @@ return view.extend({
 			o.rows = 4;
 			o.monospace = true;
 			onType(o, [ 'xhttp' ]);
-			o.validate = function(section_id, value) {
+			o.validate = function(_section_id, value) {
 				if (!value) return true;
-				try { JSON.parse(value); return true; } catch (e) { return _('Must be JSON text!'); }
+				try { JSON.parse(value); return true; } catch (_e) { return _('Must be JSON text!'); }
 			};
 
 			o = field(form.ListValue, 'kcp_header', _('Camouflage Type'));
 			o.cfgvalue = function() { return f.header_type || 'none'; };
-			o.write = function(section_id, value) { if (f.type == 'kcp') f.header_type = value; };
+			o.write = function(_section_id, value) { if (f.type == 'kcp') f.header_type = value; };
 			o.remove = function() {};
 			[ 'none', 'srtp', 'utp', 'wechat-video', 'dtls', 'wireguard' ].forEach(function(v) { o.value(v); });
 			onType(o, [ 'kcp' ]);
@@ -2114,7 +2114,7 @@ return view.extend({
 			o = tlsOnly(linkOption(s.option(form.Value, '_tls_curves', _('TLS curve preferences'),
 				_('Enter TLS group names in order, separated by commas.')), 'cp'));
 			o.placeholder = 'X25519,P-256';
-			o.validate = function(section, value) {
+			o.validate = function(_section, value) {
 				return !value || /^[A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*$/.test(value.trim()) ||
 					_('Enter TLS group names in order, separated by commas.');
 			};
@@ -2130,14 +2130,14 @@ return view.extend({
 				_('Routes ECH lookups through this Xray outbound. Set an ECH configuration and give the outbound a distinct tag.')), 'echOutbound'));
 			o.rows = 3;
 			o.monospace = true;
-			o.validate = function(section, value) {
+			o.validate = function(_section, value) {
 				if (!value || !value.trim()) return true;
 				try {
 					var data = JSON.parse(value);
 					if (data && typeof data.protocol === 'string' && data.protocol &&
 					    typeof data.tag === 'string' && data.tag.trim() && !/[\x00-\x1f\x7f]/.test(data.tag) &&
 					    !/^(?:proxy|direct$|block$)/.test(data.tag)) return true;
-				} catch (e) {}
+				} catch (_e) {}
 				return _('Enter an Xray outbound JSON object with a protocol and a distinct tag.');
 			};
 			o = tlsOnly(s.option(form.Flag, 'ech_repack', _('ECH DNS through TLS (echOutbound)'),
@@ -2387,7 +2387,7 @@ return view.extend({
 					return;
 				}
 				var text = r.config;
-				try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+				try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_e) {}
 				var name = String(uci.get('zirgozar', sid, 'name') || (f && f.name) || sid)
 					.replace(/[\\\/:*?"<>|\s]+/g, '_');
 				download(name + '.json', text + '\n');
