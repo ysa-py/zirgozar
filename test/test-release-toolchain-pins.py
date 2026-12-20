@@ -24,12 +24,12 @@ if versions.count("1.22.10") != 1:
 # Feature-branch pushes are validated by pull_request; the push matrix is
 # reserved for master and release tags. workflow_dispatch remains available.
 def event_body(event: str) -> str:
-    on_match = re.search(r"(?ms)^on:\\n(.*?)(?=^permissions:)", workflow)
+    on_match = re.search(r"(?ms)^on:\n(.*?)(?=^permissions:)", workflow)
     if not on_match:
         raise SystemExit("FAIL: workflow has no top-level on: block")
     body = on_match.group(1)
     match = re.search(
-        rf"(?ms)^  {re.escape(event)}:\\n(.*?)(?=^  [A-Za-z0-9_-]+:|\\Z)",
+        rf"(?ms)^  {re.escape(event)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)",
         body,
     )
     if not match:
@@ -38,10 +38,10 @@ def event_body(event: str) -> str:
 
 
 def inline_list(body: str, key: str, event: str) -> list[str]:
-    match = re.search(rf"(?m)^    {re.escape(key)}:\\s*\\[([^\\]]*)\\]\\s*$", body)
+    match = re.search(rf"(?m)^    {re.escape(key)}:\s*\[([^\]]*)\]\s*$", body)
     if not match:
         raise SystemExit(f"FAIL: {event}.{key} must be an explicit inline list")
-    return [item.strip().strip("'\\\"") for item in match.group(1).split(",") if item.strip()]
+    return [item.strip().strip("'\"") for item in match.group(1).split(",") if item.strip()]
 
 
 push = event_body("push")
@@ -63,7 +63,7 @@ if push_tags != ["v*"]:
 if pr_branches != ["master"]:
     print(f"FAIL: pull_request must target master only, got: {pr_branches}")
     sys.exit(1)
-if not re.search(r"(?m)^  workflow_dispatch:\\s*$", workflow):
+if not re.search(r"(?m)^  workflow_dispatch:\s*$", workflow):
     print("FAIL: workflow_dispatch trigger must remain enabled")
     sys.exit(1)
 

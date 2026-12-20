@@ -195,3 +195,8 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The release workflow already invokes this script in `Test the CI control plane`, so no second pipeline or new dependency was added.
 - This change prevents future duplicate feature push + PR runs; it does not cancel or alter existing queued/running runs. Those are reported separately.
 - Exact-head CI is pending; no pass is claimed until the workflow runs.
+
+## CI-004 regression-test parser correction
+
+- The first CI-004 test implementation used over-escaped raw-regex patterns for YAML newlines and whitespace. The error was caught by source review before treating any run as passing.
+- Corrected the parser patterns to match actual newline/whitespace characters while retaining the exact trigger contract checks. The current head's CI run will be the first authoritative execution of this revised guard.
