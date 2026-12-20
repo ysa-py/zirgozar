@@ -389,8 +389,8 @@ def main() -> int:
                 child,
                 "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
                 "nslookup downloads.openwrt.org 10.0.2.3 >/dev/null 2>&1; "
-                f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
-                "wget -4 -Y on -T 25 -O /dev/null https://downloads.openwrt.org/",
+                f"uclient-fetch -4 -T 25 -O /dev/null --proxy={shlex.quote(proxy_url)} "
+                "https://downloads.openwrt.org/",
                 timeout=45,
             )
         except RuntimeError as network_error:
@@ -402,7 +402,7 @@ def main() -> int:
                 "echo '=== routes ==='; ip -4 route; "
                 "echo '=== resolver lookup ==='; nslookup downloads.openwrt.org 10.0.2.3 2>&1; "
                 "echo '=== gateway ping ==='; ping -c 1 -W 2 10.0.2.2 2>&1; "
-                "echo '=== wget binary ==='; command -v wget; "
+                "echo '=== uclient-fetch binary ==='; command -v uclient-fetch; "
                 "echo '=== firewall ==='; nft list ruleset 2>&1; "
                 "echo '=== logread ==='; logread 2>&1 | tail -40; true",
                 timeout=60,
