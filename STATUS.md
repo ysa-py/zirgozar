@@ -292,3 +292,13 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - The QEMU guest acceptance script now runs the S94 service, verifies `dnsmasq-full` on both apk/opkg, and on opkg also verifies that the conflicting stock `dnsmasq` package no longer owns the provider.
 - Added source/package-control regression assertions for BusyBox portability, package dependency metadata, bootstrap staging/order and the actual IPK control archive. Bumped synchronized package/UI revisions to `5.9.19-r3`.
 - Exact-head CI is pending; neither QEMU install is claimed fixed until both OpenWrt guest runs and their evidence artifacts pass.
+
+## 2026-12-20 milestone — PR HEAD f344990: four checks in screenshot independently audited
+
+- Live PR #23 remains OPEN / unmerged on `f3449901c2e1a6c3e611362950a04cd7c73ae088`.
+- Run [50591152360](https://github.com/ysa-py/zirgozar/actions/runs/50591152360) has two primary source failures: test job 156105328169 and security job 156105327885. `ci-summary` job 156105926935 is correctly red as a consequence; 0/30 architecture builds ran because mandatory prerequisites failed.
+- CI-009: three CI-control assertions share one cause: the release tree is version 5.9.19-r3 but the repository only has matching r1/r2 notes. Add the r3 Persian/English pair; do not weaken the release gate.
+- BUSYBOX-001: the only two new BusyBox warnings are SC2034 for S94/S11 in the new rc.common init script; those variables are init metadata consumed externally.
+- RUST-001: the aarch64 optional Brain test has 153 passes and one failure; the spawn error is hidden as a generic "binary could not be started". Preserve the exact error kind and reproduce before modifying concurrency.
+- No changes to product/test source have been made for these three findings before recording them here.
+- Release remains **NOT_PRODUCTION_READY**.
