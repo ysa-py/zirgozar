@@ -16,12 +16,10 @@ awk '/^cmd_inuse\(\)/ { copy=1 } copy { print } /^# ---.*names of their own/ { e
 . "$work/functions.sh"
 config_load() { :; }
 config_get() {
- value="${4:-}"
  case "$2:$3" in
-  # shellcheck disable=SC2034 # eval shim forwards the value into the caller-named UCI variable.
-first:TYPE|second:TYPE) value=node ;;
+  first:TYPE|second:TYPE) eval "$1=node" ;;
+  *) eval "$1=${4:-}" ;;
  esac
- eval "$1=\$value"
 }
 bridge_type() { printf '%s\n' aether; }
 cfg_bool() { printf '%s\n' "$enabled"; }
