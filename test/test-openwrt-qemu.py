@@ -122,7 +122,7 @@ check("class ConnectProxyHandler" in smoke_source and
       'port != "443"' in smoke_source and
       "https_proxy=" in smoke_source and
       "http_proxy=" in smoke_source and
-      "wget -4 -Y on" in smoke_source,
+      "uclient-fetch -4 -T 25 -O /dev/null --proxy=" in smoke_source,
       "external HTTPS uses a temporary host-side CONNECT proxy restricted to TCP/443")
 check("nslookup downloads.openwrt.org 10.0.2.3" in smoke_source and
       "proxy.shutdown()" in smoke_source and
