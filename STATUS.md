@@ -252,3 +252,12 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Exact-head CI is pending; root cause remains open until the reference and generated cases are observed separately.
 
 - Sing-box version check: official 1.14.10 exists, but upstream v1.14.8→v1.14.10 did not change DNS response matching or the DNS rule walker; only RCODE error classification changed in `dns/client.go`. No version bump was made without evidence that it fixes this NOERROR response-filter failure.
+
+## 2026-12-20 milestone — DNS-001 live regression now passes; QEMU/CI summary defects audited
+
+- On the exact HEAD `a83e3ba7f726716d7c6ee550535c3da57dc1fe33`, the test job completed SUCCESS. The encrypted-DNS suite reported `47 passed, 0 failed`: both the minimal Sing-box reference config and the full Zirgozar-generated config returned an actual SERVFAIL for the poisoned and mixed synthetic answers. The byte-level poison assertion stayed enabled. This is a passing live regression on this run; the earlier one-off failure was not reproduced, and no product DNS translator change is being claimed.
+- `security / source-security` and `live-smoke` completed SUCCESS.
+- 29 of 30 architecture builds succeeded. The only failed matrix build was x86_64, in the two System-QEMU acceptance paths.
+- QEMU-001: downloaded acceptance artifacts were inspected. The 25.12.6 serial log shows the clock marker emitted literally as `QEMU_CLOCK_READY=$?`, followed by the 600-second expect timeout; the guest never reached network/setup or its smoke script. The 24.10.8 path stopped before QEMU because GNU gzip returned 2 for the exact `decompression OK, trailing garbage ignored` warning after the pinned archive's SHA-256 had passed. Its artifact contains no serial console log.
+- CI-007: ci-summary's skipped-step allow-list covered only the 25.12.6 QEMU boot step; it omitted the 24.10.8 boot step and both x86_64-only evidence-upload steps, explaining the false skip errors on non-x86_64 architecture jobs.
+- Release remains NOT_PRODUCTION_READY until both QEMU installs complete and the current-head CI summary passes.
