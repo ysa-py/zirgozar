@@ -112,7 +112,7 @@ function parse(input,decorate=false) {
 async function liveChecks() {
 	const children=[];
 	const logs={};
-	const site=http.createServer((_req,res)=>res.end('xdrive-ok'));
+	const site=http.createServer((__req,res)=>res.end('xdrive-ok'));
 	const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)));
 	async function unusedPort() { const socket=net.createServer(); const port=await listen(socket); await new Promise(resolve=>socket.close(resolve)); return port; }
 	async function start(config,name) {

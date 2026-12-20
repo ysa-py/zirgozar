@@ -120,7 +120,7 @@ console.log('FinalMask presets, custom-value protection, default clearing and sc
 let automatic = null, modal = null;
 const autoScan = new Function('baseclass', 'rpc', 'ui', 'i18n', 'E', 'window', source('aetherscan.js'))(
  {extend: x => x}, {declare: () => () => Promise.resolve({ok:true,state:'found',running:false,protocol:'masque',result:{endpoint:'162.159.198.201:443'}})},
- {showModal: (title, nodes) => {modal=nodes[0];}, hideModal:()=>{}}, {tr:x=>x}, E, {clearTimeout:()=>{},setTimeout:()=>{throw Error('completed scan must not poll');}}
+ {showModal: (_title, nodes) => {modal=nodes[0];}, hideModal:()=>{}}, {tr:x=>x}, E, {clearTimeout:()=>{},setTimeout:()=>{throw Error('completed scan must not poll');}}
 );
 autoScan.open({sid:'node'}, (result, protocol) => {automatic={result,protocol};}).then(()=>{
  assert.equal(automatic.result.endpoint,'162.159.198.201:443');
