@@ -381,3 +381,10 @@ Exact failure:
 - Run [50556706956](https://github.com/ysa-py/zirgozar/actions/runs/50556706956), commit `e2bbab8f3a6e6fb35f97dbd5833a0cfe7498fd86`, failed both `Test the CI control plane` and the security Python syntax gate.
 - The child diagnostics identify `.github/scripts/ci_audit.py:227`: an obsolete fragment of the former skip-reason declaration remained appended after the program's terminal `sys.exit`, creating `SyntaxError: unmatched ')'`.
 - Removed only the unreachable malformed tail. The live-list implicit-skip condition was already correctly present inside `conditional_skip_reason`; the existing regression in `test/test-ci-audit.py` asserts it remains explained, while other unexplained skips still fail.
+
+
+## Release workflow trigger de-duplication — 2026-12-20
+
+- Removed `feat/**` from the `push` trigger. Feature branches with an open PR are validated by `pull_request`; master pushes and version tags retain their direct trigger.
+- Concurrency now keys PR runs by PR number and non-PR runs by ref. This prevents a push and pull-request event for the same feature-branch HEAD from cancelling each other's required jobs.
+- `cancel-in-progress` remains enabled for superseded commits within the same PR/ref; no tests or release gates were removed.

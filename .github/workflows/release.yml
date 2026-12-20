@@ -14,7 +14,7 @@ name: Build and release packages
 
 on:
   push:
-    branches: [ master, 'feat/**' ]
+    branches: [ master ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ master, fix/zirgozar-pr22-production-completion ]
@@ -38,9 +38,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # Pull requests use a synthetic merge SHA. Use the PR head instead so a
-  # push and PR event for the same source commit share the same concurrency key.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
+  # One PR head owns one pipeline. Feature branches are validated by pull_request,
+  # not by a duplicate push event; master and release tags use their own refs.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
