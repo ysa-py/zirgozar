@@ -144,3 +144,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - In progress: update the stale static contract assertions without removing behavioral checks; add the fail-closed permission diagnostic; re-run the package test and QEMU acceptance on a new exact head.
 - No PR was merged or closed, no branch deleted, no force-push used, and `master` was not modified.
 - Release decision remains **NOT_PRODUCTION_READY**: the policy-compliant router data plane, live owner-authorized GitHub App verification, real-network forwarding/leak/failover and physical Gale/IPQ4019 acceptance remain incomplete.
+
+## 2026-12-20 milestone — CI-005 regression contract corrected
+
+- Test-only correction committed as `66d0b203adfa3a0561ea29460bc2f4d9dc8f3a31`.
+- `test/test-package.sh` now checks the active QEMU contract: generated `PACKAGE_NAME`, runtime `HTTP_PORT` download, variable APK path and IPK/opkg path. It no longer requires obsolete hardcoded `/tmp/zirgozar.apk` command strings or the retired `UCI_CONFIG_PERMS` output.
+- Existing checks for x86_64 workflow gating, pinned OpenWrt image and SHA-256, network/interface failure guard, 0600 UCI mode, QEMU readiness markers, rpcd recovery, JSON health/version validation and prohibition of direct `rpcd reload` remain in place.
+- Exact-head test run is pending; this commit does not claim the release workflow is green. Next: add the explicit observed-vs-expected UCI permission diagnostic (OWRT-003), then inspect the new CI results.
