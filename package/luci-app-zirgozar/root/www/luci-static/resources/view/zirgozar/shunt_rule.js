@@ -103,7 +103,7 @@ return view.extend({
 		o = s.option(form.Value, 'remarks', _('Remarks'), _("A unique name to recognize this rule, such as YouTube. This name does not select a website or an outbound config."));
 		o.default = sid;
 		o.rmempty = false;
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			value = String(value || '').trim();
 			if (!value) return _('Remark cannot be empty.');
 			if (remarks[value]) return _('This remark already exists, please change a new remark.');
@@ -144,19 +144,19 @@ return view.extend({
 		o.value('udp', 'UDP');
 
 		o = s.option(form.DynamicList, 'source', _('Source'), _("The local device address, not the website or outbound config. Leave empty for all devices. To limit the rule, type an IP such as 192.168.1.100 or a subnet such as 192.168.1.0/24, then press + for each entry."));
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(value) || /^geoip:\S+$/.test(value)) return true;
 			return _('Not true format, please re-enter!') + ' ' + value;
 		};
 
 		o = s.option(form.Value, 'port', _('Port'), _("Destination port on the website or service, such as 443 for HTTPS. Accepts a single port, a range such as 1000-2000, or a comma-separated list such as 80,443. Leave empty for all destination ports."));
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || /^[0-9]+([-:][0-9]+)?(,[0-9]+([-:][0-9]+)?)*$/.test(String(value).replace(/\s/g, ''))) return true;
 			return _('Not valid, please re-enter: %s').format(value);
 		};
 
 		o = s.option(form.Value, 'sourcePort', _('Source port'), _("The port used by the local device to start a connection, usually chosen automatically. For a website rule, leave empty. Only set it for a known source port; accepts 1000-2000,3000. This is not the website port."));
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || /^[0-9]+([-:][0-9]+)?(,[0-9]+([-:][0-9]+)?)*$/.test(String(value).replace(/\s/g, ''))) return true;
 			return _('Not valid, please re-enter: %s').format(value);
 		};
@@ -175,7 +175,7 @@ return view.extend({
 		]) ]));
 		o.rows = 10;
 		o.wrap = 'off';
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			return eachLine(value, domainEntry, _('Not valid domain name, please re-enter!'));
 		};
 
@@ -191,7 +191,7 @@ return view.extend({
 		]) ]));
 		o.rows = 10;
 		o.wrap = 'off';
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			return eachLine(value, ipEntry, _('Not valid IP format, please re-enter!'));
 		};
 
@@ -202,7 +202,7 @@ return view.extend({
 			var matchOption = s.option(form.TextValue, field[0], field[1],
 				_('Requires official sing-box 1.15 or newer. Enter a JSON object keyed by DNS source or configured DNS server tag.'));
 			matchOption.placeholder = field[2]; matchOption.rows = 2;
-			matchOption.validate = function(section, value) {
+			matchOption.validate = function(_section, value) {
 				if (!String(value || '').trim()) return true;
 				try {
 					var parsed = JSON.parse(value);
@@ -213,7 +213,7 @@ return view.extend({
 								return typeof entry === 'string' && entry.trim() && !/\s/.test(entry);
 							});
 						})) return true;
-				} catch (error) {}
+				} catch (_error) {}
 				return _('Enter a valid DNS match object.');
 			};
 		});
