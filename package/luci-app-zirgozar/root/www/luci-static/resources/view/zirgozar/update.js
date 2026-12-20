@@ -403,12 +403,12 @@ var answered = false;
 function keep(d) {
 	try {
 		window.localStorage.setItem(KEPT, JSON.stringify({ cores: d.cores, deps: d.deps }));
-	} catch (e) {}
+	} catch (_e) {}
 }
 
 function kept() {
 	var d = null;
-	try { d = JSON.parse(window.localStorage.getItem(KEPT) || 'null'); } catch (e) {}
+	try { d = JSON.parse(window.localStorage.getItem(KEPT) || 'null'); } catch (_e) {}
 	if (d && d.cores && d.cores.cores) return d;
 	/* Where the files go is in the settings, already loaded with the page,
 	   so it is shown from the start rather than waited for. */
