@@ -113,7 +113,7 @@ jobs:
       - name: Set up Go for the Amnezia importer
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: stable
+          go-version: '1.26.12'
           cache: false
 
       - name: Fuzz Amnezia configuration decoding
@@ -167,6 +167,7 @@ jobs:
           set -euo pipefail
           sh test/test-ci-control.sh
           python3 test/test-ci-audit.py
+          python3 test/test-release-toolchain-pins.py
           sh test/test-release-key-tool.sh
           bash -n .github/scripts/ci_control.sh .github/scripts/assemble_release.sh .github/scripts/upstream_sync.sh .github/scripts/upstream_pr.sh .github/scripts/live_subscription_check.sh
           python3 -m py_compile .github/scripts/ci_audit.py
@@ -787,7 +788,7 @@ jobs:
       - name: Set up Go for the Amnezia importer
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: stable
+          go-version: '1.26.12'
           cache: false
 
       - name: Build the Amnezia importer and router crypto helper
