@@ -151,3 +151,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - `test/test-package.sh` now checks the active QEMU contract: generated `PACKAGE_NAME`, runtime `HTTP_PORT` download, variable APK path and IPK/opkg path. It no longer requires obsolete hardcoded `/tmp/zirgozar.apk` command strings or the retired `UCI_CONFIG_PERMS` output.
 - Existing checks for x86_64 workflow gating, pinned OpenWrt image and SHA-256, network/interface failure guard, 0600 UCI mode, QEMU readiness markers, rpcd recovery, JSON health/version validation and prohibition of direct `rpcd reload` remain in place.
 - Exact-head test run is pending; this commit does not claim the release workflow is green. Next: add the explicit observed-vs-expected UCI permission diagnostic (OWRT-003), then inspect the new CI results.
+
+## 2026-12-20 milestone — OWRT-003 QEMU diagnostics corrected
+
+- Runtime QEMU change committed as `94d228b74d807cf68043bff66c6e73cb7816b732`.
+- The guest still requires the exact `-rw-------` mode for `/etc/config/zirgozar_gt_rotate`; on failure it now reports the observed permission string and expected mode before exiting non-zero.
+- The package-test static contract now checks this diagnostic. The network-interface guard was already present and remains unchanged.
+- Exact-head CI is pending; QEMU/guest behavior is not claimed PASS until the new release workflow reaches the real guest step and its result is inspected.
