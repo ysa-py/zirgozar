@@ -234,3 +234,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - `AUDIT.md` records DNS-001. In progress: strengthen the generated-config contract and failure diagnostics without weakening the poison check. No DNS product-code fix or PASS claim has been made yet.
 - `security / source-security` in the same run completed SUCCESS; `release-gate` was cancelled, build and live-smoke were skipped, and `ci-summary` was still queued at the last check.
 - Release decision remains **NOT_PRODUCTION_READY**.
+
+## 2026-12-20 milestone — DNS-001 response-filter contract and diagnostics strengthened
+
+- `test/test-encrypted-dns.sh` now requires the actual Sing-box 1.14+ response-filter rule sequence: `evaluate(dns-remote)`, `match_response:true + ip_cidr=10.10.34.0/24`, `predefined SERVFAIL`, and `respond`. It also requires `dns.final=dns-remote` and no legacy inverted-IP filter for the same range.
+- `test/test-encrypted-dns-live.py` now decodes DNS RCODE, flags, record counts and A/AAAA answers when the poison assertion fails; it includes the raw fixture response and last 100 lines of the per-test core log. It prints the exact DNS rule list for poisoned/mixed Sing-box tests and enables debug logs only for those synthetic cases.
+- The poison assertion is unchanged in strength: the prohibited address must not appear anywhere after the DNS question section. The expected behavior for native Sing-box remains fail-closed; the mixed answer is still rejected.
+- Exact-head CI is pending; this is test/diagnostic hardening, not a claimed product fix.
