@@ -13,9 +13,11 @@
 VERSION=5.9.19
 RELEASE=3
 PKGVER="$VERSION-r$RELEASE"
+# shellcheck disable=SC2034 # Metadata is read by the APK/IPK builders after this file is sourced.
 LICENSE="AGPL-3.0-or-later"
 URL="https://github.com/dreamboxone/zirgozar"
 MAINTAINER="routekernel <https://t.me/routekernel1>"
+# shellcheck enable=SC2034
 
 # ca-bundle is not decoration. Every address this program fetches from is
 # HTTPS, and on a router without certificates curl refuses all of them with an
@@ -35,10 +37,12 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
 ZGZ_DEPS="dnsmasq jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
+# shellcheck disable=SC2034 # Package descriptions/dependency aliases are consumed by the two package builders.
 LUCI_DEPS="zirgozar"
 
 ZGZ_DESC="Transparent proxy client for OpenWrt built on Xray, for Iran. Reads its server list every quarter of an hour, sifts a hundred servers with one handshake each and then measures only the ones that answered, ten at a time, until it finds one fast enough. Optional Iran routing split, per-day traffic accounting, and both nftables and iptables."
 LUCI_DESC="Compatibility package for older updaters; the web interface is included in zirgozar."
+# shellcheck enable=SC2034
 
 # Every quarter of an hour for the list, every five minutes for the counters.
 #
@@ -53,14 +57,14 @@ CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth zgz-lkg zgz-doctor"
 
 # Fetch the expected Xray build for live tests.
-ensure_xray() {
-	local root="$1" arch="$2" expected have
+ensure_xray() (
+	root="$1"; arch="$2"; expected have
 	expected="$(sh "$root/build/xray-version.sh")" || return 1
 	have="$(cat "$root/prebuilt/$arch/xray-version.txt" 2>/dev/null)" || have=''
 	if [ ! -s "$root/prebuilt/$arch/xray" ] || [ "$have" != "$expected" ]; then
 		XRAY_VERSION="$expected" sh "$root/build/build-core.sh" "$arch" || return 1
 	fi
-}
+)
 
 # Publish only a complete, nonempty archive. Keep the previous package on
 # command failure or interruption; the temporary file shares its filesystem.

@@ -13,8 +13,10 @@
 # loads the one rule that closes that - when the setting is on, and removes it
 # when it is off. Nothing here ever takes it away on a stop: its whole purpose
 # is to outlast the tunnel.
+# shellcheck disable=SC2034 # /etc/rc.common reads init metadata while loading this service.
 START=18
 STOP=99
+# shellcheck enable=SC2034
 
 ZGZ_LIB=/usr/libexec
 . "$ZGZ_LIB/zgz-common.sh"

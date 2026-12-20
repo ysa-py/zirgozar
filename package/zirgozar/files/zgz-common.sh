@@ -58,6 +58,7 @@ zgz_private_dir() {
 # Where the pieces live. Kept in one place so that no two scripts can
 # disagree about a path - which is how a lock came to be taken in one
 # directory and looked for in another.
+# shellcheck disable=SC2034 # These shared paths are read by sibling executables that source zgz-common.sh.
 ZGZ_CANDIDATES="$ZGZ_RUN/candidates.tsv"
 ZGZ_RANKED="$ZGZ_RUN/ranked.tsv"
 ZGZ_STATUS="$ZGZ_RUN/status"
@@ -66,6 +67,7 @@ ZGZ_PROGRESS="$ZGZ_RUN/progress"
 ZGZ_BEST="$ZGZ_ETC/best.json"
 ZGZ_BEST_META="$ZGZ_ETC/best.meta"
 ZGZ_NODE_CACHE="$ZGZ_ETC/nodes.cache"
+# shellcheck enable=SC2034
 ZGZ_CONFIG_JSON="${ZGZ_CONFIG_JSON:-/var/etc/zirgozar.json}"
 ZGZ_BRIDGE_JSON="${ZGZ_BRIDGE_JSON:-/var/etc/zirgozar-bridge.json}"
 ZGZ_VERSION_FILE="$ZGZ_ETC/version"
@@ -124,7 +126,9 @@ mkdir -p "$ZGZ_RUN" "$ZGZ_ETC" 2>/dev/null || true
 # alone - so the site stays dead until the device forgets it. Connections to
 # these go to an inbound of their own. If the core recovers a name, it can
 # replace the address and route normally. Otherwise the connection is blocked.
+# shellcheck disable=SC2034 # Consumed by zgz-mkconfig and zgz-rules after this file is sourced.
 ZGZ_POISON_V4="10.10.34.0/24"
+# shellcheck enable=SC2034
 poison_port() {
 	echo $(( $(cfg tproxy_port 1082) + 2 ))
 	return 0
@@ -426,7 +430,7 @@ xray_executable() {
 }
 
 require_client_xray() {
-	{ xray_executable >/dev/null || patterniha_installed; } && return 0
+	{ xray_executable "" >/dev/null || patterniha_installed; } && return 0
 	say_status failed
 	log "Xray is required to start the tunnel. Install it on the App Update page."
 	return 1
@@ -1199,7 +1203,9 @@ warp_dir() {
 # scans. The router reaches them directly even with Localhost Proxy on: a
 # scan sent into the tunnel would measure the tunnel, and while warp-plus is
 # starting again there is no tunnel to measure.
+# shellcheck disable=SC2034 # Consumed by the nftables/iptables rules generator.
 ZGZ_WARP_V4="162.159.192.0/24 162.159.195.0/24 188.114.96.0/22 162.159.198.0/24"
+# shellcheck enable=SC2034
 
 # Geoview, for the Geo View page - the tool for reading the routing
 # data: which lists hold a name or an address, and what one list holds.
@@ -2330,7 +2336,7 @@ chain_outbound() {
 		# A pre-proxy Xray cannot speak cannot be dialled through by Xray.
 		hysteria2|hysteria|tuic|anytls|snell|naive|openconnect|tailscale|ssh|ssplugin|ssr|ssrust|mieru|shadowquic|trusttunnel|openvpn|amneziawg|l2tp|pptp|sstp|ikev2|aether|balancing|shunt|xray-profile) return 1 ;;
 	esac
-	printf '%s\n' "$_co" | cut -f6- | DOMSTRAT="${DOMSTRAT:-}" decorate |
+	printf '%s\n' "$_co" | cut -f6- | DOMSTRAT="${DOMSTRAT:-}" decorate "" "" |
 		sed -e "s/^{/{\"tag\":\"chain-$1\",/"
 	return 0
 }

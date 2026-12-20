@@ -82,7 +82,7 @@ asset_for() {
 	case "$1:$_a" in
 		warp-plus:arm32-v[56]*|vwarp:arm32-v[56]*) echo arm-softfloat; return 0 ;;
 		warp-plus:arm32-v7*|vwarp:arm32-v7*)
-			[ "$(arm_vfp_level)" = 3 ] && echo arm7 || echo arm-softfloat
+			[ "$(arm_vfp_level /proc/cpuinfo)" = 3 ] && echo arm7 || echo arm-softfloat
 			return 0 ;;
 		aether:arm32-v7*)
 			[ "$(arm_vfp_level)" = 3 ] && echo armv7-musl || echo arm-softfloat
@@ -1930,6 +1930,7 @@ case "${1:-list}" in
 		ZGZ_MESSAGE="$ZGZ_RUN/install-message"
 		clear_message
 		rm -f "$ZGZ_RUN/cores.list"
+		# shellcheck disable=SC2034 # Read by the sourced common message helper.
 		ZGZ_ROOM_QUIET=1
 		# How a core's install went, for the page to say under that core:
 		# "<core> room <needed> <free>" when it was short of room, "<core>

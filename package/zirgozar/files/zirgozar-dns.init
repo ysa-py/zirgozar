@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 # Started explicitly after the DNS guard is installed, never enabled at boot.
+# shellcheck disable=SC2034 # /etc/rc.common reads init metadata while loading this service.
 USE_PROCD=1
 STOP=9
+# shellcheck enable=SC2034
 ZGZ_LIB=/usr/libexec
 . "$ZGZ_LIB/zgz-common.sh"
 
