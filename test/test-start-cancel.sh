@@ -5,8 +5,11 @@
 rig_setup
 . "$ZGZ_LIB/zgz-common.sh"
 eval "$(sed -n '/^switched_off() {/p; /^abandon_start() {/,/^}/p; /^wait_for_port() {/,/^}/p; /^start_failed() {/,/^}/p; /^service_started() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zirgozar.init")"
+# shellcheck disable=SC2034 # stub command path used by extracted service functions.
 RULES="$RIG/bin/rules"
+# shellcheck disable=SC2034 # stub command path used by extracted service functions.
 DNS="$RIG/bin/dns"
+# shellcheck disable=SC2034 # stub command path used by extracted service functions.
 STATS="$RIG/bin/stats"
 for helper in rules dns stats; do
  printf '#!/bin/sh\nprintf "%%s %%s\\n" "%s" "$*" >> "$ZGZ_RUN/actions"\n' "$helper" > "$RIG/bin/$helper"
