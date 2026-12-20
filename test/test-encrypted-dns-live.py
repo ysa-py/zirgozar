@@ -303,8 +303,8 @@ def exercise(name, server_name, server_port, expected, udp_source=None):
             except AssertionError as error:
                 log.flush()
                 log_text = (root / f'{name}.log').read_text(errors='replace').splitlines()
-                tail = '\\n'.join(log_text[-100:])
-                raise AssertionError(f'{error}; Sing-box log tail:\\n{tail}') from error
+                tail = '\n'.join(log_text[-100:])
+                raise AssertionError(f'{error}; Sing-box log tail:\n{tail}') from error
             assert success == expected, f'{name}: expected success={expected}, got {success}'
             for tag, inbound_port in recovery_ports.items():
                 for payload, outbound in (

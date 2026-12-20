@@ -241,3 +241,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - `test/test-encrypted-dns-live.py` now decodes DNS RCODE, flags, record counts and A/AAAA answers when the poison assertion fails; it includes the raw fixture response and last 100 lines of the per-test core log. It prints the exact DNS rule list for poisoned/mixed Sing-box tests and enables debug logs only for those synthetic cases.
 - The poison assertion is unchanged in strength: the prohibited address must not appear anywhere after the DNS question section. The expected behavior for native Sing-box remains fail-closed; the mixed answer is still rejected.
 - Exact-head CI is pending; this is test/diagnostic hardening, not a claimed product fix.
+
+- Diagnostic formatting follow-up: the Sing-box log excerpt now uses real newline separators in the assertion text (rather than literal backslash-n characters). No test condition changed.
