@@ -386,7 +386,7 @@ def main() -> int:
                 child,
                 "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
                 "nslookup downloads.openwrt.org 10.0.2.3 >/dev/null 2>&1; "
-                f"https_proxy={shlex.quote(proxy_url)} "
+                f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
                 "wget -4 -Y on -T 25 -q -O /dev/null https://downloads.openwrt.org/",
                 timeout=45,
             )
@@ -446,7 +446,7 @@ def main() -> int:
                 child,
                 "set -e; "
                 "for attempt in 1 2 3; do "
-                f"if https_proxy={shlex.quote(proxy_url)} apk --timeout 20 update; then exit 0; fi; "
+                f"if http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} apk --timeout 20 update; then exit 0; fi; "
                 "if [ \"$attempt\" -eq 3 ]; then exit 1; fi; "
                 "sleep 3; "
                 "done; exit 1",
@@ -456,7 +456,7 @@ def main() -> int:
             # constraints (./name.apk), not arbitrary absolute constraints.
             guest_command(
                 child,
-                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} apk --timeout 30 add "
+                f"cd /tmp && http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} apk --timeout 30 add "
                 f"{shlex.quote('./' + args.main_package.name)} "
                 f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=300,
@@ -472,7 +472,7 @@ def main() -> int:
                 child,
                 "set -e; "
                 "for attempt in 1 2 3; do "
-                f"if https_proxy={shlex.quote(proxy_url)} opkg update; then exit 0; fi; "
+                f"if http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} opkg update; then exit 0; fi; "
                 "if [ \"$attempt\" -eq 3 ]; then exit 1; fi; "
                 "sleep 3; "
                 "done; exit 1",
@@ -480,7 +480,7 @@ def main() -> int:
             )
             guest_command(
                 child,
-                f"cd /tmp && https_proxy={shlex.quote(proxy_url)} opkg install "
+                f"cd /tmp && http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} opkg install "
                 f"{shlex.quote('./' + args.main_package.name)} "
                 f"{shlex.quote('./' + args.luci_package.name)}",
                 timeout=360,
@@ -498,7 +498,7 @@ def main() -> int:
         # with dnsmasq-full after the package manager has released its lock.
         guest_command(
             child,
-            f"https_proxy={shlex.quote(proxy_url)} /etc/init.d/zirgozar-deps start",
+            f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} /etc/init.d/zirgozar-deps start",
             timeout=600,
         )
         if args.format == "apk":
