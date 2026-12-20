@@ -86,7 +86,7 @@ func TestProvisionAppRepositoryWorkflowAndRetry(t *testing.T) {
 		}
 		if strings.Contains(r.URL.Path, "/contents/") {
 			path := strings.SplitN(r.URL.Path, "/contents/", 2)[1]
-			if path != helperPath && path != workflowPath {
+			if path != helperPath && path != legacyHelperPath && path != workflowPath {
 				t.Fatalf("unmanaged path: %s", path)
 			}
 			if r.Method == "GET" {
@@ -193,7 +193,7 @@ func TestProvisionAppRepositoryWorkflowAndRetry(t *testing.T) {
 	if job.State != "complete" || job.RunID != 99 || job.FilesState != "verified" || job.SecretState != "not_required_github_token" || job.WorkflowState != "active" {
 		t.Fatalf("final: %#v", job)
 	}
-	if len(files) != 2 || dispatches != 1 || secretRequests != 0 || variableWrites != 1 || job.DispatchRequestID != requestID || !job.DispatchAccepted {
+	if len(files) != 3 || dispatches != 1 || secretRequests != 0 || variableWrites != 1 || job.DispatchRequestID != requestID || !job.DispatchAccepted {
 		t.Fatalf("managed scope: files=%d dispatch=%d secrets=%d vars=%d request=%s accepted=%v", len(files), dispatches, secretRequests, variableWrites, requestID, job.DispatchAccepted)
 	}
 }
@@ -1006,7 +1006,7 @@ func TestManagedFilesDeployAndVerifyDefaultAndTargetBranches(t *testing.T) {
 		t.Fatalf("deploy: %#v", failure)
 	}
 	for _, branch := range []string{"main", "feature"} {
-		for _, name := range []string{".github/workflows/gt-rotate-dispatch.yml", "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"} {
+		for _, name := range []string{".github/workflows/gt-rotate-dispatch.yml", "rotate/gh-account-rotator.mjs", "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"} {
 			if _, ok := files[branch+":"+name]; !ok {
 				t.Fatalf("missing %s on %s; files=%#v", name, branch, files)
 			}

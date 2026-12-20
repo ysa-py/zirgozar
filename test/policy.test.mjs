@@ -57,6 +57,24 @@ test('the retained Tunnel CI workflow pins Node 24-compatible Actions to reviewe
   ].sort(), 'reviewed Node 24 Action revisions changed; re-audit their action.yml runtime before updating');
 });
 
+test('the dispatch workflow pins Node 24-compatible Actions to reviewed full commit SHAs', () => {
+  const workflow = fs.readFileSync(
+    path.join(repositoryRoot, '.github', 'workflows', 'gt-rotate-dispatch.yml'),
+    'utf8',
+  );
+  const uses = [...workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  assert.ok(uses.length >= 5, 'expected checkout, setup-node and cache actions');
+  for (const reference of uses) {
+    assert.match(reference, /^[^@]+@[a-f0-9]{40}$/i, `Action is not pinned to a full SHA: ${reference}`);
+  }
+  assert.deepEqual([...new Set(uses)].sort(), [
+    'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9',
+    'actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce',
+  ].sort(), 'reviewed Node 24 Action revisions changed; re-audit their action.yml runtime before updating');
+});
+
 test('the policy decision remains documented and fail-closed', () => {
   const policyPath = path.join(repositoryRoot, 'docs', 'POLICY_RISK.md');
   assert.ok(fs.existsSync(policyPath), 'policy risk review is required');

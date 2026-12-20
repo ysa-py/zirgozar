@@ -38,6 +38,15 @@ test('dispatch workflow wires both rotation and manual cloud-session jobs', () =
   assert.doesNotMatch(workflow, /contrib\/github-tunnel-proxy/);
 });
 
+test('router provisioner pushes the rotator helper where the workflow executes it', () => {
+  const provision = fs.readFileSync(path.join(ROOT, 'tools', 'gtcrypto', 'provision.go'), 'utf8');
+  assert.match(provision, /const helperPath = "rotate\/gh-account-rotator\.mjs"/);
+  assert.match(provision, /const legacyHelperPath = "contrib\/github-tunnel-proxy\/rotate\/gh-account-rotator\.mjs"/);
+  const workflow = fs.readFileSync(WORKFLOW, 'utf8');
+  assert.match(workflow, /node rotate\/gh-account-rotator\.mjs peek/);
+  assert.match(workflow, /node rotate\/gh-account-rotator\.mjs next/);
+});
+
 test('workflow start command runs and validates the real agent entry point', () => {
   const result = spawnSync(process.execPath, [AGENT], {
     cwd: ROOT,
