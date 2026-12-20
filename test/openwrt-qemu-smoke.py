@@ -122,7 +122,7 @@ class AssetHandler(http.server.BaseHTTPRequestHandler):
 
 def guest_command(child: pexpect.spawn, command: str, timeout: int = 90) -> str:
     marker = "__ZGZ_RC_" + secrets.token_hex(8) + "__"
-    child.sendline(f"{command}; __zgz_rc=$?; echo {marker}$__zgz_rc")
+    child.sendline(f"( {command} ); __zgz_rc=$?; echo {marker}$__zgz_rc")
     child.expect(re.escape(marker) + r"([0-9]+)", timeout=timeout)
     output = child.before
     code = int(child.match.group(1))
