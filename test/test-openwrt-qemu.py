@@ -54,6 +54,19 @@ check("test -x /etc/init.d/zirgozar-deps" in source and
       "test -L /etc/rc.d/S94zirgozar-deps" in source and
       "/etc/init.d/zirgozar-deps start" in source,
       "both guest installers execute the enabled S94 dependency bootstrap")
+check('apk add --no-interactive --no-cache luci uhttpd uhttpd-mod-ubus' in source and
+      'opkg install luci uhttpd uhttpd-mod-ubus' in source,
+      "both package managers install the official LuCI stack and HTTP ubus module")
+check('/etc/init.d/rpcd start' in source and '/etc/init.d/uhttpd start' in source and
+      'http://127.0.0.1/cgi-bin/luci' in source,
+      "the guest starts rpcd/uhttpd and exercises the live LuCI CGI endpoint")
+check('admin/services/zirgozar/settings' in source and
+      'settings profiles nodes github_tunnel' in source and
+      'navigation.js i18n.js status.js' in source,
+      "the guest fetches the real Zirgozar service route, views and shared LuCI modules over HTTP")
+check('uhttpd served four real Zirgozar LuCI views' in source and
+      'LuCI backend RPC returned healthy Zirgozar version' in source,
+      "the guest acceptance records web assets and post-start RPC health")
 check("apk info -e dnsmasq-full" in source and
       "opkg list-installed dnsmasq-full" in source and
       "opkg list-installed dnsmasq " in source,
