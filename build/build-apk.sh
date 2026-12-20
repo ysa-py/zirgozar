@@ -85,6 +85,10 @@ finalize() {
 			find "$idir/$d" -maxdepth 1 -type f -exec chmod 0755 {} +
 		fi
 	done
+	# Restore the sensitive server UCI file after the generic 0644 normalization.
+	if [ -f "$idir/etc/config/zirgozar_server" ]; then
+		chmod 0600 "$idir/etc/config/zirgozar_server"
+	fi
 	chown -R 0:0 "$idir"
 
 	( cd "$idir" && find . -type f -o -type l ) | sed 's|^\.||' | sort > "$WORK/$name.list"

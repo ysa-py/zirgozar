@@ -187,6 +187,17 @@ else
 	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"
 fi
 
+echo "== both archive builders preserve the private server UCI mode after normalization"
+for _builder in build/build-ipk.sh build/build-apk.sh; do
+	_normalize_line="$(grep -nF 'find "$idir" -type f -exec chmod 0644 {} +' "$ROOT/$_builder" | cut -d: -f1)"
+	_private_line="$(grep -nF 'chmod 0600 "$idir/etc/config/zirgozar_server"' "$ROOT/$_builder" | cut -d: -f1)"
+	if [ -n "$_normalize_line" ] && [ -n "$_private_line" ] && [ "$_private_line" -gt "$_normalize_line" ]; then
+		ok "$_builder restores mode 0600 after generic file normalization"
+	else
+		bad "$_builder can publish the server UCI file with an unsafe mode"
+	fi
+done
+
 echo "== the release builder stages all GitHub provisioner assets and bundled licenses"
 (
 	_stage_root="$RIG/zirgozar-main-stage"
