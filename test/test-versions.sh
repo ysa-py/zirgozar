@@ -38,8 +38,11 @@ sed -n '/^pkg_latest() {/,/^}/p; /^ovpn_latest() {/,/^}/p; /^cmd_latest() (/,/^)
 . "$RIG/run/package-version-functions.sh"
 LATEST_CACHE="$RIG/run/latest"
 CORE_RESULT="$RIG/run/core-result"
+# shellcheck disable=SC2034 # version-check cache path read by extracted functions.
 APP_CHECKED="$RIG/run/app-checked"
+# shellcheck disable=SC2034 # version cache age limit read by extracted functions.
 APP_MAX_AGE=3600
+# shellcheck disable=SC2034 # release cache age limit read by extracted functions.
 LATEST_MAX_AGE=43200
 manager=apk
 ovpn_pkg_manager() { echo "$manager"; }
@@ -110,9 +113,13 @@ check "$(cat "$RIG/run/package-calls")" '' 'a busy package check does not invoke
 grep -q 'Another package operation is still running' "$CORE_RESULT" &&
 	ok 'the update page reports a busy package manager' || bad 'missing busy package message'
 pkg_unlock
+# shellcheck disable=SC2034 # repository fixture read by extracted Xray update helper.
 XRAY_REPO=XTLS/Xray-core
+# shellcheck disable=SC2034 # repository fixture read by extracted sing-box update helper.
 LX_REPO=Leadaxe/sing-box-lx
+# shellcheck disable=SC2034 # cache path read by extracted Xray update helper.
 XRAY_VERSIONS="$RIG/run/xray-versions"
+# shellcheck disable=SC2034 # cache path read by extracted sing-box update helper.
 LX_VERSIONS="$RIG/run/lx-versions"
 xray_releases() { printf 'v26.10.29 stable\n'; }
 latest_tag() { echo v26.10.29; }
