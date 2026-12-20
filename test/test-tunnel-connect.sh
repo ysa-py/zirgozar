@@ -17,6 +17,7 @@ run_connect() (
  . "$RIG/lib/zgz-common.sh"
  kind="$1"; family="$2"
  MODE=test
+ # shellcheck disable=SC2034 # fixture values are consumed by the dynamically evaluated production connect() function.
  case "$kind" in
   l2tp) DEV=zgzl2tpt; TABLE=19011; NAME=L2TP; PORT=1701 ;;
   sstp) DEV=zgzsstpt; TABLE=19015; NAME=SSTP; PORT=443 ;;
@@ -27,6 +28,7 @@ run_connect() (
  NODE="$STATE/node.json"
  printf '{"type":"%s","server":"vpn.example","port":%s,"username":"u","password":"p","mtu":1400,"ipsec":false}' "$kind" "$PORT" > "$NODE"
  fail() { echo "$*" >&2; exit 1; }
+ # shellcheck disable=SC2034 # these globals are read by the dynamically evaluated production connect() functions.
  check() {
   TYPE="$kind"; SERVER=vpn.example; USER=u; PASS=p; MTU=1400
  }
