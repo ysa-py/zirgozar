@@ -15,7 +15,7 @@ var _ = i18n.tr;
 
 function route(value) {
 	var url;
-	try { url = new URL(value, window.location.href); } catch (e) { return null; }
+	try { url = new URL(value, window.location.href); } catch (_e) { return null; }
 	var base = L.url('admin', 'services', 'zirgozar');
 	if (url.origin !== window.location.origin || (url.pathname !== base && url.pathname.indexOf(base + '/') !== 0)) return null;
 	var page = url.pathname.slice(base.length).replace(/^\//, '') || 'settings';
