@@ -310,3 +310,5 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Rust `run_bounded` now reports only the OS error kind on spawn failure. Adapter detection preserves that cause in the Unsupported detail and correctly reports the executable path as present even when its interpreter cannot be launched.
 - Added a Rust regression test for an executable shell file with a deliberately missing interpreter; it requires `spawn failed: NotFound`. This does not claim that the AArch64 runner failure is resolved until the next exact-head run reports its real spawn cause and the complete Rust matrix passes.
 - Next: run release-note/CI-control tests, BusyBox warning inventory, and the native AArch64 Rust gate; then continue through the test, QEMU and full 30-architecture matrix.
+
+- Rustfmt follow-up: the first exact-head CI attempt correctly stopped the Rust jobs at formatting validation before compiling/running tests. The single newly-added multi-line assertion is now formatted to the pinned Rustfmt output. No assertion, test scope or product behavior changed; Rust tests must run again before the AArch64 spawn diagnostic can be evaluated.

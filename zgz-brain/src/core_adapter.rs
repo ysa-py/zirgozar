@@ -1010,7 +1010,12 @@ mod tests {
         );
         let mut runner = SystemRunner;
         let detection = rig.adapter.detect(&mut runner);
-        assert_eq!(detection.state, SupportState::Unsupported, "{:?}", detection);
+        assert_eq!(
+            detection.state,
+            SupportState::Unsupported,
+            "{:?}",
+            detection
+        );
         assert!(detection.installed, "{:?}", detection);
         assert!(
             detection.detail.contains("spawn failed: NotFound"),
