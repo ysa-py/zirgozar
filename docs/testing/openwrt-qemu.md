@@ -34,7 +34,9 @@ the router runtime.
    files, LuCI view, menu entry, and RPC ACL are present after installation.
 5. The server configuration remains mode `0600` after package construction
    and installation.
-6. rpcd and uhttpd start; the `luci.zirgozar` ubus object is registered and
+6. The S94 dependency service runs after package installation and replaces
+   stock `dnsmasq` with `dnsmasq-full`; the test checks the installed provider.
+7. rpcd and uhttpd start; the `luci.zirgozar` ubus object is registered and
    its real `health` method returns the installed package version; the LuCI
    dispatcher responds and the GitHub Tunnel JavaScript view is served over
    HTTP.
@@ -76,6 +78,6 @@ with production secrets or merged automatically.
   modelling, and testing on representative physical hardware.
 
 A green result means the tested release image booted and the tested package
-format installed, returned a live Zirgozar rpcd health response, and served
-LuCI assets in that isolated OpenWrt guest. It must not be
+format installed, automatically bootstrapped `dnsmasq-full`, returned a live
+Zirgozar rpcd health response, and served LuCI assets in that isolated guest. It must not be
 described as physical-router acceptance or complete production certification.
