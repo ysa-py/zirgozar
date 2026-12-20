@@ -48,6 +48,9 @@ if len(sys.argv) > 1:
             "package/luci-app-zirgozar/undefined.js": "return unknownFixtureName;\n",
             "package/luci-app-zirgozar/node-only.js": "return require('fs');\n",
             "package/luci-app-zirgozar/invalid.js": "const = ;\n",
+            "package/luci-app-zirgozar/intentional-unused.js": "function callback(_section, value) { try { throw new Error('fixture'); } catch (_error) { return value; } }\\n",
+            "package/luci-app-zirgozar/unused-argument.js": "function callback(section, value) { return value; }\\n",
+            "package/luci-app-zirgozar/unused-catch.js": "function callback() { try { throw new Error('fixture'); } catch (error) { return false; } }\\n",
             "test/valid.js": "if (process.argv.length) return;\n",
             "test/valid.cjs": "module.exports = 1;\n",
             "ordinary.js": "return 1;\n",
@@ -70,6 +73,9 @@ if len(sys.argv) > 1:
         for name in ("package/luci-app-zirgozar/undefined.js", "package/luci-app-zirgozar/node-only.js",
                      "package/luci-app-zirgozar/no-alias.js", "package/luci-app-zirgozar/comment.js"):
             assert any(item["code"] == "no-undef" for item in by_path[name]), by_path[name]
+        assert "package/luci-app-zirgozar/intentional-unused.js" not in by_path
+        assert any(item["code"] == "no-unused-vars" for item in by_path["package/luci-app-zirgozar/unused-argument.js"])
+        assert any(item["code"] == "no-unused-vars" for item in by_path["package/luci-app-zirgozar/unused-catch.js"])
         for name in ("package/luci-app-zirgozar/invalid.js", "ordinary.js", "invalid.py"):
             assert any(item["fatal"] for item in by_path[name]), by_path[name]
         assert any(item["code"] == "F821" for item in by_path["undefined.py"])
