@@ -741,12 +741,17 @@ function startAgent(env) {
   const child = spawn("sh", [AGENT, "run"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
+  let spawnError = "";
+  child.on("error", (error) => { spawnError += `${error?.stack || error}\n`; });
   child.stdout.on("data", (chunk) => { stdout += String(chunk); });
   child.stderr.on("data", (chunk) => { stderr += String(chunk); });
   const readLogFile = () => {
     try { return readFileSync(env.GT_LOG_FILE, "utf8"); } catch { return ""; }
   };
-  return { child, logs: () => `${stdout}\n${stderr}\n--- agent log ---\n${readLogFile()}` };
+  return {
+    child,
+    logs: () => `${stdout}\n${stderr}\n--- spawn error ---\n${spawnError}--- exit ---\ncode=${child.exitCode} signal=${child.signalCode}\n--- agent log ---\n${readLogFile()}`,
+  };
 }
 
 async function stopAgent(child) {

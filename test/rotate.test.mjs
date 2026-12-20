@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { once } from "node:events";
@@ -238,7 +238,6 @@ test("rotation: the OpenWrt offline fallback rotates, wraps and honours a cooldo
   const accounts = join(dir, "accounts.list");
   const state = join(dir, "rotation.state");
   writeFileSync(accounts, "a 0 2 100 100 0\nb 0 2 100 100 0\nc 0 2 100 100 0\n");
-  chmodSync(LOCAL_RR, 0o755);
   const env = { ...process.env, GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
   const call = (...args) =>
     spawnSync("sh", [LOCAL_RR, ...args], { encoding: "utf8", env });
