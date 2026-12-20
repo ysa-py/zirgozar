@@ -19,11 +19,19 @@ import (
 )
 
 const workflowPath = ".github/workflows/gt-rotate-dispatch.yml"
-const helperPath = "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+
+// helperPath is the location the managed workflow executes:
+// `node rotate/gh-account-rotator.mjs`. Earlier revisions pushed the helper to
+// legacyHelperPath only, which left the rotate job failing with MODULE_NOT_FOUND.
+const helperPath = "rotate/gh-account-rotator.mjs"
+
+// legacyHelperPath is still refreshed for repositories provisioned before the
+// path alignment. Managed files are never deleted from a target repository.
+const legacyHelperPath = "contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
 const managedMarker = "Zirgozar managed file"
 const managedWorkflowMarker = "managed-by: zirgozar-github-tunnel"
 
-var managedPaths = []string{helperPath, workflowPath}
+var managedPaths = []string{legacyHelperPath, helperPath, workflowPath}
 
 type GitHubUser struct {
 	ID    int64  `json:"id"`
