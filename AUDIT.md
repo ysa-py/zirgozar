@@ -259,3 +259,35 @@ themselves being up is somebody else's uptime.
 the drop-in is written into the directory the generated configuration names. It
 was correct on the router tested. A router with a different arrangement of
 instances has not been tried.
+
+
+---
+
+## PR #23 current-head audit — 2026-12-20
+
+Audited branch: `fix/zirgozar-pr22-production-completion`  
+Audited HEAD before this audit commit: `6e284f8fc259f5707f620514d5bc2e083f994206`  
+PR #23 remains OPEN / unmerged. This section is a source review; it does not claim a fresh runtime or hardware test.
+
+| ID | Severity | File:line / evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|
+| CI-001 | Medium | `.github/workflows/release.yml`: two `actions/setup-go` steps use `go-version: stable`; Go modules declare `go 1.22` | Floating toolchain makes CI non-reproducible and can silently change compiler/vet behavior between runs | Pin both setup-go steps to the same exact supported Go patch release; add a guard that rejects floating Go selectors | Release toolchain pin test plus exact-head workflow |
+| CI-002 | High | `.github/workflows/release.yml`: geo data fetched from `FDeghy/Iran-v2ray-rules/release` without immutable commit/tag or SHA-256 verification | A moving branch can change build/test inputs without a source revision; fetched bytes are not authenticated | Pin immutable release/tag or commit and verify independently recorded SHA-256 values before use | Download-integrity test with corrupted/mismatched fixture and release workflow |
+| CI-003 | High | `.github/workflows/release.yml`: Xray, sing-box, sing-box-lx and patterniha archives are downloaded and extracted without consistently verifying pinned SHA-256 digests | HTTPS authenticates transport but not the expected release artifact; upstream asset replacement or compromised release can alter CI inputs | Add immutable version references and verified digests for every downloaded executable/archive before extraction or execution | Integrity-check regression test plus exact-head workflow |
+| CI-004 | Medium | `.github/workflows/release.yml`: push triggers every branch and pull_request trigger is broad; current PR event and push event can both execute the expensive matrix | Duplicate event execution wastes runner capacity and makes evidence harder to correlate | Narrow triggers and add concurrency keyed to workflow/ref/SHA while preserving manual dispatch and release tags | Workflow policy test and GitHub Actions run evidence |
+| GT-001 | Critical | `tools/gtcrypto/README.md` explicitly states the helper does not fetch envelopes, maintain a tunnel, dispatch authenticated commands, configure Xray or establish a data path | Crypto envelope opening and GitHub provisioning are control-plane primitives, not a router-side traffic transport | Do not label GitHub Actions as a user-traffic host; design a provider adapter for an independently authorized endpoint and keep data plane blocked until real transport and egress tests exist | Authenticated session, replay, forwarding, DNS, leak and renewal end-to-end tests; currently NOT RUN |
+| OWRT-001 | High | `test/openwrt-system-qemu.sh` exercises the x86_64 APK path; no evidence in this workflow establishes 24.10.x opkg/IPK lifecycle or physical ARMv7 Gale behavior | Current QEMU acceptance is narrower than the required OpenWrt/version/architecture matrix | Add distinct 24.10.x IPK/opkg and architecture smoke scenarios without treating x86_64 as ARM hardware evidence | OpenWrt 24.10 QEMU result and hardware-test.sh output; currently NOT RUN / HARDWARE-PENDING |
+
+### Verified repository state at audit time
+
+- PR #21: OPEN, head `28ef3343c1b00d970782229181a1633b6d1ef92d`.
+- PR #22: OPEN, head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #23: OPEN, head `6e284f8fc259f5707f620514d5bc2e083f994206`.
+- PR #22 is an ancestor of PR #23: compare reports 158 ahead / 0 behind, merge base is PR #22 HEAD.
+- PR #23 is 164 commits ahead of master / 0 behind.
+- PR #21 has independent history; this does not prove or disprove feature parity.
+- Exact-head PR workflows observed: Build and release packages, GitHub Tunnel runner tests, Go helper gates, Parser fuzzing, Optional Rust brain gates, CodeQL, Test coverage — all completed SUCCESS on the observed head.
+- The exact-head package workflow's artifact contents have not yet been independently extracted in this audit; workflow success alone is not evidence of both OpenWrt versions or hardware.
+- The current release workflow still contains floating Go selectors and unpinned external test downloads. Those are source findings, not claims that a particular run failed.
+
+No product code was changed before this audit section was committed.
