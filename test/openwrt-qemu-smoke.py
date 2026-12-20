@@ -589,7 +589,7 @@ def main() -> int:
             "test -s /www/luci-static/resources/view/zirgozar/github_tunnel.js; "
             "test -s /usr/share/luci/menu.d/luci-app-zirgozar.json; "
             "test -s /usr/share/rpcd/acl.d/luci-app-zirgozar.json; "
-            "test \"$(stat -c %a /etc/config/zirgozar_server)\" = 600",
+            "test \"$(ls -l /etc/config/zirgozar_server | cut -c 2-10)\" = 'rw-------'",
             timeout=60,
         )
         log("Package payload, LuCI view/menu/ACL, RPC backend and private config mode verified")
