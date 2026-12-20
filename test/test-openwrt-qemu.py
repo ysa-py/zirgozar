@@ -148,8 +148,10 @@ check("zirgozar-deps start" in smoke_source and
       "the S94 runtime dependency service replaces stock dnsmasq with dnsmasq-full")
 check("ls -l /etc/config/zirgozar_server | cut -c 2-10" in smoke_source and
       "rw-------" in smoke_source and
-      "stat -c %a" not in smoke_source,
-      "private server configuration mode is verified with BusyBox ls/cut without a missing stat applet")
+      "stat -c %a" not in smoke_source and
+      "timeout=30" in smoke_source and
+      "test -x /usr/libexec/rpcd/luci.zirgozar" in smoke_source,
+      "short BusyBox-safe guest commands verify the package payload and private config mode without stat")
 check("ubus call luci.zirgozar health '{}'" in smoke_source and
       "luci.zirgozar" in smoke_source and
       "/luci-static/resources/view/zirgozar/github_tunnel.js" in smoke_source,

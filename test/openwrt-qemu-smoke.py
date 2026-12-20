@@ -576,21 +576,36 @@ def main() -> int:
             guest_command(child, "opkg list-installed dnsmasq-full | grep -q '^dnsmasq-full '", timeout=30)
         log("Automatic S94 dependency bootstrap replaced stock dnsmasq with dnsmasq-full")
 
+        # Keep each console command short. The stock serial console can wrap
+        # and truncate a very long compound command before its status marker.
         guest_command(
             child,
-            "set -e; "
-            "test -x /etc/init.d/zirgozar; "
-            "test -x /etc/init.d/uhttpd; "
-            "test -s /etc/config/uhttpd; "
-            "test -x /usr/libexec/rpcd/luci.zirgozar; "
-            "test -x /usr/libexec/zirgozar/zgz-gt-crypto; "
-            "test -s /etc/config/zirgozar; "
-            "test -s /etc/config/zirgozar_server; "
-            "test -s /www/luci-static/resources/view/zirgozar/github_tunnel.js; "
-            "test -s /usr/share/luci/menu.d/luci-app-zirgozar.json; "
-            "test -s /usr/share/rpcd/acl.d/luci-app-zirgozar.json; "
+            "test -x /etc/init.d/zirgozar && test -x /etc/init.d/uhttpd",
+            timeout=30,
+        )
+        guest_command(
+            child,
+            "test -s /etc/config/uhttpd && test -s /etc/config/zirgozar && "
+            "test -s /etc/config/zirgozar_server",
+            timeout=30,
+        )
+        guest_command(
+            child,
+            "test -x /usr/libexec/rpcd/luci.zirgozar && "
+            "test -x /usr/libexec/zirgozar/zgz-gt-crypto",
+            timeout=30,
+        )
+        guest_command(
+            child,
+            "test -s /www/luci-static/resources/view/zirgozar/github_tunnel.js && "
+            "test -s /usr/share/luci/menu.d/luci-app-zirgozar.json && "
+            "test -s /usr/share/rpcd/acl.d/luci-app-zirgozar.json",
+            timeout=30,
+        )
+        guest_command(
+            child,
             "test \"$(ls -l /etc/config/zirgozar_server | cut -c 2-10)\" = 'rw-------'",
-            timeout=60,
+            timeout=30,
         )
         log("Package payload, LuCI view/menu/ACL, RPC backend and private config mode verified")
 
