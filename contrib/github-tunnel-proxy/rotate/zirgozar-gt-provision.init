@@ -1,0 +1,51 @@
+#!/bin/sh /etc/rc.common
+# shellcheck disable=SC2034 # START, STOP and USE_PROCD are read by /etc/rc.common
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Zirgozar GitHub App provisioning queue; independent of the local tunnel.
+START=96
+STOP=10
+USE_PROCD=1
+
+uci_value() {
+	_value="$(uci -q get "$1" 2>/dev/null)" || _value=""
+	printf '%s' "$_value"
+}
+
+start_service() {
+	[ -x /usr/libexec/zirgozar/zgz-gt-crypto ] || return 0
+	_gt_client_id="$(uci_value zirgozar_gt_rotate.rotation.github_client_id)"
+	if [ -z "$_gt_client_id" ] && [ "$(uci_value zirgozar_gt_rotate.rotation.oauth_provider)" = github_app_device_flow ]; then
+		_gt_client_id="$(uci_value zirgozar_gt_rotate.rotation.github_app_client_id)"
+	fi
+	_gt_auto="$(uci_value zirgozar_gt_rotate.rotation.github_auto_provision)"
+	[ -n "$_gt_auto" ] || _gt_auto="$(uci_value zirgozar_gt_rotate.rotation.auto_provision)"
+	[ -n "$_gt_auto" ] || _gt_auto=0
+	_gt_repo="$(uci_value zirgozar_gt_rotate.rotation.github_repo)"
+	[ -n "$_gt_repo" ] || _gt_repo="$(uci_value zirgozar_gt_rotate.rotation.provision_repo)"
+	[ -n "$_gt_repo" ] || _gt_repo=gh-tunnel
+	_gt_branch="$(uci_value zirgozar_gt_rotate.rotation.github_branch)"
+	[ -n "$_gt_branch" ] || _gt_branch="$(uci_value zirgozar_gt_rotate.rotation.provision_branch)"
+	[ -n "$_gt_branch" ] || _gt_branch=main
+	_gt_private="$(uci_value zirgozar_gt_rotate.rotation.github_private)"
+	_gt_visibility=""
+	if [ -z "$_gt_private" ]; then
+		_gt_visibility="$(uci_value zirgozar_gt_rotate.rotation.provision_visibility)"
+		[ -n "$_gt_visibility" ] || _gt_private=1
+	fi
+	_gt_rotate="$(uci_value zirgozar_gt_rotate.rotation.github_rotate)"
+	[ -n "$_gt_rotate" ] || _gt_rotate="$(uci_value zirgozar_gt_rotate.rotation.provision_enable_rotation)"
+	[ -n "$_gt_rotate" ] || _gt_rotate=0
+	_gt_root="$(uci_value zirgozar_gt_rotate.rotation.provision_state_dir)"
+	[ -n "$_gt_root" ] || _gt_root=/etc/zirgozar/gt-provision
+	procd_open_instance
+	procd_set_param command /usr/libexec/zirgozar/zgz-gt-crypto github worker
+	procd_set_param respawn 3600 10 5
+	procd_set_param stdout 0
+	procd_set_param stderr 1
+	procd_set_param env GT_PROVISION_ROOT="$_gt_root" GT_TOKEN_DIR="$(uci_value zirgozar_gt_rotate.rotation.token_dir)" GT_PROVISION_SOURCE=/usr/share/zirgozar/github-tunnel GT_GITHUB_CLIENT_ID="$_gt_client_id" GT_PROVISION_AUTO="$_gt_auto" GT_PROVISION_REPO="$_gt_repo" GT_PROVISION_BRANCH="$_gt_branch" GT_PROVISION_VISIBILITY="$_gt_visibility" GT_PROVISION_PRIVATE="\${_gt_private:-1}" GT_PROVISION_ROTATE="$_gt_rotate" GT_PATHS_JSON="$(uci_value zirgozar_gt_rotate.rotation.github_paths_json)" GT_GITHUB_PROXY="$(uci_value zirgozar_gt_rotate.rotation.github_proxy)" GT_GITHUB_INTERFACE="$(uci_value zirgozar_gt_rotate.rotation.github_interface)" GT_GITHUB_TIMEOUT="$(uci_value zirgozar_gt_rotate.rotation.github_timeout)"
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger zirgozar_gt_rotate
+}

@@ -152,8 +152,17 @@ assert s['detour']=='proxy'
 assert s['tls']['insecure'] is False
 assert s['server'] in ('1.1.1.1','9.9.9.9')
 assert not any(o.get('tag','').startswith('dns-tls') for o in c['outbounds'])
-assert any(r.get('server') == 'dns-remote' and r.get('client_subnet') == '192.0.2.33' for r in c['dns']['rules'])
-assert any(r.get('ip_cidr') == ['10.10.34.0/24'] for r in c['dns']['rules'])
+rules=c['dns']['rules']
+assert c['dns'].get('final') == 'dns-remote'
+assert any(r.get('server') == 'dns-remote' and r.get('client_subnet') == '192.0.2.33' for r in rules)
+evaluate=next(i for i,r in enumerate(rules) if r.get('action')=='evaluate' and r.get('server')=='dns-remote')
+poison=next(i for i,r in enumerate(rules) if r.get('match_response') is True and r.get('ip_cidr')==['10.10.34.0/24'])
+reject=rules[poison]
+respond=next(i for i,r in enumerate(rules) if r.get('action')=='respond')
+assert evaluate < poison < respond, rules
+assert reject.get('action')=='predefined' and reject.get('rcode')=='SERVFAIL', reject
+assert not any(r.get('invert') and r.get('ip_cidr')==['10.10.34.0/24'] for r in rules)
+print('  ok   - Sing-box 1.14+ DNS filter order: evaluate -> match_response/ip_cidr -> SERVFAIL -> respond')
 PYCODE
    [ "$?" = 0 ] && ok "native $protocol preserves encryption, bootstrap IP and tunnel" || bad "native $protocol has incorrect DNS wiring"
    if [ -n "$RIG_SINGBOX" ]; then

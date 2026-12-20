@@ -49,6 +49,54 @@ def exact(s, size):
     return result
 
 
+
+
+def dns_response_summary(packet):
+    if len(packet) < 12:
+        return {'length': len(packet), 'hex': packet.hex()}
+    flags = struct.unpack('!H', packet[2:4])[0]
+    qd, an, ns, ar = struct.unpack('!HHHH', packet[4:12])
+
+    def skip_name(offset):
+        steps = 0
+        while offset < len(packet):
+            size = packet[offset]
+            if size == 0:
+                return offset + 1
+            if size & 0xC0 == 0xC0:
+                return min(offset + 2, len(packet))
+            if size & 0xC0:
+                raise ValueError('unsupported DNS label encoding')
+            offset += size + 1
+            steps += 1
+            if steps > 128:
+                raise ValueError('DNS name is too deep')
+        raise ValueError('truncated DNS name')
+
+    offset = 12
+    for _ in range(qd):
+        offset = skip_name(offset) + 4
+    answers = []
+    for _ in range(an):
+        offset = skip_name(offset)
+        if offset + 10 > len(packet):
+            raise ValueError('truncated DNS resource record')
+        rtype, rclass, ttl, rdlength = struct.unpack('!HHIH', packet[offset:offset + 10])
+        offset += 10
+        data = packet[offset:offset + rdlength]
+        if len(data) != rdlength:
+            raise ValueError('truncated DNS RDATA')
+        if rtype == 1 and rdlength == 4:
+            value = socket.inet_ntoa(data)
+        elif rtype == 28 and rdlength == 16:
+            value = socket.inet_ntop(socket.AF_INET6, data)
+        else:
+            value = None
+        answers.append({'type': rtype, 'class': rclass, 'ttl': ttl, 'address': value, 'length': rdlength})
+        offset += rdlength
+    return {'rcode': flags & 0x0F, 'flags': f'0x{flags:04x}', 'counts': {'question': qd, 'answer': an, 'authority': ns, 'additional': ar}, 'answers': answers}
+
+
 good_ip = socket.inet_aton('203.0.113.88')
 poison_ip = socket.inet_aton('10.10.34.36')
 
@@ -152,7 +200,7 @@ for sock, handler in [(tls_listener, tls_connection), (proxy_listener, proxy_con
     threading.Thread(target=serve, args=(sock, handler), daemon=True).start()
 
 
-def query(port, label):
+def query(port, label, required_rcode=None):
     name = f'{label}.encrypted.example.net'
     packet = struct.pack('!HHHHHH', 1234, 0x100, 1, 0, 0, 0)
     packet += b''.join(bytes([len(x)]) + x.encode() for x in name.split('.')) + b'\0'
@@ -166,18 +214,22 @@ def query(port, label):
         return (reply[3] & 15) == 3
     if label == 'txt':
         return (reply[3] & 15) == 0 and b'\x02ok' in reply[len(packet):]
-    assert poison_ip not in reply[len(packet):], f'{name}: DNS returned a poisoned address'
+    summary = dns_response_summary(reply)
+    if required_rcode is not None:
+        assert summary['rcode'] == required_rcode, f'{name}: expected DNS RCODE {required_rcode}, got {summary}'
+    if poison_ip in reply[len(packet):]:
+        raise AssertionError(f'{name}: DNS returned a poisoned address; response={summary}; raw={reply.hex()}')
     return (reply[3] & 15) == 0 and struct.unpack('!H', reply[6:8])[0] == 1 and reply[-4:] == good_ip
 
 
-def exercise(name, server_name, server_port, expected, udp_source=None):
+def exercise(name, server_name, server_port, expected, udp_source=None, rules_override=None, required_rcode=None):
     c = copy.deepcopy(source if udp_source is None else udp_source)
     with listener() as probe:
         port = probe.getsockname()[1]
     recovery_ports = {}
     if native:
         c['inbounds'] = [dict(next(i for i in c['inbounds'] if i['tag'] == 'dns-in'), listen='127.0.0.1', listen_port=port)]
-        c['log'] = {'level': 'warn'}
+        c['log'] = {'level': 'debug' if name in ('poisoned', 'mixed') else 'warn'}
         c.pop('experimental', None)
         c['route'].update(rules=[{'inbound': ['dns-in'], 'action': 'hijack-dns'}], final='proxy')
         c['outbounds'] = [{'type': 'socks', 'tag': 'proxy', 'server': '127.0.0.1', 'server_port': proxy_port}, {'type': 'direct', 'tag': 'direct'}]
@@ -187,6 +239,8 @@ def exercise(name, server_name, server_port, expected, udp_source=None):
         remote['tls']['certificate_path'] = str(cert)
         c['dns']['servers'].append({'type': 'udp', 'tag': 'plain', 'server': '127.0.0.1', 'server_port': plain.getsockname()[1]})
         c['route']['default_domain_resolver'] = {'server': 'dns-remote'}
+        if rules_override is not None:
+            c['dns']['rules'] = copy.deepcopy(rules_override)
     else:
         c['inbounds'] = [dict(next(i for i in c['inbounds'] if i['tag'] == 'dns-in'), listen='127.0.0.1', port=port)]
         c['log'] = {'loglevel': 'warning'}
@@ -223,6 +277,8 @@ def exercise(name, server_name, server_port, expected, udp_source=None):
         c['dns']['hosts'] = {}
         c['dns']['servers'] = [remote, {'address': '127.0.0.1', 'port': plain.getsockname()[1], 'domains': ['full:unrelated.example.net'], 'skipFallback': True}]
     conf = root / f'{name}.json'
+    if native and name in ('poisoned', 'mixed'):
+        print(f'  diagnostic - {name}: DNS final={c["dns"].get("final")}; rules={json.dumps(c["dns"].get("rules", []), sort_keys=True)}')
     conf.write_text(json.dumps(c))
     env = dict(os.environ, SSL_CERT_FILE=str(cert))
     with open(root / f'{name}.log', 'w') as log:
@@ -245,9 +301,16 @@ def exercise(name, server_name, server_port, expected, udp_source=None):
                     sys.exit(77)
                 raise AssertionError(f'core exited: {reason}')
             try:
-                success = query(port, name)
+                success = query(port, name, required_rcode=required_rcode)
             except OSError:
+                if required_rcode is not None:
+                    raise
                 success = False
+            except AssertionError as error:
+                log.flush()
+                log_text = (root / f'{name}.log').read_text(errors='replace').splitlines()
+                tail = '\n'.join(log_text[-100:])
+                raise AssertionError(f'{error}; Sing-box log tail:\n{tail}') from error
             assert success == expected, f'{name}: expected success={expected}, got {success}'
             for tag, inbound_port in recovery_ports.items():
                 for payload, outbound in (
@@ -295,8 +358,15 @@ try:
     if native:
         ecs = struct.pack('!HHHBB', 8, 8, 1, 32, 0) + socket.inet_aton('192.0.2.33')
         assert any(ecs in request for request in tls_queries), 'configured EDNS client subnet was omitted'
-        exercise('poisoned', 'resolver.test', tls_port, False)
-        exercise('mixed', 'resolver.test', tls_port, False)
+        minimal_filter_rules = [
+            {'action': 'evaluate', 'server': 'dns-remote', 'client_subnet': '192.0.2.33'},
+            {'match_response': True, 'ip_cidr': ['10.10.34.0/24'], 'action': 'predefined', 'rcode': 'SERVFAIL'},
+            {'action': 'respond'},
+        ]
+        exercise('poisoned', 'resolver.test', tls_port, False, rules_override=minimal_filter_rules, required_rcode=2)
+        print('  live - Sing-box reference evaluate/match_response filter returns SERVFAIL for poison')
+        exercise('poisoned', 'resolver.test', tls_port, False, required_rcode=2)
+        exercise('mixed', 'resolver.test', tls_port, False, required_rcode=2)
         exercise('txt', 'resolver.test', tls_port, True)
         exercise('missing', 'resolver.test', tls_port, True)
         print('  live - sing-box sends ECS and refuses replies containing excluded addresses')

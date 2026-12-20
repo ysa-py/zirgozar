@@ -96,6 +96,12 @@ start_service() {
 		"$ZGZ_LIB/zgz-router" reset >/dev/null 2>&1 || true
 	fi
 	if [ "$(cfg_bool enabled 0)" = 1 ]; then
+		if ! dnsmasq_full_installed; then
+			log "Main switch is on, but dnsmasq-full is missing; S94 dependency bootstrap must complete first"
+			say_message "The DNS dependency is not ready yet. Wait for automatic dnsmasq-full setup, then restart Zirgozar."
+			say_status failed
+			return 1
+		fi
 		"$DNS" validate || return 1
 	fi
 	rm -f "$STARTED_FLAG"

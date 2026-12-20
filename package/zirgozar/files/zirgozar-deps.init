@@ -1,0 +1,49 @@
+#!/bin/sh /etc/rc.common
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+# Part of Zirgozar - https://github.com/dreamboxone/zirgozar
+#
+# Replace stock dnsmasq with dnsmasq-full before the main transparent proxy
+# service starts. This runs outside the package-manager install hook: opkg
+# cannot safely replace its currently installing dependency in postinst.
+
+# rc.common consumes these exported service-order variables while loading this file.
+export START=94
+export STOP=11
+
+ZGZ_LIB=${ZGZ_LIB:-/usr/libexec}
+. "$ZGZ_LIB/zgz-common.sh"
+
+start() {
+	if dnsmasq_full_installed; then
+		log "dnsmasq-full is already installed"
+		return 0
+	fi
+
+	log "dnsmasq-full is missing; waiting for the uplink before transactional replacement"
+	if ! wait_uplink 90; then
+		say_message "Automatic dnsmasq-full setup is waiting for a working WAN route. Check the connection and restart the dependency service."
+		log "dnsmasq-full bootstrap stopped: no usable uplink route"
+		return 1
+	fi
+
+	if ! "$ZGZ_LIB/zgz-deps" install; then
+		say_message "Automatic dnsmasq-full setup failed. Inspect the dependency-install log before starting the tunnel."
+		log "dnsmasq-full bootstrap failed; the main tunnel service remains blocked"
+		return 1
+	fi
+
+	if ! dnsmasq_full_installed; then
+		say_message "dnsmasq-full is still missing after dependency installation. The tunnel will not start."
+		log "dnsmasq-full bootstrap returned without installing its required provider"
+		return 1
+	fi
+
+	log "dnsmasq-full bootstrap completed; the DNS provider is ready"
+	return 0
+}
+
+stop() {
+	return 0
+}

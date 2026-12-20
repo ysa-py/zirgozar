@@ -38,6 +38,16 @@ def main(output):
                             capture_output=True, text=True, timeout=45, cwd=ROOT,
                             env=dict(os.environ, LC_ALL="C"))
     (output / "awk-lint.txt").write_text(result.stderr)
+    targeted_lint_failures = []
+    for warning in (
+        "reference to uninitialized argument `form'",
+        "substr: source string is zero length",
+    ):
+        if warning in result.stderr:
+            targeted_lint_failures.append(warning)
+            print(f"::error::gawk lint regression remains: {warning}")
+    if not targeted_lint_failures:
+        print("PASS: optional query-mode and empty-JSON gawk lint regressions are absent")
     (output / "ucode-compile.json").write_text(json.dumps(compiled, indent=2) + "\n")
     help_result = subprocess.run(["ucode", "-h"], text=True, capture_output=True, timeout=10)
     (output / "versions.txt").write_text(subprocess.check_output(["gawk", "--version"], text=True)
@@ -45,6 +55,7 @@ def main(output):
                                           + help_result.stdout + help_result.stderr)
     summary = (f"## Native language diagnostics\n\nCompiled {len(compiled)} standalone ucode scripts; "
                f"failures: {len(failures)}. GNU awk lint exit: {result.returncode}. "
+               f"Targeted AWK lint regressions: {len(targeted_lint_failures)}. "
                "The AWK warning log covers only the fixed fixture.\n")
     print(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -63,7 +74,7 @@ def main(output):
             print(f"::error file={item['path']}::Ucode compile failed: {escaped}")
     if result.returncode:
         print(result.stderr)
-    return int(bool(failures or result.returncode))
+    return int(bool(failures or targeted_lint_failures or result.returncode))
 
 if __name__ == "__main__":
     sys.exit(main(Path(sys.argv[1])))

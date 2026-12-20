@@ -35,8 +35,8 @@
 # written to a temporary file. git authenticates with an ephemeral
 # http.extraheader scoped to one command: passed through git's environment
 # config where the installed git supports GIT_CONFIG_COUNT (so no credential
-# material appears in argv), falling back to "-c" only on older git. gh reads
-# the secret from stdin.
+# material appears in argv). Older Git is refused rather than given an argv
+# fallback. gh reads the secret from stdin.
 set -u
 
 SOURCE_DIR="$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd || true)"
@@ -261,6 +261,24 @@ token_for() { # token_for <label>; value is printed to stdout only for capture
 # The repository secret is keyed by the explicit label argument, never by a
 # reverse lookup of a token value in the pool (that picks the wrong key when two
 # labels share a credential).
+
+install_managed_file() { # install_managed_file <source> <target>
+	_im_src="$1"
+	_im_target="$2"
+	if [ -L "$_im_target" ] || { [ -e "$_im_target" ] && [ ! -f "$_im_target" ]; }; then
+		printf 'push_files: refusing unsafe managed-file target %s\n' "$_im_target" >&2
+		return 1
+	fi
+	if [ -e "$_im_target" ]; then
+		if cmp -s "$_im_src" "$_im_target"; then
+			return 0
+		fi
+		printf 'push_files: refusing to overwrite an existing non-managed file: %s\n' "$_im_target" >&2
+		return 1
+	fi
+	cp "$_im_src" "$_im_target"
+}
+
 push_files() { # push_files <owner> <repo> <token> <label>
 	_p_owner="$1"
 	_p_repo="$2"
@@ -275,21 +293,17 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	trap 'rm -rf "$_p_work"' 0 1 2 15
 	_p_auth="$(printf 'x-access-token:%s' "$_p_token" | base64 | tr -d '\n')"
 	export GIT_TERMINAL_PROMPT=0
-	# Prefer git's environment config (GIT_CONFIG_COUNT, git >= 2.31) over "-c":
-	# "-c" would put the base64 token into git's argv and therefore into "ps".
-	_p_auth_env=0
-	if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gt.rotate.probe GIT_CONFIG_VALUE_0=ok git config --get gt.rotate.probe 2>/dev/null)" = "ok" ]; then
-		_p_auth_env=1
+	# GIT_CONFIG_COUNT is required so the Authorization header never appears
+	# in git's argv. Fail closed on older Git instead of using an unsafe "-c"
+	# credential fallback.
+	if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gt.rotate.probe GIT_CONFIG_VALUE_0=ok git config --get gt.rotate.probe 2>/dev/null)" != "ok" ]; then
+		printf '%s\n' 'push_files: Git must support GIT_CONFIG_COUNT (Git 2.31 or newer); refusing token-bearing argv fallback' >&2
+		return 1
 	fi
 
 	if GH_TOKEN="$_p_token" gh repo view "$_p_owner/$_p_repo" >/dev/null 2>&1; then
-		if [ "$_p_auth_env" = 1 ]; then
-			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
-				git clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
-		else
-			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-				clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
-		fi
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+			git clone --quiet --depth 1 "https://github.com/$_p_owner/$_p_repo.git" "$_p_dir"
 	else
 		GH_TOKEN="$_p_token" gh repo create "$_p_owner/$_p_repo" "$VISIBILITY" \
 			--description 'GitHub Tunnel multi-account rotation workspace' >/dev/null
@@ -302,26 +316,37 @@ push_files() { # push_files <owner> <repo> <token> <label>
 		)
 	fi
 
-	mkdir -p "$_p_dir/.github/workflows" "$_p_dir/contrib/github-tunnel-proxy/rotate" "$_p_dir/contrib/github-tunnel-proxy/test"
-	cp "$WF_SRC" "$_p_dir/.github/workflows/gt-rotate-dispatch.yml"
-	cp "$JS_SRC" "$_p_dir/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+	# Create only real directories beneath the temporary clone. Refuse symlinked
+	# ancestors so a repository cannot redirect writes outside its work tree.
+	for _p_candidate in \
+		"$_p_dir/.github" \
+		"$_p_dir/.github/workflows" \
+		"$_p_dir/contrib" \
+		"$_p_dir/contrib/github-tunnel-proxy" \
+		"$_p_dir/contrib/github-tunnel-proxy/rotate"; do
+		if [ -L "$_p_candidate" ] || { [ -e "$_p_candidate" ] && [ ! -d "$_p_candidate" ]; }; then
+			printf 'push_files: refusing unsafe managed-file directory %s\n' "$_p_candidate" >&2
+			return 1
+		fi
+		[ -d "$_p_candidate" ] || mkdir "$_p_candidate" || return 1
+	done
+
+	_p_workflow="$_p_dir/.github/workflows/gt-rotate-dispatch.yml"
+	_p_helper="$_p_dir/contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs"
+	install_managed_file "$WF_SRC" "$_p_workflow" || return 1
+	install_managed_file "$JS_SRC" "$_p_helper" || return 1
 
 	(
 		cd "$_p_dir"
-		git add .github contrib
+		git add .github/workflows/gt-rotate-dispatch.yml contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs
 		if git diff --cached --quiet; then
 			printf '  = %s/%s already up to date\n' "$_p_owner" "$_p_repo"
 			exit 0
 		fi
 		git -c user.name='gt-rotate-bot' -c user.email='gt-rotate-bot@users.noreply.github.com' \
 			commit --quiet -m 'chore(gt-rotate): install multi-account rotation control-plane workflow'
-		if [ "$_p_auth_env" = 1 ]; then
-			GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
-				git push --quiet -u origin "HEAD:refs/heads/$BRANCH"
-		else
-			git -c http.extraheader="AUTHORIZATION: basic $_p_auth" \
-				push --quiet -u origin "HEAD:refs/heads/$BRANCH"
-		fi
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $_p_auth" \
+			git push --quiet -u origin "HEAD:refs/heads/$BRANCH"
 		printf '  + pushed the workflow to %s/%s (%s)\n' "$_p_owner" "$_p_repo" "$BRANCH"
 	)
 

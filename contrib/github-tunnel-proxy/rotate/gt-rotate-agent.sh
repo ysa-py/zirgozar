@@ -218,7 +218,12 @@ cfg() {
 
 load_config() {
 	GT_CONTROL_URL="$(cfg control_url "${GT_CONTROL_URL:-}" 'http://127.0.0.1:3000')"
-	GT_AGENT_KEY="$(cfg agent_key "${GT_AGENT_KEY:-}" '')"
+	# A key inherited from procd or a caller must not be inherited by curl.
+	unset _GT_AGENT_KEY_INTERNAL
+	_GT_AGENT_KEY_INTERNAL="$(cfg agent_key "${GT_AGENT_KEY:-}" '')"
+	unset GT_AGENT_KEY
+	GT_AGENT_KEY="$_GT_AGENT_KEY_INTERNAL"
+	unset _GT_AGENT_KEY_INTERNAL
 	GT_LABEL="$(cfg label "${GT_LABEL:-}" 'openwrt-router')"
 	GT_LEASE_TTL="$(num_or "$(cfg lease_ttl "${GT_LEASE_TTL:-}" '300')" 300 30 86400)"
 	GT_ROTATE_AFTER="$(num_or "$(cfg rotate_after "${GT_ROTATE_AFTER:-}" '600')" 600 1 2592000)"
@@ -281,29 +286,47 @@ json_get() {
 		sed -e 's/^"//' -e 's/"[[:space:]]*[}]*[[:space:]]*$//' -e 's/\\\\/\\/g' -e 's/\\"/"/g'
 }
 
+# Clear-text transport is permitted only for an explicitly local control plane.
+# Remote control-plane traffic must use HTTPS with curl's normal CA/hostname checks.
+control_url_is_safe() {
+	_cu="$1"
+	case "$_cu" in
+		*'@'*|*'#'*|*'?'*|*[[:space:]]*) return 1 ;;
+	esac
+	case "$_cu" in
+		https://?*) return 0 ;;
+		http://localhost|http://localhost/*|http://localhost:[0-9]*|http://127.0.0.1|http://127.0.0.1/*|http://127.0.0.1:[0-9]*) return 0 ;;
+	esac
+	return 1
+}
+
 http_post() { # http_post <path> <json-body>
 	_ppath="$1"
 	_pbody="$2"
-	if command -v curl >/dev/null 2>&1; then
-		curl -fsS --connect-timeout 3 --max-time 8 -H 'Content-Type: application/json' \
-			-H "x-gt-key: ${GT_AGENT_KEY}" -X POST -d "$_pbody" \
-			"${GT_CONTROL_URL}${_ppath}"
-		return $?
+	if ! control_url_is_safe "$GT_CONTROL_URL"; then
+		log 'refusing insecure or malformed control_url; use HTTPS except for localhost/127.0.0.1'
+		return 2
 	fi
-	if command -v uclient-fetch >/dev/null 2>&1; then
-		uclient-fetch -q -O - --timeout=8 -H 'Content-Type: application/json' \
-			-H "x-gt-key: ${GT_AGENT_KEY}" --post-data="$_pbody" \
-			"${GT_CONTROL_URL}${_ppath}"
-		return $?
+	if [ -z "$GT_AGENT_KEY" ]; then
+		log 'control-plane agent_key is not configured; refusing unauthenticated request'
+		return 2
 	fi
-	if command -v wget >/dev/null 2>&1; then
-		wget -q -O - --timeout=8 --header='Content-Type: application/json' \
-			--header="x-gt-key: ${GT_AGENT_KEY}" --post-data="$_pbody" \
-			"${GT_CONTROL_URL}${_ppath}"
-		return $?
+	case "$GT_AGENT_KEY" in
+		*[![:graph:]]*)
+			log 'control-plane agent_key contains whitespace or control characters'
+			return 2
+			;;
+	esac
+	if ! command -v curl >/dev/null 2>&1; then
+		log 'curl is required for authenticated control-plane calls; refusing argv-based wget/uclient-fetch header fallback'
+		return 127
 	fi
-	log 'no HTTP client found (install curl or uclient-fetch)'
-	return 127
+	# -H @- reads the secret header from stdin (curl >= 7.55); the key never
+	# appears in argv/process listings. No -L is used, so an endpoint redirect
+	# cannot forward the credential to another host or downgrade HTTPS.
+	printf 'x-gt-key: %s\n' "$GT_AGENT_KEY" |
+		curl -q -fsS --connect-timeout 3 --max-time 8 -H 'Content-Type: application/json' \
+			-H @- -X POST -d "$_pbody" "${GT_CONTROL_URL}${_ppath}"
 }
 
 # ------------------------------------------------------------- lease state

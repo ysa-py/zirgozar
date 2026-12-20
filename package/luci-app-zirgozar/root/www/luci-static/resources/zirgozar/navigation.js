@@ -10,7 +10,7 @@
 
 var views = {}, installed = false, importing = false, pending = null, loadingData = false;
 var baseline = [], dirty = false, currentURL = '', historyIndex = 0, restoring = false;
-var pages = ['settings','nodes','node','subscribe','other','appearance','update','traffic','shunt_rule','geoview','server','acl','log','github_tunnel'];
+var pages = ['settings','nodes','node','subscribe','other','appearance','update','traffic','shunt_rule','geoview','server','acl','log','github_tunnel','brain'];
 var _ = i18n.tr;
 
 function route(value) {

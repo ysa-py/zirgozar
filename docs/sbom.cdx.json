@@ -1,0 +1,19 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-18T00:00:00Z",
+    "tools": [{"vendor": "Zirgozar", "name": "source-derived inventory", "version": "1"}],
+    "notes": "Source-derived inventory for the unified follow-up branch; generated without an external SBOM scanner. Verify shipped package licensing in OpenWrt SDK builds."
+  },
+  "components": [
+    {"type": "application", "name": "zirgozar", "version": "5.9.19-r2", "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}]},
+    {"type": "application", "name": "luci-app-zirgozar", "version": "5.9.19-r2", "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}]},
+    {"type": "application", "name": "zgz-brain", "version": "0.1.0", "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}], "description": "Rust Brain; zero external crates (std only)"},
+    {"type": "application", "name": "gtcrypto-provisioner", "version": "unversioned", "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}]},
+    {"type": "library", "name": "github.com/golang/crypto", "version": "v0.33.0", "licenses": [{"license": {"id": "BSD-3-Clause"}}], "description": "Vendored in tools/gtcrypto/vendor"},
+    {"type": "library", "name": "github.com/golang/sys", "version": "v0.30.0", "licenses": [{"license": {"id": "BSD-3-Clause"}}], "description": "Vendored in tools/gtcrypto/vendor"},
+    {"type": "application", "name": "github-tunnel-proxy-runner", "version": "2.0.0", "licenses": [{"license": {"id": "AGPL-3.0-or-later"}}], "description": "Node.js built-ins only; no npm runtime dependencies"}
+  ]
+}

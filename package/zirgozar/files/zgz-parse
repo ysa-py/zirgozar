@@ -176,7 +176,11 @@ function clean_label(s) {
 }
 
 # Pull one key out of a query string.
-function qs(query, key, form,   n, parts, i, kv, value) {
+function qs(query, key) {
+	return qs_mode(query, key, 0)
+}
+
+function qs_mode(query, key, form,   n, parts, i, kv, value) {
 	n = split(query, parts, "&")
 	for (i = 1; i <= n; i++) {
 		kv = index(parts[i], "=")
@@ -225,9 +229,9 @@ function patt_query(query) {
 	XTUT = qs(query, "tut")
 	if (XTUT == "") XTUT = qs(query, "tcpUserTimeout")
 	XDIAL = qs(query, "dialMode")
-	XCURVES = qs(query, "cp", 1)
+	XCURVES = qs_mode(query, "cp", 1)
 	XRESUME = qs(query, "esr")
-	XECHOUT = qs(query, "echOutbound", 1)
+	XECHOUT = qs_mode(query, "echOutbound", 1)
 	XCERTNAME = qs(query, "vcn")
 	XPIN = qs(query, "pcs")
 	XAUTHORITY = qs(query, "authority")
@@ -875,7 +879,7 @@ function do_vless(body,   label, uuid, query, p, sec, flow, enc) {
 	XEXTRA = qs(query, "extra")
 	XDRIVE = qs(query, "xdriveSettings")
 	XCS = qs(query, "cs")
-	XFM = qs(query, "fm", 1)
+	XFM = qs_mode(query, "fm", 1)
 	XECH = qs(query, "ech")
 	XPQV = qs(query, "pqv")
 
@@ -906,7 +910,7 @@ function do_trojan(body,   label, pass, query, p, sec) {
 	XEXTRA = qs(query, "extra")
 	XDRIVE = qs(query, "xdriveSettings")
 	XCS = qs(query, "cs")
-	XFM = qs(query, "fm", 1)
+	XFM = qs_mode(query, "fm", 1)
 	XECH = qs(query, "ech")
 
 	emit(label, "trojan", mk_trojan(pass, \
@@ -958,8 +962,8 @@ function do_ss(body,   label, p, cred, method, pass, dec, plug, pl) {
 
 	if (NX["ssrust"] == "1") { emit(label, "ssrust", mk_ssrust(method, pass)); return }
 	patt_query(plug)
-	XCS = qs(plug, "cs"); XFM = qs(plug, "fm", 1); XECH = qs(plug, "ech")
-	XEXTRA = qs(plug, "extra", 1); XPQV = qs(plug, "pqv")
+	XCS = qs(plug, "cs"); XFM = qs_mode(plug, "fm", 1); XECH = qs(plug, "ech")
+	XEXTRA = qs_mode(plug, "extra", 1); XPQV = qs(plug, "pqv")
 	emit(label, "shadowsocks", mk_ss(method, pass, \
 		stream(qs(plug, "type"), qs(plug, "security"), qs(plug, "host"), qs(plug, "path"), \
 		       qs(plug, "sni"), qs(plug, "fp"), qs(plug, "alpn"), qs(plug, "pbk"), qs(plug, "sid"), \
@@ -998,7 +1002,7 @@ function do_proxy(body, proto,   label, p, cred, user, pass, dec, q, query, hv, 
 	XDRIVE = qs(query, "xdriveSettings")
 	hv = qs(query, "httpVersion")
 	if (hv !~ /^[23]$/) patt_query(query)
-	XFM = qs(query, "fm", 1)
+	XFM = qs_mode(query, "fm", 1)
 	oldnative = SBNATIVE
 	if (proto == "http" && hv ~ /^[23]$/) {
 		SBNATIVE = "{\"type\":\"http\",\"server\":\"" jesc(HOST) "\",\"server_port\":" PORT
@@ -1507,7 +1511,7 @@ function do_aether(body,   label, query, p, proto, scan, ip, transport, outer, i
 	n += m
 	keys[++n] = "fm"; keys[++n] = "dialMode"; keys[++n] = "tut"
 	for (i = 1; i <= n; i++) {
-		k = keys[i]; v = qs(query, k, k == "fm")
+		k = keys[i]; v = qs_mode(query, k, k == "fm")
 		if (v != "") payload = payload ",\"" k "\":\"" jesc(v) "\""
 	}
 	if (label == "") label = "Aether"
@@ -1791,7 +1795,7 @@ function do_masque(body,   label, query, p, key, pub, host, path, alpn, headers,
 	pub = qs(query, "publickey")
 	if ((key == "") != (pub == "")) return
 	host = qs(query, "host"); path = qs(query, "path")
-	headers = jtrim(qs(query, "headers", 1))
+	headers = jtrim(qs_mode(query, "headers", 1))
 	if (headers != "" && (headers !~ /^\{.*\}$/ || headers ~ /[[:cntrl:]]/)) return
 	transport = "{}"
 	if (host != "") transport = jset(transport, "host", "\"" jesc(host) "\"")
@@ -1804,7 +1808,7 @@ function do_masque(body,   label, query, p, key, pub, host, path, alpn, headers,
 	}
 	dns = masque_addresses(qs(query, "dns"))
 	patt_query(query)
-	XCS = qs(query, "cs"); XFM = qs(query, "fm", 1); XECH = qs(query, "ech")
+	XCS = qs(query, "cs"); XFM = qs_mode(query, "fm", 1); XECH = qs(query, "ech")
 	outbound = "{\"protocol\":\"masque\",\"settings\":{\"address\":\"" jesc(HOST) "\",\"port\":" PORT
 	if (dns != "") outbound = outbound ",\"remoteDNS\":[" dns "]"
 	outbound = outbound "},\"streamSettings\":{" stream("masque", "tls", host, "", qs(query, "sni"), qs(query, "fp"), alpn)
@@ -1892,6 +1896,7 @@ function jend(s, i,   c, depth) {
 
 # The raw text of one member of an object, or nothing.
 function jraw(s, key,   i, c, k, e, ke) {
+	if (s == "") return ""
 	i = jws(s, 1)
 	if (substr(s, i, 1) != "{") return ""
 	i++

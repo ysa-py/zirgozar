@@ -51,6 +51,7 @@ BASE_PORT=24000
 TEST_CFG="$ZGZ_RUN/test.json"
 ALIVE="$ZGZ_RUN/alive.tsv"
 RESULTS="$ZGZ_RUN/results.tsv"
+BRAIN_FAILURES="$ZGZ_RUN/brain.failures"
 ATTEMPTS="$ZGZ_RUN/attempts"
 UNPROBED="$ZGZ_RUN/unprobed"
 # Servers no core on this router can use. Kept for the life of a boot, so
@@ -85,6 +86,7 @@ BATCH="$(probe_parallel_setting batch_size "$BATCH_LIMIT")"
 GOOD_MS="$(cfg good_ms 1000)"
 MAX_BATCHES="$(cfg max_batches 5)"
 PREFILTER="$(cfg prefilter tcp)"
+BRAIN_ENABLED=0; zgz_brain_enabled && BRAIN_ENABLED=1
 
 progress() {
 	printf 'phase=%s\ntotal=%s\ndone=%s\nalive=%s\ntested=%s\nbest_ms=%s\n' \
@@ -93,6 +95,61 @@ progress() {
 }
 
 count() { wc -l < "$1" 2>/dev/null | tr -d ' \t' || echo 0; }
+brain_failed() {
+	[ "$BRAIN_ENABLED" = 1 ] || return 0
+	_bf_target="${2:-$BRAIN_FAILURES}"
+	[ -n "$_bf_target" ] && [ ! -L "$_bf_target" ] || return 0
+	printf '%s\n' "$1" >> "$_bf_target"
+}
+
+# Optional local statistics: hash stable candidate contents (not positional tags),
+# keep at most 256 samples in RAM, and only recommend a route measured now.
+brain_recommend() {
+	[ "$BRAIN_ENABLED" = 1 ] || return 1
+	_brain="${ZGZ_BRAIN_BIN:-$ZGZ_LIB/zirgozar/zgz-brain}"
+	[ -x "$_brain" ] || return 1
+	_hist="$ZGZ_RUN/brain.samples"
+	_map="$ZGZ_RUN/brain.map"
+	[ ! -L "$_hist" ] && [ ! -L "$_map" ] || return 1
+	_tmp="$(mktemp "$ZGZ_RUN/brain.new.XXXXXX")" || return 1
+	_map_tmp="$(mktemp "$ZGZ_RUN/brain.map.XXXXXX")" || { rm -f "$_tmp"; return 1; }
+	while IFS="	" read -r _ms _tag; do
+		case "$_ms" in ''|*[!0-9]*) continue ;; esac
+		[ "$_ms" -gt 0 ] || continue
+		case "$_tag" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+		_row="$(awk -F'\t' -v t="$_tag" '$1 == t { for (i=2;i<=NF;i++) printf "%s%s", (i==2?"":"\t"), $i; exit }' "$ZGZ_CANDIDATES")"
+		[ -n "$_row" ] || continue
+		_id="$(printf '%s' "$_row" | sha256sum | cut -d' ' -f1)"
+		case "$_id" in ''|*[!A-Fa-f0-9]*) continue ;; esac
+		printf '%s\t%s\t%s\t1\n' "$_id" "$_tag" "$_ms" >> "$_map_tmp"
+		printf '%s %s 1\n' "$_id" "$_ms" >> "$_tmp"
+	done < "$RESULTS"
+	if [ -s "$BRAIN_FAILURES" ] && [ ! -L "$BRAIN_FAILURES" ]; then
+		while IFS= read -r _tag; do
+			case "$_tag" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+			awk -F'\t' -v t="$_tag" '$2 == t { found=1; exit } END { exit !found }' "$_map_tmp" && continue
+			_row="$(awk -F'\t' -v t="$_tag" '$1 == t { for (i=2;i<=NF;i++) printf "%s%s", (i==2?"":"\t"), $i; exit }' "$ZGZ_CANDIDATES")"
+			[ -n "$_row" ] || continue
+			_id="$(printf '%s' "$_row" | sha256sum | cut -d' ' -f1)"
+			case "$_id" in ''|*[!A-Fa-f0-9]*) continue ;; esac
+			printf '%s\t%s\t0\t0\n' "$_id" "$_tag" >> "$_map_tmp"
+			printf '%s 0 0\n' "$_id" >> "$_tmp"
+		done < "$BRAIN_FAILURES"
+	fi
+	[ -s "$_map_tmp" ] || { rm -f "$_tmp" "$_map_tmp"; return 1; }
+	mv -f "$_map_tmp" "$_map" || { rm -f "$_tmp" "$_map_tmp"; return 1; }
+	_all="$(mktemp "$ZGZ_RUN/brain.all.XXXXXX")" || { rm -f "$_tmp"; return 1; }
+	_filtered="$(mktemp "$ZGZ_RUN/brain.filtered.XXXXXX")" || { rm -f "$_tmp" "$_all"; return 1; }
+	if [ -s "$_hist" ]; then cat "$_hist" > "$_all"; fi
+	cat "$_tmp" >> "$_all"
+	awk 'FNR==NR { map[$1]=1; next } $1 in map' "$_map" "$_all" | tail -n 256 > "$_filtered" || { rm -f "$_tmp" "$_all" "$_filtered"; return 1; }
+	mv -f "$_filtered" "$_hist" || { rm -f "$_tmp" "$_all"; return 1; }
+	rm -f "$_tmp" "$_all"
+	_rec="$("$_brain" analyze < "$_hist" 2>/dev/null)" || return 1
+	_id="$(printf '%s' "$_rec" | sed -n 's/.*"recommended":"\([^" ]*\)".*/\1/p')"
+	[ -n "$_id" ] || return 1
+	awk -F'\t' -v id="$_id" '$1 == id && $4 == 1 { printf "%s\t%s\n", $2, $3; exit }' "$_map"
+}
 
 # ------------------------------------------------------------------ pass 1
 
@@ -395,6 +452,8 @@ prune_batch() {
 # Measure one batch. Appends "ms<TAB>tag" per server that answered.
 run_batch() {
 	_list="$1"
+	_batch_failures=''
+
 	# Recheck before authentication; candidates stay visible for consent.
 	while IFS= read -r legacy_row; do
 		if legacy_row_allowed "$legacy_row"; then printf '%s\n' "$legacy_row"; fi
@@ -407,7 +466,7 @@ run_batch() {
 	awk -F '\t' '$3 == "l2tp" || $3 == "pptp" || $3 == "sstp" || $3 == "ikev2"' "$_list" | while IFS="	" read -r tag label proto host port payload; do
 		_ms="$(printf '%s\n' "$payload" | "$ZGZ_LIB/$(tunnel_helper "$proto")" test url 2>/dev/null)" || _ms=0
 		case "$_ms" in ''|*[!0-9]*) _ms=0 ;; esac
-		[ "$_ms" -le 0 ] || printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"
+		if [ "$_ms" -gt 0 ]; then printf '%06d\t%s\n' "$_ms" "$tag" >> "$RESULTS"; elif [ -x "$ZGZ_LIB/$(tunnel_helper "$proto")" ]; then brain_failed "$tag"; fi
 		echo x >> "$ATTEMPTS"
 	done
 	# An Aether node is a tunnel of its own, not an outbound a core can be
@@ -427,6 +486,7 @@ run_batch() {
 		elif [ "$_ms" -eq -2 ]; then
 			log "Aether $label: not tested (Aether is missing, busy, or an endpoint scan is running) - kept"
 		else
+			brain_failed "$tag"
 			log "Aether $label: the tunnel did not carry a request - kept, not rejected"
 		fi
 		echo x >> "$ATTEMPTS"
@@ -458,7 +518,7 @@ run_batch() {
 	_xpid=$!
 	# Stopped means stopped: without the exit, every server of the batch was
 	# then tried against the tester just killed.
-	trap 'kill "$_xpid" 2>/dev/null; rm -f "$TEST_CFG"; exit 1' INT TERM
+	trap 'kill "$_xpid" 2>/dev/null; rm -f "$TEST_CFG"; if [ -n "${_batch_failures:-}" ]; then rm -f "$_batch_failures"; fi; exit 1' INT TERM
 	# Without this the first server in every batch is scored on the core's
 	# start-up rather than on its own latency.
 	sleep 1
@@ -486,6 +546,8 @@ run_batch() {
 				printf '%06d\t%s\n' \
 					"$(awk -v t="$_ms" 'BEGIN { printf "%d", t * 1000 }')" \
 					"$tag" >> "$RESULTS"
+			else
+				if [ -n "$_batch_failures" ]; then brain_failed "$tag" "$_batch_failures"; fi
 			fi
 			echo x >> "$ATTEMPTS"
 		) &
@@ -497,7 +559,10 @@ run_batch() {
 	# lasted through it.
 	if ! kill -0 "$_xpid" 2>/dev/null; then
 		warn "the batch tester did not survive its own batch - these results mean little"
+	elif [ -n "$_batch_failures" ] && [ -s "$_batch_failures" ] && [ ! -L "$BRAIN_FAILURES" ]; then
+		cat "$_batch_failures" >> "$BRAIN_FAILURES"
 	fi
+	if [ -n "$_batch_failures" ]; then rm -f "$_batch_failures"; fi
 	kill "$_xpid" 2>/dev/null || true
 	wait "$_xpid" 2>/dev/null || true
 	trap - INT TERM
@@ -514,6 +579,7 @@ cmd_select() {
 	cmd_sift || return 1
 
 	: > "$RESULTS"
+	if [ "$BRAIN_ENABLED" = 1 ] && [ ! -L "$BRAIN_FAILURES" ]; then : > "$BRAIN_FAILURES"; fi
 	_total="$(count "$ZGZ_CANDIDATES")"
 	_alive="$(count "$ALIVE")"
 	_tested=0
@@ -570,6 +636,7 @@ cmd_select() {
 	rm -f "$ZGZ_RUN/batch.tags" "$ZGZ_RUN/batch.tsv" "$ZGZ_RUN/order.txt"
 
 	if [ ! -s "$RESULTS" ]; then
+		brain_recommend >/dev/null 2>&1 || true
 		progress 'done' "$_total" "$_total" "$_alive" "$_tested" 0
 		say_message "$_alive of $_total nodes answered a handshake, but none of them could complete a request."
 		warn "no server completed a test request"
@@ -589,12 +656,23 @@ cmd_select() {
 	_bms="$(printf '%s' "${_best%%	*}" | sed 's/^0*//')"
 	[ -n "$_bms" ] || _bms=0
 	_btag="${_best#*	}"
+	if _brain_choice="$(brain_recommend)"; then
+		_brain_tag="${_brain_choice%%	*}"
+		_brain_ms="${_brain_choice#*	}"
+		case "$_brain_tag" in ''|*[!A-Za-z0-9_]*) ;; *)
+			case "$_brain_ms" in ''|*[!0-9]*) ;; *) _btag="$_brain_tag"; _bms="$(printf '%s' "$_brain_ms" | sed 's/^0*//')"; _bms="${_bms:-0}" ;; esac
+		esac
+	fi
 
 	if [ "${1:-}" = measure ]; then
 		printf '%s\t%s\n' "$_btag" "$_bms"
 		return 0
 	fi
 	select_tag "$_btag" "$_bms" || return 1
+	if [ "$(cfg_bool lkg_enabled 1)" = 1 ] && [ -z "$(cfg node '')" ] && [ -x "$ZGZ_LIB/zgz-lkg" ]; then
+		_key="$(route_key)"
+		[ -z "$_key" ] || "$ZGZ_LIB/zgz-lkg" mark "$_key" >/dev/null 2>&1 || true
+	fi
 
 	progress 'done' "$_total" "$_total" "$_alive" "$_tested" "$_bms"
 	log "selected $(sed -n 's/^label=//p' "$ZGZ_BEST_META" | head -1) at ${_bms}ms ($(count "$RESULTS") of $_tested measured servers answered)"

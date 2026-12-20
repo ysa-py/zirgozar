@@ -103,9 +103,17 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
               '--no-scripts', '--no-network']
     command(*prefix, '--initdb', 'add', dependency, old_package('zirgozar', 'apk'),
             old_package('luci-app-zirgozar', 'apk'))
+    # The legacy fixture predates the new dependency bootstrap.
+    assert not (work / 'apk-root' / 'etc/init.d/zirgozar-deps').exists(), (
+        'legacy APK fixture unexpectedly contains the current dependency bootstrap'
+    )
     config = work / 'apk-root/etc/config/zirgozar'
     config.write_text('user settings preserved\n')
     command(*prefix, 'add', '--upgrade', main_apk)
+    deps_service = work / 'apk-root' / 'etc/init.d/zirgozar-deps'
+    assert deps_service.is_file() and deps_service.stat().st_mode & 0o111, (
+        'upgraded APK does not install an executable automatic dependency bootstrap'
+    )
     assert (work / 'apk-root' / ui).read_bytes() == (ROOT / 'package/luci-app-zirgozar/root' / ui).read_bytes()
     command(*prefix, 'add', '--upgrade', compat_apk)
     assert config.read_text() == 'user settings preserved\n'
@@ -145,9 +153,17 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
 
     with tarfile.open(DIST / f'zirgozar_{version}_{args.arch}.ipk', 'r:gz') as outer:
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./control.tar.gz').read()), mode='r:gz') as controls:
-            assert b'Replaces: luci-app-zirgozar' in controls.extractfile('./control').read()
+            control_data = controls.extractfile('./control').read()
+            assert b'Replaces: luci-app-zirgozar' in control_data
+            depends_line = next((line.split(b':', 1)[1].strip() for line in control_data.splitlines()
+                                 if line.startswith(b'Depends:')), b'')
+            dependency_names = {part.strip().split(b' ', 1)[0] for part in depends_line.split(b',') if part.strip()}
+            assert b'dnsmasq' in dependency_names, depends_line
+            assert b'dnsmasq-full' not in dependency_names, depends_line
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile('./data.tar.gz').read()), mode='r:gz') as payload:
             assert payload.extractfile('./' + ui).read() == (ROOT / 'package/luci-app-zirgozar/root' / ui).read_bytes()
+            deps_service = payload.getmember('./etc/init.d/zirgozar-deps')
+            assert deps_service.isfile() and deps_service.mode & 0o111
             gt_crypto_member = payload.getmember('./' + required_gt_crypto)
             assert gt_crypto_member.isfile() and gt_crypto_member.mode & 0o111
             assert optional_core_files.isdisjoint(name.removeprefix('./') for name in payload.getnames())

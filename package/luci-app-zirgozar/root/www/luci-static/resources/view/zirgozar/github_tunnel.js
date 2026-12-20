@@ -43,6 +43,10 @@ function errorText(reply, fallback) {
 
 var callStatus = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate',
                                expect: { '': {} } });
+var callGitHub = rpc.declare({ object: 'luci.zirgozar', method: 'gtgithub',
+                              expect: { '': {} } });
+var callDoctor = rpc.declare({ object: 'luci.zirgozar', method: 'doctor',
+                             expect: { '': {} } });
 var callAct = rpc.declare({ object: 'luci.zirgozar', method: 'gtrotate_action',
                             params: [ 'action', 'label', 'token', 'section', 'option', 'value' ],
                             expect: { '': {} } });
@@ -98,6 +102,7 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			callStatus().catch(function() { return {}; }),
+			callGitHub().catch(function() { return {}; }),
 			uci.load('zirgozar').catch(function() { return null; })
 		]);
 	},
@@ -105,6 +110,7 @@ return view.extend({
 	render: function(data) {
 		var status = data[0] || {};
 		var lang = uci.get('zirgozar', 'config', 'lang');
+		var githubLive = data[1] || {};
 		if (lang && typeof i18n.setLang === 'function') i18n.setLang(lang);
 
 		/* The element this render returns and whether it has been in the document
@@ -113,6 +119,9 @@ return view.extend({
 		var rootEl = null, seenConnected = false, pollBusy = false;
 
 		var live = {};
+		var githubRows = E('tbody', {}, []);
+		var githubNotice = E('div', { 'class': 'cbi-value-description', 'role': 'status' }, '');
+		var doctorNotice = E('pre', { 'class': 'cbi-value-description', 'style': 'white-space:pre-wrap' }, '');
 		var message = E('div', { 'class': 'cbi-value-description', 'role': 'status' }, '');
 
 		var pill = E('span', { 'class': 'mk-badge' }, '');
@@ -133,13 +142,14 @@ return view.extend({
 			if (!labels.length) {
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left', 'colspan': '3' },
-						_('No account yet. Add a GitHub token below: the rotation has nothing to rotate until one is stored.'))
+						_('No account yet. Connect with the GitHub App below, or add an optional legacy token.'))
 				]));
 			}
 			labels.forEach(function(label) {
 				var entry = accounts[label] || {};
+				var app = (githubLive.accounts || []).find(function(a) { return a.label === label; });
 				var badge = entry.ready
-					? E('span', { 'style': 'color:#16a34a' }, _('stored'))
+					? E('span', { 'style': 'color:#16a34a' }, app && app.kind === 'app' ? (app.reauthorize ? _('reconnect required') : _('GitHub App: %s').format(app.login || label)) : _('stored'))
 					: E('span', { 'style': 'color:#dc2626' }, _('too short to be a token'));
 					/* Anti-ban state from the local round-robin journal, when this
 					   label also exists in accounts.list: eligible, cooldown, gap,
@@ -154,20 +164,56 @@ return view.extend({
 							'style': 'margin-right:6px;font-family:monospace;font-size:11px;opacity:.85'
 						}, String(ring.state) + (retry > 0 ? ' · ' + Math.ceil(retry / 60) + 'm' : ''));
 					}
+				var rowActions = [ pui.btn(_('Remove'), 'soft-blue mk-small', function() {
+					return act('token-remove', { label: label }).then(function(r) {
+						say(message, (r && r.ok) ? _('Removed %s.').format(label)
+						                         : _('Could not remove %s.').format(label), !(r && r.ok));
+						return refresh();
+					});
+				}, 'trash') ];
+				if (app && app.kind === 'app') {
+					rowActions.push(' ', pui.btn(_('Disconnect locally'), 'soft-blue mk-small', function() {
+						if (!window.confirm(_('Disconnect this local account? This does not revoke the GitHub App grant.'))) return null;
+						return runAction(act('github-disconnect', { label: label }), function() {
+							say(message, _('Local GitHub account state removed.'), false);
+						}, _('Could not disconnect the local GitHub account.'));
+					}, 'unlink'));
+					rowActions.push(' ', pui.btn(_('Revoke GitHub App access'), 'soft-blue mk-small', function() {
+						if (!window.confirm(_('This revokes the GitHub App grant for this account and invalidates its App tokens. It requires the private client-secret file on the router. Continue?'))) return null;
+						return runAction(act('github-revoke', { label: label }), function() {
+							say(message, _('GitHub App grant revoked and local credentials removed.'), false);
+						}, _('Could not revoke the GitHub App grant.'));
+					}, 'shield-off'));
+				}
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, E('strong', {}, label)),
 					E('td', { 'class': 'td left' }, E('span', {}, ringEl ? [ badge, ' ', ringEl ] : [ badge ])),
-					E('td', { 'class': 'td right' }, pui.btn(_('Remove'), 'soft-blue mk-small', function() {
-						return act('token-remove', { label: label }).then(function(r) {
-							say(message, (r && r.ok) ? _('Removed %s.').format(label)
-							                         : _('Could not remove %s.').format(label), !(r && r.ok));
-							return refresh();
-						});
-					}, 'trash'))
+					E('td', { 'class': 'td right' }, rowActions)
 				]));
 			});
 			while (accountsEl.firstChild) accountsEl.firstChild.remove();
 			rows.forEach(function(r) { accountsEl.appendChild(r); });
+		}
+
+		function renderGitHub() {
+			var jobs = Array.isArray(githubLive.jobs) ? githubLive.jobs : [];
+			var accounts = Array.isArray(githubLive.accounts) ? githubLive.accounts : [];
+			var rows = [];
+			if (!jobs.length && !accounts.length) rows.push(E('tr', { 'class': 'tr' }, E('td', { 'class': 'td left', 'colspan': '3' }, _('No GitHub App connection yet.'))));
+			jobs.forEach(function(job) {
+				var detail = [String(job.state || ''), String(job.stage || ''), String(job.error || '')].filter(Boolean).join(' · ');
+				var approval = job.user_code && job.verification_uri === 'https://github.com/login/device'
+					? E('span', {}, [ E('strong', {}, job.user_code), ' ', E('a', { 'href': 'https://github.com/login/device', 'target': '_blank', 'rel': 'noopener noreferrer' }, _('Open GitHub and approve')) ])
+					: E('span', {}, job.repo_url && /^https:\/\/github\.com\//.test(job.repo_url) ? E('a', { 'href': job.repo_url, 'target': '_blank', 'rel': 'noopener noreferrer' }, _('Repository')) : '—');
+				var action = job.state === 'failed' || job.state === 'reauthorization_required'
+					? pui.btn(job.state === 'reauthorization_required' ? _('Reconnect') : (job.error === 'existing_secret_unmodified' ? _('Keep existing secret and retry') : _('Retry')), 'soft-blue mk-small', function() { return runAction(act('github-retry', { label: job.label }), function() { say(githubNotice, _('Queued.'), false); }, _('Could not queue the operation.')); }, 'refresh')
+					: E('span', {}, job.run_url && /^https:\/\/github\.com\//.test(job.run_url) ? E('a', { 'href': job.run_url, 'target': '_blank', 'rel': 'noopener noreferrer' }, _('Workflow')) : '—');
+				if (job.error === 'existing_secret_unmodified') detail += ' · ' + _('An existing secret is not changed. Retry to keep it and continue; GitHub cannot reveal its contents.');
+				rows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left' }, job.label), E('td', { 'class': 'td left' }, [ detail, E('div', {}, approval) ]), E('td', { 'class': 'td right' }, action) ]));
+			});
+			while (githubRows.firstChild) githubRows.firstChild.remove();
+			rows.forEach(function(row) { githubRows.appendChild(row); });
+			if (githubLive && githubLive.ok === false) say(githubNotice, errorText(githubLive), true);
 		}
 
 		function paint() {
@@ -212,11 +258,13 @@ return view.extend({
 			diagEl.textContent = diagText || '—';
 
 			renderAccounts();
+			renderGitHub();
 		}
 
 		function refresh() {
-			return callStatus().then(function(r) {
-				live = r || live;
+			return Promise.all([callStatus().catch(function() { return {}; }), callGitHub().catch(function() { return {}; })]).then(function(r) {
+				live = r[0] || live;
+				githubLive = r[1] || githubLive;
 				paint();
 			}).catch(function() { return null; });
 		}
@@ -294,7 +342,7 @@ return view.extend({
 		var tokenIn = input('gt-new-token', '', 'password');
 		var accountsCard = pui.card(_('GitHub accounts'), 'users', '#3b82f6', E('div', {}, [
 			E('p', { 'class': 'cbi-value-description' },
-				_('One token per account. It is stored with mode 0600 and never sent to the control plane or shown again.')),
+				_('GitHub App tokens refresh automatically. Optional legacy PATs are stored with mode 0600 and never shown again.')),
 			E('table', { 'class': 'table' }, [
 				E('thead', { 'class': 'thead' }, E('tr', { 'class': 'tr' }, [
 					E('th', { 'class': 'th left' }, _('Label')),
@@ -309,8 +357,8 @@ return view.extend({
 				E('tr', { 'class': 'tr' }, E('td', { 'class': 'td left', 'colspan': '2' },
 					pui.btn(_('Store the token'), 'primary', function() {
 						var label = txt('gt-new-label'), token = txt('gt-new-token');
-						if (!/^[A-Za-z0-9_-]{1,32}$/.test(label)) {
-							say(message, _('The label may only hold letters, digits, - and _.'), true);
+						if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(label)) {
+							say(message, _('The label may only hold letters, digits, dots, - and _ (max 63; start with a letter or digit).'), true);
 							return null;
 						}
 						return act('token-add', { label: label, token: token }).then(function(r) {
@@ -327,6 +375,50 @@ return view.extend({
 						});
 					}, 'check')))
 			]))
+		]));
+
+		var githubFields = [
+			[ 'github_client_id', _('Public GitHub App client ID'), live.github_client_id ],
+			[ 'github_repo', _('Private control repository name'), live.github_repo || 'gh-tunnel' ],
+			[ 'github_proxy', _('Optional HTTPS proxy (empty: direct)'), live.github_proxy ],
+			[ 'github_interface', _('Optional network interface'), live.github_interface ],
+			[ 'github_timeout', _('GitHub timeout (seconds)'), live.github_timeout || '15' ]
+		];
+		var githubForm = githubFields.map(function(f) { return line(f[1], input('gt-' + f[0], f[2], 'text')); });
+		githubForm.push(line(_('Automatically provision after approval'), flag('gt-github_auto_provision', truthy(live.github_auto_provision))));
+		githubForm.push(line(_('Private repository (recommended)'), flag('gt-github_private', truthy(live.github_private))));
+		githubForm.push(line(_('Enable scheduled control-plane checks'), flag('gt-github_rotate', truthy(live.github_rotate))));
+		var githubCard = pui.card(_('GitHub App connection and provisioning'), 'github', '#111827', E('div', {}, [
+			E('p', { 'class': 'cbi-value-description' }, _('Authorize once on GitHub; the router rotates expiring tokens automatically. The application owner must register a GitHub App with device flow and expiring tokens. No client secret or PAT is required for App mode.')),
+			E('table', { 'class': 'table' }, E('tbody', {}, githubForm)),
+			E('div', { 'class': 'cbi-section-actions' }, [
+				pui.btn(_('Save GitHub settings'), 'soft-blue', function() {
+					var writes = githubFields.map(function(f) { return { option: f[0], value: txt('gt-' + f[0]) }; });
+					['github_auto_provision', 'github_private', 'github_rotate'].forEach(function(key) { writes.push({ option: key, value: on('gt-' + key) }); });
+					var chain = Promise.resolve();
+					writes.forEach(function(w) { chain = chain.then(function() { return act('set', { section: 'rotation', option: w.option, value: w.value }).then(function(r) { if (!r || !truthy(r.ok)) throw new Error(errorText(r)); }); }); });
+					return chain.then(function() { say(githubNotice, _('GitHub settings saved.'), false); return refresh(); }, function(e) { say(githubNotice, _('Not saved: %s').format(e.message), true); });
+				}, 'check'), ' ',
+				pui.btn(_('Connect with GitHub'), 'primary', function() {
+					var label = txt('gt-new-label');
+					if (label && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(label)) { say(githubNotice, _('Invalid account label.'), true); return null; }
+					return runAction(act('github-connect', { label: label }), function() { say(githubNotice, _('Authorization queued. Open GitHub when the code appears below.'), false); }, _('Could not start GitHub authorization.'));
+				}, 'send'), ' ',
+				pui.btn(_('Diagnose account'), 'soft-blue', function() {
+					var label = txt('gt-new-label');
+					if (!label) { say(githubNotice, _('Enter an account label first.'), true); return null; }
+					return runAction(act('github-diagnose', { label: label }), function() { say(githubNotice, _('Identity diagnosis queued.'), false); }, _('Could not queue diagnosis.'));
+				}, 'pulse'), ' ',
+				pui.btn(_('Provision account'), 'soft-blue', function() {
+					var label = txt('gt-new-label');
+					if (!label) { say(githubNotice, _('Enter an account label first.'), true); return null; }
+					return runAction(act('github-provision', { label: label }), function() { say(githubNotice, _('Provisioning queued.'), false); }, _('Could not queue provisioning.'));
+				}, 'check'), ' ',
+				pui.btn(_('Router doctor'), 'soft-blue', function() { return callDoctor().then(function(r) { doctorNotice.textContent = JSON.stringify(r || {}, null, 2); }, function(e) { doctorNotice.textContent = e && e.message ? e.message : _('Diagnostics unavailable.'); }); }, 'search')
+			]),
+			E('table', { 'class': 'table' }, [ E('thead', { 'class': 'thead' }, E('tr', { 'class': 'tr' }, [ E('th', { 'class': 'th left' }, _('Label')), E('th', { 'class': 'th left' }, _('Status / approval')), E('th', { 'class': 'th right' }, _('Action')) ])), githubRows ]),
+			githubNotice,
+			doctorNotice
 		]));
 
 		/* Anti-ban plan: the UCI options the agent reads on every loop. */
@@ -491,7 +583,7 @@ return view.extend({
 		livePoller = tick;
 		poll.add(tick, 10);
 
-		rootEl = pui.page([ stateCard, accountsCard, planCard, watchdogCard, helpCard ]);
+		rootEl = pui.page([ stateCard, accountsCard, githubCard, planCard, watchdogCard, helpCard ]);
 		return rootEl;
 	},
 

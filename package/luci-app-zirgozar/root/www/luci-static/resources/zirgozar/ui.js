@@ -21,7 +21,7 @@ var _ = i18n.tr;
 
 /* Put on the stylesheet's and the logo's addresses, so a browser holding the
    previous release's copies fetches these. Kept in step with PKG_VERSION. */
-var BUILD = '5.9.19-r2';
+var BUILD = '5.9.19-r3';
 
 var callAction = rpc.declare({ object: 'luci.zirgozar', method: 'action',
                                params: [ 'name', 'arg' ], expect: { '': {} } });
@@ -757,6 +757,7 @@ var PAGES = [
 	[ 'acl',      'lock',     'Access Control' ],
 	[ 'users',    'users',    'User Management' ],
 	[ 'github_tunnel', 'send', 'GitHub Tunnel' ],
+	[ 'brain', 'psychology', 'Adaptive Engine' ],
 	[ 'log',      'book',     'Runtime Logs' ]
 ];
 

@@ -29,9 +29,11 @@ jobs:
           go test -race -covermode=atomic -coverprofile="$RUNNER_TEMP/zirgozar-coverage/amnezia.out" ./...
           go tool cover -func="$RUNNER_TEMP/zirgozar-coverage/amnezia.out" | tee "$RUNNER_TEMP/zirgozar-coverage/amnezia.txt"
           go tool cover -html="$RUNNER_TEMP/zirgozar-coverage/amnezia.out" -o "$RUNNER_TEMP/zirgozar-coverage/amnezia.html"
-          printf '## Amnezia Go statement coverage\n\n```\n' >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP/zirgozar-coverage/amnezia.txt" >> "$GITHUB_STEP_SUMMARY"
-          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '## Amnezia Go statement coverage\n\n```\n'
+            cat "$RUNNER_TEMP/zirgozar-coverage/amnezia.txt"
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Measure AWK parser function coverage
         run: python3 test/coverage-parser.py "$RUNNER_TEMP/zirgozar-coverage"
       - name: Measure observed LuCI JavaScript functions

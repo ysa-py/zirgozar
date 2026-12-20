@@ -11,7 +11,7 @@
 # RELEASE starts at 1 each day and increases for further releases that day.
 # The main zirgozar package always includes the complete LuCI interface.
 VERSION=5.9.19
-RELEASE=2
+RELEASE=3
 PKGVER="$VERSION-r$RELEASE"
 LICENSE="AGPL-3.0-or-later"
 URL="https://github.com/dreamboxone/zirgozar"
@@ -34,7 +34,7 @@ MAINTAINER="routekernel <https://t.me/routekernel1>"
 # would drag a second copy onto routers that do not need one, and refusing to
 # install alongside it would be worse still.
 # shellcheck disable=SC2034 # used by the sourced scripts / test rig
-ZGZ_DEPS="dnsmasq-full jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
+ZGZ_DEPS="dnsmasq jshn libubox curl ca-bundle nftables kmod-nft-tproxy kmod-nft-socket ip-full unzip ucode ucode-mod-fs ucode-mod-digest luci-base rpcd-mod-iwinfo conntrack flock"
 LUCI_DEPS="zirgozar"
 
 ZGZ_DESC="Transparent proxy client for OpenWrt built on Xray, for Iran. Reads its server list every quarter of an hour, sifts a hundred servers with one handshake each and then measures only the ones that answered, ten at a time, until it finds one fast enough. Optional Iran routing split, per-day traffic accounting, and both nftables and iptables."
@@ -50,7 +50,7 @@ LUCI_DESC="Compatibility package for older updaters; the web interface is includ
 CRON_LIST='*/15 * * * * /usr/libexec/zgz-refresh >/dev/null 2>&1'
 CRON_STATS='*/5 * * * * /usr/libexec/zgz-stats sample >/dev/null 2>&1'
 
-ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth"
+ZGZ_SCRIPTS="zgz-nodes zgz-probe zgz-connect zgz-refresh zgz-parse zgz-mkconfig zgz-rules zgz-dns zgz-dns-local zgz-stats zgz-led zgz-test zgz-geo zgz-cores zgz-delta zgz-delta-plan zgz-deps zgz-bridge zgz-xray-profile zgz-openvpn zgz-router zgz-sbconfig zgz-sbstats zgz-server zgz-warp zgz-aether zgz-aether-scan zgz-aether-scan-result zgz-l2tp zgz-l2tpconfig zgz-pppvpn zgz-ikev2 zgz-ikev2config zgz-finalmask-check zgz-doh-bootstrap zgz-lb zgz-balancing zgz-acl-tunnel zgz-rpc zgz-clients-firewall zgz-profile zgz-gt-auth zgz-lkg zgz-doctor"
 
 # Fetch the expected Xray build for live tests.
 ensure_xray() {
@@ -80,6 +80,19 @@ publish_archive() (
 )
 
 # stage_zgz <staging-root> <source-root> <amnezia-binary> <gt-crypto-binary>
+# stage_brain <staging-root> <source-root> <zgz-brain-binary>
+# Optional Rust helper package. It is separate from the shell fallback: a
+# missing binary is an error for this package only, never for zirgozar itself.
+stage_brain() {
+	work="$1"; root="$2"; brain="$3"
+	[ -f "$brain" ] && [ -s "$brain" ] || return 1
+	[ -f "$root/LICENSE" ] || return 1
+	i="$work/zgz-brain"
+	install -d "$i/usr/libexec/zirgozar" "$i/usr/share/doc/zgz-brain"
+	install -m 0755 "$brain" "$i/usr/libexec/zirgozar/zgz-brain"
+	install -m 0644 "$root/LICENSE" "$i/usr/share/doc/zgz-brain/LICENSE"
+}
+
 stage_zgz() {
 	work="$1"; root="$2"; amnezia="$3"; gt_crypto="$4"
 	f="$root/package/zirgozar/files"
@@ -102,12 +115,15 @@ stage_zgz() {
 	fi
 	install -d "$i/usr/share/zirgozar/ikev2-intermediates"
 	install -m 0644 "$f"/ikev2-intermediates/*.pem "$i/usr/share/zirgozar/ikev2-intermediates/"
+	install -m 0755 "$f/zirgozar-deps.init" "$i/etc/init.d/zirgozar-deps"
 	install -m 0755 "$f/zirgozar.init"     "$i/etc/init.d/zirgozar"
 	install -m 0755 "$f/zirgozar-clients.init" "$i/etc/init.d/zirgozar-clients"
 	install -m 0755 "$f/zirgozar-led.init" "$i/etc/init.d/zirgozar-led"
 	install -m 0755 "$f/zirgozar-dns.init" "$i/etc/init.d/zirgozar-dns"
 	install -m 0755 "$f/zirgozar-server.init" "$i/etc/init.d/zirgozar-server"
 	install -m 0755 "$f/zirgozar-killswitch.init" "$i/etc/init.d/zirgozar-killswitch"
+	install -m 0755 "$f/zirgozar-brain.init" "$i/etc/init.d/zirgozar-brain"
+	install -m 0755 "$f/zirgozar-brain-recover.init" "$i/etc/init.d/zirgozar-brain-recover"
 	install -d "$i/etc/hotplug.d/firewall"
 	install -m 0755 "$f/zirgozar-killswitch.hotplug" "$i/etc/hotplug.d/firewall/90-zirgozar-killswitch"
 	install -m 0644 "$f/zgz-common.sh" "$i/usr/libexec/zgz-common.sh"
@@ -115,6 +131,10 @@ stage_zgz() {
 	install -m 0755 "$f/luci.zirgozar_clients" "$i/usr/libexec/rpcd/luci.zirgozar_clients"
 	install -d "$i/usr/share/zirgozar/client-manager"
 	install -m 0644 "$f/client-manager/LICENSE" "$f/client-manager/NOTICE" "$i/usr/share/zirgozar/client-manager/"
+
+	install -d "$i/usr/share/doc/zirgozar"
+	install -m 0644 "$root/tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE" "$i/usr/share/doc/zirgozar/golang-x-crypto.LICENSE"
+	install -m 0644 "$root/tools/gtcrypto/vendor/golang.org/x/sys/LICENSE" "$i/usr/share/doc/zirgozar/golang-x-sys.LICENSE"
 
 	for s in $ZGZ_SCRIPTS; do
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
@@ -128,7 +148,12 @@ stage_zgz() {
 	install -m 0755 "$rot/gt-rotate-watchdog.sh" "$i/usr/libexec/zirgozar/gt-rotate-watchdog.sh"
 	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
 	install -m 0755 "$rot/zirgozar-gt-rotate.init" "$i/etc/init.d/zirgozar-gt-rotate"
-	install -m 0644 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
+	install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zirgozar-gt-provision"
+	install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"
+	install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-provision"
+	install -d "$i/usr/share/zirgozar/github-tunnel"
+	install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml"
+	install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs"
 
 	# One place the version is written down, read back by the web interface.
 	# Two places would eventually disagree, and the one people look at would
@@ -241,18 +266,27 @@ postinst_step 15 /etc/init.d/cron reload
 # Verify a real RPC reply and the installed schema; never use SIGHUP reload.
 postinst_step 40 /usr/libexec/zgz-rpc ensure
 # Always in the boot sequence; the main switch decides whether it runs.
+postinst_step 15 /etc/init.d/zirgozar-deps enable
 postinst_step 15 /etc/init.d/zirgozar enable
 postinst_step 15 /etc/init.d/zirgozar-clients enable
 postinst_step 15 /etc/init.d/zirgozar-clients start
 postinst_step 15 /etc/init.d/zirgozar-led enable
 postinst_step 15 /etc/init.d/zirgozar-led restart
 postinst_step 15 /etc/init.d/zirgozar-server enable
+postinst_step 15 /etc/init.d/zirgozar-gt-provision enable
+postinst_step 15 /etc/init.d/zirgozar-gt-provision start
 # Ahead of the network, so that the Kill switch - when it is on - is in place
 # before the first packet; with the setting off it does nothing.
 postinst_step 15 /etc/init.d/zirgozar-killswitch enable
+# Independent startup LKG recovery runs regardless of brain.enabled.
+postinst_step 15 /etc/init.d/zirgozar-brain-recover enable
 # The package manager's remove step took it down for the upgrade; the setting
 # says whether it comes back.
 postinst_step 15 /usr/libexec/zgz-rules ks apply
+# uci commit during service startup may rewrite the file with the default 0644 mode.
+if [ -f /etc/config/zirgozar_gt_rotate ]; then
+	chmod 0600 /etc/config/zirgozar_gt_rotate || { echo 'zirgozar: could not secure GitHub rotation UCI config' >&2; exit 1; }
+fi
 exit 0
 EOF
 
@@ -304,6 +338,8 @@ bounded 20 /etc/init.d/zirgozar-led stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar-led disable >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar-server stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar-server disable >/dev/null 2>&1 || true
+bounded 20 /etc/init.d/zirgozar-deps stop >/dev/null 2>&1 || true
+bounded 15 /etc/init.d/zirgozar-deps disable >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar stop >/dev/null 2>&1 || true
 bounded 20 /etc/init.d/zirgozar-dns stop >/dev/null 2>&1 || true
 bounded 15 /etc/init.d/zirgozar disable >/dev/null 2>&1 || true
@@ -322,7 +358,7 @@ stage_luci_assets() {
 	install -d "$i/www/luci-static/resources/view/zirgozar" \
 	           "$i/www/luci-static/resources/zirgozar" \
 	           "$i/usr/share/luci/menu.d" "$i/usr/share/rpcd/acl.d"
-	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel; do
+	for v in settings profiles nodes node shunt_rule subscribe other appearance server update traffic geoview acl log github_tunnel brain; do
 		install -m 0644 "$l/www/luci-static/resources/view/zirgozar/$v.js" \
 			"$i/www/luci-static/resources/view/zirgozar/$v.js"
 	done

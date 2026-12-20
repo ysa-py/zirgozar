@@ -259,3 +259,224 @@ themselves being up is somebody else's uptime.
 the drop-in is written into the directory the generated configuration names. It
 was correct on the router tested. A router with a different arrangement of
 instances has not been tried.
+
+
+---
+
+## PR #23 current-head audit — 2026-12-20
+
+Audited branch: `fix/zirgozar-pr22-production-completion`  
+Audited HEAD before this audit commit: `6e284f8fc259f5707f620514d5bc2e083f994206`  
+PR #23 remains OPEN / unmerged. This section is a source review; it does not claim a fresh runtime or hardware test.
+
+| ID | Severity | File:line / evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|
+| CI-001 | Medium | `.github/workflows/release.yml`: two `actions/setup-go` steps use `go-version: stable`; Go modules declare `go 1.22` | Floating toolchain makes CI non-reproducible and can silently change compiler/vet behavior between runs | Pin both setup-go steps to the same exact supported Go patch release; add a guard that rejects floating Go selectors | Release toolchain pin test plus exact-head workflow |
+| CI-002 | High | `.github/workflows/release.yml`: geo data fetched from `FDeghy/Iran-v2ray-rules/release` without immutable commit/tag or SHA-256 verification | A moving branch can change build/test inputs without a source revision; fetched bytes are not authenticated | Pin immutable release/tag or commit and verify independently recorded SHA-256 values before use | Download-integrity test with corrupted/mismatched fixture and release workflow |
+| CI-003 | High | `.github/workflows/release.yml`: Xray, sing-box, sing-box-lx and patterniha archives are downloaded and extracted without consistently verifying pinned SHA-256 digests | HTTPS authenticates transport but not the expected release artifact; upstream asset replacement or compromised release can alter CI inputs | Add immutable version references and verified digests for every downloaded executable/archive before extraction or execution | Integrity-check regression test plus exact-head workflow |
+| CI-004 | Medium | `.github/workflows/release.yml`: push triggers every branch and pull_request trigger is broad; current PR event and push event can both execute the expensive matrix | Duplicate event execution wastes runner capacity and makes evidence harder to correlate | Narrow triggers and add concurrency keyed to workflow/ref/SHA while preserving manual dispatch and release tags | Workflow policy test and GitHub Actions run evidence |
+| GT-001 | Critical | `tools/gtcrypto/README.md` explicitly states the helper does not fetch envelopes, maintain a tunnel, dispatch authenticated commands, configure Xray or establish a data path | Crypto envelope opening and GitHub provisioning are control-plane primitives, not a router-side traffic transport | Do not label GitHub Actions as a user-traffic host; design a provider adapter for an independently authorized endpoint and keep data plane blocked until real transport and egress tests exist | Authenticated session, replay, forwarding, DNS, leak and renewal end-to-end tests; currently NOT RUN |
+| OWRT-001 | High | `test/openwrt-system-qemu.sh` exercises the x86_64 APK path; no evidence in this workflow establishes 24.10.x opkg/IPK lifecycle or physical ARMv7 Gale behavior | Current QEMU acceptance is narrower than the required OpenWrt/version/architecture matrix | Add distinct 24.10.x IPK/opkg and architecture smoke scenarios without treating x86_64 as ARM hardware evidence | OpenWrt 24.10 QEMU result and hardware-test.sh output; currently NOT RUN / HARDWARE-PENDING |
+
+### Verified repository state at audit time
+
+- PR #21: OPEN, head `28ef3343c1b00d970782229181a1633b6d1ef92d`.
+- PR #22: OPEN, head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #23: OPEN, head `6e284f8fc259f5707f620514d5bc2e083f994206`.
+- PR #22 is an ancestor of PR #23: compare reports 158 ahead / 0 behind, merge base is PR #22 HEAD.
+- PR #23 is 164 commits ahead of master / 0 behind.
+- PR #21 has independent history; this does not prove or disprove feature parity.
+- Exact-head PR workflows observed: Build and release packages, GitHub Tunnel runner tests, Go helper gates, Parser fuzzing, Optional Rust brain gates, CodeQL, Test coverage — all completed SUCCESS on the observed head.
+- The exact-head package workflow's artifact contents have not yet been independently extracted in this audit; workflow success alone is not evidence of both OpenWrt versions or hardware.
+- The current release workflow still contains floating Go selectors and unpinned external test downloads. Those are source findings, not claims that a particular run failed.
+
+No product code was changed before this audit section was committed.
+
+
+## Authoritative PR #23 audit — 2026-12-20 (source HEAD `23e1f6507cb2673eaaea9bc2808ab476e813650e`)
+
+This section supersedes earlier live-state snapshots in this file. Historical audit entries are retained as history; their old SHAs and workflow outcomes are not current evidence.
+
+### Verified repository state
+
+- PR #21: OPEN / unmerged; head `28ef3343c1b00d970782229181a1633b6d1ef92d`.
+- PR #22: OPEN / unmerged; head `287f6abeffbc3828ce2617a9e65dbac4dac91d28`.
+- PR #23: OPEN / unmerged; branch `fix/zirgozar-pr22-production-completion`; head `23e1f6507cb2673eaaea9bc2808ab476e813650e`; base `master`.
+- PR #22 → PR #23: 162 ahead / 0 behind; merge base is the PR #22 head.
+- PR #21 → PR #23: 168 ahead / 30 behind; merge base is `master`. This is separate history, not a feature-parity verdict.
+- No merge, close, force-push, branch deletion or direct `master` update was performed during this audit.
+
+### Findings (read-only audit; no product code changed in this commit)
+
+| ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-001 | High | `.github/workflows/release.yml:832-861` | Every architecture-matrix build job lists the SDK directory, downloads a large SDK archive, extracts it, and sets `APK_BIN` locally. The current matrix has 27 architecture builds. | Host `apk` bootstrap is inside the per-architecture job rather than a single prerequisite job. | Add one pinned, integrity-checked `apk-tool` job; publish the verified host tool as a workflow artifact; consume it in each architecture job without downloading the SDK again. | Extend `test/test-release-toolchain-pins.py` to assert one SDK download job, artifact handoff, and no SDK download inside `build (…)`; exact-head Build/Release run. NOT RUN. |
+| CI-002 | High | `.github/workflows/release.yml:299-302`; `package/zirgozar/files/zirgozar.config:56-57,558` | CI downloads `geoip.dat` and `geosite.dat` from `FDeghy/Iran-v2ray-rules/release`; shipped defaults also reference that moving branch. | Mutable branch content is part of the build/runtime input without a pinned immutable revision and independently checked digest. | Select a reviewed immutable upstream release/commit, record both file digests, verify before use, and update runtime URLs/metadata consistently without breaking existing configs. | Extend the release integrity test with valid and corrupted geo fixtures; assert no moving geo ref remains in new defaults. NOT RUN. |
+| CI-003 | High | `.github/workflows/release.yml:223,260,301-302,325-339` | Xray, sing-box, geo data, multiple sing-box-lx archives and Patterniha are downloaded before extraction/use; the inspected steps do not verify a reviewed SHA-256 manifest for each downloaded payload. | HTTPS protects the transport but does not bind CI to an expected upstream artifact digest. | Maintain an immutable version+SHA-256 lock for every executable/archive/data asset; verify the bytes before extraction or execution; update locks only through reviewed changes. | Integrity regression test for each asset class, including byte-tampering fixtures, plus Build/Release run. NOT RUN. |
+| CI-004 | Medium | `.github/workflows/release.yml:16-21` | Push accepts every branch and pull_request is broad. At this exact PR head, Build/Release was queued for both push run 50576568310 and pull_request run 50576571407. | Same source change can start both an expensive push and PR pipeline; concurrency includes event/ref identity, so the duplicate events do not cancel each other. | Define deliberate PR/branch/tag/manual triggers and a concurrency strategy that avoids duplicate matrix work while preserving required checks and release semantics. | Extend `test/test-release-toolchain-pins.py` or add a workflow-policy test for trigger/concurrency contract; exact-head Actions evidence. NOT RUN. |
+| OWRT-001 | High | `test/openwrt-system-qemu.sh:20-22,92-96`; `.github/workflows/release.yml:1027-1034` | The system test hardcodes official OpenWrt 25.12.6 x86/64, refreshes APK indexes, and installs an APK with `apk add --allow-untrusted`. The workflow invokes it only for the x86_64 matrix build. | The only booted system acceptance path is 25.12/APK; no 24.10.x x86_64 boot/install path exercises the IPK with opkg. | Parameterize image/version/package-manager handling and add the 24.10.x IPK/opkg path inside the existing `release.yml` workflow (no second pipeline). Preserve the baseline unsigned APK scenario and add a separate signature-verified install scenario. | Per-version guest acceptance with explicit PASS/FAIL lines; artifact `openwrt-test-<version>`; 24.10 IPK/opkg and signed-path scenarios. NOT RUN. |
+| OWRT-002 | Medium | `test/openwrt-system-qemu.sh:145-155,257-284` | Guest checks write PASS/error text to the serial log and end with `OPENWRT_SYSTEM_QEMU_ACCEPTANCE=PASS`; the workflow uploads architecture packages but no per-version `summary.txt` evidence artifact. | System acceptance is not emitted through a durable machine-readable summary contract and retained artifact. | Write `summary.txt` with PASS/WARN/FAIL rows and final `RESULT: PASS|FAIL`; upload console/guest logs and summary as `openwrt-test-<version>` from the existing package workflow with `if: always()`. | Parse summary contract; fail on missing/failing result; verify artifact contents for each OpenWrt version. NOT RUN. |
+| GT-001 | Critical | `tools/gtcrypto/README.md:3,21-24`; `tools/gtcrypto/connectivity.go:338-380,518-590` | README says the helper does not start/maintain a tunnel and that the caller must fetch the envelope, enforce durable replay, schedule expiry and clean old state. `connectivity.go` selects HTTP clients for GitHub API/OAuth traffic only. | The current implementation is a GitHub control-plane/path manager plus envelope primitive, not a router-side session transport or traffic data plane. | Keep GitHub Actions out of the persistent user-traffic path. Add a provider abstraction for an independently authorized endpoint, then implement authenticated session retrieval, durable replay/expiry state, Xray integration, route/DNS/firewall gating and TCP/UDP capabilities only where the provider supports them. | Test-only local endpoint integration, replay/expiry/renewal, traffic forwarding, DNS and leak tests; live provider and real network remain separately gated. NOT RUN. |
+| GT-002 | High | `contrib/github-tunnel-proxy/agent/gt-agent.mjs:95-104`; `contrib/github-tunnel-proxy/test/policy.test.mjs:18-39,138-159` | Runner sets `endToEndVerified = false` unconditionally; WebSocket 101 is documented as transport reachability only. Policy regression prevents GitHub-hosted Actions from launching the persistent user-traffic runner. | Runner bundle is experimental and hosted runtime is intentionally disabled; an edge handshake is not evidence of client authentication or forwarded traffic. | Preserve the provider-policy guard. Do not copy the persistent workflow into managed account repos. Any future endpoint must be explicitly permitted and independently authorized; keep readiness states distinct. | Keep policy regression; add provider-independent endpoint tests only when a permitted provider exists. NOT RUN. |
+| AETH-001 | High | `package/zirgozar/files/zgz-aether:217-220,300-334,394-396`; `test/test-aether.sh:120-130` | User-reported failure: Psiphon reverse + Tor chain produces no usable sites. The wrapper has a special `chain:reverse` port layout (sets Psiphon bind to port 0); current regression coverage checks argv/port shape for both pair orders, not real Aether carrier establishment and independent destination traffic. | The exact runtime fault is not established by this source-only review. Candidate boundary is the reverse carrier listener/upstream binding and how Aether 2.4.0 combines `--psiphon-reverse` with `--tor`; current unit/rig assertion cannot prove the path. | Reproduce both pair orders against the real Aether 2.4.0 binary, capture sanitized startup logs and listener ownership, probe Aether upstream and final SOCKS separately, then change the smallest proven faulty layer. Do not change port mapping by guess. | Add a regression to `test/test-aether.sh` that runs both directions and checks independent TCP/HTTPS egress through the final SOCKS; require exact destination success and no direct bypass. NOT RUN. |
+| SEC-001 | Medium | `.github/scripts/ci_audit.py:24-132`; package verification in `.github/workflows/release.yml:909-1011` | The release audit validates skipped jobs/steps and architecture build counts; package verification compares expected paths/permissions but there is no dedicated gate scanning non-test production source and built package binaries for forbidden mock/stub markers or unconditional success paths. | The no-mocks-in-shipped-code policy is not implemented as an explicit build/release invariant. | Add a deterministic source/package scanner with test-only fixtures, carefully scoped production paths and an allowlist only for reviewed literal false positives; scan package contents and executable strings without weakening other tests. | Scanner unit tests for each forbidden marker and a built-package negative fixture; release workflow gate. NOT RUN. |
+
+### Current evidence limits
+
+- The exact-head PR workflows observed at audit time were still queued/in progress; no current-head workflow is claimed as passed.
+- Previous run 50531336778 has a successful x86_64 OpenWrt 25.12.6 System-QEMU step (job 155921849592), but its artifacts are architecture package bundles, not the required per-version `summary.txt`; it does not prove OpenWrt 24.10.x or physical hardware.
+- The release workflow's Go versions are already exact literals (`1.26.12` and `1.22.10`); the older audit note about `stable` is stale and is not carried forward as a current finding.
+- Action references inspected in the release workflow are full commit SHAs; the requested action pinning issue is not re-reported as a present defect.
+- No fresh on-router Aether reproduction, live GitHub App consent/provisioning, independently permitted data-plane provider, real traffic/leak test or physical Gale/IPQ4019 test was available during this review.
+
+---
+
+## PR #23 exact-head CI failure audit — 2026-12-20 (HEAD `1432ab7399010eec7480f76e7aa2a65506ba1aba`)
+
+The screenshots supplied with this review correspond to Build and release packages run
+[50577494193](https://github.com/ysa-py/zirgozar/actions/runs/50577494193), job
+`test` (job ID `156063047323`). This is a package-test failure, not a package
+installation or QEMU boot failure.
+
+| ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-005 | Medium | `test/test-package.sh:173-202`; `test/openwrt-system-qemu.sh:123,174-195` | Exact job log: `== the x86_64 package build includes a real OpenWrt System-QEMU install gate` followed by `FAIL - the System-QEMU boot/install/permission gate is incomplete`; package test ends `365 passed, 1 failed`. The current QEMU script chooses `PACKAGE_NAME="zirgozar.$PACKAGE_FORMAT"`, then downloads `"/tmp/$PACKAGE_NAME"` using the runtime `$HTTP_PORT`, and installs with `apk add ... "/tmp/$PACKAGE_NAME"`. The static test still requires the former literal `/tmp/zirgozar.apk` and `__HTTP_PORT__` command strings and the retired `UCI_CONFIG_PERMS` assignment. | The System-QEMU harness was parameterized for APK/IPK and dynamic host ports, but its package-contract test was not updated with the same interface. It therefore fails before the dependent package-install/QEMU jobs can run. | Keep every existing behavioral assertion; rewrite only the stale source-string assertions to verify the current dynamic package-name/download/install templates and actual UCI mode extraction. Do not remove the x86_64 job guard, image checksum, baseline `--allow-untrusted` install, health check, or forbidden-rpcd-reload check. | `sh test/test-package.sh` in the release workflow, followed by the actual QEMU step. Exact-head run must show Test package PASS and QEMU guest acceptance PASS. |
+| OWRT-003 | Medium | `test/openwrt-system-qemu.sh:198-204` | The runtime mode check computes `UCI_PERMS` and `UCI_MODE`, then fails via a bare `[ "$UCI_MODE" = "-rw-------" ]`. The package contract already requires a specific diagnostic, `unexpected GitHub rotation UCI mode:`, which is absent from the runtime script. The network-interface failure guard `neither br-lan nor eth0 appeared` is present and is not a finding. | A permissions regression aborts under `set -e` without identifying the observed mode or expected mode in the guest log. | Preserve the exact mode assertion and add a fail-closed diagnostic showing the observed permission string and expected `-rw-------`. Do not print file contents or secrets. | QEMU package test asserts both the exact mode check and its diagnostic; guest run verifies the installed config remains mode 0600. |
+
+### Exact evidence boundary
+
+- Current PR #23 head at audit time: `1432ab7399010eec7480f76e7aa2a65506ba1aba`; PR #23 remains OPEN / unmerged.
+- Run [50577494193](https://github.com/ysa-py/zirgozar/actions/runs/50577494193), job `test` / `156063047323`: FAILED at the `Test package` step. All preceding test steps in that job succeeded; the package test emitted 365 passed and 1 failed.
+- The failing assertion is the static System-QEMU source-contract check described in CI-005. Steps `Test package installation`, and the downstream build/release gates were skipped as a consequence. This run does **not** establish a QEMU installation attempt or QEMU result.
+- The other six PR workflows for this same head completed SUCCESS: runner `50577494227`, Go `50577494209`, parser fuzzing `50577494175`, CodeQL `50577494208`, Rust Brain `50577494414`, and coverage `50577494207`.
+- PR #22 remains an ancestor of PR #23 (164 ahead / 0 behind); PR #21 remains divergent (170 ahead / 30 behind). No product code was changed as part of this audit entry.
+- Existing QEMU source already contains the missing-network-interface guard. It is not to be added again or represented as a new fix.
+
+---
+
+## OpenWrt dual-package acceptance gap — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned correction | Regression proof |
+|---|---|---|---|---|---|---|
+| OWRT-004 | High | `.github/workflows/release.yml:1027-1043`; `test/openwrt-system-qemu.sh:10-28,183-250` | The QEMU script already supports `25.12.6:apk` and `24.10.8:ipk`; the latter image SHA-256 `23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae` matches the official OpenWrt 24.10.8 x86/64 image index. The workflow currently invokes only the 25.12.6 APK path and uploads only the general architecture package bundle. It does not invoke the signed-APK subpath or upload per-version QEMU `summary.txt` artifacts. | The test harness gained APK/IPK parameterization and summary generation, but the release workflow was not wired to invoke every supported acceptance path or preserve its results. | In the existing `release.yml` build job, run 25.12.6 APK baseline plus signed reinstall using the generated matching public key; run 24.10.8 IPK/opkg against the package built in the same job; upload separate `openwrt-test-25.12.6` and `openwrt-test-24.10.8` artifacts containing each `summary.txt` and logs. Do not add a second workflow. | Extend `test/test-package.sh` to assert both version-specific steps, signed install mode and artifact names; exact-head Build/Release run must show each guest test `RESULT: PASS` and both artifacts present. Current runs are queued; this new gate is NOT RUN until Actions completes. |
+
+---
+
+## CI-004 exact-head duplicate matrix evidence and correction — 2026-12-20
+
+At exact PR #23 head `370d6cd39e88da75aded9c8c2ebe3fc99cdfcf53`, the release workflow created two heavy package matrix runs for the same source commit:
+- pull_request run [50578769531](https://github.com/ysa-py/zirgozar/actions/runs/50578769531), event `pull_request`;
+- push run [50578767472](https://github.com/ysa-py/zirgozar/actions/runs/50578767472), event `push`.
+
+Both had the same `head_sha` and were observed queued. This confirms CI-004 is not merely theoretical. The release workflow currently uses `push.branches: ['**']` plus an unrestricted `pull_request`; its concurrency key includes event/ref, so the duplicate jobs do not supersede each other.
+
+Root cause: feature-branch pushes that already have a PR to `master` invoke the expensive package workflow twice. Correction: limit `push.branches` to `master`, retain version tags `v*`, restrict `pull_request.branches` to `master`, and preserve `workflow_dispatch`. Add a regression test in the existing release CI-control test step. This intentionally means a feature branch without a PR uses manual dispatch for this heavyweight package workflow; it does not silently launch duplicate builds. No product routing/package behavior changes.
+
+---
+
+## Static warning inventory and parser lint findings — 2026-12-20
+
+The exact PR merge-test run `50577494193` used synthetic merge commit `5b10d46faa4cd38f9686b3304fed845b64f9167a` (PR head `1432ab7...` merged into master `dbe4b51...`). Its source-security job completed SUCCESS.
+
+| ID | Severity | File:line | Evidence | Root cause / classification | Planned fix / disposition | Regression proof |
+|---|---|---|---|---|---|---|
+| WARN-001 | Low | `package/zirgozar/files/zgz-parse:179-190,1894-1901`; `build/check-native-languages.py` | Native diagnostic artifact has 2 occurrences of gawk `reference to uninitialized argument 'form'` at `qs()` line 185 and 2 occurrences of `substr: source string is zero length` at `jraw()` line 1896 for the fixed fixture. | `qs()` exposes a third optional argument but many normal calls omit it; AWK treats the absent argument as empty/false, but gawk correctly reports the implicit default. `jraw()` calls `substr()` when its input is empty, which is an unnecessary empty-input path. | Split the API into a two-argument default wrapper and an explicit three-argument mode helper; pass the mode only at existing form-decoding call sites. Return early for empty JSON text. Make the native diagnostic gate reject these two exact regression warnings without suppressing the rest of `--lint`. | Run fixed parser fixture under `gawk --lint`; assert those two warnings are absent, all standalone ucode compiles return 0, and existing parser fixture/fuzz suites pass. |
+| WARN-002 | Informational / justified | `package/zirgozar/files/zgz-parse` function parameters | Same artifact contains 158 `parameter shadows global variable` diagnostics. Examples include local loop/index parameters `i`, `n`, and `p` in helper functions. | In AWK, names listed after the extra whitespace in a function signature are function-local parameters/locals. The warnings identify intentional lexical shadowing of top-level scratch variables; they do not prove a global write or runtime defect. Renaming hundreds of public/internal function locals in one sweep risks parser regressions. | Preserve exact lint output; inventory and document the intentional local scope. Do not blanket-suppress the category. Refactor individual functions only with behavioral tests if a real cross-scope defect is found. | Parser fixtures and fuzz tests; warning inventory review. |
+| WARN-003 | Informational / justified pending expanded fixtures | `package/zirgozar/files/zgz-parse:BEGIN/END and optional mode rules` | Remaining gawk diagnostics include references to unset `-v` mode flags such as `CHECK_DIAL_MODE`, `LABEL_DECODE`, `DECODE`, `XCONFIG`, `STORED_OUTBOUND`, `WARPCONF`, `OVPNCONF`, and related parser-mode variables. They are evaluated as empty/false when the option is not supplied. | The lint fixture intentionally exercises ordinary VLESS input and a rejected line, not every mutually exclusive command-line mode. Gawk reports the absent optional mode variables even though AWK's default empty value is the designed false state. | Keep these diagnostics visible and add mode-specific fixtures over time; do not initialise all flags by overwriting values supplied via `-v`, and do not suppress gawk lint globally. | Dedicated tests for each mode and parser fuzzing. |
+
+### Warning artifacts from run 50577494193
+
+- ShellCheck POSIX/Bash portability: 145 scripts scanned; 0 new findings; 239 retained baseline findings.
+- BusyBox profile: 47 scripts scanned; 0 new findings; 22 retained baseline findings.
+- ESLint/Python warning inventory: 109 files; 0 new findings; 197 retained ESLint `no-unused-vars` findings, all 197 reviewed and 0 unreviewed.
+- All standalone ucode compile checks in the native artifact returned 0 (8 scripts).
+- The AWK log is an inventory for the fixed fixture; its `gawk --lint` process returned 0, but its 211 diagnostic lines are not proof that every parser mode is warning-free.
+- The security job itself completed SUCCESS. These are merge-ref findings for `5b10d46...`, not a fresh scan of later commits. The zero-new-finding result must not be presented as removal of the retained baseline warnings.
+
+---
+
+## CI-006 stale-run concurrency isolation — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-006 | Medium | `.github/workflows/release.yml:concurrency` | The current group contains `${{ github.sha }}`; every new commit to one PR ref gets a distinct group even with `cancel-in-progress: true`. The branch has accumulated multiple older queued Build/Release runs while the latest run is also queued. | Commit SHA prevents newer commits on the same PR/master/tag ref from coalescing/cancelling superseded pending runs. The separate `workflow_dispatch` run-ID suffix already provides the necessary isolation for manual runs. | Remove `github.sha` from the group while retaining workflow name, ref, and a unique `github.run_id` suffix for manual dispatch. This lets a newer PR revision supersede older work on that same PR ref, while manual runs remain independent. | Extend `test/test-release-toolchain-pins.py` to assert the group excludes commit SHA and preserves manual run isolation. Confirm current PR run is not duplicated and future same-PR revisions share one group. |
+
+---
+
+## DNS-001 — Sing-box encrypted DNS returns a prohibited answer — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| DNS-001 | High | `test/test-encrypted-dns-live.py:155-170, 291-302`; `test/test-encrypted-dns.sh:140-162`; `package/zirgozar/files/zgz-sbconfig:1181-1188, 1279-1297`; `package/zirgozar/files/zgz-mkconfig:1453-1457` | Run [50579482250](https://github.com/ysa-py/zirgozar/actions/runs/50579482250), job `156074658815`, step `Test encrypted-dns`: exact failure `AssertionError: poisoned.encrypted.example.net: DNS returned a poisoned address`; summary `46 passed, 1 failed`. Official Sing-box binary in the same job reports version `1.14.8`. TLS transport succeeds for the preceding valid query. | Not yet conclusively isolated. Source currently intends to translate Xray `unexpectedIPs` to Sing-box DNS response rules: `evaluate(dns-remote)`, `match_response:true + ip_cidr`, `predefined SERVFAIL`, then `respond`. The current static test checks only that an `ip_cidr` entry exists; it does not assert the selected version path or the complete rule sequence. The live test does not print the generated DNS rule set or raw answer when it fails. | First add source-contract assertions for the exact generated rule order and version 1.14.8 path, and fail diagnostics that capture only fixture DNS metadata (RCODE, answer-section A/AAAA addresses, observed test-query names and generated DNS rules). Keep the poison-address rejection assertion unchanged. Use the resulting next Actions run to distinguish incorrect translation from core response-matching behavior before changing product DNS routing. | `test/test-encrypted-dns.sh` must assert the complete modern rule sequence and the no-legacy branch for 1.14.8; `test/test-encrypted-dns-live.py` must prove: clean answer passes, poisoned answer is rejected, mixed poisoned/clean answer is rejected for native sing-box, wrong certificate fails closed, and no plain-DNS fallback occurs. Exact-head CI must pass. |
+
+## DNS-001 diagnostic/test coverage update — 2026-12-20
+
+The follow-up regression harness now explicitly asserts that the 1.14+ generated DNS configuration has the ordered `evaluate → match_response/ip_cidr → predefined SERVFAIL → respond` chain and that the resolver remains `dns.final`. The live fixture prints DNS rule JSON and (on failure) DNS response metadata plus the core debug-log tail. The original poisoned-address assertion remains unchanged. This is diagnostic work to identify the production cause; it is not evidence that DNS-001 is resolved.
+
+### DNS-001 differential diagnostic extension — 2026-12-20
+
+A minimal reference Sing-box DNS configuration now runs before the Zirgozar-generated configuration, with the same local TLS DNS transport and proxy but only the three required response-filter rules. Both reference and generated poisoned/mixed queries must return an actual DNS SERVFAIL (RCODE 2); timeouts are not accepted as passing evidence. This separates core behavior from translation/order/other-rule interference.
+
+### Sing-box version comparison — 2026-12-20
+
+The failing job used Sing-box 1.14.8. The official upstream release list shows 1.14.10 released on 2026-12-18; a source compare of upstream tags `v1.14.8...v1.14.10` contains 62 commits. The only modified DNS-path file in the compare is `dns/client.go`, where RCODE error inspection changes from `errors.As` to `errors.AsType`; `dns/router.go` and `route/rule/rule_dns.go` are unchanged in this comparison. The failure contains a successful NOERROR answer from the TLS fixture, not an upstream RCODE error, so a blind core-version bump is not yet a justified fix. Keep the existing pin until the differential reference test identifies the failing layer.
+
+---
+
+## QEMU-001 — System-QEMU smoke path never reaches guest acceptance — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Fix | Regression proof |
+|---|---|---|---|---|---|---|
+| QEMU-001 | High | `test/openwrt-system-qemu.sh:279-343` | Run [50584424654 / x86_64 build job 156090015480](https://github.com/ysa-py/zirgozar/actions/runs/50584424654/job/156090015480?pr=23). The 25.12.6 artifact's `console.log` ends at `QEMU_CLOCK_READY=$?`; no `QEMU_NETWORK_READY` or `QEMU_SMOKE_DONE` markers appear. Its `summary.txt` reports exit status 1 after the 600-second Expect wait. The 24.10.8 artifact has no `console.log`; `gzip` prints `decompression OK, trailing garbage ignored` and the script exits 2 before `qemu-img info`. Both archives passed their configured SHA-256 checks; both host HTTP logs show the local preflight request (not proof that guest installation ran). | The Expect/Tcl double-escaping in the clock/network/smoke send strings transmits shell status variables incorrectly; the clock matcher expects a numeric sentinel but the guest prints literal `$?`. Separately, GNU gzip returns exit code 2 for the known trailing-junk warning despite successfully producing the complete image. The test treats that documented warning as fatal. | Replace shell-status expansion with explicit `if/then` sentinels and Tcl braced command blocks; accept only the exact gzip trailing-garbage warning after the pinned archive checksum has passed, then require a non-empty image and successful `qemu-img info -f raw`. Hide transient host HTTP readiness-probe errors and fail with the server log if the process exits. | A dedicated host-side regression test exercises normal gzip, the exact trailing-garbage case, and corrupt input using a stub `qemu-img`; source guards ensure the QEMU Expect block emits numeric clock/network/smoke markers. Exact-head QEMU must boot both images and install the real APK/IPK before PASS. |
+
+## CI-007 — CI summary misclassifies expected non-x86_64 QEMU skips — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Fix | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-007 | Medium | `.github/scripts/ci_audit.py:20-39`; `test/test-ci-audit.py` | In run [50584424654 / ci-summary job 156093433519](https://github.com/ysa-py/zirgozar/actions/runs/50584424654/job/156093433519?pr=23), the summary marked expected skips across non-x86_64 matrix jobs as unexplained. The current allow-list recognizes only the 25.12.6 QEMU boot step, not the 24.10.8 boot step or the two x86_64-only evidence-upload steps. All four steps are explicitly guarded by `matrix.openwrt_arch == 'x86_64'`. | The CI audit allow-list is incomplete relative to the workflow's actual conditional steps. This creates false errors on 29 non-x86_64 build jobs even when those steps are correctly skipped. | Classify all four x86_64-only QEMU/evidence steps as NOT APPLICABLE on non-x86_64 jobs; leave them unexpected on the x86_64 job, so skipping the required acceptance run still fails. | Extend `test/test-ci-audit.py` to model all four steps: non-x86_64 skips pass with an explicit reason, while an x86_64 QEMU skip or failure still makes the build gate fail. |
+
+---
+
+## QEMU-002 — OpenWrt BusyBox smoke invokes a missing GNU utility — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Fix | Regression proof |
+|---|---|---|---|---|---|---|
+| QEMU-002 | High | `test/openwrt-system-qemu.sh:244-254` | Run [50588246866 / x86_64 build job 156099084286](https://github.com/ysa-py/zirgozar/actions/runs/50588246866/job/156099084286?pr=23), artifact `openwrt-test-25.12.6` (17350289033): official 25.12.6 boots; QEMU clock/network/DNS markers pass; the real APK downloads and installs; package files, init scripts, UCI permissions and rpcd health pass. The signed-APK stage then exits 127 at `install -m 0644 ...` with `install: not found`. | The guest acceptance script calls the GNU `install` utility, which the official minimal OpenWrt BusyBox image does not provide. This is a test portability defect after the initial package install, not an APK/core failure. | Create the target directory, copy the public signing key with BusyBox `cp`, and set the exact mode with BusyBox `chmod 0644`. Do not add a package dependency solely to satisfy the test. | A source regression test forbids the GNU `install -m` command and requires the `mkdir/cp/chmod` sequence. Exact-head QEMU must complete both the baseline APK install and the signed APK reinstall, then upload full console and summary evidence. |
+
+## IPK-001 — Stock OpenWrt 24.10 cannot install the IPK because dnsmasq-full conflicts with the preinstalled dnsmasq — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Fix | Regression proof |
+|---|---|---|---|---|---|---|
+| IPK-001 | High | `package/zirgozar/Makefile:26`; `build/packages.inc.sh:37`; `package/zirgozar/files/zgz-deps:95,205-248`; `package/zirgozar/files/zgz-common.sh:2733-2769` | The same x86_64 build job, artifact `openwrt-test-24.10.8` (17351336301): official 24.10.8 boots; QEMU clock/network/DNS, IPK download, feed refresh and signature verification succeed. `opkg install zirgozar.ipk` then fails while installing dependency `dnsmasq-full`: it clashes with the stock installed `dnsmasq` over `/etc/init.d/dnsmasq`, `/usr/sbin/dnsmasq`, DHCP scripts and other shared files. The IPK control metadata currently makes `dnsmasq-full` a hard dependency, so opkg attempts the conflicting replacement before Zirgozar's own dependency helper can run. | The repository already has a transactional `install_dnsmasq_full opkg` path that downloads the replacement and rollback IPK before removing the old package, restores the user's DHCP/dnsmasq files, installs `dnsmasq-full`, and reapplies DNS state. Reuse it after the Zirgozar package has been unpacked: declare the existing virtual provider `dnsmasq` as the package-manager prerequisite, ship and enable an early-boot dependency bootstrap ahead of the main service, and refuse to start the tunnel if `dnsmasq-full` is still absent. The bootstrap must run after network availability and outside the opkg transaction. | The package-control regression test requires `dnsmasq` (not a hard `dnsmasq-full` dependency); package staging tests require the new enabled init service in both builders. The live QEMU 24.10.8 test must install the real IPK on the untouched stock image, run the bootstrap, prove `dnsmasq-full` is installed and the conflicting base package is removed, and then verify the package/runtime. On 25.12.6, the same service must be safe and idempotent. |
+
+---
+
+## CI-009 — Current package revision has no matching Persian/English release notes — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-009 | Medium | `build/packages.inc.sh:13-14`; `build/release-notes.sh:5-24`; `.github/scripts/ci_control.sh:110-123, 140-180`; `test/test-ci-control.sh:22-36, 44-65` | On PR HEAD `f3449901c2e1a6c3e611362950a04cd7c73ae088`, the release job's `Test the CI control plane` reported `21 passed, 3 failed`: `notes validation`, `decide allowed`, and `decide overwrite`. The tree declares `VERSION=5.9.19`, `RELEASE=3`; release notes exist through `v5.9.19-r2.fa.md` and `v5.9.19-r2.en.md`, but neither the r3 pair nor shared `v5.9.19.fa.md/.en.md` exists. `build/release-notes.sh v5.9.19-r3` therefore has no valid pair. The two decision assertions fail for the same missing-notes blocker. | Package revision was advanced to r3 without writing its required Persian and English release notes. The CI control script correctly blocks publication, and the test correctly exposes the incomplete release metadata. | Add accurate `v5.9.19-r3.fa.md` and `v5.9.19-r3.en.md` covering the dnsmasq bootstrap and BusyBox/package-install fixes. Keep release validation and publication gate unchanged. | Run `sh build/release-notes.sh v5.9.19-r3`; then `sh test/test-ci-control.sh` must pass all cases, including real notes validation, allowed decision with all valid gates, and explicit overwrite when duplicate tag is allowed. |
+
+## BUSYBOX-001 — New rc.common init metadata reported as unused by BusyBox ShellCheck — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| BUSYBOX-001 | Low | `package/zirgozar/files/zirgozar-deps.init:11-12` | Security artifact `zirgozar-busybox-warnings` from run [50591152360](https://github.com/ysa-py/zirgozar/actions/runs/50591152360) reports exactly two new findings: SC2034 for `START=94` and `STOP=11`; 48 files checked, 2 new, 22 retained. | These are OpenWrt `/etc/rc.common` init metadata, consumed by the external rc.common launcher rather than referenced within the script body. The generic BusyBox ShellCheck pass cannot see that external consumer. | Mark the two metadata assignments as externally consumed in the narrowest justified way (without changing init order or weakening global warning policy); retain the warning gate and add a contract test for the S94/S11 values. | BusyBox warning scanner must report zero new findings; the init-order/package test must still verify S94 dependency bootstrap runs before S95 main service. |
+
+## RUST-001 — AArch64 core-adapter test hides an executable spawn failure — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| RUST-001 | Medium | `zgz-brain/src/core_adapter.rs:115-122, 448-456, 849-857, 1023-1035` | Optional Rust brain run [50591152380 / aarch64 job 156105177439](https://github.com/ysa-py/zirgozar/actions/runs/50591152380/job/156105177439) failed one test: `core_adapter::tests::every_adapter_validates_stages_and_activates_with_mock_executables`; 153 passed, 1 failed. Panic says `sing-box-lx: Unsupported("binary could not be started")`. The failing branch discards the original `Command::spawn` error, so errno/error kind is not present in the CI log. | Not yet proven. The test creates executable shell fixtures and starts them through `SystemRunner`; on aarch64, one launch returns an error. Possible resource/concurrency pressure or an executable/interpreter issue must be distinguished by preserving the actual spawn error before choosing a behavioural fix. | Preserve the bounded, sanitized OS error kind in the unsupported detail; add a regression for an executable file whose interpreter cannot be found, and inspect the next aarch64 run's exact error. If it is transient process pressure, serialize only the process-spawning test section or otherwise bound concurrent subprocesses without skipping adapter coverage. | Native AArch64 Rust suite must pass all existing tests; the new failure-path test must prove spawn errors remain classified Unsupported and retain a bounded diagnostic without exposing secrets or arbitrary command output. |
+
+### CI-summary disposition — 2026-12-20
+
+The failing `ci-summary` in run `50591152360` is a downstream consequence, not a fourth source defect: it correctly reports test failure, security failure, skipped live-smoke, and zero of 30 architecture builds run because `test` and `security` are mandatory prerequisites. Do not weaken or alter this gate.
+
+---
+
+## CI-010 — Unified-package migration test asserts a new file before upgrading the old package — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-010 | Medium | `test/test-unified-packages.py:91-112`; package payload builders `build/packages.inc.sh:96-124`, `build/build-apk.sh:168-170`, `build/build-ipk.sh:124-127` | On HEAD `7570e8263e3a2f00d017861bbaaa5b763442d9d5`, run [50592584359](https://github.com/ysa-py/zirgozar/actions/runs/50592584359) fails at the same assertion in 10 architecture jobs, e.g. [arm_cortex-a7 job 156112671407](https://github.com/ysa-py/zirgozar/actions/runs/50592584359/job/156112671407). Exact traceback: line 106, `AssertionError: APK omits the automatic dependency bootstrap`. The test first installs `old_package('zirgozar', 'apk')`; that fixture intentionally contains only the legacy `/etc/config/zirgozar` conffile. It immediately asserts the new `etc/init.d/zirgozar-deps` exists, but does not install `main_apk` until line 109. The current package builders' shared `stage_zgz` already installs the bootstrap init script; the OpenWrt Makefile and standalone builder both include it, and the IPK archive assertion checks the path. | The test checks the post-upgrade package invariant while the temporary root is still in the pre-upgrade state. The same incorrect ordering fails every architecture before the migration test can reach the new package. | Keep the old fixture unchanged. Move the bootstrap-file assertion to immediately after `apk add --upgrade main_apk`; also assert that the installed file is executable. Retain the IPK archive payload assertion and add an APK installed-root assertion after the actual upgrade. Do not remove the check or modify shipped package contents merely to satisfy the fixture. | The unified migration test must prove: old fixture installs without the new init; main APK upgrade adds executable `/etc/init.d/zirgozar-deps` and preserves the user's config; IPK payload contains the same executable file; full 30-architecture matrix must pass this gate. |

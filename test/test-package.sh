@@ -17,9 +17,10 @@
 . "$(dirname "$0")/rig.sh"
 
 ROOT="$RIG_SRC"
+. "$ROOT/build/packages.inc.sh"
 
 echo "== every shell script parses"
-for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
+for f in "$ROOT"/package/zirgozar/files/zgz-* "$ROOT"/package/zirgozar/files/zirgozar.init "$ROOT"/package/zirgozar/files/zirgozar-deps.init "$ROOT"/package/zirgozar/files/zirgozar-led.init "$ROOT"/package/zirgozar/files/zirgozar-dns.init "$ROOT"/package/zirgozar/files/zirgozar-server.init \
          "$ROOT"/package/zirgozar/files/zirgozar-killswitch.init "$ROOT"/package/zirgozar/files/zirgozar-killswitch.hotplug \
          "$ROOT"/package/zirgozar/files/luci.zirgozar "$ROOT"/package/zirgozar/files/luci.zirgozar_clients "$ROOT"/package/zirgozar/files/zirgozar-clients.init "$ROOT"/build/*.sh "$ROOT"/test/*.sh; do
 	case "$f" in *zgz-parse|*zgz-sbconfig|*zgz-sbstats|*zgz-l2tpconfig|*zgz-ikev2config|*zgz-delta-plan|*zgz-aether-scan-result|*zgz-xray-profile|*zgz-gt-auth) continue ;; esac
@@ -82,6 +83,156 @@ else
 	printf '%s\n' "$MK" > "$RIG/mk.list"
 	printf '%s\n' "$INC" > "$RIG/inc.list"
 	diff "$RIG/mk.list" "$RIG/inc.list" || true
+fi
+
+echo "== dnsmasq provider migration is automatic and shared by both package builders"
+if grep -Fq 'DEPENDS:=+dnsmasq +jshn' "$ROOT/package/zirgozar/Makefile" &&
+   ! grep -Fq 'DEPENDS:=+dnsmasq-full' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'ZGZ_DEPS="dnsmasq jshn' "$ROOT/build/packages.inc.sh" &&
+   ! grep -Fq 'ZGZ_DEPS="dnsmasq-full ' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq '$(INSTALL_BIN) ./files/zirgozar-deps.init $(1)/etc/init.d/zirgozar-deps' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'install -m 0755 "$f/zirgozar-deps.init" "$i/etc/init.d/zirgozar-deps"' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-deps enable' "$ROOT/build/packages.inc.sh" &&
+   grep -Fq '/etc/init.d/zirgozar-deps enable' "$ROOT/package/zirgozar/Makefile" &&
+   grep -Fq 'export START=94' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'export STOP=11' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'START=95' "$ROOT/package/zirgozar/files/zirgozar.init" &&
+   grep -Fq 'dnsmasq_full_installed()' "$ROOT/package/zirgozar/files/zgz-common.sh" &&
+   grep -Fq 'zgz-deps" install' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'dnsmasq_full_installed' "$ROOT/package/zirgozar/files/zirgozar.init"; then
+	ok "IPK/APK builders defer the dnsmasq-full replacement to the enabled S94 bootstrap before S95"
+else
+	bad "dnsmasq-full provider migration is not staged consistently or is not ordered before the tunnel"
+fi
+
+echo "== optional Rust package is separate from the shell fallback"
+_stage_brain="$RIG/brain-stage"
+mkdir -p "$RIG/brain-fixture"
+printf 'fixture\n' > "$RIG/brain-fixture/zgz-brain"
+if stage_brain "$_stage_brain/missing" "$ROOT" "$RIG/brain-fixture/missing" 2>/dev/null; then
+	bad "missing optional binary was accepted"
+else
+	ok "missing optional binary is not required by the main package"
+fi
+stage_brain "$_stage_brain" "$ROOT" "$RIG/brain-fixture/zgz-brain" || exit 1
+check "$(stat -c %a "$_stage_brain/zgz-brain/usr/libexec/zirgozar/zgz-brain")" 755 "optional Rust helper is executable"
+cmp -s "$ROOT/LICENSE" "$_stage_brain/zgz-brain/usr/share/doc/zgz-brain/LICENSE" && ok "optional package includes its license" || bad "optional package license missing"
+
+# Both package formats must build the optional package from the same stage.
+# Structural, because building a real .apk needs an OpenWrt SDK: the release
+# workflow verifies dist/zgz-brain-*.apk and dist/zgz-brain_*.ipk and fails
+# if a builder drops the package.
+for _b in build-apk.sh build-ipk.sh; do
+	if grep -q 'stage_brain "$WORK" "$ROOT" "$ROOT/prebuilt/$ARCH/zgz-brain"' "$ROOT/build/$_b" \
+		&& grep -q 'finalize zgz-brain "$ARCH"' "$ROOT/build/$_b"; then
+		ok "$_b builds zgz-brain when its binary exists"
+	else
+		bad "$_b does not build the optional zgz-brain package"
+	fi
+done
+
+echo "== GitHub rotation UCI commits stay private after every LuCI write"
+if sh "$ROOT/test/test-gt-uci-permissions.sh"; then
+	ok "LuCI UCI commit wrapper restores 0600 and fails closed on symlinks/errors"
+else
+	bad "LuCI UCI commit wrapper does not preserve private permissions"
+fi
+
+echo "== release builder and OpenWrt Makefile stage the same GitHub provisioner assets"
+if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zirgozar-gt-provision"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-provision"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq '$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-provision' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision enable' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision start' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq '/etc/init.d/zirgozar-gt-provision enable || true' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '/etc/init.d/zirgozar-gt-provision start || true' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq 'golang-x-crypto.LICENSE' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'golang-x-sys.LICENSE' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq 'install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq '$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
+	ok "builder and OpenWrt Makefile install identical GitHub provisioning assets"
+else
+	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"
+fi
+
+echo "== the release builder stages all GitHub provisioner assets and bundled licenses"
+(
+	_stage_root="$RIG/zirgozar-main-stage"
+	_fixture_bin="$RIG/zirgozar-bin-fixture"
+	mkdir -p "$_fixture_bin"
+	printf '#!/bin/sh\nexit 0\n' > "$_fixture_bin/zgz-amnezia"
+	printf '#!/bin/sh\nexit 0\n' > "$_fixture_bin/zgz-gt-crypto"
+	chmod 0755 "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto"
+	stage_zgz "$_stage_root" "$ROOT" "$_fixture_bin/zgz-amnezia" "$_fixture_bin/zgz-gt-crypto" || exit 1
+	for _file in \
+		etc/init.d/zirgozar-deps \
+		etc/init.d/zirgozar-gt-provision \
+		etc/init.d/zirgozar-gt-rotate \
+		usr/libexec/zirgozar/zgz-gt-provision \
+		usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml \
+		usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs \
+		usr/share/doc/zirgozar/golang-x-crypto.LICENSE \
+		usr/share/doc/zirgozar/golang-x-sys.LICENSE; do
+		test -s "$_stage_root/zirgozar/$_file" || { echo "missing staged file: $_file"; exit 1; }
+	done
+	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-crypto.LICENSE"
+	cmp "$ROOT/tools/gtcrypto/vendor/golang.org/x/sys/LICENSE" "$_stage_root/zirgozar/usr/share/doc/zirgozar/golang-x-sys.LICENSE"
+	[ "$(stat -c %a "$_stage_root/zirgozar/etc/config/zirgozar_gt_rotate")" = 600 ]
+	grep -Fq '/etc/init.d/zirgozar-gt-provision enable' "$_stage_root/zirgozar.postinst"
+	grep -Fq '/etc/init.d/zirgozar-gt-provision start' "$_stage_root/zirgozar.postinst"
+	grep -Fq '/etc/init.d/zirgozar-deps enable' "$_stage_root/zirgozar.postinst"
+	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/crypto/LICENSE' "$ROOT/package/zirgozar/Makefile"
+	grep -Fq '$(INSTALL_DATA) ./files/../../../tools/gtcrypto/vendor/golang.org/x/sys/LICENSE' "$ROOT/package/zirgozar/Makefile"
+) && ok "release stage contains provisioner, alias, workflow, JS helper, Go licenses and starts the queue" || bad "release staging is missing a required GitHub provisioner file, license or startup command"
+
+echo "== the x86_64 package build includes a real OpenWrt System-QEMU install gate"
+if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "Boot OpenWrt 24.10.8 in System QEMU and install the x86_64 IPK" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "OPENWRT_VERSION: '24.10.8'" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "PACKAGE_FORMAT: ipk" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "APK_SIGNED_INSTALL: '1'" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "APK_SIGNING_PUBLIC_KEY: dist/zirgozar-build.pem" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "name: openwrt-test-25.12.6" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "name: openwrt-test-24.10.8" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq 'SUMMARY="$OUTPUT_DIR/summary.txt"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "RESULT: PASS" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "RESULT: FAIL" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "23872c64fdb66d0765e0d17f71453a66e7a91e9ecb10606d5f738e6d166e14ae" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$ROOT/.github/workflows/release.yml" \
+	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'PACKAGE_NAME="zirgozar.$PACKAGE_FORMAT"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'uclient-fetch -q -O "/tmp/$PACKAGE_NAME" "http://10.0.2.2:$HTTP_PORT/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'apk add --allow-untrusted --no-interactive --force-non-repository "/tmp/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'opkg install "/tmp/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "ip addr replace 10.0.2.15/24" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "ip route replace default via 10.0.2.2" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq -- '-re {root@.*#} {}' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'UCI_MODE=' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "unexpected GitHub rotation UCI mode:" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_CLOCK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_NETWORK_READY" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "QEMU_SMOKE_DONE" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "/usr/libexec/zgz-rpc ensure" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "test -x /usr/libexec/zgz-rpc" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& ! grep -Fq "/etc/init.d/rpcd reload" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "supported zgz-rpc recovery helper" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq "v.ok==true && v.version==ARGV[1]" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
+	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
+	ok "the x86_64 build boots the checksum-pinned OpenWrt image, installs the APK and checks secure UCI permissions"
+else
+	bad "the System-QEMU boot/install/permission gate is incomplete"
 fi
 
 echo "== every helper named actually exists"
@@ -156,7 +307,7 @@ done
 echo "== the versions agree"
 V_INC=$(sed -n 's/^VERSION=//p' "$ROOT/build/packages.inc.sh")
 R_INC=$(sed -n 's/^RELEASE=//p' "$ROOT/build/packages.inc.sh")
-for mk in package/zirgozar/Makefile package/luci-app-zirgozar/Makefile; do
+for mk in package/zirgozar/Makefile package/luci-app-zirgozar/Makefile package/zgz-brain/Makefile; do
 	V=$(sed -n 's/^PKG_VERSION:=//p' "$ROOT/$mk")
 	R=$(sed -n 's/^PKG_RELEASE:=//p' "$ROOT/$mk")
 	if [ "$V" = "$V_INC" ] && [ "$R" = "$R_INC" ]; then
@@ -195,11 +346,18 @@ echo "== no function ends in a bare && test"
 # Such a function returns non-zero and, called unguarded from a script under
 # set -e, takes the whole script down. It is the single most common way this
 # codebase has broken.
-FOUND=$(awk '
+# One file at a time, regular files only: mawk stops reading altogether at a
+# directory argument ("read error (Is a directory)") and gawk carries on, so the
+# same glob found nothing on one machine and the real function on another.
+FOUND=""
+for _f in "$ROOT"/package/zirgozar/files/*; do
+	[ -f "$_f" ] || continue
+	FOUND="$FOUND$(awk '
 	/^[a-z_0-9]+\(\) \{/ { fn = $1; last = "" }
 	/^\}/ { if (fn != "" && last ~ /^\[.*\][ \t]*&&/) print FILENAME ": " fn; fn = "" }
 	{ if ($0 !~ /^[[:space:]]*(#|$)/) { last = $0; sub(/^[[:space:]]+/, "", last) } }
-' "$ROOT"/package/zirgozar/files/* 2>/dev/null)
+' "$_f" 2>/dev/null)"
+done
 if [ -z "$FOUND" ]; then
 	ok "none"
 else
