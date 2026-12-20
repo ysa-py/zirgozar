@@ -130,12 +130,15 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(403, "CONNECT only permits HTTPS port 443")
             return
         host = host.strip("[]")
+        log(f"Guest HTTPS proxy requested CONNECT {host}:443")
         try:
             upstream = socket.create_connection((host, 443), timeout=30)
         except OSError as error:
+            log(f"Guest HTTPS proxy upstream failure for {host}:443: {error}")
             self.send_error(502, f"upstream connection failed: {error}")
             return
 
+        log(f"Guest HTTPS proxy connected upstream to {host}:443")
         self.send_response(200, "Connection Established")
         self.end_headers()
         self.wfile.flush()
@@ -387,7 +390,7 @@ def main() -> int:
                 "printf 'nameserver 10.0.2.3\\n' > /etc/resolv.conf; "
                 "nslookup downloads.openwrt.org 10.0.2.3 >/dev/null 2>&1; "
                 f"http_proxy={shlex.quote(proxy_url)} https_proxy={shlex.quote(proxy_url)} "
-                "wget -4 -Y on -T 25 -q -O /dev/null https://downloads.openwrt.org/",
+                "wget -4 -Y on -T 25 -S -O /dev/null https://downloads.openwrt.org/",
                 timeout=45,
             )
         except RuntimeError as network_error:
