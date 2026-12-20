@@ -416,3 +416,7 @@ The follow-up regression harness now explicitly asserts that the 1.14+ generated
 ### DNS-001 differential diagnostic extension — 2026-12-20
 
 A minimal reference Sing-box DNS configuration now runs before the Zirgozar-generated configuration, with the same local TLS DNS transport and proxy but only the three required response-filter rules. Both reference and generated poisoned/mixed queries must return an actual DNS SERVFAIL (RCODE 2); timeouts are not accepted as passing evidence. This separates core behavior from translation/order/other-rule interference.
+
+### Sing-box version comparison — 2026-12-20
+
+The failing job used Sing-box 1.14.8. The official upstream release list shows 1.14.10 released on 2026-12-18; a source compare of upstream tags `v1.14.8...v1.14.10` contains 62 commits. The only modified DNS-path file in the compare is `dns/client.go`, where RCODE error inspection changes from `errors.As` to `errors.AsType`; `dns/router.go` and `route/rule/rule_dns.go` are unchanged in this comparison. The failure contains a successful NOERROR answer from the TLS fixture, not an upstream RCODE error, so a blind core-version bump is not yet a justified fix. Keep the existing pin until the differential reference test identifies the failing layer.
