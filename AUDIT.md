@@ -392,3 +392,11 @@ The exact PR merge-test run `50577494193` used synthetic merge commit `5b10d46fa
 - All standalone ucode compile checks in the native artifact returned 0 (8 scripts).
 - The AWK log is an inventory for the fixed fixture; its `gawk --lint` process returned 0, but its 211 diagnostic lines are not proof that every parser mode is warning-free.
 - The security job itself completed SUCCESS. These are merge-ref findings for `5b10d46...`, not a fresh scan of later commits. The zero-new-finding result must not be presented as removal of the retained baseline warnings.
+
+---
+
+## CI-006 stale-run concurrency isolation — 2026-12-20
+
+| ID | Severity | File:line | Evidence | Root cause | Planned fix | Regression proof |
+|---|---|---|---|---|---|---|
+| CI-006 | Medium | `.github/workflows/release.yml:concurrency` | The current group contains `${{ github.sha }}`; every new commit to one PR ref gets a distinct group even with `cancel-in-progress: true`. The branch has accumulated multiple older queued Build/Release runs while the latest run is also queued. | Commit SHA prevents newer commits on the same PR/master/tag ref from coalescing/cancelling superseded pending runs. The separate `workflow_dispatch` run-ID suffix already provides the necessary isolation for manual runs. | Remove `github.sha` from the group while retaining workflow name, ref, and a unique `github.run_id` suffix for manual dispatch. This lets a newer PR revision supersede older work on that same PR ref, while manual runs remain independent. | Extend `test/test-release-toolchain-pins.py` to assert the group excludes commit SHA and preserves manual run isolation. Confirm current PR run is not duplicated and future same-PR revisions share one group. |
