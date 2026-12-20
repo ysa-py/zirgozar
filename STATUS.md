@@ -177,3 +177,10 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Added a stable `normalize` step ID so the IPK QEMU check can still execute after an APK QEMU failure, but only when package normalization succeeded. No second workflow was introduced.
 - Extended `test/test-package.sh` to require both version steps, signed APK mode, the matching public key, version-specific artifact names, summary output contract and the pinned 24.10.8 image digest.
 - Source/CI validation is pending on this commit; neither QEMU version is marked PASS until the exact-head guest jobs and artifact contents are inspected.
+
+## 2026-12-20 milestone — CI-004 duplicate package matrix confirmed
+
+- At parent `370d6cd39e88da75aded9c8c2ebe3fc99cdfcf53`, identical-source heavy Build/Release runs were observed for PR event `50578769531` and push event `50578767472`; both were queued for the same SHA.
+- Audit evidence and root cause were committed first in `6a8be10c7554f5cca6f2f37bc5e24bf596c89f62`.
+- Planned correction: trigger release builds on pushes to `master` and `v*` tags, pull requests targeting `master`, and manual dispatch. This keeps PR validation and release/tag/manual workflows while preventing each PR-branch push from scheduling a second full package matrix.
+- A regression assertion will run in the existing `Test the CI control plane` step; no separate workflow is being introduced.
