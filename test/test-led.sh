@@ -66,6 +66,7 @@ for c in "$RED" "$GREEN" "$BLUE"; do
  [ "$(cat "$c/brightness")" = 42 ]; [ "$(cat "$c/trigger")" = default-on ]
 done
 [ ! -d "$SAVE" ]
+# shellcheck disable=SC2034 # The extracted LED state evaluator reads this injected rule set.
 TEST_RULES='500:999:yellow:steady:0'
 ZGZ_STATUS="$ZGZ_RUN/status"
 echo ready > "$ZGZ_STATUS"

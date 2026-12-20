@@ -6,6 +6,7 @@ set -e
 . "$(dirname "$0")/rig.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2034 # The functions extracted from production scripts consume these fixture paths.
 ZGZ_ETC="$work"
 ZGZ_BEST_META="$work/best.meta"
 PARSE="$RIG_SRC/package/zirgozar/files/zgz-parse"
@@ -14,6 +15,7 @@ awk '/^cmd_inuse\(\)/ { copy=1 } copy { print } /^# ---.*names of their own/ { e
 . "$work/functions.sh"
 config_load() { :; }
 config_get() {
+ # shellcheck disable=SC2034 # Dynamic eval assigns the caller-selected output variable.
  value="${4:-}"
  case "$2:$3" in
   first:TYPE|second:TYPE) value=node ;;
@@ -54,6 +56,7 @@ case "$(cmd_inuse)" in *'"active":false'*) ok 'disconnected nodes are not protec
 awk '/^select_tag\(\)/ { copy=1 } /^# Take the next/ { exit } copy { print }' \
  "$RIG_SRC/package/zirgozar/files/zgz-probe" > "$work/select.sh"
 . "$work/select.sh"
+# shellcheck disable=SC2034 # The extracted production selector reads these paths and routing constants.
 ZGZ_RUN="$work"
 ZGZ_BEST="$work/best.json"
 ZGZ_CANDIDATES="$work/candidates.tsv"
@@ -61,6 +64,7 @@ ALIVE="$work/alive.tsv"
 ZGZ_LIB="$work/lib"
 ZGZ_OUT_MARK=255
 ZGZ_OVPN_DEV=zgzovpn
+# shellcheck enable=SC2034
 mkdir -p "$ZGZ_LIB"
 printf '#!/bin/sh\necho second\n' > "$ZGZ_LIB/zgz-nodes"
 chmod +x "$ZGZ_LIB/zgz-nodes"

@@ -5,6 +5,7 @@
 rig_setup
 . "$ZGZ_LIB/zgz-common.sh"
 eval "$(sed -n '/^switched_off() {/p; /^abandon_start() {/,/^}/p; /^wait_for_port() {/,/^}/p; /^start_failed() {/,/^}/p; /^service_started() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zirgozar.init")"
+# shellcheck disable=SC2034 # The extracted OpenWrt init lifecycle functions call these command fixtures.
 RULES="$RIG/bin/rules"
 DNS="$RIG/bin/dns"
 STATS="$RIG/bin/stats"
