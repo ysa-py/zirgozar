@@ -148,7 +148,7 @@ function freshen(installed, stamp) {
 	var have = String(BUILD).replace(/-(?:r)?(\d+)$/, '-r$1');
 	var want = String(installed || '').replace(/-(?:r)?(\d+)$/, '-r$1');
 	var seen = null;
-	try { seen = window.localStorage.getItem('zirgozar-ui'); } catch (e) {}
+	try { seen = window.localStorage.getItem('zirgozar-ui'); } catch (_e) {}
 	var older = !!(want && have != want);
 	var changed = !!(stamp && seen != stamp);
 	if (!older && !changed) return;
@@ -157,7 +157,7 @@ function freshen(installed, stamp) {
 		if (window.sessionStorage.getItem(key)) return;
 		window.sessionStorage.setItem(key, '1');
 		if (stamp) window.localStorage.setItem('zirgozar-ui', stamp);
-	} catch (e) { return; }
+	} catch (_e) { return; }
 	var v = L.env.resource_version ? '?v=' + L.env.resource_version : '';
 	Promise.all(OWN_FILES.map(function(f) {
 		return fetch(L.env.base_url + '/' + f + '.js' + v, { cache: 'reload' }).catch(function() {});
@@ -178,7 +178,7 @@ function btn(text, tone, fn, ico) {
 			var b = ev.currentTarget;
 			if (b.disabled) return;
 			var r;
-			try { r = fn(ev); } catch (e) { return; }
+			try { r = fn(ev); } catch (_e) { return; }
 			if (!r || typeof r.then != 'function') return;
 			b.classList.add('mk-running');
 			b.disabled = true;
@@ -203,7 +203,7 @@ function copyText(text) {
 		document.body.appendChild(box);
 		box.select();
 		var ok = false;
-		try { ok = document.execCommand('copy'); } catch (e) {}
+		try { ok = document.execCommand('copy'); } catch (_e) {}
 		document.body.removeChild(box);
 		return ok ? Promise.resolve() : Promise.reject();
 	};
@@ -357,7 +357,7 @@ function sortable(root, config) {
 		ev.preventDefault();
 		var body = row.parentNode, target = null, below = false;
 		row.style.opacity = '0.45';
-		try { h.setPointerCapture(ev.pointerId); } catch (e) {}
+		try { h.setPointerCapture(ev.pointerId); } catch (_e) {}
 
 		function clear() {
 			var marked = body.querySelectorAll('.drag-over-above,.drag-over-below');
@@ -430,7 +430,7 @@ function versionText(v) {
 
 function themeMode() {
 	var saved = null;
-	try { saved = localStorage.getItem('zirgozar-theme'); } catch (e) {}
+	try { saved = localStorage.getItem('zirgozar-theme'); } catch (_e) {}
 	return saved === 'dark' || saved === 'light' ? saved : 'auto';
 }
 
@@ -686,7 +686,7 @@ function hero(root, version) {
 	function themeBtn(mode, text, ico) {
 		return E('button', { 'type': 'button', 'class': 'mk-btn glass', 'aria-label': text, 'title': text, 'click': function() {
 			var dark = mode === 'dark';
-			try { localStorage.setItem('zirgozar-theme', mode); } catch (e) {}
+			try { localStorage.setItem('zirgozar-theme', mode); } catch (_e) {}
 			root.classList.toggle('mk-follow', mode === 'auto');
 			document.body.classList.toggle('pwp-follow', mode === 'auto');
 			root.classList.toggle('mk-dark', dark);
@@ -779,10 +779,10 @@ function loadInfo(key, request, revision) {
 		var saved = JSON.parse(window.sessionStorage.getItem(storageKey) || 'null');
 		if (saved && saved.revision === (revision || '') && Date.now() - saved.time >= 0 && Date.now() - saved.time < 15000)
 			return Promise.resolve(saved.value);
-	} catch (e) {}
+	} catch (_e) {}
 	var pending = Promise.resolve().then(request).then(function(value) {
 		if (value && !value.error) {
-			try { window.sessionStorage.setItem(storageKey, JSON.stringify({time:Date.now(), revision:revision || '', value:value})); } catch (e) {}
+			try { window.sessionStorage.setItem(storageKey, JSON.stringify({time:Date.now(), revision:revision || '', value:value})); } catch (_e) {}
 		}
 		return value;
 	}).finally(function() { delete infoRequests[identity]; });
@@ -795,7 +795,7 @@ function sidebar(root) {
 	here = ({ overview: 'settings', node: 'nodes', shunt_rule: 'traffic' })[here] || here;
 	var storageKey = 'zirgozar.sidebar.pinned';
 	var pinned = false;
-	try { pinned = window.localStorage.getItem(storageKey) === '1'; } catch (e) {}
+	try { pinned = window.localStorage.getItem(storageKey) === '1'; } catch (_e) {}
 
 	var pin = E('button', { 'type': 'button', 'class': 'mk-sidebar-button mk-sidebar-pin',
 		'aria-label': _('Pin sidebar'), 'title': _('Pin sidebar') }, icon('pin'));
@@ -807,7 +807,7 @@ function sidebar(root) {
 	setPinned(pinned);
 	pin.addEventListener('click', function() {
 		setPinned(!pinned);
-		try { window.localStorage.setItem(storageKey, pinned ? '1' : '0'); } catch (e) {}
+		try { window.localStorage.setItem(storageKey, pinned ? '1' : '0'); } catch (_e) {}
 	});
 
 	var toggle = E('button', { 'type': 'button', 'class': 'mk-sidebar-button mk-sidebar-toggle',
@@ -1014,12 +1014,12 @@ var menuLayoutKey = 'zirgozar.menu.layout';
 var menuLayout = 'vertical';
 try {
 	if (window.localStorage.getItem(menuLayoutKey) === 'horizontal') menuLayout = 'horizontal';
-} catch (e) {}
+} catch (_e) {}
 
 function setMenuLayout(layout) {
 	if (layout !== 'horizontal' && layout !== 'vertical') return;
 	menuLayout = layout;
-	try { window.localStorage.setItem(menuLayoutKey, layout); } catch (e) {}
+	try { window.localStorage.setItem(menuLayoutKey, layout); } catch (_e) {}
 	if (sharedFrame) {
 		sharedFrame.zgzCloseMenu();
 		sharedFrame.zgzPlaceMenu();
@@ -1125,7 +1125,7 @@ function spinWhileBusy(b, done) {
    which some LuCI versions show as a list to Ctrl-click in. What is ticked is
    read straight from the boxes, so it works in a page and in a dialog. */
 function checkboxes(o) {
-	o.renderWidget = function(section_id, option_index, cfgvalue) {
+	o.renderWidget = function(section_id, _option_index, cfgvalue) {
 		var value = L.toArray(cfgvalue != null ? cfgvalue : this.default);
 		/* LuCI leaves the choice lists unset when no values were added. */
 		var keys = this.keylist || [], labels = this.vallist || [];
