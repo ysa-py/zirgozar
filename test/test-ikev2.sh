@@ -97,6 +97,7 @@ SH
 # An unsaved account must install its own requirements, independent of UCI.
 sed '/^case "${1:-check}" in/,$d' "$RIG/lib/zgz-deps" > "$RIG/deps-functions"
 . "$RIG/deps-functions"
+# shellcheck disable=SC2034 # protocol selector read by the extracted wanted() function.
 DEPS_PROTOCOL=ikev2
 required="$(wanted)"
 case " $required " in *strongswan-mod-eap-mschapv2*) ok 'unsaved IKEv2 account requests EAP-MSCHAPv2' ;; *) bad 'missing EAP prerequisite' ;; esac
