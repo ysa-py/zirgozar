@@ -302,3 +302,11 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - RUST-001: the aarch64 optional Brain test has 153 passes and one failure; the spawn error is hidden as a generic "binary could not be started". Preserve the exact error kind and reproduce before modifying concurrency.
 - No changes to product/test source have been made for these three findings before recording them here.
 - Release remains **NOT_PRODUCTION_READY**.
+
+## 2026-12-20 milestone — release notes, rc.common lint and Rust spawn diagnostics implemented
+
+- Added the Persian and English release notes for exact package revision `v5.9.19-r3`; `build/release-notes.sh` now has the required pair for the version declared in `build/packages.inc.sh`.
+- Exported only the two rc.common service metadata variables `START=94` and `STOP=11`, which are read by the init launcher outside the script's static scope. Package regression assertions verify the exact exported values and that the main service remains S95. No warning baseline or ShellCheck gate was changed.
+- Rust `run_bounded` now reports only the OS error kind on spawn failure. Adapter detection preserves that cause in the Unsupported detail and correctly reports the executable path as present even when its interpreter cannot be launched.
+- Added a Rust regression test for an executable shell file with a deliberately missing interpreter; it requires `spawn failed: NotFound`. This does not claim that the AArch64 runner failure is resolved until the next exact-head run reports its real spawn cause and the complete Rust matrix passes.
+- Next: run release-note/CI-control tests, BusyBox warning inventory, and the native AArch64 Rust gate; then continue through the test, QEMU and full 30-architecture matrix.

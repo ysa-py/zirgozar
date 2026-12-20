@@ -94,7 +94,8 @@ if grep -Fq 'DEPENDS:=+dnsmasq +jshn' "$ROOT/package/zirgozar/Makefile" &&
    grep -Fq 'install -m 0755 "$f/zirgozar-deps.init" "$i/etc/init.d/zirgozar-deps"' "$ROOT/build/packages.inc.sh" &&
    grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-deps enable' "$ROOT/build/packages.inc.sh" &&
    grep -Fq '/etc/init.d/zirgozar-deps enable' "$ROOT/package/zirgozar/Makefile" &&
-   grep -Fq 'START=94' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'export START=94' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
+   grep -Fq 'export STOP=11' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&
    grep -Fq 'START=95' "$ROOT/package/zirgozar/files/zirgozar.init" &&
    grep -Fq 'dnsmasq_full_installed()' "$ROOT/package/zirgozar/files/zgz-common.sh" &&
    grep -Fq 'zgz-deps" install' "$ROOT/package/zirgozar/files/zirgozar-deps.init" &&

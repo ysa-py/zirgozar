@@ -119,7 +119,7 @@ fn run_bounded(program: &str, args: &[String], timeout_ms: u64) -> Result<RunOut
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("spawn {}: {}", program, e.kind()))?;
+        .map_err(|e| format!("spawn failed: {}", e.kind()))?;
     let mut out = child.stdout.take();
     let mut err = child.stderr.take();
     let out_reader = thread::spawn(move || {
@@ -447,13 +447,13 @@ impl BinaryCoreAdapter {
         let args: Vec<&str> = self.version_args.iter().map(String::as_str).collect();
         let outcome = match runner.run(&self.binary, &args, self.timeout_ms) {
             Ok(o) => o,
-            Err(_) => {
+            Err(error) => {
                 return CoreDetection {
                     kind: self.kind,
-                    installed: false,
+                    installed: true,
                     version: String::new(),
                     state: SupportState::Unsupported,
-                    detail: "binary could not be started".to_string(),
+                    detail: format!("binary could not be started ({error})"),
                 };
             }
         };
@@ -999,6 +999,24 @@ mod tests {
         let d = a.detect(&mut runner);
         assert_eq!(d.state, SupportState::Unsupported);
         assert!(d.detail.contains("architecture"));
+    }
+
+    #[test]
+    fn detect_reports_spawn_error_kind_for_an_executable_with_a_missing_interpreter() {
+        let rig = setup(CoreKind::SingBoxLx);
+        write_exec(
+            Path::new(&rig.adapter.binary),
+            "#!/definitely/missing/zirgozar-test-interpreter\\nexit 0\\n",
+        );
+        let mut runner = SystemRunner;
+        let detection = rig.adapter.detect(&mut runner);
+        assert_eq!(detection.state, SupportState::Unsupported, "{:?}", detection);
+        assert!(detection.installed, "{:?}", detection);
+        assert!(
+            detection.detail.contains("spawn failed: NotFound"),
+            "{:?}",
+            detection
+        );
     }
 
     #[test]

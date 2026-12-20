@@ -8,8 +8,9 @@
 # service starts. This runs outside the package-manager install hook: opkg
 # cannot safely replace its currently installing dependency in postinst.
 
-START=94
-STOP=11
+# rc.common consumes these exported service-order variables while loading this file.
+export START=94
+export STOP=11
 
 ZGZ_LIB=${ZGZ_LIB:-/usr/libexec}
 . "$ZGZ_LIB/zgz-common.sh"
