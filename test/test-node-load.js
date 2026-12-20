@@ -12,7 +12,7 @@ function load(search,uci,requests) {
   if(search==='?new=file')return new Promise(()=>{});
   return Promise.resolve(name==='nodes'?{nodes:[{tag:'a'}]}:name==='origins'?{origins:{a:'manual'}}:{});
  });
- return new Function('window','uci','callNodes','callLan','callNodeOrigins','callSubNodes','callBalancingNodes','pui','return ({'+source.slice(start,end)+'}).load();')({location:{search}},uci,...calls,{loadInfo:(key,fn)=>fn(),infoRevision:()=>''});
+ return new Function('window','uci','callNodes','callLan','callNodeOrigins','callSubNodes','callBalancingNodes','pui','return ({'+source.slice(start,end)+'}).load();')({location:{search}},uci,...calls,{loadInfo:(_key,fn)=>fn(),infoRevision:()=>''});
 }
 (async()=>{
  let ready;const requests=[];
