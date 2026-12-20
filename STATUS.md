@@ -314,3 +314,11 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Rustfmt follow-up: the first exact-head CI attempt correctly stopped the Rust jobs at formatting validation before compiling/running tests. The single newly-added multi-line assertion is now formatted to the pinned Rustfmt output. No assertion, test scope or product behavior changed; Rust tests must run again before the AArch64 spawn diagnostic can be evaluated.
 
 - Rust target portability follow-up: the first diagnostic run showed the OS message text varies across libc/targets (`entity not found` versus a named kind), while the regression asserted one display string. The implementation and regression now use the stable `Debug` name of `std::io::ErrorKind` (for example `NotFound`) rather than localized/platform-specific display text. No test was removed or relaxed to accept arbitrary failures.
+
+## 2026-12-20 milestone — CI-010 migration-test order defect isolated on current matrix
+
+- Exact HEAD `7570e8263e3a2f00d017861bbaaa5b763442d9d5`; run [50592584359](https://github.com/ysa-py/zirgozar/actions/runs/50592584359) passed test, security, live-smoke, CodeQL, Go, fuzz, coverage and all three Rust targets. The 30-architecture build matrix then reported 10 failures at `Verify unified package migration`.
+- Affected jobs share one traceback: `test/test-unified-packages.py:106`, `APK omits the automatic dependency bootstrap`.
+- Root cause: the test installs an intentionally old fixture containing only the old config, then checks for the new dependency init before installing/upgrading the new `main_apk`. The package staging builder `stage_zgz` and Makefile already include the bootstrap; the IPK archive acceptance assertion also checks it.
+- Finding CI-010 is recorded before modifying the test. Planned correction: assert the init script only after the actual main APK upgrade, require executable mode, and keep the old fixture minimal.
+- Release remains **NOT_PRODUCTION_READY** until the corrected matrix and both QEMU installs pass.
