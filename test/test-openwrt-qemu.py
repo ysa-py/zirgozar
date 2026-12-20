@@ -3,6 +3,7 @@
 """Regression tests for the checksum-pinned OpenWrt System-QEMU harness."""
 from __future__ import annotations
 
+import ast
 import gzip
 from pathlib import Path
 import subprocess
@@ -104,5 +105,29 @@ with tempfile.TemporaryDirectory(prefix="zgz-qemu-test-") as directory:
     result, output, summary = invoke(corrupt_archive, "corrupt")
     check(result.returncode != 0 and not summary,
           "corrupt gzip input is rejected rather than mistaken for a benign trailer")
+
+# The second guest test boots the official kernel/rootfs and installs the
+# built package with the native apk/opkg implementation. These checks protect
+# its release-specific network, retry and live LuCI assertions from regressions.
+SMOKE_SCRIPT = ROOT / "test/openwrt-qemu-smoke.py"
+smoke_source = SMOKE_SCRIPT.read_text(encoding="utf-8")
+ast.parse(smoke_source, filename=str(SMOKE_SCRIPT))
+check("ip addr add 10.0.2.15/24 dev eth1" in smoke_source and
+      "ip route add default via 10.0.2.2 dev eth1" in smoke_source and
+      "nameserver 10.0.2.3" in smoke_source and
+      "uci -q get network.wan" not in smoke_source,
+      "the guest uses deterministic SLIRP WAN/DNS setup instead of an optional UCI WAN section")
+check("apk --timeout 20 --progress=false update" in smoke_source and
+      'for attempt in 1 2 3; do' in smoke_source and
+      'if [ "$attempt" -eq 3 ]; then exit 1; fi' in smoke_source,
+      "APK feed refresh uses bounded idle time, retries transient failures and fails closed")
+check("apk --timeout 30 --progress=false add" in smoke_source and
+      "opkg update" in smoke_source and
+      "for attempt in 1 2 3; do" in smoke_source,
+      "both native package managers exercise bounded/retried installation preparation")
+check("ubus call luci.zirgozar health '{}'" in smoke_source and
+      "luci.zirgozar" in smoke_source and
+      "/luci-static/resources/view/zirgozar/github_tunnel.js" in smoke_source,
+      "the real rpcd health method and GitHub Tunnel LuCI asset are exercised after install")
 
 print(f"openwrt-qemu: {checks} passed, 0 failed")
