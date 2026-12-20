@@ -49,7 +49,15 @@ export default [
 		languageOptions: { ecmaVersion: 'latest', sourceType: 'script', globals: { ...node } },
 		rules: {
 			'no-undef': 'warn',
-			'no-unused-vars': ['warn', { args: 'all', caughtErrors: 'all' }],
+			'no-unused-vars': [
+				'warn',
+				{
+					args: 'all',
+					argsIgnorePattern: '^_',
+					caughtErrors: 'all',
+					caughtErrorsIgnorePattern: '^_',
+				},
+			],
 			'no-unreachable': 'warn',
 			'no-dupe-keys': 'warn',
 			'no-dupe-args': 'warn',
