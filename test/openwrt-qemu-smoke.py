@@ -504,7 +504,7 @@ def main() -> int:
         if args.format == "apk":
             guest_command(child, "apk info -e dnsmasq-full", timeout=30)
         else:
-            guest_command(child, "opkg status dnsmasq-full", timeout=30)
+            guest_command(child, "opkg list-installed dnsmasq-full | grep -q '^dnsmasq-full '", timeout=30)
         log("Automatic S94 dependency bootstrap replaced stock dnsmasq with dnsmasq-full")
 
         guest_command(
