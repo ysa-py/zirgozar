@@ -51,7 +51,7 @@ function cachedState() {
 		var saved = JSON.parse(window.sessionStorage.getItem(STATE_CACHE_KEY) || 'null');
 		if (saved && saved.state && saved.state.enabled != null && Date.now() - saved.time < 86400000)
 			return Object.assign({}, saved.state, { stale: true });
-	} catch (e) {}
+	} catch (_e) {}
 	return null;
 }
 
@@ -61,7 +61,7 @@ function rememberState(st) {
 	STATE_FIELDS.forEach(function(key) {
 		if (['string', 'number', 'boolean'].indexOf(typeof st[key]) >= 0) snapshot[key] = st[key];
 	});
-	try { window.sessionStorage.setItem(STATE_CACHE_KEY, JSON.stringify({time: Date.now(), state: snapshot})); } catch (e) {}
+	try { window.sessionStorage.setItem(STATE_CACHE_KEY, JSON.stringify({time: Date.now(), state: snapshot})); } catch (_e) {}
 }
 
 function switchOn(value) {
@@ -92,16 +92,16 @@ function syncMainSwitch(st) {
 	try {
 		field = binding.option.getUIElement(binding.section);
 		value = binding.option.formvalue(binding.section);
-	} catch (e) { return; }
+	} catch (_e) { return; }
 	if (field && value != null && switchOn(value) !== saved) field.setValue(saved ? '1' : '0');
 }
 var refreshListeners = false;
 function savedUsagePeriod() {
-	try { var p = window.localStorage.getItem('zirgozar.usage.period'); return ['today', 'week', 'month'].indexOf(p) >= 0 ? p : 'today'; } catch (e) { return 'today'; }
+	try { var p = window.localStorage.getItem('zirgozar.usage.period'); return ['today', 'week', 'month'].indexOf(p) >= 0 ? p : 'today'; } catch (_e) { return 'today'; }
 }
 function chooseUsagePeriod(period) {
 	usagePeriod = period;
-	try { window.localStorage.setItem('zirgozar.usage.period', period); } catch (e) {}
+	try { window.localStorage.setItem('zirgozar.usage.period', period); } catch (_e) {}
 	renderUsage();
 }
 var usagePeriod = 'today', usageData = null, usageEnabled = true;
@@ -232,7 +232,7 @@ function countryName(cc) {
 	try {
 		var dn = new Intl.DisplayNames([ i18n.get() ], { type: 'region' });
 		return dn.of(cc) || cc;
-	} catch (e) {
+	} catch (_e) {
 		return cc;
 	}
 }
@@ -243,9 +243,9 @@ var EXIT_COUNTRY_KEY = 'zirgozar.dashboard.country.v1';
 function retainedExitCountry(cc) {
 	if (/^[A-Z]{2}$/.test(cc || '')) {
 		lastExitCountry = cc;
-		try { window.localStorage.setItem(EXIT_COUNTRY_KEY, cc); } catch (e) {}
+		try { window.localStorage.setItem(EXIT_COUNTRY_KEY, cc); } catch (_e) {}
 	} else if (!lastExitCountry) {
-		try { lastExitCountry = window.localStorage.getItem(EXIT_COUNTRY_KEY) || ''; } catch (e) {}
+		try { lastExitCountry = window.localStorage.getItem(EXIT_COUNTRY_KEY) || ''; } catch (_e) {}
 		if (!/^[A-Z]{2}$/.test(lastExitCountry)) lastExitCountry = '';
 	}
 	return lastExitCountry;
