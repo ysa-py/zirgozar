@@ -5,8 +5,8 @@
 # Check everything, build installable packages in both formats, and publish
 # them.
 #
-# Tests run on every push and every pull request. Packages are built for a
-# version tag, or by hand:
+# Tests run for pull requests targeting master, pushes to master and version
+# tags, or by hand. Feature-branch pushes use their PR or manual dispatch:
 #
 #     git tag v1.0.0 && git push origin v1.0.0
 
@@ -14,9 +14,10 @@ name: Build and release packages
 
 on:
   push:
-    branches: [ '**' ]
+    branches: [ 'master' ]
     tags: [ 'v*' ]
   pull_request:
+    branches: [ 'master' ]
   workflow_dispatch:
     inputs:
       publish_release:

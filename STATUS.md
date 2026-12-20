@@ -184,3 +184,14 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Audit evidence and root cause were committed first in `6a8be10c7554f5cca6f2f37bc5e24bf596c89f62`.
 - Planned correction: trigger release builds on pushes to `master` and `v*` tags, pull requests targeting `master`, and manual dispatch. This keeps PR validation and release/tag/manual workflows while preventing each PR-branch push from scheduling a second full package matrix.
 - A regression assertion will run in the existing `Test the CI control plane` step; no separate workflow is being introduced.
+
+---
+
+## 2026-12-20 milestone — CI-004 duplicate package-matrix trigger corrected
+
+- `.github/workflows/release.yml` now runs package builds on pushes to `master`, version tags `v*`, pull requests targeting `master`, and explicit `workflow_dispatch`.
+- Feature-branch pushes no longer independently trigger a second expensive release matrix when the pull_request event already validates that branch. Tag publication and manual release/test controls remain available.
+- Extended the existing `test/test-release-toolchain-pins.py` CI control-plane gate to parse/verify the trigger lists as well as exact Go versions; it requires exactly master for push and PR branches, retains `v*` tags and requires manual dispatch.
+- The release workflow already invokes this script in `Test the CI control plane`, so no second pipeline or new dependency was added.
+- This change prevents future duplicate feature push + PR runs; it does not cancel or alter existing queued/running runs. Those are reported separately.
+- Exact-head CI is pending; no pass is claimed until the workflow runs.
