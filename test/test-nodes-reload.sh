@@ -95,6 +95,7 @@ NODES
 printf '#!/bin/sh\n[ "$1:$2" = pick:measured ]\n' > "$PROBE"
 chmod +x "$NODES" "$PROBE"
 json_load() { :; }
+# shellcheck disable=SC2034,SC2154 # The extracted RPC method exchanges these names through the jshn-compatible global contract.
 json_get_var() { case "$2" in name) name="$rpc_action" ;; arg) arg="$rpc_arg" ;; esac; }
 json_init() { :; }
 json_add_boolean() { :; }

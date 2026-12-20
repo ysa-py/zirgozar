@@ -4,9 +4,11 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 # Part of Zirgozar - https://github.com/dreamboxone/zirgozar
 
+# shellcheck disable=SC2034 # /etc/rc.common reads init metadata while loading this service.
 START=95
 STOP=10
 USE_PROCD=1
+# shellcheck enable=SC2034
 
 ZGZ_LIB=/usr/libexec
 . "$ZGZ_LIB/zgz-common.sh"
