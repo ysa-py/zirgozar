@@ -272,3 +272,13 @@ No PR was merged or closed, no branch was deleted, no force-push was used, and `
 - Exact-head CI is pending; no QEMU install PASS is claimed until both guest acceptance scripts finish and upload their complete evidence.
 
 - Follow-up marker hardening: Expect matches numeric clock/network/smoke markers that are generated at runtime with `printf`; those values no longer appear literally in the echoed command text. This prevents a false positive where a terminal echo could satisfy the marker before the shell command actually ran.
+
+## 2026-12-20 milestone — QEMU-002 and IPK-001 reproduced from exact-head acceptance artifacts
+
+- Exact HEAD `cee474403686a6f272826cc88c5171ea8d0e4416`; run [50588246866](https://github.com/ysa-py/zirgozar/actions/runs/50588246866), x86_64 job [156099084286](https://github.com/ysa-py/zirgozar/actions/runs/50588246866/job/156099084286).
+- Test, security and live-smoke jobs succeeded; 29 of 30 architecture builds succeeded. The only build failure was x86_64 system-QEMU acceptance.
+- QEMU 25.12.6 artifact 17350289033 proves the boot, network, download, APK baseline install and rpcd health all pass; signed reinstall fails only because `install -m` is absent from the BusyBox guest (exit 127).
+- QEMU 24.10.8 artifact 17351336301 proves boot, network, IPK download and official feed refresh pass; opkg then fails while resolving the direct `dnsmasq-full` dependency against the image's already-installed `dnsmasq` due overlapping package-owned files.
+- The existing `install_dnsmasq_full` helper already implements safe opkg replacement with download-before-remove, rollback, and user configuration preservation. The package transaction order currently prevents that helper from being reached.
+- Audit findings QEMU-002 and IPK-001 are now recorded. No installation fix is claimed until both guest acceptance tests pass on a new exact HEAD.
+- Release remains **NOT_PRODUCTION_READY**.
