@@ -240,7 +240,7 @@ function dohHost(url) {
 	url=String(url || '').trim();
 	if (!url) throw new Error(_('A DoH endpoint is required.'));
 	var parsed;
-	try { parsed=new URL(url); } catch(e) { throw new Error(_('Invalid HTTPS endpoint.')); }
+	try { parsed=new URL(url); } catch(_e) { throw new Error(_('Invalid HTTPS endpoint.')); }
 	if (parsed.protocol != 'https:' || parsed.username || parsed.password || parsed.hash || /[\s,]/.test(url)) throw new Error(_('Invalid HTTPS endpoint.'));
 	return parsed.hostname.replace(/^\[|\]$/g,'');
 }
@@ -269,7 +269,7 @@ function dnsBootstrapControls(endpoint, bootstrap, storedParts, toURL, onHost, o
 		if(onHost)onHost(sid,host);
 		if(dohLiteral(host)){if(onLiteral)setIP(sid,host);return Promise.resolve(host);}
 		var ip=value(bootstrap,sid),old=storedParts(sid);
-		if(!baselines[sid]){var oldHost='';try{oldHost=dohHost(old.url);}catch(e){}baselines[sid]={host:oldHost,ip:old.bootstrap};}
+		if(!baselines[sid]){var oldHost='';try{oldHost=dohHost(old.url);}catch(_e){}baselines[sid]={host:oldHost,ip:old.bootstrap};}
 		var baseline=baselines[sid];
 		if(host!==baseline.host && ip && ip===baseline.ip){setIP(sid,'');ip='';}
 		baseline.host=host;
@@ -288,8 +288,8 @@ function dnsBootstrapControls(endpoint, bootstrap, storedParts, toURL, onHost, o
 		.finally(function(){if(pending[sid]===request){delete pending[sid];if(buttons[sid])buttons[sid].disabled=!!(bootstrap.readonly || (bootstrap.map && bootstrap.map.readonly));}});
 		return request.promise;
 	}
-	bootstrap.onchange=function(ev,sid){if(!setting && baselines[sid])baselines[sid].ip=undefined;var field=endpoint.getUIElement(sid);if(field)field.triggerValidation();};
-	endpoint.onchange=function(ev,sid){return resolve(sid,false).catch(function(){});};
+	bootstrap.onchange=function(_ev,sid){if(!setting && baselines[sid])baselines[sid].ip=undefined;var field=endpoint.getUIElement(sid);if(field)field.triggerValidation();};
+	endpoint.onchange=function(_ev,sid){return resolve(sid,false).catch(function(){});};
 	[endpoint,bootstrap].forEach(function(option){var parse=option.parse;if(typeof parse==='function')option.parse=function(sid){var self=this,args=arguments;if(!self.isActive(sid))return parse.apply(self,args);return resolve(sid,false).then(function(){return parse.apply(self,args);});};});
 	var render=bootstrap.renderWidget;
 	if(typeof render==='function')bootstrap.renderWidget=function(sid){
@@ -327,9 +327,9 @@ function remoteDohFields(s) {
 		uci.set('zirgozar',sid,'remote_dns_doh',combined);
 		if(choices.indexOf(combined)<0){var saved=history(sid).slice();if(saved.indexOf(combined)<0)uci.set('zirgozar',sid,'remote_dns_doh_custom',saved.concat([combined]));}
 	};
-	bootstrap.validate=function(sid,v){return !v || dohLiteral(String(v).trim())?true:_('Enter one literal bootstrap IP.');};bootstrap.write=function(){};bootstrap.remove=function(){};
+	bootstrap.validate=function(_sid,v){return !v || dohLiteral(String(v).trim())?true:_('Enter one literal bootstrap IP.');};bootstrap.write=function(){};bootstrap.remove=function(){};
 	var controller=dnsBootstrapControls(endpoint,bootstrap,function(sid){return dohParts(stored(sid));});
-	provider.onchange=function(ev,sid,v){
+	provider.onchange=function(_ev,sid,v){
 		v=v==null?provider.formvalue(sid):v;
 		if(dynamic.indexOf(v)<0)return;
 		var field=endpoint.getUIElement(sid);if(field)field.setValue(v);
@@ -367,7 +367,7 @@ function remoteTlsFields(s){
 	var controller=dnsBootstrapControls(address,bootstrap,function(sid){return {url:tlsURL(host(sid)),bootstrap:ip(sid)};},tlsURL,function(sid,h){if(!dohLiteral(h) && !manualCertificate && h!==host(sid))setCertificate(sid,h);},true);
 	address.validate=function(sid,v){try{var h=dohHost(tlsURL(v)),b=this.section.formvalue(sid,'remote_dns_tls');return dohLiteral(h) || dohLiteral(b || '')?true:_('For a hostname, enter the bootstrap IP in the field below.');}catch(e){return e.message;}};
 	address.write=function(sid,v){var h=dohHost(tlsURL(v));if(dohLiteral(h)){uci.unset('zirgozar',sid,'remote_dns_tls_hostname');uci.set('zirgozar',sid,'remote_dns_tls',h);}else uci.set('zirgozar',sid,'remote_dns_tls_hostname',h);};address.remove=function(){};
-	provider.onchange=function(ev,sid,v){
+	provider.onchange=function(_ev,sid,v){
 		var preset=TLS_PRESETS.filter(function(p){return p[0]===(v==null?provider.formvalue(sid):v);})[0];if(!preset)return;
 		var field=address.getUIElement(sid);if(field)field.setValue(preset[2]);manualCertificate=false;setCertificate(sid,preset[3]);
 		var portField=port.getUIElement(sid);if(portField)portField.setValue('853');
@@ -508,7 +508,7 @@ return view.extend({
 		o.rmempty = false;
 		o.default = '0';
 		if (status.bindMainSwitch) status.bindMainSwitch(o, 'config');
-		o.onchange = function(ev, section_id, value) {
+		o.onchange = function(_ev, _section_id, value) {
 			if (status.mainSwitchChanged) status.mainSwitchChanged(value);
 		};
 
@@ -545,7 +545,7 @@ return view.extend({
 		o = s.taboption('main', form.Value, 'hysteria_hop_interval', _('Default Hysteria port hopping interval'),
 			_('Seconds or a range such as 20-40. A value set on the config takes priority.'));
 		o.placeholder = '30';
-		o.validate = function(section, value) {
+		o.validate = function(_section, value) {
 			if (!value) return true;
 			var range = /^([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?$/.exec(value);
 			return !!range && (!range[2] || Number(range[1]) <= Number(range[2])) ||
@@ -654,7 +654,7 @@ return view.extend({
 		so.placeholder = 'https://www.google.com/generate_204';
 		so.depends('enable_autoswitch', '1');
 		so.modalonly = true;
-		so.validate = function(section_id, value) {
+		so.validate = function(_section_id, value) {
 			return (!value || /^https?:\/\/\S+$/.test(value)) ? true : _('Must start with http:// or https://');
 		};
 
@@ -834,7 +834,7 @@ return view.extend({
 		so = sr.option(form.DynamicList, 'source', _('Source'),
 			_('A device’s address, a range such as 192.168.1.0/24, or geoip:private.'));
 		so.modalonly = true;
-		so.validate = function(section_id, value) {
+		so.validate = function(_section_id, value) {
 			if (!value || /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/.test(value) || /^geoip:\S+$/.test(value)) return true;
 			return _('Not valid, please re-enter: %s').format(value);
 		};
@@ -842,7 +842,7 @@ return view.extend({
 		so = sr.option(form.Value, 'port', _('Port'),
 			_('Such as 443, 80,443 or 1000-2000.'));
 		so.modalonly = true;
-		so.validate = function(section_id, value) {
+		so.validate = function(_section_id, value) {
 			if (!value || /^[0-9]+([-:][0-9]+)?(,[0-9]+([-:][0-9]+)?)*$/.test(String(value).replace(/\s/g, ''))) return true;
 			return _('Not valid, please re-enter: %s').format(value);
 		};
@@ -852,7 +852,7 @@ return view.extend({
 		so.modalonly = true;
 		so.rows = 8;
 		so.wrap = 'off';
-		so.validate = function(section_id, value) {
+		so.validate = function(_section_id, value) {
 			return eachLine(value, domainEntry);
 		};
 
@@ -861,7 +861,7 @@ return view.extend({
 		so.modalonly = true;
 		so.rows = 8;
 		so.wrap = 'off';
-		so.validate = function(section_id, value) {
+		so.validate = function(_section_id, value) {
 			return eachLine(value, ipEntry);
 		};
 
@@ -966,7 +966,7 @@ return view.extend({
 			_('Strict mode always protects 853 and 5353. Add other DNS ports here. Port 443 follows website routing and cannot be added. Other services on these ports will also use the tunnel.'));
 		o.datatype = 'port';
 		o.depends('encrypted_dns_policy', 'strict');
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			return (Array.isArray(value) ? value : [value]).some(function(p) { return Number(p) === 443; })
 				? _('Port 443 follows website routing and cannot be a protected DNS port.') : true;
 		};
@@ -999,7 +999,7 @@ return view.extend({
 		o = s.taboption('dns', form.Value, 'node_dns', _('Node address DNS'),
 			_('The resolver every node’s server name is looked up with, straight out - an IP address, since nothing can be looked up before the tunnel is up. Empty uses Direct DNS. Such as 1.1.1.1, tcp://8.8.8.8 or https://8.8.8.8/dns-query.'));
 		o.placeholder = i18n.get() === 'fa' ? '\u2067' + _('Direct DNS') + '\u2069' : _('Direct DNS');
-		o.validate = function(section_id, value) {
+		o.validate = function(_section_id, value) {
 			if (!value || /^((udp|tcp):\/\/)?(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\])(:\d+)?$/.test(value) ||
 			    /^https:\/\/(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\])(:\d+)?(\/\S*)?$/.test(value)) return true;
 			return _('An IP address, such as 1.1.1.1, tcp://8.8.8.8 or https://8.8.8.8/dns-query.');
