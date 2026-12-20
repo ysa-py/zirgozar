@@ -313,7 +313,7 @@ function sentence(s) {
 	if (rejected) return 'هسته پیکربندی را رد کرد: ' + coreLine(rejected[1]);
 	for (var i = 0; i < RX.length; i++) {
 		var m = RX[i][0].exec(s);
-		if (m) return RX[i][1].replace(/\{(\d+)\}/g, function(w, n) { return m[+n] != null ? m[+n] : ''; });
+		if (m) return RX[i][1].replace(/\{(\d+)\}/g, function(_w, n) { return m[+n] != null ? m[+n] : ''; });
 	}
 	return s;
 }
@@ -400,7 +400,7 @@ function coreSentence(s) {
 			' [' + m[4] + ' ← ' + (WAY[m[5]] || m[5]) + ']';
 	for (var i = 0; i < CORE_RX.length; i++) {
 		var c = CORE_RX[i][0].exec(s);
-		if (c) return CORE_RX[i][1].replace(/\{(\d+)\}/g, function(w, n) { return c[+n] != null ? c[+n] : ''; });
+		if (c) return CORE_RX[i][1].replace(/\{(\d+)\}/g, function(_w, n) { return c[+n] != null ? c[+n] : ''; });
 	}
 	return s;
 }
