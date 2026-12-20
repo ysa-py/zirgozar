@@ -506,9 +506,6 @@ if __name__ == "__main__":
     except Exception as error:
         log(f"OPENWRT QEMU INTEGRATION TEST FAILED: {error}")
         raise SystemExit(1) from error
- /etc/resolv.conf",
-            timeout=45,
-        )
         # Exercise the guest's real WAN/DNS path before attempting repository
         # access. The package feeds must be reachable from inside OpenWrt.
         guest_command(
