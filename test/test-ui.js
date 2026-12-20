@@ -198,7 +198,7 @@ function paletteTheme(panel, text, accent, onAccent) {
 	const root = themedElement(); root.parentElement = themedElement();
 	const sync = new Function('E', 'document', 'getComputedStyle', 'themeMode', 'secondTimer',
 		followSource + '; return followTheme;')(
-		(tag, attrs) => Object.assign(themedElement(), { attrs }),
+		(_tag, attrs) => Object.assign(themedElement(), { attrs }),
 		{ body: themedElement() },
 		node => Object.assign({ backgroundColor: panel, color: text, borderTopColor: text,
 			borderRadius: '12px', padding: '16px', boxShadow: 'none', fontSize: '14px', fontWeight: '500', fontFamily: 'sans-serif' },
