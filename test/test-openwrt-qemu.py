@@ -138,6 +138,10 @@ check("apk --timeout 30 add" in smoke_source and
       "both native package managers exercise bounded/retried installation preparation")
 check('child.sendline(f"( {command} ); __zgz_rc=$?; echo {marker}$__zgz_rc")' in smoke_source,
       "guest commands run in a subshell so set -e cannot kill the status-reporting shell")
+check("zirgozar-deps start" in smoke_source and
+      "opkg list-installed dnsmasq-full" in smoke_source and
+      "apk info -e dnsmasq-full" in smoke_source,
+      "the S94 runtime dependency service replaces stock dnsmasq with dnsmasq-full")
 check("ubus call luci.zirgozar health '{}'" in smoke_source and
       "luci.zirgozar" in smoke_source and
       "/luci-static/resources/view/zirgozar/github_tunnel.js" in smoke_source,
