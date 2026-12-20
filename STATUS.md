@@ -401,3 +401,8 @@ Exact failure:
 - Earlier QEMU artifacts in run 50558121283 contain only `FAIL: ... acceptance did not start / RESULT: FAIL`; no OpenWrt guest boot/install was attempted on that run.
 
 The GitHub Actions `download-artifact@v8` log also emits Node's `[DEP0005] Buffer()` deprecation warning inside that pinned upstream action. It is not emitted by Zirgozar source. It remains an upstream non-blocking warning unless a compatible SHA-pinned action release removes it.
+
+
+### APK helper TMPDIR portability follow-up
+
+The helper uses `set -u`; it now creates its private staging directory under the guaranteed CI `/tmp` instead of reading `TMPDIR` when that environment variable may be unset. The fixture explicitly runs the helper with `TMPDIR` removed, so this path is regression-tested.

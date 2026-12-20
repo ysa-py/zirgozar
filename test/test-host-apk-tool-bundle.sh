@@ -29,7 +29,7 @@ printf 'test runas library\n' > "$HOST/lib/runas.so"
 printf 'transitive dependency\n' > "$HOST/lib/libfixture.so.1"
 ln -s libfixture.so.1 "$HOST/lib/libfixture.so"
 chmod 0755 "$HOST/bin/apk" "$HOST/bin/.apk.bin" "$HOST/lib/ld-linux-x86-64.so.2"
-sh "$ROOT/build/package-host-apk-tool.sh" "$HOST" "$OUT" fixture-sdk.tar.zst deadbeef
+env -u TMPDIR sh "$ROOT/build/package-host-apk-tool.sh" "$HOST" "$OUT" fixture-sdk.tar.zst deadbeef
 test -s "$OUT/apk-tool-runtime.tar.gz"
 test -s "$OUT/apk-tool-runtime.tar.gz.sha256"
 test -s "$OUT/source.txt"

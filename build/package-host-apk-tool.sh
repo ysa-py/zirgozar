@@ -20,9 +20,7 @@ done
 [ -x "$sdk_host/bin/.apk.bin" ] || { echo "OpenWrt apk implementation is not executable" >&2; exit 1; }
 [ -x "$sdk_host/lib/ld-linux-x86-64.so.2" ] || { echo "OpenWrt host dynamic loader is not executable" >&2; exit 1; }
 mkdir -p "$output_dir"
-tmp_base=/tmp
-if [ -n "$TMPDIR" ]; then tmp_base=$TMPDIR; fi
-stage="$(mktemp -d "$tmp_base/zirgozar-apk-runtime.XXXXXX")"
+stage="$(mktemp -d "/tmp/zirgozar-apk-runtime.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 mkdir -p "$stage/bin" "$stage/lib"
 install -m 0755 "$sdk_host/bin/apk" "$stage/bin/apk"
