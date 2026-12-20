@@ -296,7 +296,7 @@ function b64text(b) {
 		var raw = atob(b), bytes = new Uint8Array(raw.length);
 		for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
 		return new TextDecoder('utf-8').decode(bytes);
-	} catch (e) {
+	} catch (_e) {
 		return '';
 	}
 }
@@ -318,7 +318,7 @@ function linkAddress(link) {
 		try {
 			var o = JSON.parse(b64text(l.replace(/^vmess:\/\//i, '').replace(/[#?].*$/, '')));
 			return o.add ? o.add + ':' + o.port : '';
-		} catch (e) {
+		} catch (_e) {
 			return '';
 		}
 	}
@@ -388,7 +388,7 @@ function addViaLinks() {
 									captchaBox.appendChild(captchaInput);
 									captchaLink = box.value;
 								}
-							} catch (error) {}
+							} catch (_error) {}
 						}
 						if (r && r.import_error) {
 							added = added || !!r.added;
@@ -924,7 +924,7 @@ return view.extend({
 		withBrowse(o, _('Supported files: .bpf, .toml, .json, .yaml, .yml, .conf, .ovpn, .txt'));
 		o.rmempty = false;
 		o.placeholder = 'vless://…';
-		o.validate = function(section, value) {
+		o.validate = function(_section, value) {
 			return nodelink.validateProfileInput(value);
 		};
 		/* An OpenVPN profile does not always carry everything it needs: the user
@@ -1107,7 +1107,7 @@ return view.extend({
 		o = s.option(form.Flag, 'show_node_info', _('Show server address and port'));
 		o.default = '0';
 		o.rmempty = false;
-		o.onchange = function(ev, section_id, value) { showAddresses(value == '1'); };
+		o.onchange = function(_ev, _section_id, value) { showAddresses(value == '1'); };
 
 		o = s.option(form.Value, 'test_url', _('URL Test Address'),
 			_('What a real request through a node asks for, when a node is measured and when the URL Test column is pressed.'));
@@ -1118,7 +1118,7 @@ return view.extend({
 		o.value('https://www.youtube.com/generate_204', 'YouTube');
 		o.default = 'http://www.gstatic.com/generate_204';
 		o.rmempty = false;
-		o.validate = function(section, value) {
+		o.validate = function(_section, value) {
 			if (value && !/^https?:\/\/\S+$/.test(value))
 				return _('Must start with http:// or https://');
 			return true;
@@ -1144,7 +1144,7 @@ return view.extend({
 				var saved = form.Value.prototype.cfgvalue.call(this, section);
 				return Number(saved) > limit ? String(limit) : saved;
 			};
-			option.validate = function(section, value) {
+			option.validate = function(_section, value) {
 				if (Number(value) < 1)
 					return _('positive integer value');
 				return Number(value) > limit

@@ -187,10 +187,10 @@ return view.extend({
 				uci.get('zirgozar', section, 'connection_check_custom_title'),
 				uci.get('zirgozar', section, 'connection_check_custom_url')).map(function(site) { return site.id; });
 		};
-		o.validate = function(section, value) { return !value || (Array.isArray(value) ? value : String(value).split(/\s+/)).length <= 4 || _('Select up to four sites.'); };
+		o.validate = function(_section, value) { return !value || (Array.isArray(value) ? value : String(value).split(/\s+/)).length <= 4 || _('Select up to four sites.'); };
 		o.write = function(section, value) { uci.set('zirgozar', section, this.option, Array.isArray(value) && value.length ? value.join(' ') : 'none'); };
 		o.remove = function(section) { this.write(section, []); };
-		o.renderWidget = function(section, index, value) {
+		o.renderWidget = function(section, _index, value) {
 			var readonly = this.readonly != null ? this.readonly : this.map.readonly;
 			var control = new ui.Select(value || [], this.transformChoices(), {
 				id: this.cbid(section), sort: this.keylist, multiple: true, widget: 'checkbox',
@@ -344,7 +344,7 @@ return view.extend({
 		if (led.supported) {
 			o = s.option(form.Value, 'led_rules', _('LED rules'));
 			o.default = 'none'; o.rmempty = false; o.retain = true; o.depends('led_enabled', '1');
-			o.renderWidget = function(section, index, value) {
+			o.renderWidget = function(section, _index, value) {
 				var readonly = this.readonly != null ? this.readonly : this.map.readonly;
 				var control = new ui.Textfield(value || 'none', { id: this.cbid(section), disabled: readonly });
 				var widget = control.render();
