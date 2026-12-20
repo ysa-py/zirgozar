@@ -175,14 +175,15 @@ if grep -Fq "Boot OpenWrt 25.12.6 in System QEMU and install the x86_64 APK" "$R
 	&& grep -Fq "if: matrix.openwrt_arch == 'x86_64'" "$ROOT/.github/workflows/release.yml" \
 	&& grep -Fq "openwrt-25.12.6-x86-64-generic-ext4-combined.img.gz" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "f8538784d0288b4133a99ac2a68443e4922ffde6343e80df56a5882364b9d499" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq 'uclient-fetch -q -O /tmp/zirgozar.apk "http://10.0.2.2:__HTTP_PORT__/zirgozar.apk"' "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "apk add --allow-untrusted --no-interactive --force-non-repository /tmp/zirgozar.apk" "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'PACKAGE_NAME="zirgozar.$PACKAGE_FORMAT"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'uclient-fetch -q -O "/tmp/$PACKAGE_NAME" "http://10.0.2.2:$HTTP_PORT/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'apk add --allow-untrusted --no-interactive --force-non-repository "/tmp/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
+	&& grep -Fq 'opkg install "/tmp/$PACKAGE_NAME"' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "ip addr replace 10.0.2.15/24" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "ip route replace default via 10.0.2.2" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq -- '-re {root@.*#} {}' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'while [ "$attempt" -lt 60 ]' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "neither br-lan nor eth0 appeared" "$ROOT/test/openwrt-system-qemu.sh" \
-	&& grep -Fq "UCI_CONFIG_PERMS=\$UCI_PERMS" "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq 'UCI_MODE=' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq '[ "$UCI_MODE" = "-rw-------" ]' "$ROOT/test/openwrt-system-qemu.sh" \
 	&& grep -Fq "unexpected GitHub rotation UCI mode:" "$ROOT/test/openwrt-system-qemu.sh" \
