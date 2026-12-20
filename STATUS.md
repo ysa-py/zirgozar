@@ -373,3 +373,11 @@ CI for this exact source revision has not completed yet.
 ## Live-list reporter failure classification — 2026-12-20
 
 The exact run `50555556926` on commit `914976c3a005e1ddd97b775cfa378648b8249ef4` failed `Test the CI control plane` in the geo test; the live-list step was then implicitly skipped by GitHub's default `success()` condition. Its reporter incorrectly expected a non-empty package-test outcome even though a different earlier test step (the CI control plane) had failed. The reporter now records any implicit live-list skip as an explicit WARN/NOT RUN. The CI audit recognizes only this exact step name as an allowed implicit skip; other unexplained skipped steps remain failures. A regression case covers the skipped-step classification.
+
+
+## CI audit syntax repair — 2026-12-20
+
+Exact failure:
+- Run [50556706956](https://github.com/ysa-py/zirgozar/actions/runs/50556706956), commit `e2bbab8f3a6e6fb35f97dbd5833a0cfe7498fd86`, failed both `Test the CI control plane` and the security Python syntax gate.
+- The child diagnostics identify `.github/scripts/ci_audit.py:227`: an obsolete fragment of the former skip-reason declaration remained appended after the program's terminal `sys.exit`, creating `SyntaxError: unmatched ')'`.
+- Removed only the unreachable malformed tail. The live-list implicit-skip condition was already correctly present inside `conditional_skip_reason`; the existing regression in `test/test-ci-audit.py` asserts it remains explained, while other unexplained skips still fail.
