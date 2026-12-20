@@ -6,8 +6,10 @@ set -e
 . "$(dirname "$0")/rig.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2034 # runtime root read by the extracted in-use parser.
 ZGZ_ETC="$work"
 ZGZ_BEST_META="$work/best.meta"
+# shellcheck disable=SC2034 # parser executable path used by extracted node functions.
 PARSE="$RIG_SRC/package/zirgozar/files/zgz-parse"
 awk '/^cmd_inuse\(\)/ { copy=1 } copy { print } /^# ---.*names of their own/ { exit }' \
  "$RIG_SRC/package/zirgozar/files/zgz-nodes" > "$work/functions.sh"
@@ -16,7 +18,8 @@ config_load() { :; }
 config_get() {
  value="${4:-}"
  case "$2:$3" in
-  first:TYPE|second:TYPE) value=node ;;
+  # shellcheck disable=SC2034 # eval shim forwards the value into the caller-named UCI variable.
+first:TYPE|second:TYPE) value=node ;;
  esac
  eval "$1=\$value"
 }
@@ -54,12 +57,17 @@ case "$(cmd_inuse)" in *'"active":false'*) ok 'disconnected nodes are not protec
 awk '/^select_tag\(\)/ { copy=1 } /^# Take the next/ { exit } copy { print }' \
  "$RIG_SRC/package/zirgozar/files/zgz-probe" > "$work/select.sh"
 . "$work/select.sh"
+# shellcheck disable=SC2034 # runtime state directory read by extracted probe functions.
 ZGZ_RUN="$work"
+# shellcheck disable=SC2034 # best-node file read by extracted probe functions.
 ZGZ_BEST="$work/best.json"
 ZGZ_CANDIDATES="$work/candidates.tsv"
+# shellcheck disable=SC2034 # alive-node file read by extracted probe functions.
 ALIVE="$work/alive.tsv"
 ZGZ_LIB="$work/lib"
+# shellcheck disable=SC2034 # fixture routing mark read by extracted tunnel functions.
 ZGZ_OUT_MARK=255
+# shellcheck disable=SC2034 # fixture OpenVPN interface read by extracted tunnel functions.
 ZGZ_OVPN_DEV=zgzovpn
 mkdir -p "$ZGZ_LIB"
 printf '#!/bin/sh\necho second\n' > "$ZGZ_LIB/zgz-nodes"
