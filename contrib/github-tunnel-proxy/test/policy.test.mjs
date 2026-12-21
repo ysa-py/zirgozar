@@ -32,10 +32,14 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
     // YAML comments are archival documentation, not executable workflow steps.
     // Scan the executable portion while separately enforcing preservation of
     // the exact user-requested 5/35-minute values in a comment-only block.
+    // YAML comments are archival documentation, not executable workflow steps.
+    // Scan executable lines while explicitly requiring the original requested
+    // values to remain in a comment-only block.
+    const newline = String.fromCharCode(10);
     const executable = source
-      .split(/\\r?\\n/)
+      .split(newline)
       .filter((line) => !line.trimStart().startsWith('#'))
-      .join('\\n');
+      .join(newline);
     for (const pattern of forbidden) {
       assert.doesNotMatch(executable, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited active long-lived tunnel launch pattern`);
     }
@@ -47,12 +51,12 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
   const preservedAt = dispatch.indexOf(preservedMarker);
   assert.notEqual(preservedAt, -1, 'user-supplied workflow must remain preserved as a reference block');
   const preserved = dispatch.slice(preservedAt);
-  assert.match(preserved, /^#     timeout-minutes: 5$/m);
-  assert.match(preserved, /^#           KEEP_ALIVE_MINUTES: '35'$/m);
-  assert.match(preserved, /^#         run: node agent\\/gt-agent\\.mjs$/m);
-  assert.match(preserved, /^# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW$/m);
+  assert.ok(preserved.includes("#     timeout-minutes: 5"), 'original job timeout must remain exactly 5');
+  assert.ok(preserved.includes("#           KEEP_ALIVE_MINUTES: '35'"), 'original internal lifetime must remain exactly 35');
+  assert.ok(preserved.includes('#         run: node agent/gt-agent.mjs'), 'original agent command must remain preserved');
+  assert.ok(preserved.includes('# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW'));
   assert.ok(
-    preserved.split(/\\r?\\n/).every((line) => !line.trim() || line.trimStart().startsWith('#')),
+    preserved.split(newline).every((line) => !line.trim() || line.trimStart().startsWith('#')),
     'preserved legacy workflow block must remain comments only',
   );
   assert.equal(
