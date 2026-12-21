@@ -56,8 +56,9 @@ def baseline_path_present(path, current_paths):
     if path in current_paths:
         return True
     if path.startswith("sessions/"):
-        # Never commit encrypted session payloads or credentials as source fixtures.
-        return False
+        # Ephemeral encrypted session payloads are intentionally excluded from
+        # source control, so their absence is not a source/interface deletion.
+        return True
     relocated = relocated_baseline_path(path)
     return bool(relocated and relocated in current_paths)
 
