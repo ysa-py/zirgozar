@@ -107,3 +107,39 @@ test('the runner regression workflow tests the contrib package and this reposito
     assert.match(action[1], /^[^@]+@[a-f0-9]{40}$/i, `unpinned GitHub Action: ${action[1]}`);
   }
 });
+
+test('a personal session-launch request cannot regress into the bounded Actions control plane', () => {
+  const workflow = fs.readFileSync(WORKFLOW, 'utf8');
+  const alignment = fs.readFileSync(path.join(ROOT, 'docs', 'github-tunnel-archive-alignment.md'), 'utf8');
+
+  // The current workflow is intentionally read-only and short-lived. These
+  // guards prevent a future YAML merge from silently turning it into a tunnel host.
+  assert.match(workflow, /^permissions:\s*\n\s+contents: read/m);
+  assert.match(workflow, /timeout-minutes: 10/);
+  for (const forbidden of [
+    /SESSION_ID:/,
+    /CLIENT_PUB:/,
+    /XRAY_VERSION:/,
+    /KEEP_ALIVE_MINUTES:/,
+    /SLOT:/,
+    /EXITS:/,
+    /GT_SLOT_[A-C]/,
+    /cloud-session:/,
+    /sparse-checkout:\s*agent\b/,
+    /node\s+agent\/gt-agent\.mjs/,
+    /timeout-minutes:\s*(?:35|335)/,
+    /contents:\s*write/,
+  ]) {
+    assert.doesNotMatch(workflow, forbidden, `unsupported tunnel-host wiring found: ${forbidden}`);
+  }
+
+  for (const action of workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)) {
+    assert.match(action[1], /^[^@]+@[a-f0-9]{40}$/i, `unpinned GitHub Action: ${action[1]}`);
+  }
+
+  assert.match(alignment, /The second proposed variant changes the runner lifetime/);
+  assert.match(alignment, /The job ends after 25 minutes, not 335/);
+  assert.match(alignment, /contrib\/github-tunnel-proxy\/agent\//);
+  assert.match(alignment, /GitHub's Additional Product Terms effective August 27, 2026/);
+  assert.match(alignment, /A future compliant runtime would need a separately authorized execution host/);
+});
