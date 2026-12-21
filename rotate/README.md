@@ -204,7 +204,11 @@ code, not conventions:
 * the same account is never selected twice in a row while more than one
   account exists. `GT_FORCED_ACCOUNT` only overrides the starting point: it
   still respects enabled, cooldown, min gap, hourly/daily caps, anti-repeat and
-  token availability. A forced pick that is not eligible exits 4 unchanged;
+  token availability. A forced pick that is not eligible exits 4 unchanged, and
+  a forced label with no token in `GT_TOKENS_JSON` still exits 5 so a missing
+  credential is never silently replaced by another account. Router verification
+  of a repository whose `GT_TOKENS_JSON` secret already existed omits the forced
+  label for this reason and lets the repository's own pool choose;
 * `minGapSeconds + deterministic jitter` is enforced between uses, caps use the
   exact timestamp at which enough old uses have rolled out of the window, and a
   failure doubles the cooldown until it reaches the six-hour cap. Success

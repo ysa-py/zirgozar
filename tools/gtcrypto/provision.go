@@ -672,14 +672,27 @@ func (p *Provisioner) dispatch(ctx context.Context, token, owner string, job *Pr
 			WorkflowRunID int64 `json:"workflow_run_id"`
 		}
 		mode := "pat"
+		appAccount := false
 		if account, err := p.Store.account(job.Label); err == nil && account != nil && account.Kind == "app" {
 			mode = "github-app"
+			appAccount = true
 		}
 		// The router verification dispatch is a real one-account run: confirm=rotate
 		// lets the managed workflow execute the preview, pick, credential check,
 		// outcome report and cursor save without any manual input or repository
 		// variable. The forced account label still follows all anti-ban rules.
-		_, failure := p.Client.api(ctx, http.MethodPost, base+"/dispatches", token, "actions", map[string]any{"ref": branch, "inputs": map[string]string{"dry_run": "false", "confirm": "rotate", "account": job.Label, "request_id": job.DispatchRequestID, "control_mode": mode}}, &result)
+		//
+		// When provisioning preserved an existing GT_TOKENS_JSON secret, this job
+		// does not know which labels that pool holds. Forcing this job's label can
+		// name a label the pool does not contain, which makes the rotator exit 5
+		// (missing_token) and fails the run before any step can verify anything.
+		// Leaving the account empty lets the repository's own pool choose the
+		// account, and every anti-ban rule still applies to that selection.
+		accountInput := job.Label
+		if !appAccount && job.SecretState == "existing_unmodified" {
+			accountInput = ""
+		}
+		_, failure := p.Client.api(ctx, http.MethodPost, base+"/dispatches", token, "actions", map[string]any{"ref": branch, "inputs": map[string]string{"dry_run": "false", "confirm": "rotate", "account": accountInput, "request_id": job.DispatchRequestID, "control_mode": mode}}, &result)
 		if failure != nil {
 			// A 4xx is a rejection, not a queued run. Clear the attempt so a
 			// retry resends. Network/5xx errors are ambiguous: first look for the
@@ -766,24 +779,43 @@ func (p *Provisioner) run(ctx context.Context, token, owner string, job *Provisi
 		if appAccount {
 			stepName = "Verify GitHub App control plane (no user token)"
 		}
-		for _, step := range item.Steps {
-			if step.Name == stepName {
-				if step.Status == "completed" && step.Conclusion == "success" {
-					return nil
+		// A PAT verification run is only verified when the pick, the credential
+		// check and the outcome report all ran. A pick that ends with exit 4
+		// (nothing eligible right now) marks the later steps skipped; accepting
+		// the green pick step alone would report a credential as verified when
+		// it was never checked.
+		required := []string{stepName}
+		if !appAccount {
+			required = append(required, "Verify the selected account credential", "Report the real credential outcome")
+		}
+		for _, name := range required {
+			var found *GitHubStep
+			for index := range item.Steps {
+				if item.Steps[index].Name == name {
+					found = &item.Steps[index]
+					break
 				}
+			}
+			if found == nil {
+				if name != stepName {
+					return &GitHubError{Code: "workflow_verification_step_skipped", Operation: "actions"}
+				}
+				if !appAccount {
+					// Compatibility with router dispatches queued before this revision:
+					// those were dry runs whose verification step was the preview.
+					for _, step := range item.Steps {
+						if step.Name == "Preview the next account (dry run, no state change)" && step.Status == "completed" && step.Conclusion == "success" {
+							return nil
+						}
+					}
+				}
+				return &GitHubError{Code: "workflow_verification_step_unconfirmed", Operation: "actions"}
+			}
+			if found.Status != "completed" || found.Conclusion != "success" {
 				return &GitHubError{Code: "workflow_verification_step_skipped", Operation: "actions"}
 			}
 		}
-		if !appAccount {
-			// Compatibility with router dispatches queued before this revision:
-			// those were dry runs whose verification step was the preview.
-			for _, step := range item.Steps {
-				if step.Name == "Preview the next account (dry run, no state change)" && step.Status == "completed" && step.Conclusion == "success" {
-					return nil
-				}
-			}
-		}
-		return &GitHubError{Code: "workflow_verification_step_unconfirmed", Operation: "actions"}
+		return nil
 	}
 	return &GitHubError{Code: "workflow_managed_job_not_found", Operation: "actions"}
 }
@@ -1044,7 +1076,7 @@ func retryDelay(attempt int, id string) int64 {
 }
 
 func retryable(code string) bool {
-	return code == "network_timeout" || code == "dns_resolution_failure" || code == "tls_or_certificate_failure" || code == "tcp_reset_possible_filtering" || code == "github_connectivity_failure" || code == "github_temporary_failure" || code == "rate_limited" || code == "workflow_not_recognized" || code == "workflow_run_pending"
+	return code == "network_timeout" || code == "dns_resolution_failure" || code == "tls_or_certificate_failure" || code == "tcp_reset_possible_filtering" || code == "github_connectivity_failure" || code == "github_temporary_failure" || code == "rate_limited" || code == "workflow_not_recognized" || code == "workflow_run_pending" || code == "workflow_verification_step_skipped"
 }
 
 func (p *Provisioner) process(job *ProvisionJob) {
@@ -1140,6 +1172,20 @@ func (p *Provisioner) process(job *ProvisionJob) {
 			} else {
 				job.State = "retry"
 				job.NextAt = time.Now().Unix() + 10
+			}
+		} else if failure.Code == "workflow_verification_step_skipped" {
+			job.Attempt++
+			if job.Attempt >= 8 {
+				job.State = "failed"
+			} else {
+				// The run finished without checking the credential (the account was
+				// in its anti-ban gap, for example). Drop the accepted-run bookkeeping
+				// so the next attempt dispatches a fresh run with a new request ID
+				// instead of reading the same skipped run again.
+				job.DispatchAt, job.DispatchAccepted, job.RunID, job.RunURL, job.RunConclusion, job.RunDeadline = 0, false, 0, "", "", 0
+				job.DispatchRequestID = jobID()
+				job.State = "retry"
+				job.NextAt = time.Now().Unix() + retryDelay(job.Attempt, job.ID)
 			}
 		} else {
 			job.Attempt++
