@@ -155,7 +155,7 @@ func TestProvisionAppRepositoryWorkflowAndRetry(t *testing.T) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			requestID, _ = body["inputs"].(map[string]any)["request_id"].(string)
-			if body["ref"] != "main" || body["inputs"].(map[string]any)["dry_run"] != "true" || body["inputs"].(map[string]any)["account"] != "alpha" || body["inputs"].(map[string]any)["control_mode"] != "github-app" || !strings.HasPrefix(requestID, "gt-") {
+			if body["ref"] != "main" || body["inputs"].(map[string]any)["dry_run"] != "false" || body["inputs"].(map[string]any)["confirm"] != "rotate" || body["inputs"].(map[string]any)["account"] != "alpha" || body["inputs"].(map[string]any)["control_mode"] != "github-app" || !strings.HasPrefix(requestID, "gt-") {
 				t.Fatalf("unsafe dispatch: %#v", body)
 			}
 			w.WriteHeader(204)
@@ -327,6 +327,38 @@ func TestWorkflowRequiresManagedJobAndVerificationStep(t *testing.T) {
 	steps[0].Conclusion = "success"
 	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
 		t.Fatalf("managed step refused: %#v", failure)
+	}
+}
+
+func TestWorkflowRequiresRealPickStepForPatVerification(t *testing.T) {
+	steps := []GitHubStep{
+		{Name: "Verify GitHub App control plane (no user token)", Status: "completed", Conclusion: "success"},
+		{Name: "Preview the next account (dry run, no state change)", Status: "completed", Conclusion: "success"},
+		{Name: "Pick the next account (round-robin, persisted cursor)", Status: "completed", Conclusion: "success"},
+	}
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/jobs") {
+			json.NewEncoder(w).Encode(map[string]any{"jobs": []GitHubJob{{Name: "rotate", Status: "completed", Conclusion: "success", Steps: steps}}})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": 99, "status": "completed", "conclusion": "success"})
+	})
+	if err := p.Store.saveAccount(&Account{Label: "pat-alpha", Kind: "pat", ID: 7, Login: "patfixture", AccessToken: "fixture-pat"}); err != nil {
+		t.Fatal(err)
+	}
+	job := &ProvisionJob{Label: "pat-alpha", RunID: 99}
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
+		t.Fatalf("real pick step refused: %#v", failure)
+	}
+	steps[2].Conclusion = "skipped"
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_verification_step_skipped" {
+		t.Fatalf("skipped pick step accepted even though the preview ran: %#v", failure)
+	}
+	// A router dispatch queued before this revision was a dry run: its preview
+	// step is still accepted when no pick step exists in the run.
+	steps = steps[:2]
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
+		t.Fatalf("legacy dry-run preview refused: %#v", failure)
 	}
 }
 

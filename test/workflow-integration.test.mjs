@@ -47,6 +47,24 @@ test('router provisioner pushes the rotator helper where the workflow executes i
   assert.match(workflow, /node rotate\/gh-account-rotator\.mjs next/);
 });
 
+test('router verification dispatch runs every rotation step without manual input', () => {
+  const provision = fs.readFileSync(path.join(ROOT, 'tools', 'gtcrypto', 'provision.go'), 'utf8');
+  assert.match(provision, /"dry_run": "false"/, 'router verification must not be a skipped dry run');
+  assert.match(provision, /"confirm": "rotate"/, 'router verification must pass the confirm guard automatically');
+  assert.match(provision, /Pick the next account \(round-robin, persisted cursor\)/, 'router verification must require the real pick step');
+  const workflow = fs.readFileSync(WORKFLOW, 'utf8');
+  assert.match(workflow, /steps\.pool\.outputs\.mode == 'github-app' \|\| steps\.pool\.outputs\.configured == 'true'/, 'the control-plane check must also run for PAT pools');
+  const previewAt = workflow.indexOf('id: preview');
+  assert.notEqual(previewAt, -1);
+  assert.match(workflow.slice(previewAt, previewAt + 400), /if: \$\{\{ steps\.pool\.outputs\.configured == 'true' \}\}/, 'the preview must run before real picks too');
+  const pickAt = workflow.indexOf('id: pick');
+  assert.notEqual(pickAt, -1);
+  assert.match(workflow.slice(pickAt, pickAt + 400), /if: \$\{\{ steps\.pool\.outputs\.configured == 'true' && inputs\.dry_run != true \}\}/, 'a confirmed dispatch must pick the account');
+  for (const step of ['Verify the selected account credential', 'Report the real credential outcome', 'Save the rotation cursor']) {
+    assert.ok(workflow.includes(step), `missing real rotation step: ${step}`);
+  }
+});
+
 test('workflow start command runs and validates the real agent entry point', () => {
   const result = spawnSync(process.execPath, [AGENT], {
     cwd: ROOT,

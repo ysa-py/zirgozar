@@ -675,7 +675,11 @@ func (p *Provisioner) dispatch(ctx context.Context, token, owner string, job *Pr
 		if account, err := p.Store.account(job.Label); err == nil && account != nil && account.Kind == "app" {
 			mode = "github-app"
 		}
-		_, failure := p.Client.api(ctx, http.MethodPost, base+"/dispatches", token, "actions", map[string]any{"ref": branch, "inputs": map[string]string{"dry_run": "true", "account": job.Label, "request_id": job.DispatchRequestID, "control_mode": mode}}, &result)
+		// The router verification dispatch is a real one-account run: confirm=rotate
+		// lets the managed workflow execute the preview, pick, credential check,
+		// outcome report and cursor save without any manual input or repository
+		// variable. The forced account label still follows all anti-ban rules.
+		_, failure := p.Client.api(ctx, http.MethodPost, base+"/dispatches", token, "actions", map[string]any{"ref": branch, "inputs": map[string]string{"dry_run": "false", "confirm": "rotate", "account": job.Label, "request_id": job.DispatchRequestID, "control_mode": mode}}, &result)
 		if failure != nil {
 			// A 4xx is a rejection, not a queued run. Clear the attempt so a
 			// retry resends. Network/5xx errors are ambiguous: first look for the
@@ -754,8 +758,12 @@ func (p *Provisioner) run(ctx context.Context, token, owner string, job *Provisi
 		if item.Status != "completed" || item.Conclusion != "success" {
 			return &GitHubError{Code: "workflow_jobs_skipped", Operation: "actions"}
 		}
-		stepName := "Preview the next account (dry run, no state change)"
+		appAccount := false
 		if account, err := p.Store.account(job.Label); err == nil && account != nil && account.Kind == "app" {
+			appAccount = true
+		}
+		stepName := "Pick the next account (round-robin, persisted cursor)"
+		if appAccount {
 			stepName = "Verify GitHub App control plane (no user token)"
 		}
 		for _, step := range item.Steps {
@@ -764,6 +772,15 @@ func (p *Provisioner) run(ctx context.Context, token, owner string, job *Provisi
 					return nil
 				}
 				return &GitHubError{Code: "workflow_verification_step_skipped", Operation: "actions"}
+			}
+		}
+		if !appAccount {
+			// Compatibility with router dispatches queued before this revision:
+			// those were dry runs whose verification step was the preview.
+			for _, step := range item.Steps {
+				if step.Name == "Preview the next account (dry run, no state change)" && step.Status == "completed" && step.Conclusion == "success" {
+					return nil
+				}
 			}
 		}
 		return &GitHubError{Code: "workflow_verification_step_unconfirmed", Operation: "actions"}
