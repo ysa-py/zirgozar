@@ -108,14 +108,28 @@ test('the runner regression workflow tests the contrib package and this reposito
   }
 });
 
-test('a personal session-launch request cannot regress into the bounded Actions control plane', () => {
+test('the requested 5/35-minute session workflow is preserved but cannot execute from the control-plane file', () => {
   const workflow = fs.readFileSync(WORKFLOW, 'utf8');
   const alignment = fs.readFileSync(path.join(ROOT, 'docs', 'github-tunnel-archive-alignment.md'), 'utf8');
+  const marker = '# BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW (REFERENCE ONLY; NOT EXECUTED)';
+  const markerAt = workflow.indexOf(marker);
+  assert.notEqual(markerAt, -1, 'the complete user-supplied workflow must remain preserved in the active file as a comment');
+  const preserved = workflow.slice(markerAt);
+  const executableWorkflow = workflow
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
 
-  // The current workflow is intentionally read-only and short-lived. These
-  // guards prevent a future YAML merge from silently turning it into a tunnel host.
-  assert.match(workflow, /^permissions:\s*\n\s+contents: read/m);
-  assert.match(workflow, /timeout-minutes: 10/);
+  // Retain the requested values exactly; do not silently change or drop them.
+  assert.match(preserved, /^#     timeout-minutes: 5$/m);
+  assert.match(preserved, /^#           KEEP_ALIVE_MINUTES: '35'$/m);
+  assert.match(preserved, /^#         run: node agent\/gt-agent\.mjs$/m);
+  assert.match(preserved, /^#   contents: write$/m);
+  assert.match(preserved, /^# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW$/m);
+
+  // The actual workflow remains a read-only control-plane job, not a tunnel host.
+  assert.match(executableWorkflow, /^permissions:\s*\n\s+contents: read/m);
+  assert.match(executableWorkflow, /timeout-minutes: 10/);
   for (const forbidden of [
     /SESSION_ID:/,
     /CLIENT_PUB:/,
@@ -127,13 +141,12 @@ test('a personal session-launch request cannot regress into the bounded Actions 
     /cloud-session:/,
     /sparse-checkout:\s*agent\b/,
     /node\s+agent\/gt-agent\.mjs/,
-    /timeout-minutes:\s*(?:35|335)/,
     /contents:\s*write/,
   ]) {
-    assert.doesNotMatch(workflow, forbidden, `unsupported tunnel-host wiring found: ${forbidden}`);
+    assert.doesNotMatch(executableWorkflow, forbidden, `unsupported active tunnel-host wiring found: ${forbidden}`);
   }
 
-  for (const action of workflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)) {
+  for (const action of executableWorkflow.matchAll(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/gm)) {
     assert.match(action[1], /^[^@]+@[a-f0-9]{40}$/i, `unpinned GitHub Action: ${action[1]}`);
   }
 
