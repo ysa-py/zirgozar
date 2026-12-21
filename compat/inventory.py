@@ -33,6 +33,36 @@ def unique(items):
     return sorted(set(items))
 
 
+BUNDLE_ROOT = "contrib/github-tunnel-proxy/"
+
+
+def relocated_baseline_path(path):
+    """
+    Older inventory entries used repository-root paths. The tunnel sources now
+    live in contrib/ so they remain reviewable without being installed as a
+    repository-root application or mistaken for an active GitHub-hosted tunnel.
+    The encrypted sessions/ payload is ephemeral runtime state, not source.
+    """
+    if path == "package.json":
+        return BUNDLE_ROOT + "package.json"
+    if path.startswith(("agent/", "rotate/")):
+        return BUNDLE_ROOT + path
+    if path.startswith("test/") and path.endswith(".test.mjs"):
+        return BUNDLE_ROOT + path
+    return None
+
+
+def baseline_path_present(path, current_paths):
+    if path in current_paths:
+        return True
+    if path.startswith("sessions/"):
+        # Ephemeral encrypted session payloads are intentionally excluded from
+        # source control, so their absence is not a source/interface deletion.
+        return True
+    relocated = relocated_baseline_path(path)
+    return bool(relocated and relocated in current_paths)
+
+
 def generate(ref=None):
     files = (git("ls-tree", "-r", "--name-only", "-z", ref) if ref else git("ls-files", "-z")).split("\0")
     files = [p for p in files if p]
@@ -47,7 +77,7 @@ def generate(ref=None):
     backend = "package/zirgozar/files/luci.zirgozar"
     clients = "package/zirgozar/files/luci.zirgozar_clients"
     config = "package/zirgozar/files/zirgozar.config"
-    rotation = "rotate/zirgozar_gt_rotate.config"
+    rotation = "contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config"
     ui = "package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar"
     menu = "package/luci-app-zirgozar/root/usr/share/luci/menu.d/luci-app-zirgozar.json"
     def uci_sections(path):
@@ -78,7 +108,7 @@ def generate(ref=None):
             "tunnel_scripts": sorted(
                 p
                 for p in files
-                if p.startswith(("agent/", "rotate/", "test/"))
+                if p.startswith("contrib/github-tunnel-proxy/")
                 and p.endswith((".sh", ".mjs"))
             ),
             "workflows": sorted(p for p in files if p.startswith(".github/workflows/") and p.endswith(".yml")),
@@ -99,13 +129,36 @@ def main():
         if not target.exists():
             raise SystemExit("compat/feature-inventory.json is missing")
         baseline = json.loads(target.read_text())
-        missing = sorted(set(baseline["files"]) - set(generated["files"]))
+        current_paths = set(generated["files"])
+        missing = sorted(
+            path for path in baseline["files"]
+            if not baseline_path_present(path, current_paths)
+        )
         for key, old in baseline["interfaces"].items():
-            if isinstance(old, list):
-                missing += [key + ":" + x for x in sorted(set(old) - set(generated["interfaces"].get(key, [])))]
+            if not isinstance(old, list):
+                continue
+            current = set(generated["interfaces"].get(key, []))
+            for item in old:
+                if item in current:
+                    continue
+                if key == "tunnel_scripts" and baseline_path_present(item, current_paths):
+                    continue
+                missing.append(key + ":" + item)
+        excluded_sessions = sorted(
+            path for path in baseline["files"]
+            if path.startswith("sessions/") and path not in current_paths
+        )
         if missing:
             raise SystemExit("compatibility loss: " + ", ".join(missing))
-        print(f"compatibility: {len(baseline['files'])} baseline files; no removed tracked files or interfaces")
+        relocated_count = sum(
+            1 for path in baseline["files"]
+            if path not in current_paths and relocated_baseline_path(path) in current_paths
+        )
+        print(
+            f"compatibility: {len(baseline['files'])} baseline files/interfaces preserved; "
+            f"{relocated_count} source paths recognized at contrib/; "
+            f"{len(excluded_sessions)} encrypted runtime session artifact(s) intentionally not committed"
+        )
     if not (args.write or args.check):
         print(json.dumps({k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in generated.items()}, indent=2))
 

@@ -168,10 +168,10 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 	&& grep -Fq 'install -m 0755 "$gt_crypto" "$i/usr/libexec/zirgozar/zgz-gt-provision"' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'install -m 0644 "$root/.github/workflows/gt-rotate-dispatch.yml" "$i/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml"' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'install -m 0644 "$rot/gh-account-rotator.mjs" "$i/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs"' "$ROOT/build/packages.inc.sh" \
-	&& grep -Fq '$(INSTALL_BIN) ./files/../../../rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq '$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-provision' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq '$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml' "$ROOT/package/zirgozar/Makefile" \
-	&& grep -Fq '$(INSTALL_DATA) ./files/../../../rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs' "$ROOT/package/zirgozar/Makefile" \
+	&& grep -Fq '$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision enable' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'postinst_step 15 /etc/init.d/zirgozar-gt-provision start' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq '/etc/init.d/zirgozar-gt-provision enable || true' "$ROOT/package/zirgozar/Makefile" \
@@ -181,7 +181,7 @@ if grep -Fq 'install -m 0755 "$rot/zirgozar-gt-provision.init" "$i/etc/init.d/zi
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/build/packages.inc.sh" \
 	&& grep -Fq 'chmod 0600 /etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile" \
 	&& grep -Fq 'install -m 0600 "$rot/zirgozar_gt_rotate.config" "$i/etc/config/zirgozar_gt_rotate"' "$ROOT/build/packages.inc.sh" \
-	&& grep -Fq '$(INSTALL_CONF) ./files/../../../rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
+	&& grep -Fq '$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate' "$ROOT/package/zirgozar/Makefile"; then
 	ok "builder and OpenWrt Makefile install identical GitHub provisioning assets"
 else
 	bad "builder and OpenWrt Makefile have different GitHub provisioning assets"

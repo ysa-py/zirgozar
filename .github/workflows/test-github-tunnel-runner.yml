@@ -3,11 +3,8 @@ name: GitHub Tunnel runner tests
 on:
   push:
     paths:
-      - 'agent/**'
-      - 'rotate/**'
-      - 'test/**'
-      - 'sessions/**'
-      - 'package.json'
+      - 'contrib/github-tunnel-proxy/**'
+      - 'test/workflow-integration.test.mjs'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
@@ -19,11 +16,8 @@ on:
       - '.github/workflows/test-github-tunnel-runner.yml'
   pull_request:
     paths:
-      - 'agent/**'
-      - 'rotate/**'
-      - 'test/**'
-      - 'sessions/**'
-      - 'package.json'
+      - 'contrib/github-tunnel-proxy/**'
+      - 'test/workflow-integration.test.mjs'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
@@ -43,7 +37,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: .
+        working-directory: contrib/github-tunnel-proxy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,3 +49,6 @@ jobs:
         run: npm run check
       - name: Unit and regression tests
         run: npm test
+      - name: Repository integration and packaging path regression
+        working-directory: .
+        run: node --test test/workflow-integration.test.mjs

@@ -49,15 +49,15 @@ define Package/zirgozar/install
 	$(INSTALL_DIR) $(1)/usr/libexec/zirgozar
 	# Multi-account GitHub Tunnel rotation: the same scripts the standalone
 	# installer copies, so the package and contrib/ cannot drift apart.
-	$(INSTALL_BIN) ./files/../../../rotate/gt-rotate-agent.sh $(1)/usr/libexec/zirgozar/gt-rotate-agent.sh
-	$(INSTALL_BIN) ./files/../../../rotate/gt-rotate-watchdog.sh $(1)/usr/libexec/zirgozar/gt-rotate-watchdog.sh
-	$(INSTALL_BIN) ./files/../../../rotate/gt-rotate-local-rr.sh $(1)/usr/libexec/zirgozar/gt-rotate-local-rr.sh
-	$(INSTALL_BIN) ./files/../../../rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
-	$(INSTALL_BIN) ./files/../../../rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-agent.sh $(1)/usr/libexec/zirgozar/gt-rotate-agent.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-watchdog.sh $(1)/usr/libexec/zirgozar/gt-rotate-watchdog.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/gt-rotate-local-rr.sh $(1)/usr/libexec/zirgozar/gt-rotate-local-rr.sh
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-rotate.init $(1)/etc/init.d/zirgozar-gt-rotate
+	$(INSTALL_BIN) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar-gt-provision.init $(1)/etc/init.d/zirgozar-gt-provision
 	$(INSTALL_DIR) $(1)/usr/share/zirgozar/github-tunnel
 	$(INSTALL_DATA) ./files/../../../.github/workflows/gt-rotate-dispatch.yml $(1)/usr/share/zirgozar/github-tunnel/gt-rotate-dispatch.yml
-	$(INSTALL_DATA) ./files/../../../rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
-	$(INSTALL_CONF) ./files/../../../rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
+	$(INSTALL_DATA) ./files/../../../contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs $(1)/usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
+	$(INSTALL_CONF) ./files/../../../contrib/github-tunnel-proxy/rotate/zirgozar_gt_rotate.config $(1)/etc/config/zirgozar_gt_rotate
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-amnezia $(1)/usr/libexec/zirgozar/zgz-amnezia
 	$(INSTALL_BIN) ./files/../../../prebuilt/$(ARCH_PACKAGES)/zgz-gt-crypto $(1)/usr/libexec/zirgozar/zgz-gt-crypto
 	# PR #21 CLI compatibility: the same hardened binary selects its legacy command shim by argv[0].

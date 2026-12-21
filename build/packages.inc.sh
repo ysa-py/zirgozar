@@ -147,10 +147,10 @@ stage_zgz() {
 		install -m 0755 "$f/$s" "$i/usr/libexec/$s"
 	done
 
-	# Multi-account GitHub Tunnel rotation. The scripts are kept in rotate/ so
+	# Multi-account GitHub Tunnel rotation. The scripts are kept in contrib/ so
 	# the standalone installer, the OpenWrt Makefile and this builder all ship
 	# the same bytes; the service is not enabled until a token is added.
-	rot="$root/rotate"
+	rot="$root/contrib/github-tunnel-proxy/rotate"
 	install -m 0755 "$rot/gt-rotate-agent.sh" "$i/usr/libexec/zirgozar/gt-rotate-agent.sh"
 	install -m 0755 "$rot/gt-rotate-watchdog.sh" "$i/usr/libexec/zirgozar/gt-rotate-watchdog.sh"
 	install -m 0755 "$rot/gt-rotate-local-rr.sh" "$i/usr/libexec/zirgozar/gt-rotate-local-rr.sh"
