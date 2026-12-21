@@ -13,6 +13,7 @@ const BUNDLE = path.join(ROOT, 'contrib', 'github-tunnel-proxy');
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'gt-rotate-dispatch.yml');
 const RUNNER_WORKFLOW = path.join(ROOT, '.github', 'workflows', 'test-github-tunnel-runner.yml');
 const MAKEFILE = path.join(ROOT, 'package', 'zirgozar', 'Makefile');
+const PACKAGE_BUILDER = path.join(ROOT, 'build', 'packages.inc.sh');
 
 test('the uploaded runner source is preserved under the isolated contrib namespace', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(BUNDLE, 'package.json'), 'utf8'));
@@ -45,6 +46,8 @@ test('the uploaded runner source is preserved under the isolated contrib namespa
 
 test('the OpenWrt package installs the preserved rotation files from contrib/', () => {
   const makefile = fs.readFileSync(MAKEFILE, 'utf8');
+  const packageBuilder = fs.readFileSync(PACKAGE_BUILDER, 'utf8');
+  assert.match(packageBuilder, /rot="\\$root\\/contrib\\/github-tunnel-proxy\\/rotate"/);
   for (const relative of [
     'gt-rotate-agent.sh',
     'gt-rotate-watchdog.sh',
