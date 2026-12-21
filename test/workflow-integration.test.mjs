@@ -30,7 +30,7 @@ test('the uploaded runner source is preserved under the isolated contrib namespa
     'rotate/gt-rotate-agent.sh',
     'rotate/gt-rotate-local-rr.sh',
     'rotate/gt-rotate-watchdog.sh',
-    'rotate/zirgozar_gt_rotate.init',
+    'rotate/zirgozar-gt-rotate.init',
     'rotate/zirgozar-gt-provision.init',
     'rotate/zirgozar_gt_rotate.config',
     'test/policy.test.mjs',
