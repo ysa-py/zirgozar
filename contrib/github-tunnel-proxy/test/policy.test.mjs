@@ -27,6 +27,7 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
   ];
   const files = directories.flatMap(workflowFiles);
   assert.ok(files.length > 0, 'expected repository CI workflows to be present');
+  const newline = String.fromCharCode(10);
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
     // YAML comments are archival documentation, not executable workflow steps.
@@ -35,7 +36,6 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
     // YAML comments are archival documentation, not executable workflow steps.
     // Scan executable lines while explicitly requiring the original requested
     // values to remain in a comment-only block.
-    const newline = String.fromCharCode(10);
     const executable = source
       .split(newline)
       .filter((line) => !line.trimStart().startsWith('#'))
