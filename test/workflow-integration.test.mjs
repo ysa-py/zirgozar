@@ -138,7 +138,7 @@ test('a personal session-launch request cannot regress into the bounded Actions 
   }
 
   assert.match(alignment, /The second proposed variant changes the runner lifetime/);
-  assert.match(alignment, /The job ends after 25 minutes, not 335/);
+  assert.match(alignment, /the job ends after 25 minutes, not 335/i);
   assert.match(alignment, /contrib\/github-tunnel-proxy\/agent\//);
   assert.match(alignment, /GitHub's Additional Product Terms effective August 27, 2026/);
   assert.match(alignment, /A future compliant runtime would need a separately authorized execution host/);
