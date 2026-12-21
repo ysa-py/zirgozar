@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'test/workflow-integration.test.mjs'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - 'contrib/github-tunnel-proxy/**'
+      - 'test/workflow-integration.test.mjs'
       - 'package/zirgozar/files/luci.zirgozar'
       - 'package/zirgozar/files/zgz-common.sh'
       - 'package/zirgozar/files/zgz-doctor'
