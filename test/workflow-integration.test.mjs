@@ -47,7 +47,7 @@ test('the uploaded runner source is preserved under the isolated contrib namespa
 test('the OpenWrt package installs the preserved rotation files from contrib/', () => {
   const makefile = fs.readFileSync(MAKEFILE, 'utf8');
   const packageBuilder = fs.readFileSync(PACKAGE_BUILDER, 'utf8');
-  assert.match(packageBuilder, /rot="\\$root\\/contrib\\/github-tunnel-proxy\\/rotate"/);
+  assert.ok(packageBuilder.includes('rot="$root/contrib/github-tunnel-proxy/rotate"'));
   for (const relative of [
     'gt-rotate-agent.sh',
     'gt-rotate-watchdog.sh',
