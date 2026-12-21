@@ -37,3 +37,31 @@ The Node package uses only Node's built-in test runner. The nested workflow chec
 A GitHub Actions result on the new commit is required before claiming that CI is green. This source bundle does not prove a full router-side GitHub Tunnel data plane: there is no verified router network client that fetches/opens a session, persists replay state, signs commands, connects Xray to the session, and routes router TCP/UDP/DNS end-to-end.
 
 No physical Google WiFi AC-1304/IPQ4019 test, ARM Cortex-A7 runtime/resource test, RF/ISP DPI test, or real Tor/Psiphon/Aether composite-route acceptance is claimed by this change.
+
+## Review of the proposed 35-minute Actions dispatch (2026-12-21)
+
+The second proposed variant changes the runner lifetime to:
+
+| Setting | Proposed value | Actual effect |
+|---|---:|---|
+| `timeout-minutes` | `5` | GitHub cancels the entire job after five minutes. |
+| `KEEP_ALIVE_MINUTES` | `35` | The agent's internal deadline is 35 minutes, but it cannot outlive the job. |
+| Effective maximum session | 5 minutes | The requested session is cut short by 30 minutes. |
+
+The earlier 25/335-minute variant has the same defect: the job ends after 25 minutes, not 335. Raising the job timeout to 35 would resolve only the arithmetic mismatch; it would not make a GitHub-hosted runner an approved host for a personal/general user-traffic tunnel.
+
+There are additional integration mismatches:
+
+- The proposed sparse checkout uses `agent`, but the preserved source is under `contrib/github-tunnel-proxy/agent/`. The current CI package and working-directory contract must be respected.
+- The agent publishes a sealed runtime session to `sessions/<session_id>.json` through the GitHub Contents API. That requires repository write permission. The existing dispatch workflow deliberately has only `contents: read`; broadening it to `contents: write` solely to host the tunnel would cross the current control-plane boundary.
+- The proposed `actions/checkout@v4` is a floating tag, while this repository's runner CI requires full 40-character action commit pins.
+- `SLOT`, `GT_SLOT_A/B/C`, and `EXITS` are runtime controls consumed by the experimental agent. Their presence does not provide a router-side network client or prove end-to-end TCP/UDP/DNS routing.
+
+GitHub's Additional Product Terms effective August 27, 2026 state that, regardless of runner type, Actions must not be used for activities that place a disproportionate burden on GitHub servers; they also limit GitHub-hosted runner activity to work related to the associated software project's production, testing, deployment, or publication. A personal user-traffic relay is not a project CI task. The Actions documentation separately sets a six-hour maximum for a GitHub-hosted job; that technical ceiling is not permission to use a runner as a tunnel host.
+
+Accordingly, the active dispatch workflow remains a bounded, read-only control-plane credential check. The proposed session inputs and long-running agent invocation are not merged into it. No workflow, source file, or existing feature is removed by this review. A future compliant runtime would need a separately authorized execution host and a complete, verified router client; it cannot be created by YAML composition alone.
+
+Official references:
+- https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features
+- https://docs.github.com/en/actions/reference/limits
+- https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
