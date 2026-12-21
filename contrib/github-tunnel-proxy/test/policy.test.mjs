@@ -29,10 +29,32 @@ test('GitHub-hosted workflow files cannot start the persistent Tunnel runner', (
   assert.ok(files.length > 0, 'expected repository CI workflows to be present');
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
+    // YAML comments are archival documentation, not executable workflow steps.
+    // Scan the executable portion while separately enforcing preservation of
+    // the exact user-requested 5/35-minute values in a comment-only block.
+    const executable = source
+      .split(/\\r?\\n/)
+      .filter((line) => !line.trimStart().startsWith('#'))
+      .join('\\n');
     for (const pattern of forbidden) {
-      assert.doesNotMatch(source, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited long-lived tunnel launch pattern`);
+      assert.doesNotMatch(executable, pattern, `${path.relative(repositoryRoot, file)} contains a prohibited active long-lived tunnel launch pattern`);
     }
   }
+
+  const dispatchPath = path.join(repositoryRoot, '.github', 'workflows', 'gt-rotate-dispatch.yml');
+  const dispatch = fs.readFileSync(dispatchPath, 'utf8');
+  const preservedMarker = '# BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW (REFERENCE ONLY; NOT EXECUTED)';
+  const preservedAt = dispatch.indexOf(preservedMarker);
+  assert.notEqual(preservedAt, -1, 'user-supplied workflow must remain preserved as a reference block');
+  const preserved = dispatch.slice(preservedAt);
+  assert.match(preserved, /^#     timeout-minutes: 5$/m);
+  assert.match(preserved, /^#           KEEP_ALIVE_MINUTES: '35'$/m);
+  assert.match(preserved, /^#         run: node agent\\/gt-agent\\.mjs$/m);
+  assert.match(preserved, /^# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW$/m);
+  assert.ok(
+    preserved.split(/\\r?\\n/).every((line) => !line.trim() || line.trimStart().startsWith('#')),
+    'preserved legacy workflow block must remain comments only',
+  );
   assert.equal(
     fs.existsSync(path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', '.github', 'workflows', 'vip-tunnel-v2.yml')),
     false,
