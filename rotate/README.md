@@ -244,10 +244,14 @@ cursor; it does not start a tunnel or carry user traffic. Repository policy
 (`docs/POLICY_RISK.md` and `rotate/README.md`) and the
 GitHub Actions terms do not allow GitHub-hosted runners to host general user
 traffic. `dry_run=true` uses `peek`: it never consumes a use and never reports a
-real success/failure outcome. Exit 4 is reported as a notice, not a failed job;
-exit 5 remains fatal. The "Verify the selected account credential" step is
-exactly that: `gh api user` plus a check that the output contained
-`credential_ok=true`.
+real success/failure outcome. The router provisioning dispatch is a real
+one-account run: it sends `dry_run=false`, `confirm=rotate` and the forced
+account label, so the preview, pick, credential check, outcome report and cursor
+save all run automatically without any repository variable or manual input. The
+forced label still follows cooldown, min gap, caps and anti-repeat. Exit 4 is
+reported as a notice, not a failed job; exit 5 remains fatal. The "Verify the
+selected account credential" step is exactly that: `gh api user` plus a check
+that the output contained `credential_ok=true`.
 
 The rotation state lives in a branch-scoped Actions cache: a run restores the
 most recent `gt-rotate-state-*` cache and saves under a key that includes both
@@ -262,8 +266,9 @@ scheduled runs as soon as the workflow file exists, so the `rotate` job is
 skipped as a whole unless the repository has opted in with the repository
 variable `GT_ROTATE_ENABLED=true` (set by `propagate-github-tunnel.sh
 --enable-rotation`). A manual dispatch may preview (`dry_run=true`) without that
-variable; a real manual run without it requires the dispatch input
-`confirm=rotate`. A repository without the opt-in produces only skipped runs:
+variable; a real run without it (including the router's automatic verification
+dispatch) passes the dispatch input `confirm=rotate`. A repository without the
+opt-in produces only skipped runs:
 nothing is checked out, no token is read and no API call is made.
 
 To install the control-plane workflow in a repository owned by each selected account:

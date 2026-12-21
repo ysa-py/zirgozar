@@ -34,6 +34,13 @@
 # dry_run=true uses `peek`: it shows what would be selected without writing the
 # state file, without consuming a use and without reporting a success/failure
 # outcome. A dry run is therefore never recorded as a real rotation.
+#
+# Router-initiated provisioning verification dispatches pass confirm=rotate
+# (with dry_run=false and the account label to check). They are real one-account
+# runs: the preview, the pick, the credential check, the outcome report and the
+# state save all execute without any manual input or repository variable. The
+# forced account label still follows the anti-ban rules (cooldown, gap, caps and
+# anti-repeat), so the router never bypasses them.
 
 # Execution guard for new repositories and new account contexts
 # ------------------------------------------------------------
@@ -65,7 +72,7 @@ on:
         required: false
         default: ''
       request_id:
-        description: 'Optional public correlation ID for a router-initiated dry run'
+        description: 'Optional public correlation ID for a router-initiated verification run'
         required: false
         default: ''
       control_mode:
@@ -173,7 +180,10 @@ jobs:
           fi
 
       - name: Verify GitHub App control plane (no user token)
-        if: ${{ steps.pool.outputs.mode == 'github-app' }}
+        # Read-only repository check with the built-in github.token. It runs for
+        # App accounts and for PAT pools so no verification run leaves this step
+        # skipped. It is skipped only when the pool step found nothing to verify.
+        if: ${{ !cancelled() && (steps.pool.outputs.mode == 'github-app' || steps.pool.outputs.configured == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -185,7 +195,10 @@ jobs:
 
       - name: Preview the next account (dry run, no state change)
         id: preview
-        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run == true }}
+        # peek only reads and never writes state, so the preview also runs before
+        # a real pick. A dry-run dispatch stops after this step; a confirmed or
+        # router-initiated run continues to the pick, credential check and save.
+        if: ${{ steps.pool.outputs.configured == 'true' }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
