@@ -77,11 +77,15 @@ test('the OpenWrt package installs the preserved rotation files from contrib/', 
 
 test('the retained dispatch workflow is a bounded control-plane check, not a tunnel host', () => {
   const workflow = fs.readFileSync(WORKFLOW, 'utf8');
-  assert.match(workflow, /^permissions:\s*\n\s+contents: read/m);
-  assert.match(workflow, /^  workflow_dispatch:/m);
-  assert.match(workflow, /^  rotate:/m);
-  assert.match(workflow, /timeout-minutes: 10/);
-  assert.match(workflow, /gh-account-rotator\.mjs/);
+  const executableWorkflow = workflow
+    .split(String.fromCharCode(10))
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join(String.fromCharCode(10));
+  assert.match(executableWorkflow, /^permissions:\s*\n\s+contents: read/m);
+  assert.match(executableWorkflow, /^  workflow_dispatch:/m);
+  assert.match(executableWorkflow, /^  rotate:/m);
+  assert.match(executableWorkflow, /timeout-minutes: 10/);
+  assert.match(executableWorkflow, /gh-account-rotator\.mjs/);
   for (const forbidden of [
     /timeout-minutes:\s*345/,
     /KEEP_ALIVE_MINUTES/,
@@ -89,8 +93,10 @@ test('the retained dispatch workflow is a bounded control-plane check, not a tun
     /node\s+agent\/gt-agent\.mjs/,
     /GT_SLOT_[A-C]/,
   ]) {
-    assert.doesNotMatch(workflow, forbidden, 'dispatch workflow must not launch persistent user-traffic infrastructure');
+    assert.doesNotMatch(executableWorkflow, forbidden, 'active dispatch workflow must not launch persistent user-traffic infrastructure');
   }
+  assert.ok(workflow.includes('#     timeout-minutes: 5'), 'the original timeout value must stay preserved in comments');
+  assert.ok(workflow.includes("#           KEEP_ALIVE_MINUTES: '35'"), 'the original 35-minute value must stay preserved in comments');
   const policy = fs.readFileSync(path.join(ROOT, 'docs', 'POLICY_RISK.md'), 'utf8');
   assert.match(policy, /BLOCKED for a GitHub-hosted persistent tunnel runtime/i);
   assert.match(policy, /Do not rotate accounts to avoid billing, usage limits, rate limits/i);
