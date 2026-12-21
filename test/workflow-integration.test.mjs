@@ -65,6 +65,15 @@ test('router verification dispatch runs every rotation step without manual input
   }
 });
 
+test('router verification never forces a label that a preserved pool secret may not hold', () => {
+  const provision = fs.readFileSync(path.join(ROOT, 'tools', 'gtcrypto', 'provision.go'), 'utf8');
+  assert.match(provision, /job\.SecretState == "existing_unmodified"/, 'preserved secret state must be detected before dispatch');
+  assert.match(provision, /accountInput = ""/, 'a preserved pool secret must not force the job label');
+  for (const step of ['Verify the selected account credential', 'Report the real credential outcome']) {
+    assert.ok(provision.includes(`"${step}"`), `PAT verification must require the completed step: ${step}`);
+  }
+});
+
 test('workflow start command runs and validates the real agent entry point', () => {
   const result = spawnSync(process.execPath, [AGENT], {
     cwd: ROOT,

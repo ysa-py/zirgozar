@@ -335,6 +335,8 @@ func TestWorkflowRequiresRealPickStepForPatVerification(t *testing.T) {
 		{Name: "Verify GitHub App control plane (no user token)", Status: "completed", Conclusion: "success"},
 		{Name: "Preview the next account (dry run, no state change)", Status: "completed", Conclusion: "success"},
 		{Name: "Pick the next account (round-robin, persisted cursor)", Status: "completed", Conclusion: "success"},
+		{Name: "Verify the selected account credential", Status: "completed", Conclusion: "success"},
+		{Name: "Report the real credential outcome", Status: "completed", Conclusion: "success"},
 	}
 	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/jobs") {
@@ -350,6 +352,18 @@ func TestWorkflowRequiresRealPickStepForPatVerification(t *testing.T) {
 	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
 		t.Fatalf("real pick step refused: %#v", failure)
 	}
+	// A green pick whose eligible=false marks the credential check and outcome
+	// report skipped: that is not a verified credential.
+	steps[3].Conclusion = "skipped"
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_verification_step_skipped" {
+		t.Fatalf("skipped credential step accepted after the pick: %#v", failure)
+	}
+	steps[3].Conclusion = "success"
+	steps[4].Conclusion = "skipped"
+	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_verification_step_skipped" {
+		t.Fatalf("skipped outcome report accepted after the credential check: %#v", failure)
+	}
+	steps[4].Conclusion = "success"
 	steps[2].Conclusion = "skipped"
 	if failure := p.run(context.Background(), "fixture", "fixture", job); failure == nil || failure.Code != "workflow_verification_step_skipped" {
 		t.Fatalf("skipped pick step accepted even though the preview ran: %#v", failure)
@@ -359,6 +373,61 @@ func TestWorkflowRequiresRealPickStepForPatVerification(t *testing.T) {
 	steps = steps[:2]
 	if failure := p.run(context.Background(), "fixture", "fixture", job); failure != nil {
 		t.Fatalf("legacy dry-run preview refused: %#v", failure)
+	}
+}
+
+func TestSkippedVerificationStepIsRetriedNotFailed(t *testing.T) {
+	if !retryable("workflow_verification_step_skipped") {
+		t.Fatal("a verification run whose credential steps were skipped must be retried automatically")
+	}
+	if retryable("workflow_jobs_skipped") || retryable("workflow_verification_step_unconfirmed") {
+		t.Fatal("a missing managed job or unconfirmed App step must stay a final failure")
+	}
+}
+
+func TestDispatchDoesNotForceMissingLabelForPreservedPoolSecret(t *testing.T) {
+	var inputs map[string]string
+	p, _ := fixtureProvisioner(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/dispatches") {
+			var body struct {
+				Inputs map[string]string `json:"inputs"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			inputs = body.Inputs
+			json.NewEncoder(w).Encode(map[string]any{"workflow_run_id": 99})
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	})
+	if err := p.Store.saveAccount(&Account{Label: "pat-alpha", Kind: "pat", ID: 7, Login: "patfixture", AccessToken: "fixture-pat"}); err != nil {
+		t.Fatal(err)
+	}
+	job, _ := p.Store.enqueue("pat-alpha", "provision", false)
+	job.Branch = "main"
+	job.SecretState = "existing_unmodified"
+	job.SecretAcknowledged = true
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", job); failure != nil {
+		t.Fatalf("dispatch with preserved secret: %#v", failure)
+	}
+	if inputs["account"] != "" {
+		t.Fatalf("preserved pool secret must not force the job label: %#v", inputs)
+	}
+	if inputs["dry_run"] != "false" || inputs["confirm"] != "rotate" || inputs["control_mode"] != "pat" {
+		t.Fatalf("real verification inputs changed: %#v", inputs)
+	}
+	fresh, _ := p.Store.enqueue("pat-fresh", "provision", false)
+	fresh.Branch = "main"
+	fresh.SecretState = "verified"
+	if err := p.Store.saveAccount(&Account{Label: "pat-fresh", Kind: "pat", ID: 8, Login: "patfresh", AccessToken: "fixture-pat-fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	if failure := p.dispatch(context.Background(), "fixture", "fixture", fresh); failure != nil {
+		t.Fatalf("dispatch with owned secret: %#v", failure)
+	}
+	if inputs["account"] != "pat-fresh" {
+		t.Fatalf("owned pool secret must force its own label: %#v", inputs)
 	}
 }
 
