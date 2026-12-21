@@ -65,3 +65,9 @@ Official references:
 - https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features
 - https://docs.github.com/en/actions/reference/limits
 - https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+
+## Preservation of the user's 5/35-minute workflow values
+
+The complete user-supplied `github-tunnel-v2` YAML has been retained at the end of `.github/workflows/gt-rotate-dispatch.yml` as a commented reference block. In particular, both original values remain unchanged and verbatim: `timeout-minutes: 5` and `KEEP_ALIVE_MINUTES: '35'`. The inputs `session_id`, `client_pub`, `xray_version`, `slot`, `exits`, the three slot-secret references, and the original agent command are preserved in that same comment block.
+
+This is preservation, not activation: comments are ignored by the Actions YAML parser. The live workflow above the block remains the existing 10-minute, `contents: read` control-plane job. The 5-minute job timeout and 35-minute internal deadline remain mutually inconsistent if activated; the job would be cancelled before the requested session deadline. The integration test explicitly verifies both that the requested lines remain in the file and that none of the commented tunnel wiring becomes executable workflow configuration.
