@@ -32,7 +32,7 @@ import json, os, socket, struct, subprocess, threading, time, http.server
 XRAY, GEN, WORK = os.environ['XRAY'], os.environ['GEN'], os.environ['WORK']
 DNSPORT = 21053
 cfg = json.load(open(GEN))
-ports = {o['tag']: o['settings']['servers'][0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
+ports = {o['tag']: (o['settings'].get('servers') or [o['settings']])[0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
 ANSWER = {'C_TOR_REVERSE_OUT': '192.0.2.10', 'C_PSIPHON_REVERSE_OUT': '192.0.2.20'}
 
 # --- a local web server for the observatory probe

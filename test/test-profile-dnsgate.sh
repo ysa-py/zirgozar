@@ -46,7 +46,7 @@ XRAY, DNSMASQ, GEN, WORK = os.environ['XRAY'], os.environ['DNSMASQ'], os.environ
 RUN = os.environ['ZGZ_RUN']; LIB = os.environ['ZGZ_LIB']; UCI = os.environ['ZGZ_TEST_UCI']
 CORE, FRONT = 21053, 21054
 cfg = json.load(open(GEN))
-ports = {o['tag']: o['settings']['servers'][0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
+ports = {o['tag']: (o['settings'].get('servers') or [o['settings']])[0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
 TOR, PSI = 'C_TOR_REVERSE_OUT', 'C_PSIPHON_REVERSE_OUT'
 ANSWER = {TOR: '192.0.2.10', PSI: '192.0.2.20'}
 

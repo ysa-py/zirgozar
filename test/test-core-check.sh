@@ -114,6 +114,32 @@ if xray_flatten_config "$ZGZ_RUN/firewall.json" &&
 else
 	bad 'freedom firewall rules were not normalized for older cores'
 fi
+# The find_xray firewall pool: a conditioned firewall rule (the kind the
+# compat flatten cannot turn back into a blackhole) may only be offered to
+# a core that actually reads firewall rules - Xray-patterniha 26.11.22+ or
+# the official 26.12.22+. Fake cores only: what is under test is the pool
+# filtering by version and flavour, not the cores themselves.
+mkdir -p "$RIG/core/fwpool"
+for spec in "pat-old 26.11.20" "pat-new 26.11.22" "off-old 26.11.9" "off-new 26.12.22"; do
+	set -- $spec
+	cat > "$RIG/core/fwpool/$1" <<EOF
+#!/bin/sh
+if [ "\$1" = version ]; then echo "Xray $2 (Xray, view source)"; exit 0; fi
+exit 0
+EOF
+	chmod +x "$RIG/core/fwpool/$1"
+done
+printf '%s\n' '{"outbounds":[{"tag":"guard","protocol":"freedom","settings":{"firewall":[{"action":"block","port":"53"}]}}]}' > "$ZGZ_RUN/guarded.json"
+cp "$RIG/core/fwpool/pat-old" "$RIG/core/fwpool/xray-patterniha"
+CHECK_CORES="$RIG/core/fwpool/xray-patterniha $RIG/core/fwpool/off-old $RIG/core/fwpool/off-new"
+check "$(find_xray "$ZGZ_RUN/guarded.json")" "$RIG/core/fwpool/off-new" 'a conditioned firewall rule is offered to the official core that reads it'
+CHECK_CORES="$RIG/core/fwpool/xray-patterniha $RIG/core/fwpool/off-old"
+if find_xray "$ZGZ_RUN/guarded.json" >/dev/null 2>&1; then bad 'a conditioned firewall rule was offered to a core that ignores it'; else ok 'a conditioned firewall rule is refused when no installed core reads it'; fi
+printf '# the newer build\n' >> "$RIG/core/fwpool/pat-new"
+cp "$RIG/core/fwpool/pat-new" "$RIG/core/fwpool/xray-patterniha"
+CHECK_CORES="$RIG/core/fwpool/off-old $RIG/core/fwpool/xray-patterniha"
+check "$(find_xray "$ZGZ_RUN/guarded.json")" "$RIG/core/fwpool/xray-patterniha" 'a conditioned firewall rule is offered to patterniha that reads it'
+CHECK_CORES="$RIG/core/rejected $RIG/core/accepted"
 valid_dial_mode 'oob.9,8;ttl4.1,10;ttl6._,12' && ok 'TTL and OOB dial modes can be combined' || bad 'valid TTL mode refused'
 if valid_dial_mode 'ttl.0,12' || valid_dial_mode 'ttl.1;ttl4.2'; then bad 'invalid TTL accepted'; else ok 'invalid TTL is rejected'; fi
 eval "$(sed -n '/^try_compatible_singbox() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zirgozar.init")"

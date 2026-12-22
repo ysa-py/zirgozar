@@ -13,7 +13,7 @@ cfg = json.load(open(gen))
 routes = {}
 for o in cfg['outbounds']:
     if o.get('protocol') == 'socks' and o['tag'].split('_W')[0] in ('C_TOR_REVERSE_OUT', 'C_PSIPHON_REVERSE_OUT'):
-        routes[o['tag'].split('_W')[0]] = o['settings']['servers'][0]['port']
+        routes[o['tag'].split('_W')[0]] = (o['settings'].get('servers') or [o['settings']])[0]['port']
 counts = {t: 0 for t in routes}
 lock = threading.Lock()
 
