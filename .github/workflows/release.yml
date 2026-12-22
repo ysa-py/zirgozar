@@ -597,7 +597,13 @@ jobs:
           run_suite() { # script minimum-checks
             local out n
             out="$RUNNER_TEMP/$(basename "$1").out"
-            RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"
+            # Name the failing suite in an annotation, not only in the log:
+            # the checks summary is what ci-summary reads, and the log tail
+            # alone does not say which suite a red step died in.
+            if ! RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"; then
+              echo "::error title=profile suite failed::$1 exited non-zero (see this step's log)"
+              return 1
+            fi
             grep -q '^  skip' "$out" && { echo "::error::$1 skipped itself"; return 1; }
             n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
             [ -n "$n" ] && [ "$n" -ge "$2" ] || { echo "::error::$1 did not report at least $2 passing checks and no failure (got '${n:-none}')"; return 1; }
