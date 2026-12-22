@@ -1,5 +1,13 @@
 # Changelog / یادداشت‌های انتشار
 
+## Post-merge hardening for PR #36 (2026-12-22)
+
+- Unify the account-label contract at 64 characters across the LuCI page, the rotator, the shell ring, the router agent, the dispatch workflow, the propagator and zgz-brain: a whole 64-character label now plans, shows and rotates instead of reading "no eligible account right now".
+- Refuse credential-shaped labels (the dispatcher's CREDENTIAL_RE shapes) everywhere a label is accepted; gt-rotate-local-rr.sh now validates zgz-brain plan answers structurally (literal top-level ok:true in any key order or whitespace) and degrades to the deterministic shell fallback on forgery.
+- Zero-echo hardening: position-based refusal messages in propagate-github-tunnel.sh and the agent, sanitized section/option names in luci.zirgozar refusals, credential-shaped lease-id rejection in the agent.
+- The shell fallback plan now reports effective_gap_seconds and cooldown_seconds like the Rust planner (six-hour cooldown cap); the LuCI brain card shows gap and cooldown advice alongside jitter.
+- New label-contract test suite (cross-surface drift lint, 64/65-character regression, brain-JSON forgery matrix, non-echo invariants) plus Rust unit and CLI tests for credential-shaped labels.
+
 ## Unified PR #22 follow-up (2026-12-18)
 
 - Integrate complete modular Rust Brain from PR #21 (`zgz-brain/`) with PR #22 shell compatibility (`analyze`, `lkg`, legacy `doctor`), LuCI view/RPC/ACL/menu and FA/RU/ZH translations.

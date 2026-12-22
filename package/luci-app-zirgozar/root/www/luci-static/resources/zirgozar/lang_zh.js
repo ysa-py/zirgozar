@@ -54,7 +54,7 @@ return baseclass.extend({ strings: {
 	"Router doctor": "路由器诊断",
 	"Save GitHub settings": "保存 GitHub 设置",
 	"Status / approval": "状态 / 批准",
-	"The label may only hold letters, digits, dots, - and _ (max 63; start with a letter or digit).": "标签只能包含字母、数字、点、- 和 _（最多 63 个；必须以字母或数字开头）。",
+	"The label may only hold letters, digits, dots, - and _ (max 64; start with a letter or digit).": "标签只能包含字母、数字、点、- 和 _（最多 64 个；必须以字母或数字开头）。",
 	"Workflow": "工作流",
 	"reconnect required": "需要重新连接",
 	"Security warning": "安全警告",

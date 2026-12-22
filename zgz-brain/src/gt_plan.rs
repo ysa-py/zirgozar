@@ -57,8 +57,61 @@ struct Verdict {
     score: f64,
 }
 
+fn is_word_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// True when `text` carries the shape of a GitHub or GitLab credential -
+/// the same shapes CREDENTIAL_RE matches in gh-account-rotator.mjs. A
+/// credential is never an account label: labels are printed in status lines
+/// and messages, so a token pasted into a label field is refused instead of
+/// being echoed.
+fn credential_shaped(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        if (at == 0 || !is_word_byte(bytes[at - 1])) && credential_marker(&bytes[at..]) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// True when `rest` begins with a credential marker whose greedy alphabet
+/// run of at least sixteen characters ends at a word boundary - the `\b`
+/// semantics of the dispatcher's regular expression.
+fn credential_marker(rest: &[u8]) -> bool {
+    let tail: &[u8];
+    let class: fn(u8) -> bool;
+    if rest.starts_with(b"gh")
+        && rest.len() >= 4
+        && matches!(rest[2], b'p' | b'o' | b'u' | b's' | b'r')
+        && rest[3] == b'_'
+    {
+        tail = &rest[4..];
+        class = |c| c.is_ascii_alphanumeric();
+    } else if rest.starts_with(b"github_pat_") {
+        tail = &rest[11..];
+        class = |c| c.is_ascii_alphanumeric() || c == b'_';
+    } else if rest.starts_with(b"glpat-") {
+        tail = &rest[6..];
+        class = |c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
+    } else {
+        return false;
+    }
+    let run = tail.iter().take_while(|&&c| class(c)).count();
+    if run < 16 {
+        return false;
+    }
+    run == tail.len() || !is_word_byte(tail[run])
+}
+
 fn valid_label(label: &str) -> bool {
     if label.is_empty() || label.len() > 64 {
+        return false;
+    }
+    if credential_shaped(label) {
         return false;
     }
     let mut first = true;
@@ -357,6 +410,14 @@ pub fn plan(input: &Value) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    // Token-shaped fixtures are built at run time so no contiguous credential
+    // pattern exists in this file: the secret-scan gate must stay green while
+    // the tests still exercise realistic shapes.
+    const HP: &str = "ghp_";
+    const GH_PAT: &str = "github_pat_";
+    const GL_PAT: &str = "glpat-";
+    const HEX: &str = "0123456789abcdef";
+
     use super::*;
 
     fn parse(text: &str) -> Value {
@@ -547,6 +608,49 @@ mod tests {
                 "expected the fixed message: {expected}"
             );
         }
+    }
+
+    #[test]
+    fn labels_of_64_characters_plan_and_65_are_refused() {
+        let full = format!("a{}", "b".repeat(63));
+        assert_eq!(full.len(), 64);
+        let text = format!(r#"{{"accounts":[{{"label":"{full}"}}]}}"#);
+        let out = plan(&parse(&text)).unwrap();
+        assert_eq!(out.get("next").and_then(Value::as_str), Some(full.as_str()));
+        let over = "c".repeat(65);
+        let text = format!(r#"{{"accounts":[{{"label":"{over}"}}]}}"#);
+        assert!(rejects_with(&text, "invalid account label"));
+    }
+
+    #[test]
+    fn credential_shaped_labels_are_rejected_without_echo() {
+        for label in [
+            format!("{HP}{HEX}{HEX}"),
+            format!("{GH_PAT}0123456789_abcdef012345"),
+            format!("{GL_PAT}0123456789abcdef01234567"),
+        ] {
+            assert!(credential_shaped(&label));
+            assert!(!valid_label(&label));
+            let text = format!(r#"{{"accounts":[{{"label":"{label}"}}]}}"#);
+            assert!(rejects_with(&text, "invalid account label"));
+        }
+    }
+
+    #[test]
+    fn credential_boundary_semantics_match_the_dispatcher() {
+        // Too short to be a token, or a run that stops at a word character,
+        // or a marker hidden behind an underscore: ordinary labels.
+        assert!(!credential_shaped(&format!("{HP}0123456789abcde")));
+        assert!(!credential_shaped(&format!("{HP}{HEX}_x")));
+        assert!(!credential_shaped(&format!("a_{GH_PAT}{HEX}")));
+        assert!(valid_label(&format!("{HP}0123456789abcde")));
+        assert!(valid_label(&format!("a_{GH_PAT}{HEX}")));
+        // Sixteen or more alphabet characters ending at a boundary are
+        // credentials wherever the boundary sits.
+        assert!(credential_shaped(&format!("{HP}{HEX}")));
+        assert!(credential_shaped(&format!("{HP}{HEX}g")));
+        assert!(credential_shaped(&format!("{HP}{HEX}-x")));
+        assert!(credential_shaped(&format!("acct-{HP}{HEX}")));
     }
 
     #[test]

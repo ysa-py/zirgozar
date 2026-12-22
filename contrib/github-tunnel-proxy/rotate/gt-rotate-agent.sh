@@ -88,11 +88,52 @@ sleep_ms() {
 	return 0
 }
 
+# cred_shaped <text> - true when the text carries a GitHub or GitLab
+# credential shape, the same shapes CREDENTIAL_RE matches in
+# gh-account-rotator.mjs. A credential is never an account label: labels are
+# printed in status lines and logs, so a token pasted into a label field is
+# refused instead of being echoed. Labels may only use [A-Za-z0-9_.-], and
+# "-" and "." are the only non-word characters in that set, so a credential
+# can only start at the beginning or right after one of them; the scan walks
+# exactly those positions. The greedy alphabet run of at least sixteen
+# characters must end at a word boundary, which is the \b semantics of the
+# dispatcher's regular expression.
+cred_shaped() {
+	_crd="${1:-}"
+	while :; do
+		_crpre=''
+		case "$_crd" in
+			gh[pousr]_?*) _crpre=a ;;
+			github_pat_?*) _crpre=b ;;
+			glpat-?*) _crpre=c ;;
+		esac
+		if [ -n "$_crpre" ]; then
+			case "$_crpre" in
+				a) _crt="${_crd#gh[pousr]_}"; _crrun="${_crt%%[!A-Za-z0-9]*}" ;;
+				b) _crt="${_crd#github_pat_}"; _crrun="${_crt%%[!A-Za-z0-9_]*}" ;;
+				c) _crt="${_crd#glpat-}"; _crrun="${_crt%%[!A-Za-z0-9_-]*}" ;;
+			esac
+			_crafter="${_crt#*"$_crrun"}"
+			if [ "${#_crrun}" -ge 16 ]; then
+				case "${_crafter}" in ''|[!A-Za-z0-9_]*) return 0 ;; esac
+			fi
+		fi
+		case "$_crd" in
+			*[-.]*) _crd="${_crd#*[-.]}" ;;
+			*) return 1 ;;
+		esac
+	done
+}
+
+# Account label contract, shared with LABEL_RE in gh-account-rotator.mjs and
+# valid_label in zgz-brain and luci.zirgozar: one to 64 characters, a letter
+# or digit first, then letters, digits, dots, - and _, never credential-shaped.
 valid_label() {
 	case "${1:-}" in
 		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
 	esac
-	[ "${#1}" -le 63 ]
+	cred_shaped "${1}" && return 1
+	[ "${#1}" -le 64 ]
 }
 
 # Lease ids are opaque, printable, single-line strings. They are never used as
@@ -104,6 +145,9 @@ valid_lease() {
 	# LuCI parses it field by field. A lease id containing a space would make
 	# that record ambiguous, so whitespace is rejected even though it prints.
 	case "$1" in *' '*) return 1 ;; esac
+	# A lease id is a claim handle, never a credential: a token-shaped id is
+	# refused here so no log line can ever echo one.
+	cred_shaped "${1}" && return 1
 	_bad="$(printf '%s' "$1" | LC_ALL=C tr -d '\040-\176')"
 	[ -z "$_bad" ]
 }
@@ -245,7 +289,9 @@ load_config() {
 	GT_SWITCH_TIMEOUT="$(num_or "${GT_SWITCH_TIMEOUT:-30}" 30 1 600)"
 
 	if ! valid_label "$GT_LABEL"; then
-		log "invalid router label '${GT_LABEL}', falling back to openwrt-router"
+		# Never place the invalid value in the message: the control label is
+		# user input and a label-shaped paste could be a credential.
+		log 'invalid router label (not echoed), falling back to openwrt-router'
 		GT_LABEL=openwrt-router
 	fi
 
@@ -801,6 +847,10 @@ post_report() {
 }
 
 queue_report() { # <lease> <outcome> <owner> <error>
+	if ! valid_lease "${1:-}"; then
+		log 'cannot queue report for an unusable lease id (not echoed)'
+		return 1
+	fi
 	if mkdir -p "$PENDING_REPORT_DIR" 2>/dev/null; then
 		chmod 700 "$PENDING_REPORT_DIR" 2>/dev/null
 	fi
@@ -839,6 +889,11 @@ flush_pending_reports() {
 			esac
 		done <"$_pf"
 		if [ -z "$_qlease" ] || [ -z "$_qoutcome" ]; then
+			rm -f "$_pf" 2>/dev/null
+			continue
+		fi
+		if ! valid_lease "$_qlease"; then
+			log 'dropped queued report with an unusable lease id (not echoed)'
 			rm -f "$_pf" 2>/dev/null
 			continue
 		fi

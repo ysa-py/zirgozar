@@ -54,7 +54,7 @@ return baseclass.extend({ strings: {
 	"Router doctor": "Диагностика роутера",
 	"Save GitHub settings": "Сохранить настройки GitHub",
 	"Status / approval": "Статус / одобрение",
-	"The label may only hold letters, digits, dots, - and _ (max 63; start with a letter or digit).": "Метка может содержать только буквы, цифры, точки, - и _ (до 63; начинаться с буквы или цифры).",
+	"The label may only hold letters, digits, dots, - and _ (max 64; start with a letter or digit).": "Метка может содержать только буквы, цифры, точки, - и _ (до 64; начинаться с буквы или цифры).",
 	"Workflow": "Рабочий процесс",
 	"reconnect required": "требуется переподключение",
 	"Security warning": "Предупреждение безопасности",

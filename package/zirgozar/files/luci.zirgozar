@@ -1812,11 +1812,63 @@ gt_normalize_bool() {
 	esac
 }
 
+# gt_cred_shaped <text> - true when the text carries a GitHub or GitLab
+# credential shape, the same shapes CREDENTIAL_RE matches in
+# gh-account-rotator.mjs. A credential is never an account label: labels are
+# printed in status lines and logs, so a token pasted into a label field is
+# refused instead of being echoed. Labels may only use [A-Za-z0-9_.-], and
+# "-" and "." are the only non-word characters in that set, so a credential
+# can only start at the beginning or right after one of them; the scan walks
+# exactly those positions. The greedy alphabet run of at least sixteen
+# characters must end at a word boundary, which is the \b semantics of the
+# dispatcher's regular expression.
+gt_cred_shaped() {
+	_crd="${1:-}"
+	while :; do
+		_crpre=''
+		case "$_crd" in
+			gh[pousr]_?*) _crpre=a ;;
+			github_pat_?*) _crpre=b ;;
+			glpat-?*) _crpre=c ;;
+		esac
+		if [ -n "$_crpre" ]; then
+			case "$_crpre" in
+				a) _crt="${_crd#gh[pousr]_}"; _crrun="${_crt%%[!A-Za-z0-9]*}" ;;
+				b) _crt="${_crd#github_pat_}"; _crrun="${_crt%%[!A-Za-z0-9_]*}" ;;
+				c) _crt="${_crd#glpat-}"; _crrun="${_crt%%[!A-Za-z0-9_-]*}" ;;
+			esac
+			_crafter="${_crt#*"$_crrun"}"
+			if [ "${#_crrun}" -ge 16 ]; then
+				case "${_crafter}" in ''|[!A-Za-z0-9_]*) return 0 ;; esac
+			fi
+		fi
+		case "$_crd" in
+			*[-.]*) _crd="${_crd#*[-.]}" ;;
+			*) return 1 ;;
+		esac
+	done
+}
+
+# Account label contract, shared with LABEL_RE in gh-account-rotator.mjs and
+# valid_label in zgz-brain and the gt-rotate shell tools: one to 64
+# characters, a letter or digit first, then letters, digits, dots, - and _,
+# never credential-shaped.
 gt_valid_label() {
 	case "${1:-}" in
 		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
 	esac
-	[ "${#1}" -le 63 ]
+	gt_cred_shaped "${1}" && return 1
+	[ "${#1}" -le 64 ]
+}
+
+# gt_name_show <name> - the printable, name-shaped form of a
+# request-supplied section or option name for use in a refusal message: at
+# most 32 characters of [A-Za-z0-9_.-], anything else becoming '?'. An
+# invalid name never reaches the message verbatim.
+gt_name_show() {
+	_gn="$(printf '%s' "${1:-}" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '?' | cut -c1-32)"
+	[ -n "$_gn" ] || _gn='?'
+	printf '%s' "$_gn"
 }
 
 gt_valid_uint() { # <value> <min> <max>; never ends in a bare && test
@@ -2226,13 +2278,17 @@ gt_check_setting() {
 	_cs="$1"
 	_co="$2"
 	_cv="$(gt_trim "$3")"
+	# Refusal messages quote the requested section/option name through the
+	# sanitized form only: the raw RPC argument never reaches the reply.
+	_cs_s="$(gt_name_show "$_cs")"
+	_co_s="$(gt_name_show "$_co")"
 	gt_single_line "$_cv" || { GT_WHY="the value must be a single line"; return 1; }
 	[ "${#_cv}" -le 4096 ] || { GT_WHY="the value is too long"; return 1; }
 	case "$_cs" in
 		rotation)
 			case "$_co" in
 				enabled|local_fallback|github_auto_provision|github_private|github_rotate)
-					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co_s must be 0 or 1"; return 1; }
 					;;
 				github_client_id)
 					case "$_cv" in ''|*[!A-Za-z0-9_.-]*) [ -z "$_cv" ] || { GT_WHY="invalid public GitHub App client ID"; return 1; } ;; esac
@@ -2278,7 +2334,7 @@ gt_check_setting() {
 					GT_NORM="$_cv"
 					;;
 				label)
-					gt_valid_label "$_cv" || { GT_WHY="label may only hold letters, digits, dots, - and _ (max 63, starting with a letter or digit)"; return 1; }
+					gt_valid_label "$_cv" || { GT_WHY="label may only hold letters, digits, dots, - and _ (max 64, starting with a letter or digit)"; return 1; }
 					GT_NORM="$_cv"
 					;;
 				lease_ttl)
@@ -2306,7 +2362,7 @@ gt_check_setting() {
 					GT_NORM="$_cv"
 					;;
 				health_cmd|switch_cmd)
-					[ "${#_cv}" -le 1024 ] || { GT_WHY="$_co is longer than 1024 characters"; return 1; }
+					[ "${#_cv}" -le 1024 ] || { GT_WHY="$_co_s is longer than 1024 characters"; return 1; }
 					GT_NORM="$_cv"
 					;;
 				local_port)
@@ -2321,11 +2377,11 @@ gt_check_setting() {
 					GT_NORM="$_cv"
 					;;
 				token_dir|session_dir|state_dir|local_rr)
-					gt_path_ok "$_cv" || { GT_WHY="$_co must be an absolute path without .. or spaces"; return 1; }
+					gt_path_ok "$_cv" || { GT_WHY="$_co_s must be an absolute path without .. or spaces"; return 1; }
 					GT_NORM="$_cv"
 					;;
 				*)
-					GT_WHY="$_co is not an editable option in the rotation section"
+					GT_WHY="$_co_s is not an editable option in the rotation section"
 					return 1
 					;;
 			esac
@@ -2333,7 +2389,7 @@ gt_check_setting() {
 		watchdog)
 			case "$_co" in
 				enabled|adaptive)
-					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co must be 0 or 1"; return 1; }
+					GT_NORM="$(gt_normalize_bool "$_cv")" || { GT_WHY="$_co_s must be 0 or 1"; return 1; }
 					;;
 				interval)
 					gt_valid_uint "$_cv" 1 3600 || { GT_WHY="interval must be a whole number of seconds between 1 and 3600"; return 1; }
@@ -2371,13 +2427,13 @@ gt_check_setting() {
 					GT_NORM="$_cv"
 					;;
 				*)
-					GT_WHY="$_co is not an editable option in the watchdog section"
+					GT_WHY="$_co_s is not an editable option in the watchdog section"
 					return 1
 					;;
 			esac
 			;;
 		*)
-			GT_WHY="$_cs is not an editable configuration section"
+			GT_WHY="$_cs_s is not an editable configuration section"
 			return 1
 			;;
 	esac
