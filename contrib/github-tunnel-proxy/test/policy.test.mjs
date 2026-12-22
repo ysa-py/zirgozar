@@ -239,25 +239,26 @@ test('GitHub Actions credential checks have a repository-wide daily resource bud
   assert.notEqual(legacyAt, -1, 'comment-only legacy reference must remain available');
   const active = dispatch.slice(0, legacyAt);
 
-  assert.match(active, /cron: '17 4 \* \* \*'/, 'scheduled credential checks must be daily, not every six hours');
+  assert.match(active, /cron: '17 4 \* \* \*'/, 'scheduled credential checks must be daily');
   assert.match(active, /actions: read/, 'preflight needs read-only access to this workflow run history');
   assert.match(active, /group: gt-rotate-dispatch-\$\{\{ github\.repository \}\}/);
-  assert.match(active, /cancel-in-progress: false/, 'a running credential check must not be duplicated in parallel');
-  assert.match(active, /timeout-minutes: 5/, 'the active credential-only job must have a short hard timeout');
+  assert.match(active, /cancel-in-progress: false/);
+  assert.match(active, /timeout-minutes: 5/);
   assert.match(active, /Enforce repository-wide Actions run budget/);
   assert.ok(active.includes('actions/workflows/gt-rotate-dispatch.yml/runs?per_page=100'));
   assert.match(active, /elapsed.*86400|86400.*elapsed/s);
-  assert.match(active, /steps\.budget\.outputs\.allowed/, 'expensive steps must be gated by the budget preflight');
+  assert.match(active, /steps\.budget\.outputs\.allowed/);
 
   const rotator = fs.readFileSync(
     path.join(repositoryRoot, 'contrib', 'github-tunnel-proxy', 'rotate', 'gh-account-rotator.mjs'),
     'utf8',
   );
-  assert.match(rotator, /GLOBAL_MAX_RUNS_PER_DAY = 1/);
-  assert.match(rotator, /state\.globalRuns\.push\(now\)/);
-  assert.match(rotator, /repository_daily_cap/);
-  assert.match(rotator, /state\.globalRuns = normalizeGlobalRuns\(state\.globalRuns, now\)/);
-  assert.match(rotator, /Reset account-selection state only/i);
+  assert.match(rotator, /strict round-robin/);
+  assert.match(rotator, /minGapSeconds: 86_400/);
+  assert.match(rotator, /maxPerHour: 1/);
+  assert.match(rotator, /maxPerDay: 1/);
+  assert.match(rotator, /never the same account twice in a row/i);
+  assert.doesNotMatch(rotator, /GLOBAL_MAX_RUNS_PER_DAY/, 'account rotation must not own the Actions budget');
 
   const policy = fs.readFileSync(path.join(repositoryRoot, 'docs', 'POLICY_RISK.md'), 'utf8');
   assert.match(policy, /one workflow run per rolling 24-hour window/i);
