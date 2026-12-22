@@ -129,7 +129,7 @@ A genuinely automatic first deployment still requires explicit owner consent to 
 The managed credential-check workflow now has explicit resource limits. These are CI controls only; they do not enable or authorize a user-traffic tunnel.
 
 - The scheduled workflow runs once per day, not every six hours.
-- A read-only preflight queries this repository's workflow-run history before checkout or Node setup. It permits at most one run of this exact workflow per rolling 24-hour window; if any prior run was created in that window, later steps are skipped. The preflight fails closed if the API request or timestamp parsing fails.
+- A read-only preflight queries this repository's workflow-run history before checkout or Node setup. It permits at most one workflow run per rolling 24-hour window for this repository; account count does not change this global 24-hour limit. If any prior run was created in that window, later steps are skipped. The preflight fails closed if the API request or timestamp parsing fails.
 - The active job has a five-minute hard timeout.
 - A repository-scoped concurrency group prevents parallel executions; an active run is not cancelled to make room for a duplicate.
 - Multi-account rotation remains strict round-robin credential selection: one authorized account per eligible run, with no consecutive repeat while multiple enabled accounts exist. Default per-account controls are conservative (one selection per rolling day, a 24-hour minimum gap, a one-per-hour cap, jitter, and exponential cooldown after failures). These per-account controls do not multiply Actions compute or create a quota pool.
