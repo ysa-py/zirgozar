@@ -1393,7 +1393,12 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 			run_job "Installing dependencies" /bin/sh -c '
 				rm -f "$1/deps.json" "$1/deps-result"
 				"$2" install
+				_rc=$?
 				rm -f "$1/deps.json"
+				if [ ! -s "$1/deps-result" ]; then
+					printf "error %s\n" "The package operation failed. See the installation log for the original error." > "$1/deps-result"
+				fi
+				exit "$_rc"
 			' sh "$ZGZ_RUN" "$DEPS" || return
 			;;
 		stats_reset)
@@ -1508,6 +1513,54 @@ GT_CONFIG=zirgozar_gt_rotate
 GT_CONFIG_FILE="/etc/config/$GT_CONFIG"
 GT_CRYPTO="${GT_CRYPTO:-$GT_ROTATE_DIR/zgz-gt-crypto}"
 GT_PROVISION_INIT=/etc/init.d/zirgozar-gt-provision
+# Optional local Rust planner (zgz-brain). Rotation never depends on it: the
+# shell ring produces the same decision through its fallback plan when the
+# binary is absent, so an older install keeps working unchanged.
+GT_BRAIN="$GT_ROTATE_DIR/zgz-brain"
+# The packages the rotation scripts exec at runtime, split by severity:
+# required packages are hard prerequisites (the page reports deps_ok=false
+# while any is missing); recommended ones only degrade the signer/lock
+# paths and are reported separately as deps_missing_recommended. This is
+# the same contract as gt_required()/gt_wanted() in zgz-deps and
+# GT_REQUIRED_DEPS / GT_RECOMMENDED_DEPS in install-gt-rotate.sh, and the
+# page's install button goes through zgz-deps instead of a second
+# installer. A drift test in rotate-hardening.test.mjs keeps the copies
+# equal.
+GT_DEPS_REQUIRED="curl ca-bundle jshn"
+GT_DEPS_RECOMMENDED="flock ucode ucode-mod-digest"
+
+gt_pkg_manager() {
+	if command -v apk >/dev/null 2>&1 && [ -d /lib/apk ]; then
+		echo apk
+	elif command -v opkg >/dev/null 2>&1; then
+		echo opkg
+	else
+		echo none
+	fi
+	return 0
+}
+
+gt_pkg_installed() {
+	case "$(gt_pkg_manager)" in
+		apk) apk info -e "$1" 2>/dev/null | grep -q . ;;
+		opkg) opkg list-installed "$1" 2>/dev/null | grep -q . ;;
+		*) return 1 ;;
+	esac
+	return $?
+}
+
+# gt_deps_missing <packages...> - space separated subset not installed
+# (empty when all are present). With no package manager every package
+# counts as missing, which is the honest answer for the page's install
+# button.
+gt_deps_missing() {
+	_gm=""
+	for _gp in "$@"; do
+		gt_pkg_installed "$_gp" || _gm="$_gm $_gp"
+	done
+	printf '%s' "${_gm# }"
+	return 0
+}
 
 # uci commit can replace a config file using its default 0644 mode. Keep the
 # GitHub rotation settings private after every write because they may contain
@@ -1558,13 +1611,13 @@ gt_github() {
 	[ -n "$_gt_rotate" ] || _gt_rotate="$(gt_opt rotation provision_enable_rotation 0)"
 	env GT_PROVISION_ROOT="$(gt_opt rotation provision_state_dir /etc/zirgozar/gt-provision)" \
 		GT_TOKEN_DIR="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)" \
-		GT_PROVISION_SOURCE="\${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
+		GT_PROVISION_SOURCE="${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
 		GT_GITHUB_CLIENT_ID="$_gt_client_id" \
 		GT_PROVISION_AUTO="$_gt_auto" \
 		GT_PROVISION_REPO="$_gt_repo" \
 		GT_PROVISION_BRANCH="$_gt_branch" \
 		GT_PROVISION_VISIBILITY="$_gt_visibility" \
-		GT_PROVISION_PRIVATE="\${_gt_private:-1}" \
+		GT_PROVISION_PRIVATE="${_gt_private:-1}" \
 		GT_PROVISION_ROTATE="$_gt_rotate" \
 		GT_PATHS_JSON="$(gt_opt rotation github_paths_json '')" \
 		GT_GITHUB_PROXY="$(gt_opt rotation github_proxy '')" \
@@ -1847,6 +1900,25 @@ method_gtrotate() {
 	# without hand-editing accounts.list, and the fallback and the page agree.
 	_lease="$(gt_capture 5 sh "$GT_AGENT" status)" || _lease=""
 	_rr="$(gt_capture 5 env GT_TOKEN_DIR="$_tok" GT_ACCOUNTS_FILE="$_session_dir/accounts.list" GT_STATE_FILE="$_session_dir/rotation.state" sh "$GT_LOCAL_RR" status)" || _rr=""
+	# Dependency presence is a handful of local package-manager queries (no
+	# network), so the page can show it on every poll and offer the automatic
+	# installer only when something is actually missing.
+	_deps_manager="$(gt_pkg_manager)"
+	_deps_missing="$(gt_deps_missing $GT_DEPS_REQUIRED)"
+	_deps_missing_recommended="$(gt_deps_missing $GT_DEPS_RECOMMENDED)"
+	_deps_ok=0
+	[ -z "$_deps_missing" ] && _deps_ok=1
+	_deps_result="$(head -n 1 "$ZGZ_RUN/deps-result" 2>/dev/null || true)"
+	# Optional local Rust brain: ask the ring for a plan (which consults
+	# zgz-brain gt-plan when installed and falls back to the shell decision
+	# otherwise). The JSON is passed through as one string; the page parses
+	# it defensively and shows only the next label and jitter recommendation.
+	_brain_installed=0
+	[ -x "$GT_BRAIN" ] && _brain_installed=1
+	_brain_plan=""
+	if [ -x "$GT_LOCAL_RR" ]; then
+		_brain_plan="$(gt_capture 5 env GT_TOKEN_DIR="$_tok" GT_ACCOUNTS_FILE="$_session_dir/accounts.list" GT_STATE_FILE="$_session_dir/rotation.state" GT_BRAIN_BIN="$GT_BRAIN" sh "$GT_LOCAL_RR" plan)" || _brain_plan=""
+	fi
 
 	_adapt="$(cat "$_state_dir/adaptive.state" 2>/dev/null || true)"
 	_ewma="$(printf '%s' "$_adapt" | awk '{print $1 + 0}')"
@@ -1898,6 +1970,13 @@ method_gtrotate() {
 	json_add_string "wd_stale_after" "$(gt_opt watchdog stale_after 90)"
 	json_add_string "wd_fail_limit" "$(gt_opt watchdog fail_limit 2)"
 	json_add_string "wd_grace" "$(gt_opt watchdog grace 8)"
+	json_add_boolean "deps_ok" "$_deps_ok"
+	json_add_string "deps_missing" "$_deps_missing"
+	json_add_string "deps_missing_recommended" "$_deps_missing_recommended"
+	json_add_string "deps_manager" "$_deps_manager"
+	json_add_string "deps_result" "$_deps_result"
+	json_add_boolean "brain_installed" "$_brain_installed"
+	json_add_string "brain_plan" "$_brain_plan"
 
 	_lease_id="$(printf '%s\n' "$_lease" | sed -n 's/^lease=//p' | tail -1)"
 	if [ "$_lease_id" = none ] || [ -z "$_lease_id" ]; then
@@ -2417,6 +2496,25 @@ method_gtrotate_action() {
 			fi
 			gt_reply action restart running 1
 			;;
+		deps-install)
+			# Same automatic installer as the main page's dependency button,
+			# narrowed to the rotation prerequisites (zgz-deps install gt).
+			# Detached as a job: refreshing the package index on a slow or
+			# interfered uplink must not hold this rpcd call open. The page
+			# poll picks the result up through deps_missing.
+			[ -x "$DEPS" ] || { fail 'the dependency helper is not installed'; return 0; }
+			run_job "Installing GitHub Tunnel dependencies" /bin/sh -c '
+				rm -f "$1/deps.json" "$1/deps-result"
+				"$2" install gt
+				_rc=$?
+				rm -f "$1/deps.json"
+				if [ ! -s "$1/deps-result" ]; then
+					printf "error %s\n" "The package operation failed. See the installation log for the original error." > "$1/deps-result"
+				fi
+				exit "$_rc"
+			' sh "$ZGZ_RUN" "$DEPS" || return
+			gt_reply action deps-install started 1
+			;;
 		switch)
 			[ -x "$GT_AGENT" ] || { fail 'the rotation agent is not installed'; return 0; }
 			[ "$(gt_running gt-rotate-agent.sh)" = 1 ] || { fail 'the rotation agent is not running'; return 0; }
@@ -2519,7 +2617,7 @@ method_gtrotate_action() {
 # every method still answers with installed=0 so the page and the rest of
 # Zirgozar work unchanged. The status call is read-only and bounded; probing
 # runs only against targets configured in UCI and only on an explicit action.
-BRAIN_BIN="$ZGZ_LIB/zgz-brain"
+BRAIN_BIN="$GT_BRAIN"
 BRAIN_CONFIG=/etc/config/zirgozar
 
 brain_opt() {

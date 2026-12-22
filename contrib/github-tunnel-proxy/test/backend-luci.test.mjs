@@ -693,6 +693,7 @@ test("luci backend: GitHub App RPC queues by label and reports safe status witho
     const log = join(rig.dir, "github-args.log");
     writeFileSync(helper, `#!/bin/sh
 printf '%s\n' "$*" >> "$GT_FIXTURE_LOG"
+printf 'private=%s source=%s\n' "$GT_PROVISION_PRIVATE" "$GT_PROVISION_SOURCE" >> "$GT_FIXTURE_LOG"
 case "$2" in
   status) printf '%s\n' '{"ok":true,"accounts":[],"jobs":[]}' ;;
   connect|provision|diagnose|retry|disconnect) printf '%s\n' '{"ok":true,"job":{"label":"alpha","state":"queued"}}' ;;
@@ -714,6 +715,11 @@ esac
     assert.equal(queued.json.ok, true);
     assert.equal(queued.json.job.state, "queued");
     assert.match(readFileSync(log, "utf8"), /github connect alpha/);
+    // The settings reach the helper as values, not as literal ${...} text:
+    // a stored github_private=0 and the packaged workflow source directory.
+    rig.uci("zirgozar_gt_rotate.rotation.github_private", "0");
+    assert.equal(rig.action({ action: "github-connect", label: "alpha" }).json.ok, true);
+    assert.match(readFileSync(log, "utf8"), /private=0 source=\/usr\/share\/zirgozar\/github-tunnel/);
     assert.ok(!readFileSync(log, "utf8").includes(PEER_TOKEN));
     const revoked = rig.action({ action: "github-revoke", label: "alpha" });
     assert.equal(revoked.json.ok, true);
@@ -856,5 +862,95 @@ test("luci backend: token removal reports a failed GitHub disconnect without del
     assert.match(result.json.error, /cannot safely remove/);
     assert.equal(readFileSync(token, "utf8"), PEER_TOKEN);
     assert.match(readFileSync(log, "utf8"), /github disconnect alpha/);
+  } finally { rig.cleanup(); }
+});
+
+test("luci backend: gtrotate reports rotation dependencies and the brain fields; deps-install runs the gt installer as a job", () => {
+  const rig = backendRig();
+  try {
+    const status = rig.run("gtrotate");
+    assert.equal(status.status, 0, status.stderr);
+    assert.ok(status.json, `gtrotate must print JSON: ${status.stdout} ${status.stderr}`);
+    assert.equal(typeof status.json.deps_manager, "string");
+    assert.equal(typeof status.json.deps_missing, "string");
+    assert.equal(typeof status.json.deps_ok, "boolean");
+    assert.equal(typeof status.json.deps_missing_recommended, "string");
+    assert.equal(typeof status.json.deps_result, "string", "the last dependency install result is reported");
+    assert.equal(status.json.brain_installed, false, "the rig installs no zgz-brain binary");
+    assert.equal(typeof status.json.brain_plan, "string", "the brain plan is always present as a string");
+    if (status.json.deps_manager === "none") {
+      // No package manager: every package counts as missing, split by the
+      // canonical severity contract (the required set gates deps_ok).
+      assert.equal(status.json.deps_ok, false);
+      for (const pkg of ["curl", "ca-bundle", "jshn"]) {
+        assert.ok(status.json.deps_missing.split(" ").includes(pkg), `deps_missing (required) must name ${pkg} without a package manager`);
+      }
+      for (const pkg of ["flock", "ucode", "ucode-mod-digest"]) {
+        assert.ok(status.json.deps_missing_recommended.split(" ").includes(pkg), `deps_missing_recommended must name ${pkg} without a package manager`);
+      }
+    }
+
+    // Without the helper the action fails closed with a precise reason.
+    const backend = join(rig.dir, "luci.zirgozar");
+    const missingDeps = join(rig.dir, "no-such-zgz-deps");
+    let src = readFileSync(backend, "utf8");
+    assert.ok(src.includes('DEPS="$ZGZ_LIB/zgz-deps"'), "backend DEPS wiring changed");
+    writeFileSync(backend, src.replace('DEPS="$ZGZ_LIB/zgz-deps"', `DEPS=${missingDeps}`), { mode: 0o755 });
+    const refused = rig.action({ action: "deps-install" });
+    assert.equal(refused.json && refused.json.ok, false, JSON.stringify(refused.json));
+    assert.match(refused.json.error, /dependency helper is not installed/);
+
+    // With a helper present the action starts it detached with the gt protocol.
+    const callsLog = join(rig.dir, "deps-calls.log");
+    const fakeDeps = join(rig.dir, "zgz-deps-fixture");
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\n`, { mode: 0o755 });
+    src = readFileSync(backend, "utf8").replace(`DEPS=${missingDeps}`, `DEPS=${fakeDeps}`);
+    writeFileSync(backend, src, { mode: 0o755 });
+    const started = rig.action({ action: "deps-install" });
+    assert.equal(started.json && started.json.ok, true, JSON.stringify(started.json));
+    assert.equal(started.json.action, "deps-install");
+    assert.equal(started.json.started, true);
+    const deadline = Date.now() + 10_000;
+    let calls = "";
+    while (Date.now() < deadline) {
+      calls = existsSync(callsLog) ? readFileSync(callsLog, "utf8") : "";
+      if (calls.includes("install gt")) break;
+      const until = Date.now() + 100;
+      while (Date.now() < until) { /* detached job poll */ }
+    }
+    assert.match(calls, /^install gt$/m, "the detached job must run zgz-deps install gt");
+    // The fixture installer reported nothing, so the job wrapper must leave
+    // the generic failure in deps-result for the page to show.
+    const waitResult = (ok) => {
+      const until = Date.now() + 10_000;
+      while (Date.now() < until) {
+        if (ok(rig.run("gtrotate").json.deps_result)) return;
+        const stop = Date.now() + 100; while (Date.now() < stop) { /* poll */ }
+      }
+      throw new Error("deps_result never updated");
+    };
+    waitResult((v) => typeof v === "string" && v.startsWith("error The package operation failed"));
+
+    // An installer that fails without a result is recorded the same way.
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\nexit 3\n`, { mode: 0o755 });
+    assert.equal(rig.action({ action: "deps-install" }).json.ok, true);
+    waitResult((v) => typeof v === "string" && v.startsWith("error The package operation failed"));
+
+    // An installer that reports its own result is passed through untouched.
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\nprintf 'ok\\n' > "$ZGZ_RUN/deps-result"\n`, { mode: 0o755 });
+    assert.equal(rig.action({ action: "deps-install" }).json.ok, true);
+    waitResult((v) => v === "ok");
+
+    // The brain page looks for the binary where the packages install it:
+    // $GT_ROTATE_DIR/zgz-brain, in the rig the stand-in library directory.
+    const brainAbsent = rig.run("brain");
+    assert.equal(brainAbsent.json && brainAbsent.json.installed, false);
+    const brainBin = join(rig.dir, "lib", "zirgozar", "zgz-brain");
+    writeFileSync(brainBin, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", { mode: 0o755 });
+    const brain = rig.run("brain");
+    assert.equal(brain.json && brain.json.installed, true, `brain at the packaged path must be found: ${brain.stdout}`);
+    assert.match(brain.json.status_json, /"ok":true/);
+    const gtrotateBrain = rig.run("gtrotate");
+    assert.equal(gtrotateBrain.json.brain_installed, true);
   } finally { rig.cleanup(); }
 });

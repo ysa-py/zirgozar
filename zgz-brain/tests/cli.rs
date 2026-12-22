@@ -894,12 +894,12 @@ fn doctor_json_lists_sixteen_checks_and_context_stays_anonymous() {
     ] {
         assert!(
             text.contains(&format!("\"id\":\"{id}\"")),
-            "missing doctor check {id} in {text}"
+            "missing doctor check {id}"
         );
     }
     assert!(text.contains("\"id\":\"dns_pair\",\"severity\":\"warn\""));
     // The raw ASN must never appear in output; only `asn_known` and a hash.
-    assert!(!text.contains("12345"), "raw ASN leaked: {text}");
+    assert!(!text.contains("12345"), "raw ASN leaked by doctor");
 
     let st = Command::new(bin())
         .args([
@@ -916,6 +916,136 @@ fn doctor_json_lists_sixteen_checks_and_context_stays_anonymous() {
     let stext = String::from_utf8_lossy(&st.stdout);
     assert!(stext.contains("\"asn_known\":true"));
     assert!(stext.contains("\"access\":\"mobile\""));
-    assert!(!stext.contains("12345"), "raw ASN leaked: {stext}");
+    assert!(!stext.contains("12345"), "raw ASN leaked by status");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Run `gt-plan` with `input` on standard input.
+fn gt_plan(input: &[u8]) -> std::process::Output {
+    let mut child = Command::new(bin())
+        .arg("gt-plan")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // An oversized document is refused before all of it was read, so only
+    // then may the write end in a broken pipe.
+    let sent = child.stdin.take().unwrap().write_all(input);
+    assert!(
+        sent.is_ok() || input.len() > 65_536,
+        "gt-plan closed its input early"
+    );
+    child.wait_with_output().unwrap()
+}
+
+// The assertions below never print program output: it is checked for values
+// that must not be repeated anywhere, and a test log is one of those places.
+const SECRET: &str = "unit-test-secret-must-not-leak";
+
+#[test]
+fn gt_plan_reads_the_ring_from_stdin_and_never_echoes_unknown_fields() {
+    let input = format!(
+        "{{\"cursor\":\"alpha\",\"accounts\":[{{\"label\":\"alpha\",\"token\":\"{SECRET}\"}},{{\"label\":\"bravo\",\"failure_streak\":2}}]}}"
+    );
+    let out = gt_plan(input.as_bytes());
+    assert!(out.status.success(), "a valid ring must be planned");
+    assert!(out.stderr.is_empty(), "a valid ring needs no diagnostic");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains(SECRET), "unknown field echoed to stdout");
+    for expected in [
+        "\"next\":\"bravo\"",
+        "\"planner\":\"zgz-brain-gt-plan-v1\"",
+        "\"reason\":\"ready\"",
+        // Two failures on record: the third would cost four times the base.
+        "\"cooldown_seconds\":3600",
+        "\"max_jitter_seconds\":3600",
+    ] {
+        assert!(text.contains(expected), "plan lacks {expected}");
+    }
+}
+
+#[test]
+fn gt_plan_rejections_never_repeat_the_offending_value() {
+    let bad_label = format!("{{\"accounts\":[{{\"label\":\"{SECRET} \"}}]}}");
+    let duplicate =
+        format!("{{\"accounts\":[{{\"label\":\"{SECRET}\"}},{{\"label\":\"{SECRET}\"}}]}}");
+    let bad_cursor = format!("{{\"cursor\":\"{SECRET}!\",\"accounts\":[]}}");
+    let bad_last_use = format!(
+        "{{\"accounts\":[{{\"label\":\"{SECRET}\",\"last_used_ago_seconds\":\"{SECRET}\"}}]}}"
+    );
+    let malformed = format!("{{\"{SECRET}\":{SECRET}}}");
+    let oversized = format!(
+        "{{\"accounts\":[{{\"label\":\"{}\"}}]}}",
+        SECRET.repeat(2_500)
+    );
+    for (input, expected) in [
+        (bad_label, "invalid account label"),
+        (duplicate, "duplicate account label"),
+        (bad_cursor, "invalid cursor label"),
+        (bad_last_use, "last_used_ago_seconds must be a number"),
+        (malformed, "gt-plan input is not valid JSON"),
+        (oversized, "gt-plan input exceeds the 64 KiB limit"),
+    ] {
+        let out = gt_plan(input.as_bytes());
+        assert_eq!(out.status.code(), Some(2), "{expected}: exit status");
+        assert!(out.stdout.is_empty(), "{expected}: stdout must stay empty");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{expected}: message missing");
+        assert!(!err.contains(SECRET), "{expected}: input value repeated");
+    }
+}
+
+#[test]
+fn command_line_errors_never_repeat_the_argument() {
+    let option = format!("--{SECRET}");
+    for (args, expected) in [
+        (vec![option.as_str()], "unknown option"),
+        (vec![SECRET], "unknown command"),
+        (vec!["status", SECRET], "unexpected argument"),
+        (vec!["analyze", SECRET], "unexpected argument"),
+        (vec!["gt-plan", SECRET], "unexpected argument"),
+    ] {
+        let out = Command::new(bin())
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{expected}: exit status");
+        assert!(out.stdout.is_empty(), "{expected}: stdout must stay empty");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{expected}: message missing");
+        assert!(!err.contains(SECRET), "{expected}: argument repeated");
+    }
+}
+
+#[test]
+fn help_lists_every_command_on_its_own_line() {
+    let out = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let listed: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    for command in [
+        "status",
+        "explain",
+        "probe",
+        "apply",
+        "reset",
+        "export",
+        "safe-mode",
+        "recover",
+        "daemon",
+        "doctor",
+        "quick-fix",
+        "snapshot",
+        "restore",
+        "support-bundle",
+        "simulate",
+        "gt-plan",
+    ] {
+        assert!(listed.contains(&command), "--help must list {command}");
+    }
 }

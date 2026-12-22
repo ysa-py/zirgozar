@@ -101,14 +101,15 @@ return view.extend({
 
 	load: function() {
 		return Promise.all([
-			callStatus().catch(function() { return {}; }),
-			callGitHub().catch(function() { return {}; }),
+			callStatus().catch(function() { return null; }),
+			callGitHub().catch(function() { return null; }),
 			uci.load('zirgozar').catch(function() { return null; })
 		]);
 	},
 
 	render: function(data) {
 		var status = data[0] || {};
+		var statusKnown = !!data[0];
 		var lang = uci.get('zirgozar', 'config', 'lang');
 		var githubLive = data[1] || {};
 		if (lang && typeof i18n.setLang === 'function') i18n.setLang(lang);
@@ -131,6 +132,8 @@ return view.extend({
 		var cursorEl = E('span', {}, '');
 		var adaptiveEl = E('span', {}, '');
 		var tokenDirEl = E('span', {}, '');
+		var depsEl = E('span', {}, '');
+		var brainEl = E('span', {}, '');
 		var diagEl = E('span', { 'style': 'direction:ltr;display:inline-block;font-family:monospace;font-size:11px;text-align:left' }, '');
 		var accountsEl = E('tbody', {}, []);
 
@@ -166,14 +169,17 @@ return view.extend({
 					}
 				var rowActions = [ pui.btn(_('Remove'), 'soft-blue mk-small', function() {
 					return act('token-remove', { label: label }).then(function(r) {
-						say(message, (r && r.ok) ? _('Removed %s.').format(label)
-						                         : _('Could not remove %s.').format(label), !(r && r.ok));
+						say(message, (r && truthy(r.ok)) ? _('Removed %s.').format(label)
+						                         : _('Could not remove %s.').format(label), !(r && truthy(r.ok)));
+						return refresh();
+					}).catch(function() {
+						say(message, _('Could not remove %s.').format(label), true);
 						return refresh();
 					});
 				}, 'trash') ];
-				if (app && app.kind === 'app') {
-					rowActions.push(' ', pui.btn(_('Disconnect locally'), 'soft-blue mk-small', function() {
-						if (!window.confirm(_('Disconnect this local account? This does not revoke the GitHub App grant.'))) return null;
+			if (app && app.kind === 'app') {
+				rowActions.push(' ', pui.btn(_('Disconnect locally'), 'soft-blue mk-small', function() {
+					if (!window.confirm(_('Disconnect this local account? This does not revoke the GitHub App grant.'))) return null;
 						return runAction(act('github-disconnect', { label: label }), function() {
 							say(message, _('Local GitHub account state removed.'), false);
 						}, _('Could not disconnect the local GitHub account.'));
@@ -245,6 +251,50 @@ return view.extend({
 				.format(Number(live.adaptive_ewma_cs || 0), Number(live.adaptive_fails || 0),
 								live.wd_interval || '20', live.wd_fail_limit || '2');
 			tokenDirEl.textContent = live.token_dir || '/etc/zirgozar/gt-tokens';
+				if (!statusKnown) {
+					depsEl.textContent = _('Status unavailable');
+					depsEl.style.color = '#64748b';
+				} else {
+					depsEl.textContent = !truthy(live.deps_ok)
+						? _('missing: %s').format(live.deps_missing || '?')
+							+ (live.deps_manager && live.deps_manager !== 'none' ? '' : ' · ' + _('no package manager found'))
+						: live.deps_missing_recommended
+							? _('optional missing: %s').format(String(live.deps_missing_recommended))
+								+ (live.deps_manager ? ' (' + String(live.deps_manager) + ')' : '')
+							: _('all installed') + (live.deps_manager ? ' (' + String(live.deps_manager) + ')' : '');
+					depsEl.style.color = !truthy(live.deps_ok) ? '#dc2626'
+						: live.deps_missing_recommended ? '#b45309' : '#16a34a';
+					var depsResult = typeof live.deps_result === 'string' ? live.deps_result.trim() : '';
+					if (depsResult.indexOf('error') === 0) {
+						depsEl.textContent += ' · ' + _('Dependency installation failed. Details: %s')
+							.format(_(depsResult.slice(6).trim()) || _('See the installation log.'));
+					}
+				}
+				/* Local Rust brain recommendation (or the shell fallback plan when
+				   zgz-brain is not installed): one JSON string from the backend,
+				   parsed defensively. Only the next label and the jitter advice
+				   are shown; the strict ring order itself never changes. */
+				var brainText = '—';
+				if (statusKnown && live.brain_plan) {
+					try {
+						var plan = JSON.parse(String(live.brain_plan));
+						var labelLike = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+						if (plan && typeof plan === 'object' && !Array.isArray(plan) && plan.ok === true) {
+							if (typeof plan.next === 'string' && labelLike.test(plan.next)) {
+								var jitterOk = typeof plan.jitter_seconds === 'number'
+									&& Number.isInteger(plan.jitter_seconds)
+									&& plan.jitter_seconds >= 0 && plan.jitter_seconds <= 3600;
+								brainText = plan.next
+									+ (jitterOk ? ' · jitter ' + plan.jitter_seconds + 's' : '')
+									+ (typeof plan.planner === 'string' && labelLike.test(plan.planner) ? ' · ' + plan.planner : '');
+							} else {
+								brainText = _('no eligible account right now');
+							}
+						}
+					} catch (_e) { brainText = '—'; }
+				}
+				brainEl.textContent = brainText + (!statusKnown || truthy(live.brain_installed) ? '' : ' · ' + _('Rust brain not installed; shell fallback'));
+				brainEl.style.color = '#64748b';
 			/* Last claim/adoption attempt as recorded by the agent: technical values
 				are shown as-is. This is where a missing lease explains itself (control
 				plane unreachable, no eligible token account, switch hook or warm-up
@@ -262,10 +312,11 @@ return view.extend({
 		}
 
 		function refresh() {
-			return Promise.all([callStatus().catch(function() { return {}; }), callGitHub().catch(function() { return {}; })]).then(function(r) {
-				live = r[0] || live;
+			return Promise.all([callStatus().catch(function() { return null; }), callGitHub().catch(function() { return null; })]).then(function(r) {
+				if (r[0]) { live = r[0]; statusKnown = true; }
 				githubLive = r[1] || githubLive;
 				paint();
+				return statusKnown;
 			}).catch(function() { return null; });
 		}
 
@@ -322,6 +373,25 @@ return view.extend({
 			}, 'trash')
 		]);
 
+		/* Automatic OpenWrt dependencies and a fresh brain plan. The install
+		   runs as a detached job (index refresh can take minutes on a bad
+		   uplink); the page poll above picks the result up through
+		   deps_missing, so no spinner has to survive here. */
+		var depsButtons = E('div', { 'class': 'cbi-section-actions' }, [
+			pui.btn(_('Install dependencies automatically'), 'primary', function() {
+				return runAction(act('deps-install'), function() {
+					say(message, _('Dependency installation started in the background; the Rotation dependencies row updates when it finishes.'), false);
+				}, _('The automatic dependency installer could not be started.'));
+			}, 'check'),
+			' ',
+			pui.btn(_('Ask the local brain'), 'soft-blue', function() {
+				return refresh().then(function(known) {
+						say(message, known ? _('Local brain recommendation refreshed.')
+							: _('The local brain recommendation could not be refreshed.'), !known);
+					});
+				}, 'pulse')
+		]);
+
 		var stateCard = pui.card(_('Multi-account rotation'), 'send', '#22c55e', E('div', {}, [
 			E('table', { 'class': 'table' }, E('tbody', {}, [
 				line(_('Service'), pill),
@@ -331,9 +401,12 @@ return view.extend({
 				line(_('Next in the ring'), cursorEl),
 				line(_('Adaptive watchdog'), adaptiveEl),
 				line(_('Last attempt'), diagEl),
-				line(_('Token directory'), tokenDirEl)
+				line(_('Token directory'), tokenDirEl),
+				line(_('Rotation dependencies'), depsEl),
+				line(_('Local brain recommendation'), brainEl)
 			])),
 			buttons,
+			depsButtons,
 			message
 		]));
 
@@ -556,7 +629,8 @@ return view.extend({
 
 		var helpCard = pui.card(_('How the rotation behaves'), 'book', '#64748b', E('div', {}, [
 			E('p', {}, _('One account per session. The agent claims the next one in the ring while the current session still serves traffic, stages it, warms it up with real probes, and only then replaces the live session. If the warm-up fails, the previous link is restored and the new account is reported as failed.')),
-			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
+			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.')),
+			E('p', {}, _('Missing OpenWrt packages are installed by the Install dependencies automatically button (or by zgz-deps install gt). The local Rust brain (zgz-brain, optional) only advises on spacing: the next account in strict ring order, a deterministic jitter of up to fifteen minutes and an exponential cooldown after a failure. When it is not installed, the shell fallback applies the same strict ring order with its own deterministic jitter and cooldown advice.'))
 		]));
 
 		/* One poller per live page. A re-render removes the previous one, and the

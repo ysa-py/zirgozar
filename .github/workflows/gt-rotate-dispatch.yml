@@ -1,3 +1,16 @@
+# GitHub Tunnel rotation - bounded control-plane credential check.
+#
+# Execution guard: this workflow does not host a tunnel session and does not
+# carry user traffic on a GitHub-hosted runner (see docs/POLICY_RISK.md). One
+# run selects at most one account per attempt in strict round-robin order
+# (account 1, then 2, then 3, then back to 1), verifies that one credential
+# with a single API call, reports success or failure (an exponential cooldown
+# follows a failure) and persists the cursor in the Actions cache. When the
+# selected credential fails verification and no account was forced, the run
+# fails over to the next eligible account in the same dispatch instead of
+# stopping at the first broken credential. A scheduled run therefore stays a
+# short, rare control-plane check - never an unlimited tunnel host, and never
+# a way to multiply provider allowances across accounts.
 name: GitHub Tunnel rotation
 run-name: ${{ inputs.request_id && format('GitHub Tunnel rotation [{0}]', inputs.request_id) || 'GitHub Tunnel rotation' }}
 
@@ -137,11 +150,26 @@ jobs:
           set -euo pipefail
           # Exit 4 is "nothing eligible right now", not a CI failure. The
           # dispatcher has already written eligible=false and retry_after_ms to
-          # GITHUB_OUTPUT. Exit 5 (selected account has no token) stays fatal.
-          set +e
-          node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
-          rc=$?
-          set -e
+          # GITHUB_OUTPUT. Exit 5 means the selected account has no token: the
+          # dispatcher has already advanced the cursor past it (without
+          # counting a use), so pick again instead of failing the whole run on
+          # one misconfigured entry. The loop is bounded; other exit codes
+          # stay fatal. A forced account is not moved past: asking again would
+          # only repeat the same answer, so its missing token fails the run.
+          attempt=0
+          rc=0
+          while true; do
+            set +e
+            node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+            rc=$?
+            set -e
+            if [ "$rc" -eq 5 ] && [ -z "${GT_FORCED_ACCOUNT:-}" ] && [ "$attempt" -lt 5 ]; then
+              attempt=$((attempt + 1))
+              echo '::notice::Selected account has no token in the pool; the cursor moved past it, picking the next account.'
+              continue
+            fi
+            break
+          done
           if [ "$rc" -eq 4 ]; then
             echo '::notice::No account is eligible right now; the cursor and cooldowns are unchanged.'
           elif [ "$rc" -ne 0 ]; then
@@ -159,12 +187,30 @@ jobs:
           echo "selected account: ${GT_ACCOUNT}"
           # A real API call proves the selected token is alive. This is a
           # credential check, not a tunnel session; no user traffic is hosted.
-          login="$(gh api user --jq .login)"
-          echo "authenticated as ${login}"
-          {
-            echo "credential_ok=true"
-            echo "login=${login}"
-          } >> "$GITHUB_OUTPUT"
+          # A failure here does not fail the step yet: the outcome is reported
+          # (which puts this account on cooldown) and the failover step below
+          # tries the next eligible account in the same run. The final gate
+          # step fails the job only when no account could be verified. The
+          # call is time-bounded, and the answer becomes a step output, so
+          # anything but one plain login (an empty or multi-line reply, which
+          # could forge further outputs) counts as a failed verification.
+          set +e
+          login="$(timeout --kill-after=5 30 gh api user --jq .login 2>/dev/null)"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ] && [[ "$login" =~ ^[A-Za-z0-9_-]{1,100}$ ]]; then
+            echo "authenticated as ${login}"
+            {
+              echo "credential_ok=true"
+              echo "login=${login}"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Credential verification failed for ${GT_ACCOUNT}; it will be reported and the next eligible account will be tried."
+            {
+              echo "credential_ok=false"
+              echo "login="
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Report the real credential outcome
         if: ${{ !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' }}
@@ -178,6 +224,131 @@ jobs:
           # ERROR: ${{ steps.session.outputs.credential_ok == 'true' && '' || 'credential verification did not complete' }}
           ERROR: ${{ steps.session.outputs.credential_ok != 'true' && 'credential verification did not complete' || '' }}
         run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" "${ERROR}"
+
+      - name: Fail over to the next eligible account
+        id: failover
+        # Only when the first pick failed verification, nobody forced a
+        # specific account, and this is not a dry run. Each attempt selects
+        # exactly one further account through the same dispatcher (so caps,
+        # cooldowns, min-gap+jitter and the anti-repeat rule still apply),
+        # verifies it once and reports its real outcome. Bounded at five
+        # extra attempts: with every remaining account cooling down or capped
+        # the dispatcher answers exit 4 and the loop stops immediately.
+        if: ${{ !cancelled() && inputs.dry_run != true && inputs.account == '' && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' && steps.session.outputs.credential_ok != 'true' }}
+        env:
+          GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
+          GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
+          GT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo 'failover_ok=false' >> "$GITHUB_OUTPUT"
+          # The per-attempt output file holds a real pool token, so it gets an
+          # unpredictable name, is created under umask 077 (mode 0600 from
+          # birth) and is removed by this EXIT trap on every path, including a
+          # failing report under set -e. The parsed label is validated before
+          # any report call, and a missing or empty token in the output is
+          # treated as an unusable pick: reported as a failure (cooldown)
+          # WITHOUT burning a gh API call on an empty credential. Notices carry
+          # only redacted reason codes, never parsed output values.
+          out_file=''
+          trap 'rm -f "${out_file:-}"' EXIT
+          # Print one value of an Actions output file. A CR at the end of a
+          # line is dropped, the body of a multi-line entry (key<<DELIMITER) is
+          # skipped so that nothing inside it can pass for a key, and a value
+          # that is missing, repeated or itself multi-line prints nothing.
+          read_output() {
+            awk -v want="$1" '
+              { sub(/\r$/, "") }
+              closing != "" { if ($0 == closing) closing = ""; next }
+              match($0, /^[A-Za-z_][A-Za-z0-9_-]*<</) {
+                if (substr($0, 1, RLENGTH - 2) == want) seen += 2
+                closing = substr($0, RLENGTH + 1)
+                next
+              }
+              index($0, want "=") == 1 { seen++; value = substr($0, length(want) + 2) }
+              END { if (seen == 1) print value }
+            ' "$2"
+          }
+          attempt=0
+          while [ "$attempt" -lt 5 ]; do
+            attempt=$((attempt + 1))
+            rm -f "${out_file:-}"
+            out_file="$(umask 077; mktemp "${RUNNER_TEMP:-/tmp}/gt-failover-output.XXXXXX")"
+            set +e
+            GITHUB_OUTPUT="$out_file" node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
+            rc=$?
+            set -e
+            if [ "$rc" -eq 4 ]; then
+              echo '::notice::No further eligible account in this run; stopping failover.'
+              break
+            fi
+            if [ "$rc" -eq 5 ]; then
+              echo '::notice::Failover account has no token in the pool; the cursor moved past it, trying the next one.'
+              continue
+            fi
+            if [ "$rc" -ne 0 ]; then
+              exit "$rc"
+            fi
+            next_label="$(read_output label "$out_file")"
+            next_secret="$(read_output token "$out_file")"
+            rm -f "$out_file"
+            out_file=''
+            # The dispatcher validates labels itself; this is defence in
+            # depth against malformed or partial output. An unusable label
+            # is never reported and never verified (the cursor already
+            # moved past this pick, so the next attempt selects the next
+            # account), and its raw value is never echoed.
+            label_ok=1
+            case "$next_label" in
+              ''|*[!A-Za-z0-9._-]*) label_ok=0 ;;
+            esac
+            case "$next_label" in
+              [A-Za-z0-9]*) ;;
+              *) label_ok=0 ;;
+            esac
+            if [ "${#next_label}" -gt 64 ]; then
+              label_ok=0
+            fi
+            if [ "$label_ok" -ne 1 ]; then
+              unset next_secret
+              echo "::warning::gt-rotate failover: invalid_label_in_output (attempt ${attempt}); skipping this pick without reporting it or calling the API."
+              continue
+            fi
+            if [ -z "$next_secret" ]; then
+              node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${next_label}" failure "missing_token_in_output"
+              unset next_secret
+              echo "::warning::gt-rotate failover: missing_token_in_output for account ${next_label} (attempt ${attempt}); reported as failure without an API call."
+              continue
+            fi
+            set +e
+            next_login="$(GH_TOKEN="$next_secret" timeout --kill-after=5 30 gh api user --jq .login 2>/dev/null)"
+            verify_rc=$?
+            set -e
+            unset next_secret
+            if [ "$verify_rc" -eq 0 ] && [[ "$next_login" =~ ^[A-Za-z0-9_-]{1,100}$ ]]; then
+              node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${next_label}" success ""
+              {
+                echo 'failover_ok=true'
+                echo "label=${next_label}"
+                echo "login=${next_login}"
+              } >> "$GITHUB_OUTPUT"
+              echo "::notice::Failover succeeded with account ${next_label}."
+              break
+            fi
+            node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${next_label}" failure "credential verification did not complete"
+            echo "::notice::Failover account ${next_label} also failed verification; it is on cooldown and the next eligible account will be tried."
+          done
+
+      - name: Fail if no account credential verified
+        # The job is red only when neither the first pick nor any failover
+        # attempt verified. Skipped when failover was not needed (or not
+        # allowed because an account was forced, in which case a failed
+        # first verification correctly fails the run here).
+        if: ${{ !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' && steps.session.outputs.credential_ok != 'true' && steps.failover.outputs.failover_ok != 'true' }}
+        run: |
+          set -euo pipefail
+          echo '::error::No eligible account credential could be verified in this run; failed accounts are on cooldown and the cursor is saved for the next run.'
+          exit 1
 
       - name: Show the pool status
         if: ${{ always() && steps.pool.outputs.configured == 'true' }}
@@ -193,3 +364,59 @@ jobs:
         with:
           path: .gt-rotate
           key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+# BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW (REFERENCE ONLY; NOT EXECUTED)
+# The block below is the complete user-supplied github-tunnel-v2 workflow,
+# retained verbatim as documentation only. Every line is a comment, so the
+# Actions YAML parser ignores it: it cannot check out code, read secrets or
+# start anything. It is kept so the originally requested values (a 5-minute
+# job timeout against a 35-minute internal deadline, which cannot coexist -
+# the job would be cancelled first) remain auditable instead of silently
+# edited. The live workflow above is the bounded control-plane job; do not
+# uncomment this block into an executable persistent tunnel host.
+#
+# name: github-tunnel-v2
+# on:
+#   workflow_dispatch:
+#     inputs:
+#       session_id:
+#         description: 'Sealed session identifier'
+#         required: true
+#       client_pub:
+#         description: 'Router client public key'
+#         required: true
+#       xray_version:
+#         description: 'Xray version to use'
+#         required: false
+#         default: 'latest'
+#       slot:
+#         description: 'Exit slot'
+#         required: false
+#         default: 'A'
+#       exits:
+#         description: 'Requested exits'
+#         required: false
+#         default: ''
+# permissions:
+#   contents: write
+# jobs:
+#   cloud-session:
+#     runs-on: ubuntu-24.04
+#     timeout-minutes: 5
+#     steps:
+#       - uses: actions/checkout@v4
+#         with:
+#           sparse-checkout: agent
+#       - name: Start the session agent
+#         env:
+#           SESSION_ID: ${{ inputs.session_id }}
+#           CLIENT_PUB: ${{ inputs.client_pub }}
+#           XRAY_VERSION: ${{ inputs.xray_version }}
+#           SLOT: ${{ inputs.slot }}
+#           EXITS: ${{ inputs.exits }}
+#           KEEP_ALIVE_MINUTES: '35'
+#           GT_SLOT_A: ${{ secrets.GT_SLOT_A }}
+#           GT_SLOT_B: ${{ secrets.GT_SLOT_B }}
+#           GT_SLOT_C: ${{ secrets.GT_SLOT_C }}
+#         run: node agent/gt-agent.mjs
+# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW

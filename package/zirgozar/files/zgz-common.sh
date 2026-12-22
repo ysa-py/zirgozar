@@ -2870,6 +2870,24 @@ pkg_refresh() {
 			warn "Some package indexes are unavailable; trying required packages from the available signed indexes."
 			return 0
 		fi
+		# opkg reports per feed instead: a list that was updated and whose
+		# detached signature verified is retained, one whose signature failed
+		# (or could not be fetched) is deleted, and the command exits with the
+		# number of failed feeds. A partial refresh is usable when at least
+		# one list was both updated and verified and none failed verification.
+		# Without signature lines (an opkg built without usign) the updated
+		# lists are all there is to go on.
+		if [ "$manager" = opkg ] && [ "$partial" = partial ]; then
+			_lists="$(grep -c 'Updated list of available packages in' "$file" 2>/dev/null || true)"
+			_signed="$(grep -c 'Signature check passed' "$file" 2>/dev/null || true)"
+			case "$_lists" in ''|*[!0-9]*) _lists=0 ;; esac
+			case "$_signed" in ''|*[!0-9]*) _signed=0 ;; esac
+			if [ "$_lists" -ge 1 ] && [ "$_signed" -le "$_lists" ] &&
+			   ! grep -qE 'Signature check failed|Signature file download failed' "$file"; then
+				warn "Some package indexes are unavailable; trying required packages from the available signed indexes."
+				return 0
+			fi
+		fi
 		[ "$attempt" = 1 ] && grep -qiE 'timed? out|timeout|connection|temporary error|name resolution|DNS|resolve' "$file" || break
 		sleep 1
 	done

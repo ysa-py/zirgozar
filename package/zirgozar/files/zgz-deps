@@ -8,6 +8,9 @@
 #
 #   zgz-deps check     what is missing, and what actually works  (JSON)
 #   zgz-deps install   install whatever is missing
+#   zgz-deps install gt
+#                      install only the GitHub Tunnel rotation prerequisites
+#                      (DEPS_PROTOCOL=gt narrows `check` the same way)
 #
 # The package metadata already declares these, so a normal install pulls them
 # in. This exists for the cases where that is not enough: a package installed
@@ -84,12 +87,43 @@ link_wanted() {
 	return 0
 }
 
+# The GitHub Tunnel rotation service needs its own small set, split by
+# severity (the same contract install-gt-rotate.sh and luci.zirgozar use;
+# a drift test in rotate-hardening.test.mjs keeps the four copies equal):
+#
+#   required    curl ca-bundle jshn
+#               curl with a CA bundle speaks to the control plane and
+#               jshn (jsonfilter) parses its answers for the LuCI
+#               backend. Without these the rotation service cannot run.
+#   recommended flock ucode ucode-mod-digest
+#               flock serializes package-manager access and ucode with
+#               the digest module backs the zgz-gt-auth signer. Missing
+#               entries degrade those paths but must not fail the install.
+#
+# Everything here is also in the main package's DEPENDS, so a normal package
+# install already has it; this list exists for the standalone contrib
+# installer and for the page's "install dependencies automatically" button
+# on a router where a package was removed by hand.
+gt_wanted() {
+	echo "curl ca-bundle jshn flock ucode ucode-mod-digest"
+	return 0
+}
+
+gt_required() {
+	echo "curl ca-bundle jshn"
+	return 0
+}
+
 # What is needed, given how this router does firewalling.
 wanted() {
 	# A connection may be tested before it has been saved in UCI. Install
 	# only that protocol's prerequisites when explicitly requested by it.
 	if [ "${DEPS_PROTOCOL:-}" = ikev2 ]; then
 		printf 'ikev2://required\n' | link_wanted
+		return 0
+	fi
+	if [ "${DEPS_PROTOCOL:-}" = gt ]; then
+		gt_wanted
 		return 0
 	fi
 	echo "dnsmasq-full curl ca-bundle ip-full flock"
@@ -281,6 +315,31 @@ cmd_install() {
 
 	forget_caps
 
+	# The gt protocol distinguishes required from recommended rotation
+	# packages (see gt_required): attempt every missing package, but fail
+	# only when a required one is still not installed afterwards - the
+	# same contract as install-gt-rotate.sh. The installed() recheck is
+	# authoritative, so a flaky installer exit code cannot fail the run.
+	if [ "${DEPS_PROTOCOL:-}" = gt ]; then
+		_hard=""
+		for _p in $(gt_required); do
+			installed "$_p" || _hard="$_hard $_p"
+		done
+		if [ -n "$_hard" ]; then
+			pkg_failure "$ZGZ_RUN/deps-install.log"
+			warn "could not install required GitHub Tunnel dependencies:$_hard"
+			return 1
+		fi
+		_still=""
+		for _p in $(gt_wanted); do
+			installed "$_p" || _still="$_still $_p"
+		done
+		[ -z "$_still" ] || warn "recommended GitHub Tunnel dependencies still missing:$_still"
+		clear_message
+		log "dependencies installed"
+		return 0
+	fi
+
 	if [ -n "$_failed" ]; then
 		pkg_failure "$ZGZ_RUN/deps-install.log"
 		warn "could not install:$_failed"
@@ -311,7 +370,7 @@ case "${1:-check}" in
 	check)   cmd_check ;;
 	install)
 		DEPS_PROTOCOL="${2:-}"
-		case "$DEPS_PROTOCOL" in ''|ikev2) cmd_install ;; *) exit 1 ;; esac
+		case "$DEPS_PROTOCOL" in ''|ikev2|gt) cmd_install ;; *) exit 1 ;; esac
 		;;
 	for)     cmd_for ;;
 	*) echo "usage: $0 check|install|for" >&2; exit 1 ;;
