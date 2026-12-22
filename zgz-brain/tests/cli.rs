@@ -919,3 +919,50 @@ fn doctor_json_lists_sixteen_checks_and_context_stays_anonymous() {
     assert!(!stext.contains("12345"), "raw ASN leaked: {stext}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn gt_plan_reads_the_ring_from_stdin_and_never_echoes_unknown_fields() {
+    let secret = "unit-test-secret-must-not-leak";
+    let input = format!(
+        "{{\"cursor\":\"alpha\",\"accounts\":[{{\"label\":\"alpha\",\"token\":\"{secret}\"}},{{\"label\":\"bravo\",\"failure_streak\":2}}]}}"
+    );
+    let mut child = Command::new(bin())
+        .arg("gt-plan")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"next\":\"bravo\""), "{text}");
+    assert!(text.contains("\"planner\":\"zgz-brain-gt-plan-v1\""), "{text}");
+    assert!(text.contains("\"reason\":\"ready\""), "{text}");
+    assert!(!text.contains(secret), "unknown field echoed: {text}");
+
+    let mut bad = Command::new(bin())
+        .arg("gt-plan")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    bad.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"accounts\":[{\"label\":\"bad label\"}]}")
+        .unwrap();
+    let bad_out = bad.wait_with_output().unwrap();
+    assert!(!bad_out.status.success(), "invalid label must be rejected");
+}

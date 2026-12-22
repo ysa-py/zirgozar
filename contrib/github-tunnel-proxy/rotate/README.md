@@ -15,6 +15,7 @@ Nothing in this directory stores or transmits a GitHub token.
 | `gh-account-rotator.mjs` | `.github/` workflow helper | Actions side: one account per run, masked token |
 | `propagate-github-tunnel.sh` | workstation | installs the workflow in a repository owned by every account |
 | `../../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point |
+| `../../../zgz-brain/src/gt_plan.rs` (`zgz-brain gt-plan`) | `/usr/libexec/zirgozar/zgz-brain` (optional package) | local Rust spacing advisor over the ring JSON; shell fallback when absent |
 | `../../../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
 | `../../../package/zirgozar/files/luci.zirgozar` | `/usr/libexec/rpcd/luci.zirgozar` | `gtrotate` (read) and `gtrotate_action` (write) ubus methods behind that page |
 
@@ -35,12 +36,63 @@ Anti-ban rules, enforced on both sides (agent and dispatcher):
 * exactly one account per session; the same account is never selected twice in a row
 * strict round-robin over the ring; after the last account the first one is selected again
 * minimum gap between two uses of the same account plus deterministic jitter
+  (fifteen-minute window by default, widened after failures, one-hour cap)
 * hourly and daily caps per account; a capped account is skipped, never retried
 * exponential cooldown after a failure: every consecutive failure doubles the wait (up to
   six hours) and a reported `success` resets the streak; a failed previous-lease report is
   queued durably and retried instead of being lost
 * state (cursor, uses, cooldowns) is persisted, so restarts and reboots do not
   reset the rotation and do not burn an extra account
+
+## Same-dispatch failover, automatic dependencies and the local brain
+
+Three behaviours keep the ring self-healing without any server of your own:
+
+* **Fail over inside one dispatch.** Account 2 failing verification no longer
+  ends the run: it is reported (exponential cooldown), and the workflow asks
+  the dispatcher for the next eligible account — account 3, then back to
+  account 1 after the last — verifying and reporting each attempt, at most
+  five extra attempts per dispatch. Caps, cooldowns, min-gap+jitter and the
+  anti-repeat rule apply to every attempt, and each attempt still verifies
+  exactly one account, so a broken pool cannot turn one dispatch into a
+  burst against every credential. This is bounded control-plane work, not
+  unlimited runner time: see `docs/POLICY_RISK.md` for why the workflow must
+  never become a tunnel host or a way to multiply allowances.
+* **Dependencies install themselves on OpenWrt.** `zgz-deps install gt`
+  installs only the rotation prerequisites (`curl ca-bundle jshn flock ucode
+  ucode-mod-digest`); the LuCI page's **Install dependencies automatically**
+  button runs it as a background job and the page then shows the missing
+  list clearing. The standalone `install-gt-rotate.sh` does the same thing
+  before copying any file (`GT_SKIP_DEPS=1` opts out) and refuses to report
+  success while a required package is still missing.
+* **Local Rust brain (optional).** `zgz-brain gt-plan` reads the ring as one
+  JSON document on stdin (`gt-rotate-local-rr.sh plan-json`) and returns the
+  next account in strict ring order plus dynamic spacing advice: a
+  deterministic jitter inside a window that widens after failures
+  (15 minutes by default, one-hour cap) and the exponential cooldown. It is
+  a small deterministic scorer — offline, stateless, no token ever enters
+  it — and `gt-rotate-local-rr.sh plan` falls back to the identical shell
+  decision when the binary is absent, so nothing depends on it. The LuCI
+  **Local brain recommendation** row and **Ask the local brain** button show
+  its current advice.
+
+### Router-only setup (no other computer needed)
+
+1. Install the Zirgozar package on the OpenWrt router (the release `.apk`/
+   `.ipk` already declares the rotation dependencies; anything still missing
+   is one click on **Install dependencies automatically** in LuCI).
+2. Open **Services -> Zirgozar -> GitHub Tunnel**, set the public GitHub App
+   client ID, and use **Connect with GitHub** once per account (device code
+   on the phone browser is enough). With *Automatically provision after
+   approval* on, the router itself creates the private `gh-tunnel` control
+   repository per account, installs the dispatch workflow there and stores
+   that account's secret — no workstation step.
+3. Add further accounts the same way (or store a legacy PAT per label). The
+   router keeps the ring order from the labels you connect; the Actions
+   cursor then walks 1 -> 2 -> 3 -> 1 ..., skipping capped/cooling accounts
+   and failing over inside a dispatch when a credential dies.
+4. Press **Start**. Tokens stay on the router (mode 0600 per label) and are
+   refreshed automatically in GitHub App mode.
 
 ## Zero-downtime hand-off
 
@@ -205,14 +257,19 @@ code, not conventions:
   account exists. `GT_FORCED_ACCOUNT` only overrides the starting point: it
   still respects enabled, cooldown, min gap, hourly/daily caps, anti-repeat and
   token availability. A forced pick that is not eligible exits 4 unchanged;
-* `minGapSeconds + deterministic jitter` is enforced between uses, caps use the
+* `minGapSeconds + deterministic jitter` is enforced between uses. The jitter
+  window defaults to 900 seconds (fifteen minutes), can be tuned per account
+  between 0 and one hour, and widens by one extra window per consecutive
+  failure (at most three, still capped at one hour), so a just-failed account
+  re-enters slowly while a healthy pool keeps a predictable rhythm. Caps use the
   exact timestamp at which enough old uses have rolled out of the window, and a
   failure doubles the cooldown until it reaches the six-hour cap. Success
   resets the streak, so one old failure does not make every later cooldown
   unbounded;
 * a use whose token is missing is not recorded as a use and does not put the
   account on cooldown. The cursor still moves past that entry so the remaining
-  ring can be served; the next run uses the following account;
+  ring can be served; the same dispatch immediately picks the following
+  account instead of failing on the misconfigured entry;
 * `next` masks the token with `::add-mask::` before anything else, writes the
   token only to `GITHUB_OUTPUT`, prints `token=***` in human-readable output and
   redacts token-shaped values in stored/logged errors. Even a short token is
@@ -244,10 +301,18 @@ cursor; it does not start a tunnel or carry user traffic. Repository policy
 (`docs/POLICY_RISK.md` and `contrib/github-tunnel-proxy/README.md`) and the
 GitHub Actions terms do not allow GitHub-hosted runners to host general user
 traffic. `dry_run=true` uses `peek`: it never consumes a use and never reports a
-real success/failure outcome. Exit 4 is reported as a notice, not a failed job;
-exit 5 remains fatal. The "Verify the selected account credential" step is
+real success/failure outcome. Exit 4 is reported as a notice, not a failed job.
+Exit 5 on the first pick now loops to the next account in the same dispatch
+(bounded at five picks). The "Verify the selected account credential" step is
 exactly that: `gh api user` plus a check that the output contained
-`credential_ok=true`.
+`credential_ok=true`. When that verification fails, the step no longer fails
+the job on its own: the outcome is reported (cooldown for the failed
+account), the "Fail over to the next eligible account" step selects the next
+account through the same dispatcher, verifies it once and reports its real
+outcome, up to five attempts, until one verifies or the dispatcher answers
+exit 4. A final gate step fails the job only when no account could be
+verified in the run. Forcing one account with the `account` input disables
+failover, so a forced pick is never silently replaced.
 
 The rotation state lives in a branch-scoped Actions cache: a run restores the
 most recent `gt-rotate-state-*` cache and saves under a key that includes both

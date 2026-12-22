@@ -25,7 +25,7 @@ use zgz_brain::state::{
     encode, migrate_legacy_state, read_snapshot, write_atomic, write_atomic_export, StateError,
     StateStore,
 };
-use zgz_brain::{explain, privacy, VERSION};
+use zgz_brain::{explain, gt_plan, privacy, VERSION};
 
 const DEFAULT_CONFIG_PATH: &str = "/etc/config/zirgozar";
 
@@ -169,7 +169,8 @@ n  \
            snapshot          Save a checksummed copy of current state (--out PATH)\n  \
            restore           Restore a checksummed snapshot file (--from PATH)\n  \
            support-bundle    Redacted local diagnostics for support (no secrets)\n  \
-           simulate          Run the deterministic regime-shift simulator\n\n\
+           simulate          Run the deterministic regime-shift simulator\n  \
+           gt-plan           Rotation advice for one JSON ring document on stdin (offline)\n\n\
          Options:\n  \
            --json            Print JSON\n  \
            --config PATH     UCI config file (default {DEFAULT_CONFIG_PATH})\n  \
@@ -589,6 +590,28 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if opts.command == "lkg" {
         println!("{}", compat::lkg_command(&opts.positionals)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if opts.command == "gt-plan" {
+        // Pure local computation over one bounded JSON document on stdin:
+        // no config, no state, no network and no token material. The shell
+        // ring (gt-rotate-local-rr.sh plan) is the usual caller; the output
+        // is always one JSON object so a caller can parse it without flags.
+        if !opts.positionals.is_empty() {
+            return Err(format!("unexpected argument {}", opts.positionals[0]));
+        }
+        let mut input = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut input)
+            .map_err(|_| "cannot read gt-plan input".to_string())?;
+        if input.len() > 65536 {
+            return Err("gt-plan input exceeds the 64 KiB limit".to_string());
+        }
+        let text =
+            String::from_utf8(input).map_err(|_| "gt-plan input is not valid UTF-8".to_string())?;
+        let value =
+            json::parse(&text).map_err(|e| format!("gt-plan input is not valid JSON: {e}"))?;
+        let plan = gt_plan::plan(&value)?;
+        println!("{}", plan.to_json_string());
         return Ok(ExitCode::SUCCESS);
     }
     if opts.command != "doctor" && !opts.positionals.is_empty() {

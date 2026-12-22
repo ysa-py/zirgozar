@@ -33,7 +33,20 @@ zgz-brain snapshot --out P    save a checksummed copy of current state
 zgz-brain restore --from P    restore a checksummed snapshot file
 zgz-brain support-bundle      redacted local diagnostics (no secrets)
 zgz-brain simulate [--seeds N] deterministic regime-shift simulation (offline)
+zgz-brain gt-plan             GitHub Tunnel rotation advice for one JSON ring
+                              document on stdin (offline, stateless)
 ```
+
+`gt-plan` reads one bounded JSON document (the ring as emitted by
+`gt-rotate-local-rr.sh plan-json`: cursor plus per-account usage, caps, gap,
+jitter and failure streak) and prints one JSON object with the next account
+in strict ring order, its deterministic jitter (window widened after
+failures, fifteen minutes by default, one hour hard cap), the cooldown a
+further failure would earn, and a per-account eligible/reason/score table.
+It never sees a token, writes no state and sends no traffic; unknown input
+fields are ignored and never echoed. The LuCI GitHub Tunnel page shows this
+recommendation through `gt-rotate-local-rr.sh plan`, which falls back to the
+same decision computed in shell when the binary is not installed.
 
 Options include `--once` (daemon: one cycle and exit), `--fix` (doctor),
 `--out PATH` (snapshot), `--from PATH` (restore).

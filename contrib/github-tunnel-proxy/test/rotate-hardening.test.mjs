@@ -1538,3 +1538,97 @@ test("hardening: forced labels absent from an implicit ring fail and prototype n
     assert.match(status.stdout, /failures=1 token=present/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("hardening: jitter window widens with the failure streak and is capped at one hour", () => {
+  const uses = [{ label: "alpha", at: 1_700_000_000_000 }, { label: "alpha", at: 1_700_000_100_000 }];
+  const widened = jitterFor(account("alpha", { jitterSeconds: 300 }), uses, 3);
+  const directly = jitterFor(account("alpha", { jitterSeconds: 1200 }), uses, 0);
+  assert.equal(widened, directly, "three failures must widen a 300s window to the 1200s window");
+  assert.ok(widened >= 0 && widened < 1200);
+  const capped = jitterFor(account("alpha", { jitterSeconds: 3600 }), uses, 3);
+  assert.equal(capped, jitterFor(account("alpha", { jitterSeconds: 3600 }), uses, 0),
+    "the one-hour cap must bound any widened window");
+  const dir = tempDir();
+  try {
+    const env = rotationEnv(dir, {
+      GT_ACCOUNTS: JSON.stringify([account("alpha", { jitterSeconds: 3601 })]),
+    });
+    const rejected = runRotator(["next"], env);
+    assert.equal(rejected.status, 2, "a jitter window above one hour is a usage error");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: same-dispatch failover walks past a failed and a tokenless account to the next eligible one", () => {
+  const dir = tempDir();
+  try {
+    const env = rotationEnv(dir, {
+      GT_TOKENS_JSON: JSON.stringify({
+        alpha: "unit-test-alpha-token", bravo: "", charlie: "unit-test-charlie-token",
+      }),
+    });
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.outputs.label, "alpha");
+    const reported = runRotator(["report", "alpha", "failure", "credential verification did not complete"], env);
+    assert.equal(reported.status, 0, reported.stderr);
+    assert.equal(reported.outputs.failure_streak, "1");
+    const tokenless = runRotator(["next"], env);
+    assert.equal(tokenless.status, 5, "bravo has no token; the cursor must move past it");
+    assert.equal(tokenless.outputs.label, "bravo");
+    assert.equal(tokenless.outputs.reason, "missing_token");
+    const failover = runRotator(["next"], env);
+    assert.equal(failover.status, 0, failover.stderr);
+    assert.equal(failover.outputs.label, "charlie", "failover must land on the next eligible account");
+    const status = runRotator(["status"], env);
+    assert.match(status.stdout, /^alpha\s+cooldown/m, "the failed account stays on cooldown");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: the dispatch workflow fails over in the same run and only fails when nothing verifies", () => {
+  const workflow = readFileSync(DISPATCH, "utf8");
+  assert.match(workflow, /Fail over to the next eligible account/);
+  assert.match(workflow, /steps\.failover\.outputs\.failover_ok != 'true'/);
+  assert.match(workflow, /Fail if no account credential verified/);
+  assert.match(workflow, /inputs\.account == ''/, "a forced account must never be silently replaced");
+  assert.match(workflow, /attempt.*-lt 5/, "failover attempts must be bounded");
+  assert.match(workflow, /BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW/);
+  assert.doesNotMatch(workflow.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n"),
+    /node\s+contrib\/github-tunnel-proxy\/agent\/gt-agent\.mjs/, "failover must stay a control-plane check");
+});
+
+test("hardening: local ring plan never consumes a use and prefers the Rust brain when present", () => {
+  const dir = tempDir();
+  const accounts = writeLocalAccounts(dir);
+  const state = join(dir, "rotation.state");
+  const env = { GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
+  try {
+    const fixedNow = { GT_LOCAL_NOW: "2000000000" };
+    const fallback = localRr(env, ["plan"], fixedNow);
+    assert.equal(fallback.status, 0, fallback.stderr);
+    const plan = JSON.parse(fallback.stdout.trim());
+    assert.equal(plan.planner, "local-rr-fallback");
+    assert.equal(plan.next, "a");
+    assert.equal(readFileSync(state, "utf8"), "", "plan must not consume a use or move the cursor");
+
+    const raw = localRr(env, ["plan-json"], fixedNow);
+    assert.equal(raw.status, 0, raw.stderr);
+    const doc = JSON.parse(raw.stdout.trim());
+    assert.equal(doc.now, 2_000_000_000);
+    assert.equal(doc.accounts.length, 2);
+    assert.equal(doc.accounts[0].label, "a");
+    assert.equal(doc.accounts[0].cooldown_seconds, 10);
+
+    const fakeBrain = join(dir, "fake-brain");
+    writeFileSync(fakeBrain, "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"ok\":true,\"planner\":\"fake-brain\",\"eligible\":true,\"next\":\"a\",\"jitter_seconds\":42}'\n", { mode: 0o755 });
+    const brainPlan = localRr(env, ["plan"], { ...fixedNow, GT_BRAIN_BIN: fakeBrain });
+    assert.equal(brainPlan.status, 0, brainPlan.stderr);
+    assert.equal(JSON.parse(brainPlan.stdout.trim()).planner, "fake-brain");
+    assert.equal(readFileSync(state, "utf8"), "", "the brain plan must not consume a use either");
+    // A brain that fails must degrade to the shell decision, never to an error.
+    const brokenBrain = join(dir, "broken-brain");
+    writeFileSync(brokenBrain, "#!/bin/sh\nexit 7\n", { mode: 0o755 });
+    const degraded = localRr(env, ["plan"], { ...fixedNow, GT_BRAIN_BIN: brokenBrain });
+    assert.equal(degraded.status, 0, degraded.stderr);
+    assert.equal(JSON.parse(degraded.stdout.trim()).planner, "local-rr-fallback");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

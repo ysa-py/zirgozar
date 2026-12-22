@@ -8,6 +8,9 @@
 #
 #   zgz-deps check     what is missing, and what actually works  (JSON)
 #   zgz-deps install   install whatever is missing
+#   zgz-deps install gt
+#                      install only the GitHub Tunnel rotation prerequisites
+#                      (DEPS_PROTOCOL=gt narrows `check` the same way)
 #
 # The package metadata already declares these, so a normal install pulls them
 # in. This exists for the cases where that is not enough: a package installed
@@ -84,12 +87,28 @@ link_wanted() {
 	return 0
 }
 
+# The GitHub Tunnel rotation service needs its own small set: curl with a CA
+# bundle for the control plane, jshn (jsonfilter) for the LuCI backend, ucode
+# with the digest module for the zgz-gt-auth signer, and flock for the shared
+# package-manager lock. Everything here is also in the main package's
+# DEPENDS, so a normal package install already has it; this list exists for
+# the standalone contrib installer and for the page's "install dependencies
+# automatically" button on a router where a package was removed by hand.
+gt_wanted() {
+	echo "curl ca-bundle jshn flock ucode ucode-mod-digest"
+	return 0
+}
+
 # What is needed, given how this router does firewalling.
 wanted() {
 	# A connection may be tested before it has been saved in UCI. Install
 	# only that protocol's prerequisites when explicitly requested by it.
 	if [ "${DEPS_PROTOCOL:-}" = ikev2 ]; then
 		printf 'ikev2://required\n' | link_wanted
+		return 0
+	fi
+	if [ "${DEPS_PROTOCOL:-}" = gt ]; then
+		gt_wanted
 		return 0
 	fi
 	echo "dnsmasq-full curl ca-bundle ip-full flock"
@@ -311,7 +330,7 @@ case "${1:-check}" in
 	check)   cmd_check ;;
 	install)
 		DEPS_PROTOCOL="${2:-}"
-		case "$DEPS_PROTOCOL" in ''|ikev2) cmd_install ;; *) exit 1 ;; esac
+		case "$DEPS_PROTOCOL" in ''|ikev2|gt) cmd_install ;; *) exit 1 ;; esac
 		;;
 	for)     cmd_for ;;
 	*) echo "usage: $0 check|install|for" >&2; exit 1 ;;

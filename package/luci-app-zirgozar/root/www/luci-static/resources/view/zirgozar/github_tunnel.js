@@ -131,6 +131,8 @@ return view.extend({
 		var cursorEl = E('span', {}, '');
 		var adaptiveEl = E('span', {}, '');
 		var tokenDirEl = E('span', {}, '');
+		var depsEl = E('span', {}, '');
+		var brainEl = E('span', {}, '');
 		var diagEl = E('span', { 'style': 'direction:ltr;display:inline-block;font-family:monospace;font-size:11px;text-align:left' }, '');
 		var accountsEl = E('tbody', {}, []);
 
@@ -245,6 +247,30 @@ return view.extend({
 				.format(Number(live.adaptive_ewma_cs || 0), Number(live.adaptive_fails || 0),
 								live.wd_interval || '20', live.wd_fail_limit || '2');
 			tokenDirEl.textContent = live.token_dir || '/etc/zirgozar/gt-tokens';
+			depsEl.textContent = truthy(live.deps_ok)
+				? _('all installed') + (live.deps_manager ? ' (' + String(live.deps_manager) + ')' : '')
+				: _('missing: %s').format(live.deps_missing || '?')
+					+ (live.deps_manager && live.deps_manager !== 'none' ? '' : ' · ' + _('no package manager found'));
+			depsEl.style.color = truthy(live.deps_ok) ? '#16a34a' : '#dc2626';
+			/* Local Rust brain recommendation (or the shell fallback plan when
+			   zgz-brain is not installed): one JSON string from the backend,
+			   parsed defensively. Only the next label and the jitter advice
+			   are shown; the strict ring order itself never changes. */
+			var brainText = '—';
+			if (live.brain_plan) {
+				try {
+					var plan = JSON.parse(String(live.brain_plan));
+					if (plan && plan.next) {
+						brainText = String(plan.next)
+							+ (plan.jitter_seconds != null ? ' · jitter ' + Number(plan.jitter_seconds) + 's' : '')
+							+ (plan.planner ? ' · ' + String(plan.planner) : '');
+					} else if (plan) {
+						brainText = _('no eligible account right now');
+					}
+				} catch (e) { brainText = '—'; }
+			}
+			brainEl.textContent = brainText + (truthy(live.brain_installed) ? '' : ' · ' + _('Rust brain not installed; shell fallback'));
+			brainEl.style.color = '#64748b';
 			/* Last claim/adoption attempt as recorded by the agent: technical values
 				are shown as-is. This is where a missing lease explains itself (control
 				plane unreachable, no eligible token account, switch hook or warm-up
@@ -322,6 +348,24 @@ return view.extend({
 			}, 'trash')
 		]);
 
+		/* Automatic OpenWrt dependencies and a fresh brain plan. The install
+		   runs as a detached job (index refresh can take minutes on a bad
+		   uplink); the page poll above picks the result up through
+		   deps_missing, so no spinner has to survive here. */
+		var depsButtons = E('div', { 'class': 'cbi-section-actions' }, [
+			pui.btn(_('Install dependencies automatically'), 'primary', function() {
+				return runAction(act('deps-install'), function() {
+					say(message, _('Dependency installation started in the background; the Rotation dependencies row updates when it finishes.'), false);
+				}, _('The automatic dependency installer could not be started.'));
+			}, 'check'),
+			' ',
+			pui.btn(_('Ask the local brain'), 'soft-blue', function() {
+				return refresh().then(function() {
+					say(message, _('Local brain recommendation refreshed.'), false);
+				});
+			}, 'pulse')
+		]);
+
 		var stateCard = pui.card(_('Multi-account rotation'), 'send', '#22c55e', E('div', {}, [
 			E('table', { 'class': 'table' }, E('tbody', {}, [
 				line(_('Service'), pill),
@@ -331,9 +375,12 @@ return view.extend({
 				line(_('Next in the ring'), cursorEl),
 				line(_('Adaptive watchdog'), adaptiveEl),
 				line(_('Last attempt'), diagEl),
-				line(_('Token directory'), tokenDirEl)
+				line(_('Token directory'), tokenDirEl),
+				line(_('Rotation dependencies'), depsEl),
+				line(_('Local brain recommendation'), brainEl)
 			])),
 			buttons,
+			depsButtons,
 			message
 		]));
 
@@ -556,7 +603,8 @@ return view.extend({
 
 		var helpCard = pui.card(_('How the rotation behaves'), 'book', '#64748b', E('div', {}, [
 			E('p', {}, _('One account per session. The agent claims the next one in the ring while the current session still serves traffic, stages it, warms it up with real probes, and only then replaces the live session. If the warm-up fails, the previous link is restored and the new account is reported as failed.')),
-			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.'))
+			E('p', {}, _('Without a reachable control plane the router falls back to its own persisted round-robin, so the tunnel never goes dark just because the dispatcher is offline.')),
+			E('p', {}, _('Missing OpenWrt packages are installed by the Install dependencies automatically button (or by zgz-deps install gt). The local Rust brain (zgz-brain, optional) only advises on spacing: the next account in strict ring order, a deterministic jitter of up to fifteen minutes and an exponential cooldown after a failure. When it is not installed, the shell fallback plan makes the same decision.'))
 		]));
 
 		/* One poller per live page. A re-render removes the previous one, and the

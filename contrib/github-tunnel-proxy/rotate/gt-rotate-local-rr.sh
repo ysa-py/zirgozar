@@ -16,7 +16,9 @@
 #                   (GT_TOKEN_DIR, exported by the agent and passed by the LuCI
 #                   backend) the ring is built from the token files in it: labels
 #                   without a token file are ignored and a token label that is not
-#                   listed here gets the defaults 300 900 8 60 90. This is what
+#                   listed here gets the defaults 300 900 8 60 900 (the jitter window
+#                   is fifteen minutes by default and may be tuned per account
+#                   up to one hour). This is what
 #                   lets the offline fallback work on a router whose only account
 #                   configuration is a stored token.
 #   rotation.state  append-only journal: "u <label> <epoch>", "c <label>",
@@ -30,7 +32,7 @@
 # left behind by a killed process is recovered when its pid is gone or when it
 # is older than two minutes.
 #
-# Usage: gt-rotate-local-rr.sh next | report <label> <success|failure|aborted> | status | reset
+# Usage: gt-rotate-local-rr.sh next | report <label> <success|failure|aborted> | status | reset | plan | plan-json
 # BusyBox ash compatible, POSIX awk only.
 set -u
 
@@ -103,7 +105,7 @@ use_effective_accounts() {
 		if [ -n "$_etl_line" ]; then
 			printf '%s\n' "$_etl_line" >>"$_eff"
 		else
-			printf '%s 300 900 8 60 90\n' "$_etl" >>"$_eff"
+			printf '%s 300 900 8 60 900\n' "$_etl" >>"$_eff"
 		fi
 	done
 	chmod 600 "$_eff" 2>/dev/null || true
@@ -231,7 +233,7 @@ pick_next() {
 			cool[n] = (f[3] == "" ? 900 : f[3] + 0)
 			maxh[n] = (f[4] == "" ? 8 : f[4] + 0)
 			maxd[n] = (f[5] == "" ? 60 : f[5] + 0)
-			jit[n] = (f[6] == "" ? 90 : f[6] + 0)
+			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
 			idx[f[1]] = n
 			next
 		}
@@ -407,7 +409,7 @@ ring_status() {
 			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
 			maxh[n] = (f[4] == "" ? 8 : f[4] + 0)
 			maxd[n] = (f[5] == "" ? 60 : f[5] + 0)
-			jit[n] = (f[6] == "" ? 90 : f[6] + 0)
+			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
 			idx[f[1]] = n
 			next
 		}
@@ -468,6 +470,131 @@ ring_status() {
 	' "$ACCOUNTS_FILE" "$_rs_state"
 }
 
+# plan_json <now> - the ring as one JSON document for the optional local
+# Rust planner (zgz-brain gt-plan). Labels are restricted to the same
+# character set the token directory allows, so emitting them inside quotes
+# needs no escaping machinery; anything else is skipped rather than emitted
+# malformed. No credential material is ever in either input file.
+plan_json() {
+	LC_ALL=C awk -v now="$1" '
+		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function valid(s) { return (s ~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) }
+		BEGIN { n = 0; cnt = 0; cursor = "" }
+		FILENAME == ARGV[1] {
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			split(line, f, /[ \t]+/)
+			if (f[1] == "" || !valid(f[1]) || (f[1] in idx)) next
+			n++
+			name[n] = f[1]
+			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
+			cool[n] = (f[3] == "" ? 900 : f[3] + 0)
+			maxh[n] = (f[4] == "" ? 8 : f[4] + 0)
+			maxd[n] = (f[5] == "" ? 60 : f[5] + 0)
+			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
+			idx[f[1]] = n
+			next
+		}
+		{
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			split(line, sf, /[ \t]+/)
+			if (sf[1] == "u" && sf[2] != "") { cnt++; use_label[cnt] = sf[2]; use_at[cnt] = sf[3] + 0 }
+			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
+			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
+			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
+		}
+		END {
+			printf "{\"now\":%d,\"cursor\":", now
+			if (cursor != "" && valid(cursor)) printf "\"%s\"", cursor; else printf "null"
+			printf ",\"accounts\":["
+			for (i = 1; i <= n; i++) {
+				nm = name[i]
+				last = 0; ch = 0; cd = 0; hist = 0
+				for (j = 1; j <= cnt; j++) {
+					if (use_label[j] != nm) continue
+					t = use_at[j]
+					hist++
+					if (t > last) last = t
+					if (t > now - 3600) ch++
+					if (t > now - 86400) cd++
+				}
+				cool_left = 0
+				if ((nm in until) && until[nm] > now) cool_left = until[nm] - now
+				if (i > 1) printf ","
+				printf "{\"label\":\"%s\",\"priority\":%d,\"enabled\":true,\"hour_used\":%d,\"hour_cap\":%d,\"day_used\":%d,\"day_cap\":%d,\"min_gap_seconds\":%d,\"jitter_seconds\":%d,\"cooldown_seconds\":%d,\"failure_streak\":%d,\"uses\":%d,\"cooldown_remaining_seconds\":%d,\"last_used_ago_seconds\":", nm, 100 - i, ch, maxh[i], cd, maxd[i], gap[i], jit[i], cool[i] + 0, streak[nm] + 0, hist, cool_left
+				if (last > 0) printf "%d", now - last; else printf "null"
+				printf "}"
+			}
+			printf "]}"
+		}
+	' "$ACCOUNTS_FILE" "$STATE_FILE"
+}
+
+# plan_jitter <label> <now> - the same deterministic jitter the ring applies
+# to this label (see pick_next/ring_status), for the fallback plan.
+plan_jitter() {
+	LC_ALL=C awk -v want="$1" '
+		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		BEGIN { n = 0; hist = 0 }
+		FILENAME == ARGV[1] {
+			line = trim($0)
+			if (line == "" || substr(line, 1, 1) == "#") next
+			split(line, f, /[ \t]+/)
+			if (f[1] == "" || (f[1] in idx)) next
+			n++; idx[f[1]] = n
+			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
+			next
+		}
+		{ if ($1 == "u" && $2 == want) hist++ }
+		END {
+			if (!(want in idx)) { print 0; exit }
+			i = idx[want]
+			if (jit[i] <= 0) { print 0; exit }
+			print (i * 31 + hist * 7) % jit[i]
+		}
+	' "$ACCOUNTS_FILE" "$STATE_FILE"
+}
+
+# plan - ask the local Rust brain (zgz-brain gt-plan) for a dynamic rotation
+# recommendation when the binary is installed, and fall back to the shell
+# ring decision when it is not. This command never consumes a use: pick_next
+# is pure, and the brain only reads the JSON plan document. The ring order
+# itself never changes - the brain advises on spacing (jitter/cooldown),
+# the caller still makes the claim/report calls below.
+cmd_plan() {
+	ensure_state_file || { log "cannot create state file ${STATE_FILE}"; return 1; }
+	_now="$(now)"
+	_brain="${GT_BRAIN_BIN:-/usr/libexec/zirgozar/zgz-brain}"
+	if [ -x "$_brain" ]; then
+		_json="$(plan_json "$_now")"
+		if [ -n "$_json" ]; then
+			_out="$(printf '%s' "$_json" | "$_brain" gt-plan --json 2>/dev/null)" && case "$_out" in
+				'{'*) printf '%s\n' "$_out"; return 0 ;;
+			esac
+		fi
+		log 'local Rust brain plan failed; using the shell fallback plan'
+	fi
+	_label="$(pick_next "$_now")"
+	_rc=$?
+	case "$_rc" in
+		0) ;;
+		*)
+			printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"all_blocked","jitter_seconds":0}'
+			return 0
+			;;
+	esac
+	valid_label "$_label" || {
+		printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"invalid_label","jitter_seconds":0}'
+		return 0
+	}
+	_jit="$(plan_jitter "$_label" "$_now")"
+	case "$_jit" in ''|*[!0-9]*) _jit=0 ;; esac
+	printf '{"ok":true,"planner":"local-rr-fallback","eligible":true,"next":"%s","reason":"ready","jitter_seconds":%s}\n' "$_label" "$_jit"
+	return 0
+}
+
 cmd_status() {
 	printf 'accounts_file=%s\n' "$ACCOUNTS_FILE_ORIG"
 	printf 'state_file=%s\n' "$STATE_FILE"
@@ -516,9 +643,11 @@ case "${1:-next}" in
 		cmd_report "$@"
 		;;
 	status) cmd_status ;;
+	plan) cmd_plan ;;
+	plan-json) ensure_state_file && plan_json "$(now)" ;;
 	reset) cmd_reset ;;
 	*)
-		printf 'usage: %s [next|report <label> <success|failure|aborted>|status|reset]\n' "$PROG" >&2
+		printf 'usage: %s [next|report <label> <success|failure|aborted>|status|reset|plan|plan-json]\n' "$PROG" >&2
 		cleanup_effective_accounts
 		exit 2
 		;;

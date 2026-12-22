@@ -472,6 +472,19 @@ case "$cmd" in
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
+    writeFileSync(join(bin, "opkg"), `#!/bin/sh
+printf 'opkg %s\\n' "$*" >> "$RIG_INSTALL_LOG"
+case "$1" in
+  list-installed)
+    case "$2" in
+      curl) [ -f "$RIG_UCI/installed-curl" ] && echo "curl - 1" ;;
+      *) echo "$2 - 1" ;;
+    esac
+    ;;
+  update) exit 0 ;;
+  install) touch "$RIG_UCI/installed-$2"; exit 0 ;;
+esac
+`, { mode: 0o755 });
     const helper = join(dir, "helper");
     const workflow = join(dir, "workflow.yml");
     writeFileSync(helper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -507,6 +520,8 @@ esac
     assert.equal(second.status, 0, second.stderr);
     assert.equal(readFileSync(join(uci, "zirgozar_gt_rotate.rotation.github_proxy"), "utf8"), "https://proxy.example.test");
     assert.equal(statSync(uciConfig).mode & 0o777, 0o600, "repeat install must re-secure existing UCI config");
+    assert.match(readFileSync(log, "utf8"), /opkg update/, "the installer must refresh the package index itself");
+    assert.match(readFileSync(log, "utf8"), /opkg install curl/, "a missing required dependency must be installed automatically");
     assert.match(readFileSync(log, "utf8"), /zirgozar-gt-provision start/);
     rmSync(tokens, { recursive: true, force: true });
     const target = join(dir, "target");

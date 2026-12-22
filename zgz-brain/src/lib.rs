@@ -23,6 +23,7 @@ pub mod daemon;
 pub mod doctor;
 pub mod engine;
 pub mod explain;
+pub mod gt_plan;
 pub mod json;
 pub mod privacy;
 pub mod probe;

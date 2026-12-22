@@ -858,3 +858,53 @@ test("luci backend: token removal reports a failed GitHub disconnect without del
     assert.match(readFileSync(log, "utf8"), /github disconnect alpha/);
   } finally { rig.cleanup(); }
 });
+
+test("luci backend: gtrotate reports rotation dependencies and the brain fields; deps-install runs the gt installer as a job", () => {
+  const rig = backendRig();
+  try {
+    const status = rig.run("gtrotate");
+    assert.equal(status.status, 0, status.stderr);
+    assert.ok(status.json, `gtrotate must print JSON: ${status.stdout} ${status.stderr}`);
+    assert.equal(typeof status.json.deps_manager, "string");
+    assert.equal(typeof status.json.deps_missing, "string");
+    assert.equal(typeof status.json.deps_ok, "boolean");
+    assert.equal(status.json.brain_installed, false, "the rig installs no zgz-brain binary");
+    assert.equal(typeof status.json.brain_plan, "string", "the brain plan is always present as a string");
+    if (status.json.deps_manager === "none") {
+      assert.equal(status.json.deps_ok, false);
+      for (const pkg of ["curl", "ca-bundle", "jshn", "flock", "ucode", "ucode-mod-digest"]) {
+        assert.ok(status.json.deps_missing.split(" ").includes(pkg), `deps_missing must name ${pkg} without a package manager`);
+      }
+    }
+
+    // Without the helper the action fails closed with a precise reason.
+    const backend = join(rig.dir, "luci.zirgozar");
+    const missingDeps = join(rig.dir, "no-such-zgz-deps");
+    let src = readFileSync(backend, "utf8");
+    assert.ok(src.includes('DEPS="$ZGZ_LIB/zgz-deps"'), "backend DEPS wiring changed");
+    writeFileSync(backend, src.replace('DEPS="$ZGZ_LIB/zgz-deps"', `DEPS=${missingDeps}`), { mode: 0o755 });
+    const refused = rig.action({ action: "deps-install" });
+    assert.equal(refused.json && refused.json.ok, false, JSON.stringify(refused.json));
+    assert.match(refused.json.error, /dependency helper is not installed/);
+
+    // With a helper present the action starts it detached with the gt protocol.
+    const callsLog = join(rig.dir, "deps-calls.log");
+    const fakeDeps = join(rig.dir, "zgz-deps-fixture");
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\n`, { mode: 0o755 });
+    src = readFileSync(backend, "utf8").replace(`DEPS=${missingDeps}`, `DEPS=${fakeDeps}`);
+    writeFileSync(backend, src, { mode: 0o755 });
+    const started = rig.action({ action: "deps-install" });
+    assert.equal(started.json && started.json.ok, true, JSON.stringify(started.json));
+    assert.equal(started.json.action, "deps-install");
+    assert.equal(started.json.started, true);
+    const deadline = Date.now() + 10_000;
+    let calls = "";
+    while (Date.now() < deadline) {
+      calls = existsSync(callsLog) ? readFileSync(callsLog, "utf8") : "";
+      if (calls.includes("install gt")) break;
+      const until = Date.now() + 100;
+      while (Date.now() < until) { /* detached job poll */ }
+    }
+    assert.match(calls, /^install gt$/m, "the detached job must run zgz-deps install gt");
+  } finally { rig.cleanup(); }
+});

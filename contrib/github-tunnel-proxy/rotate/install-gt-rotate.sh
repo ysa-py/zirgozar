@@ -39,6 +39,75 @@ for f in gt-rotate-agent.sh gt-rotate-watchdog.sh gt-rotate-local-rr.sh zirgozar
 done
 [ -x /sbin/procd ] || die 'procd not found: this service is for OpenWrt'
 
+# --- Automatic OpenWrt dependencies -----------------------------------------
+# Run as root on the router, this installer used to copy files and hope the
+# packages were already there. It now installs what is missing itself (opkg
+# or apk), one package at a time so one unavailable feed entry cannot take
+# the rest down, and refuses to claim success when a *required* package is
+# still missing. Set GT_SKIP_DEPS=1 to only copy files (offline installs
+# where the package set is provisioned by the image).
+GT_REQUIRED_DEPS="curl ca-bundle jshn"
+GT_RECOMMENDED_DEPS="ucode ucode-mod-digest flock"
+
+gt_pkg_manager() {
+	if command -v apk >/dev/null 2>&1 && [ -d /lib/apk ]; then
+		echo apk
+	elif command -v opkg >/dev/null 2>&1; then
+		echo opkg
+	else
+		echo none
+	fi
+	return 0
+}
+
+gt_pkg_installed() {
+	case "$(gt_pkg_manager)" in
+		apk) apk info -e "$1" 2>/dev/null | grep -q . ;;
+		opkg) opkg list-installed "$1" 2>/dev/null | grep -q . ;;
+		*) return 1 ;;
+	esac
+	return $?
+}
+
+ensure_gt_deps() {
+	if [ "${GT_SKIP_DEPS:-0}" = '1' ]; then
+		log 'GT_SKIP_DEPS=1: skipping automatic dependency installation'
+		return 0
+	fi
+	_mgr="$(gt_pkg_manager)"
+	_missing=""
+	for _p in $GT_REQUIRED_DEPS $GT_RECOMMENDED_DEPS; do
+		gt_pkg_installed "$_p" || _missing="$_missing $_p"
+	done
+	if [ -z "$_missing" ]; then
+		log 'all GitHub Tunnel dependencies are already installed'
+		return 0
+	fi
+	[ "$_mgr" != 'none' ] || die "missing packages:$_missing and this router has neither opkg nor apk"
+	log "installing missing GitHub Tunnel dependencies:$_missing"
+	case "$_mgr" in
+		apk) apk update >/dev/null 2>&1 || log 'warning: package index refresh failed; trying the existing index' ;;
+		opkg) opkg update >/dev/null 2>&1 || log 'warning: package index refresh failed; trying the existing index' ;;
+	esac
+	_failed=""
+	for _p in $_missing; do
+		case "$_mgr" in
+			apk) apk add "$_p" >/dev/null 2>&1 || _failed="$_failed $_p" ;;
+			opkg) opkg install "$_p" >/dev/null 2>&1 || _failed="$_failed $_p" ;;
+		esac
+	done
+	_still=""
+	for _p in $GT_REQUIRED_DEPS; do
+		gt_pkg_installed "$_p" || _still="$_still $_p"
+	done
+	[ -z "$_still" ] || die "required GitHub Tunnel dependencies could not be installed:$_still (check the network and feeds, then rerun this installer; GT_SKIP_DEPS=1 installs files only)"
+	[ -z "$_failed" ] || log "warning: optional dependencies could not be installed:$_failed"
+	log 'GitHub Tunnel dependencies ready'
+	return 0
+}
+
+ensure_gt_deps
+
 copy_file() { # copy_file <mode> <source> <destination>
 	_mode="$1"
 	_src="$2"
@@ -68,6 +137,12 @@ if [ -n "${GT_CRYPTO_BIN:-}" ] && [ -x "$GT_CRYPTO_BIN" ]; then
 	copy_file 0755 "$GT_CRYPTO_BIN" "$BIN_DIR/zgz-gt-crypto"
 else
 	[ -x "$BIN_DIR/zgz-gt-crypto" ] || log 'GitHub App helper is not installed; install the main Zirgozar package or provide GT_CRYPTO_BIN'
+fi
+if [ -n "${GT_BRAIN_BIN:-}" ] && [ -x "$GT_BRAIN_BIN" ]; then
+	copy_file 0755 "$GT_BRAIN_BIN" "$BIN_DIR/zgz-brain"
+	log 'local Rust brain installed (optional; the shell fallback plan is used without it)'
+else
+	[ -x "$BIN_DIR/zgz-brain" ] || log 'optional Rust brain (zgz-brain) is not installed; the shell fallback plan will be used'
 fi
 if [ -r "$SRC_DIR/gh-account-rotator.mjs" ]; then
 	copy_file 0644 "$SRC_DIR/gh-account-rotator.mjs" /usr/share/zirgozar/github-tunnel/gh-account-rotator.mjs
@@ -111,7 +186,7 @@ if [ ! -s "$STATE_DIR/accounts.list" ]; then
 		'# The ring itself is built from the token files in the token directory;' \
 		'# an entry here only overrides the limits for a label that has a token.' \
 		'# <label> <min_gap_s> <cooldown_s> <max_per_hour> <max_per_day> <jitter_s>' \
-		'# defaults: 300 900 8 60 90' >"$STATE_DIR/accounts.list"
+		'# defaults: 300 900 8 60 900' >"$STATE_DIR/accounts.list"
 	chmod 0600 "$STATE_DIR/accounts.list"
 	log "wrote $STATE_DIR/accounts.list (comment only; tune limits per token label if needed)"
 fi
@@ -173,7 +248,9 @@ fi
 
 cat >&2 <<'EOF'
 
-Installed. Next steps:
+Installed. Missing OpenWrt dependencies were installed automatically above
+when a package manager was available (GT_SKIP_DEPS=1 skips that step).
+Next steps:
   1. Put one token per account on the router (never in the control plane):
        umask 077; printf '%s' '<token>' > /etc/zirgozar/gt-tokens/gt-alpha
      The file name must equal the account label used by the control plane.

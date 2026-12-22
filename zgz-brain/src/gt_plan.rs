@@ -1,0 +1,458 @@
+//! Local, deterministic rotation planner for the GitHub Tunnel ring.
+//!
+//! This is the small on-router advisor behind `zgz-brain gt-plan`. It is not
+//! a cloud service and not a language model: it is a bounded scoring rule
+//! over the same signals the shell and Actions dispatchers already use
+//! (cursor, hourly/daily usage, minimum gap, failure streak, cooldown), and
+//! it runs entirely offline on one JSON document read from stdin. It never
+//! sees a token, never touches the network and never writes state; unknown
+//! input fields are ignored and therefore can never be echoed back.
+//!
+//! Selection intentionally keeps the strict round-robin contract: the pick
+//! is the first eligible account after the cursor (wrapping to the first
+//! account after the last), never the cursor account itself while another
+//! account exists. What this planner adds on top is *dynamic spacing* for
+//! that pick - a deterministic jitter inside a window that widens after
+//! failures (up to the configured cap, fifteen minutes by default) and the
+//! exponential cooldown that a further failure would earn. Scores are
+//! reported per account for explanation only; they never reorder the ring.
+
+use crate::json::Value;
+
+/// Hard upper bound for any jitter window, in seconds (one hour).
+pub const MAX_JITTER_SECONDS: u64 = 3600;
+/// Default jitter cap applied when the input does not set one (15 minutes).
+pub const DEFAULT_MAX_JITTER_SECONDS: u64 = 900;
+/// Hard upper bound for a failure cooldown, in seconds (six hours).
+pub const MAX_COOLDOWN_SECONDS: u64 = 6 * 3600;
+/// Largest account list a plan document may describe.
+pub const MAX_ACCOUNTS: usize = 256;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Account {
+    label: String,
+    priority: i64,
+    enabled: bool,
+    hour_used: u64,
+    hour_cap: u64,
+    day_used: u64,
+    day_cap: u64,
+    min_gap_seconds: u64,
+    jitter_seconds: u64,
+    cooldown_seconds: u64,
+    failure_streak: u64,
+    uses: u64,
+    cooldown_remaining_seconds: u64,
+    last_used_ago_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Verdict {
+    eligible: bool,
+    reason: &'static str,
+    jitter_seconds: u64,
+    cooldown_seconds: u64,
+    score: f64,
+}
+
+fn valid_label(label: &str) -> bool {
+    if label.is_empty() || label.len() > 64 {
+        return false;
+    }
+    let mut first = true;
+    for ch in label.chars() {
+        let ok = if first {
+            ch.is_ascii_alphanumeric()
+        } else {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-')
+        };
+        if !ok {
+            return false;
+        }
+        first = false;
+    }
+    true
+}
+
+fn num_or(input: &Value, key: &str, default: u64) -> u64 {
+    match input.get(key).and_then(Value::as_f64) {
+        Some(value) if value > 0.0 => value as u64,
+        Some(_) => 0,
+        None => default,
+    }
+}
+
+fn signed_or(input: &Value, key: &str, default: i64) -> i64 {
+    match input.get(key).and_then(Value::as_f64) {
+        Some(value) if value.is_finite() => value as i64,
+        _ => default,
+    }
+}
+
+fn hash_label(label: &str) -> u64 {
+    let mut hash: u64 = 14_695_981_039_346_560_393;
+    for byte in label.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    hash
+}
+
+/// Deterministic jitter in `[0, window)` for one account: the configured
+/// window, widened by one extra window per consecutive failure (at most
+/// three), bounded by `max_jitter_seconds` and the one-hour hard cap.
+pub fn jitter_for(
+    label: &str,
+    uses: u64,
+    jitter_seconds: u64,
+    failure_streak: u64,
+    max_jitter_seconds: u64,
+) -> u64 {
+    let cap = max_jitter_seconds.min(MAX_JITTER_SECONDS);
+    let base = jitter_seconds.min(cap);
+    if base == 0 || cap == 0 {
+        return 0;
+    }
+    let streak = failure_streak.min(3);
+    let window = base.saturating_mul(1 + streak).min(cap);
+    if window == 0 {
+        return 0;
+    }
+    let mixed = hash_label(label) ^ uses.wrapping_mul(40_503);
+    mixed % window
+}
+
+/// Exponential failure cooldown in seconds: the base cooldown doubled per
+/// consecutive failure (at most four doublings), capped at six hours. A
+/// streak of zero earns the base cooldown.
+pub fn cooldown_for(cooldown_seconds: u64, failure_streak: u64) -> u64 {
+    if failure_streak == 0 {
+        return cooldown_seconds.min(MAX_COOLDOWN_SECONDS);
+    }
+    let exponent = (failure_streak - 1).min(4);
+    cooldown_seconds
+        .saturating_mul(1_u64 << exponent)
+        .min(MAX_COOLDOWN_SECONDS)
+}
+
+fn ratio(used: u64, cap: u64) -> f64 {
+    if cap == 0 {
+        0.0
+    } else {
+        (used as f64 / cap as f64).clamp(0.0, 1.0)
+    }
+}
+
+fn evaluate(account: &Account, cursor: Option<&str>, multi: bool, max_jitter: u64) -> Verdict {
+    let jitter_seconds = jitter_for(
+        &account.label,
+        account.uses,
+        account.jitter_seconds,
+        account.failure_streak,
+        max_jitter,
+    );
+    let cooldown_seconds = cooldown_for(account.cooldown_seconds, account.failure_streak);
+    let rest_bonus = match account.last_used_ago_seconds {
+        None => 10.0,
+        Some(ago) => ((ago / 3600).min(24)) as f64,
+    };
+    let load_penalty = 40.0 * ratio(account.hour_used, account.hour_cap)
+        + 40.0 * ratio(account.day_used, account.day_cap);
+    let streak_penalty = (account.failure_streak.min(10)) as f64 * 5.0;
+    let score = 100.0 + account.priority as f64 * 0.1 - load_penalty - streak_penalty + rest_bonus;
+    let verdict = |eligible: bool, reason: &'static str| Verdict {
+        eligible,
+        reason,
+        jitter_seconds,
+        cooldown_seconds,
+        score,
+    };
+    if !account.enabled {
+        return verdict(false, "disabled");
+    }
+    if account.cooldown_remaining_seconds > 0 {
+        return verdict(false, "cooldown");
+    }
+    if multi {
+        if let Some(cursor_label) = cursor {
+            if account.label == cursor_label {
+                return verdict(false, "anti_repeat");
+            }
+        }
+    }
+    if let Some(ago) = account.last_used_ago_seconds {
+        let effective_gap = account.min_gap_seconds.saturating_add(jitter_seconds);
+        if ago < effective_gap {
+            return verdict(false, "min_gap");
+        }
+    }
+    if account.hour_cap > 0 && account.hour_used >= account.hour_cap {
+        return verdict(false, "hourly_cap");
+    }
+    if account.day_cap > 0 && account.day_used >= account.day_cap {
+        return verdict(false, "daily_cap");
+    }
+    verdict(true, "ready")
+}
+
+fn parse_account(value: &Value) -> Result<Account, String> {
+    let label = value
+        .get("label")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "each account needs a string label".to_string())?;
+    if !valid_label(label) {
+        return Err(format!("invalid account label {label:?}"));
+    }
+    let last_used_ago_seconds = match value.get("last_used_ago_seconds") {
+        None | Some(Value::Null) => None,
+        Some(other) => match other.as_f64() {
+            Some(ago) if ago > 0.0 => Some(ago as u64),
+            Some(_) => Some(0),
+            None => return Err(format!("{label}.last_used_ago_seconds must be a number or null")),
+        },
+    };
+    Ok(Account {
+        label: label.to_string(),
+        priority: signed_or(value, "priority", 0),
+        enabled: value.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        hour_used: num_or(value, "hour_used", 0),
+        hour_cap: num_or(value, "hour_cap", 0),
+        day_used: num_or(value, "day_used", 0),
+        day_cap: num_or(value, "day_cap", 0),
+        min_gap_seconds: num_or(value, "min_gap_seconds", 300),
+        jitter_seconds: num_or(value, "jitter_seconds", DEFAULT_MAX_JITTER_SECONDS),
+        cooldown_seconds: num_or(value, "cooldown_seconds", 900),
+        failure_streak: num_or(value, "failure_streak", 0),
+        uses: num_or(value, "uses", 0),
+        cooldown_remaining_seconds: num_or(value, "cooldown_remaining_seconds", 0),
+        last_used_ago_seconds,
+    })
+}
+
+/// Build the plan for one parsed input document. See the module docs for
+/// the input shape and the (unchanged) strict ring-order contract.
+pub fn plan(input: &Value) -> Result<Value, String> {
+    let raw_accounts = input
+        .get("accounts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "input needs an accounts array".to_string())?;
+    if raw_accounts.len() > MAX_ACCOUNTS {
+        return Err("too many accounts in plan input".to_string());
+    }
+    let cursor = match input.get("cursor") {
+        None | Some(Value::Null) => None,
+        Some(Value::Str(label)) => {
+            if !valid_label(label) {
+                return Err(format!("invalid cursor label {label:?}"));
+            }
+            Some(label.clone())
+        }
+        Some(_) => return Err("cursor must be a label string or null".to_string()),
+    };
+    let max_jitter = num_or(input, "max_jitter_seconds", DEFAULT_MAX_JITTER_SECONDS)
+        .min(MAX_JITTER_SECONDS);
+    let mut accounts: Vec<Account> = Vec::with_capacity(raw_accounts.len());
+    for raw in raw_accounts {
+        let account = parse_account(raw)?;
+        if accounts.iter().any(|seen: &Account| seen.label == account.label) {
+            return Err(format!("duplicate account label {}", account.label));
+        }
+        accounts.push(account);
+    }
+    let multi = accounts.len() > 1;
+    let verdicts: Vec<Verdict> = accounts
+        .iter()
+        .map(|account| evaluate(account, cursor.as_deref(), multi, max_jitter))
+        .collect();
+    let count = accounts.len();
+    let picked = if count == 0 {
+        None
+    } else {
+        let skip = cursor
+            .as_ref()
+            .and_then(|label| accounts.iter().position(|account| &account.label == label))
+            .map(|position| position + 1)
+            .unwrap_or(0);
+        accounts
+            .iter()
+            .zip(verdicts.iter())
+            .cycle()
+            .skip(skip)
+            .take(count)
+            .position(|(_, verdict)| verdict.eligible)
+            .map(|relative| (skip + relative) % count)
+    };
+    let (eligible, next, reason, jitter_seconds, effective_gap_seconds, cooldown_seconds) =
+        match picked {
+            Some(index) => {
+                let account = &accounts[index];
+                let verdict = &verdicts[index];
+                (
+                    true,
+                    Value::Str(account.label.clone()),
+                    "ready",
+                    verdict.jitter_seconds,
+                    account
+                        .min_gap_seconds
+                        .saturating_add(verdict.jitter_seconds),
+                    verdict.cooldown_seconds,
+                )
+            }
+            None => (
+                false,
+                Value::Null,
+                if count == 0 {
+                    "pool_empty"
+                } else {
+                    "all_blocked"
+                },
+                0,
+                0,
+                0,
+            ),
+        };
+    let mut account_rows: Vec<Value> = Vec::with_capacity(count);
+    for (account, verdict) in accounts.iter().zip(verdicts.iter()) {
+        let mut row = Value::obj();
+        row.set("label", Value::Str(account.label.clone()));
+        row.set("eligible", Value::Bool(verdict.eligible));
+        row.set("reason", Value::Str(verdict.reason.to_string()));
+        row.set("jitter_seconds", Value::Num(verdict.jitter_seconds as f64));
+        row.set(
+            "cooldown_seconds",
+            Value::Num(verdict.cooldown_seconds as f64),
+        );
+        row.set("score", Value::Num(verdict.score));
+        account_rows.push(row);
+    }
+    let mut out = Value::obj();
+    out.set("ok", Value::Bool(true));
+    out.set("planner", Value::Str("zgz-brain-gt-plan-v1".to_string()));
+    out.set("eligible", Value::Bool(eligible));
+    out.set("next", next);
+    out.set("reason", Value::Str(reason.to_string()));
+    out.set("jitter_seconds", Value::Num(jitter_seconds as f64));
+    out.set("max_jitter_seconds", Value::Num(max_jitter as f64));
+    out.set(
+        "effective_gap_seconds",
+        Value::Num(effective_gap_seconds as f64),
+    );
+    out.set("cooldown_seconds", Value::Num(cooldown_seconds as f64));
+    out.set("accounts", Value::Arr(account_rows));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Value {
+        crate::json::parse(text).expect("fixture must parse")
+    }
+
+    #[test]
+    fn strict_ring_order_wraps_from_last_to_first_and_never_repeats() {
+        let out = plan(&parse(
+            r#"{"cursor":"charlie","accounts":[
+                {"label":"alpha"},{"label":"bravo"},{"label":"charlie"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(out.get("next").and_then(Value::as_str), Some("alpha"));
+        assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(true));
+        let bravo = out
+            .get("accounts")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("label").and_then(Value::as_str) == Some("bravo"))
+            })
+            .expect("bravo row");
+        assert_eq!(bravo.get("reason").and_then(Value::as_str), Some("ready"));
+    }
+
+    #[test]
+    fn cursor_account_is_blocked_by_anti_repeat_and_failure_next_is_skipped() {
+        let out = plan(&parse(
+            r#"{"cursor":"alpha","accounts":[
+                {"label":"alpha"},
+                {"label":"bravo","cooldown_remaining_seconds":60},
+                {"label":"charlie"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(out.get("next").and_then(Value::as_str), Some("charlie"));
+        let rows = out.get("accounts").and_then(Value::as_array).unwrap();
+        let reason = |label: &str| {
+            rows.iter()
+                .find(|row| row.get("label").and_then(Value::as_str) == Some(label))
+                .and_then(|row| row.get("reason").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string()
+        };
+        assert_eq!(reason("alpha"), "anti_repeat");
+        assert_eq!(reason("bravo"), "cooldown");
+    }
+
+    #[test]
+    fn caps_and_min_gap_block_without_consuming_the_ring() {
+        let out = plan(&parse(
+            r#"{"accounts":[
+                {"label":"alpha","hour_used":6,"hour_cap":6},
+                {"label":"bravo","min_gap_seconds":300,"jitter_seconds":0,
+                 "last_used_ago_seconds":100},
+                {"label":"charlie","day_used":40,"day_cap":40}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(false));
+        assert_eq!(out.get("next"), Some(&Value::Null));
+        assert_eq!(out.get("reason").and_then(Value::as_str), Some("all_blocked"));
+    }
+
+    #[test]
+    fn jitter_is_bounded_and_widens_with_the_failure_streak() {
+        let healthy = jitter_for("alpha", 3, 900, 0, 900);
+        let failing = jitter_for("alpha", 3, 900, 3, 900);
+        assert!(healthy < 900);
+        assert!(failing < 900, "cap must hold even after three failures");
+        assert_eq!(jitter_for("alpha", 3, 0, 3, 900), 0);
+        assert_eq!(jitter_for("alpha", 3, 7200, 3, 7200), jitter_for("alpha", 3, 7200, 3, 3600));
+        assert!(jitter_for("alpha", 3, 7200, 3, 3600) < 3600);
+    }
+
+    #[test]
+    fn cooldown_doubles_per_failure_and_stops_at_six_hours() {
+        assert_eq!(cooldown_for(900, 0), 900);
+        assert_eq!(cooldown_for(900, 1), 900);
+        assert_eq!(cooldown_for(900, 2), 1800);
+        assert_eq!(cooldown_for(900, 3), 3600);
+        assert_eq!(cooldown_for(900, 99), MAX_COOLDOWN_SECONDS);
+        assert_eq!(cooldown_for(0, 5), 0);
+    }
+
+    #[test]
+    fn invalid_and_duplicate_labels_are_rejected() {
+        assert!(plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).is_err());
+        assert!(plan(&parse(r#"{"accounts":[{"label":""}]}"#)).is_err());
+        assert!(plan(&parse(r#"{"accounts":[{"label":"alpha"},{"label":"alpha"}]}"#)).is_err());
+        assert!(plan(&parse(r#"{"cursor":"bad label","accounts":[]}"#)).is_err());
+        assert!(plan(&parse(r#"{"nope":[]}"#)).is_err());
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored_and_never_echoed() {
+        let secret = "unit-test-secret-must-not-leak";
+        let text = format!(
+            r#"{{"accounts":[{{"label":"alpha","token":"{secret}"}}],"api_key":"{secret}"}}"#
+        );
+        let out = plan(&parse(&text)).unwrap();
+        let rendered = out.to_json_string();
+        assert!(!rendered.contains(secret), "planner echoed an unknown field: {rendered}");
+        assert_eq!(out.get("next").and_then(Value::as_str), Some("alpha"));
+    }
+
+    #[test]
+    fn empty_pool_is_an_honest_no() {
+        let out = plan(&parse(r#"{"accounts":[]}"#)).unwrap();
+        assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(false));
+        assert_eq!(out.get("reason").and_then(Value::as_str), Some("pool_empty"));
+    }
+}

@@ -56,10 +56,20 @@ const DEFAULTS = {
   cooldownSeconds: 900,
   maxPerHour: 6,
   maxPerDay: 40,
-  jitterSeconds: 90,
+  // Default jitter window is fifteen minutes: with several accounts in the
+  // ring the same account is revisited only after a full cycle anyway, so a
+  // wide deterministic window spreads the revisits out without ever making a
+  // two-account pool wait longer than that window plus the base gap. A
+  // per-account value below this (faster pools) or up to the one-hour cap in
+  // normalizeAccount (slower, quieter pools) overrides it. After a failure
+  // the window widens further (see jitterFor), still bounded by the cap.
+  jitterSeconds: 900,
   priority: 0,
   enabled: true,
 };
+
+/** Hard upper bound for any configured or failure-widened jitter window. */
+export const MAX_JITTER_SECONDS = 3600;
 
 export const EXIT = Object.freeze({ OK: 0, ERROR: 1, USAGE: 2, NO_ELIGIBLE: 4, NO_TOKEN: 5 });
 
@@ -143,11 +153,14 @@ export function loadTokens(env = process.env) {
   return tokens;
 }
 
-function numberField(raw, key, label, { min = 0, integer = false } = {}) {
+function numberField(raw, key, label, { min = 0, max = undefined, integer = false } = {}) {
   if (raw[key] === undefined) return undefined;
   const value = raw[key];
   if (typeof value !== "number" || !Number.isFinite(value) || value < min) {
     throw new CliError(`${label}.${key} must be a finite number >= ${min}`, EXIT.USAGE);
+  }
+  if (max !== undefined && value > max) {
+    throw new CliError(`${label}.${key} must be <= ${max}`, EXIT.USAGE);
   }
   if (integer && !Number.isInteger(value)) throw new CliError(`${label}.${key} must be an integer`, EXIT.USAGE);
   return value;
@@ -167,7 +180,11 @@ export function normalizeAccount(raw, source = "account") {
     account.login = raw.login;
   }
   for (const key of ["priority", "minGapSeconds", "cooldownSeconds", "maxPerHour", "maxPerDay", "jitterSeconds"]) {
-    const value = numberField(raw, key, where, { min: key === "priority" ? -1e9 : 0, integer: key === "maxPerHour" || key === "maxPerDay" });
+    const value = numberField(raw, key, where, {
+      min: key === "priority" ? -1e9 : 0,
+      max: key === "jitterSeconds" ? MAX_JITTER_SECONDS : undefined,
+      integer: key === "maxPerHour" || key === "maxPerDay",
+    });
     if (value !== undefined) account[key] = value;
   }
   if (raw.enabled !== undefined) {
@@ -505,13 +522,26 @@ export function withLock(fn, env = process.env) {
   }
 }
 
-/** Deterministic jitter in [0, jitterSeconds) derived from label + use count. */
-export function jitterFor(account, uses) {
-  const jitterSeconds = Math.floor(Number(account.jitterSeconds) || 0);
-  if (jitterSeconds <= 0) return 0;
+/**
+ * Deterministic jitter in [0, effectiveWindow) derived from label + use
+ * count. The window starts at the account's jitterSeconds (900s by default,
+ * i.e. up to fifteen minutes) and widens with the consecutive-failure streak
+ * - one extra window per failure, up to three - because an account that just
+ * failed should re-enter the ring more slowly than a healthy one, without a
+ * separate hardcoded penalty. The widened window is capped at
+ * MAX_JITTER_SECONDS, so no configuration or streak can push the gap
+ * unbounded. Same inputs always give the same value, which keeps the
+ * Actions dispatcher and the router-side ring in agreement.
+ */
+export function jitterFor(account, uses, failureStreak = 0) {
+  const configured = Math.min(Math.floor(Number(account.jitterSeconds) || 0), MAX_JITTER_SECONDS);
+  if (configured <= 0) return 0;
+  const streak = Math.max(0, Math.min(Math.floor(Number(failureStreak) || 0), 3));
+  const window = Math.min(configured * (1 + streak), MAX_JITTER_SECONDS);
+  if (window <= 0) return 0;
   const idHash = [...String(account.label)].reduce((acc, ch) => (acc * 33 + ch.charCodeAt(0)) % 100003, 7);
   const count = uses.filter((use) => use.label === account.label).length;
-  return (idHash * 31 + (count + 1) * 40503) % jitterSeconds;
+  return (idHash * 31 + (count + 1) * 40503) % window;
 }
 
 /** Exponential error cooldown, reset by a reported success. */
@@ -531,7 +561,9 @@ export function evaluate(account, state, now) {
   const sorted = mine.sort((a, b) => a - b);
   const last = sorted.length ? sorted[sorted.length - 1] : 0;
   if (last) {
-    const gapMs = (Math.max(0, Number(account.minGapSeconds) || 0) + jitterFor(account, state.uses)) * 1000;
+    const streakRaw = ownValue(state.failureStreak, account.label, 0);
+    const streak = typeof streakRaw === "number" && Number.isFinite(streakRaw) ? streakRaw : 0;
+    const gapMs = (Math.max(0, Number(account.minGapSeconds) || 0) + jitterFor(account, state.uses, streak)) * 1000;
     if (now < last + gapMs) return { eligible: false, reason: "min_gap", until: last + gapMs };
   }
   const hourly = sorted.filter((at) => at > now - HOUR);

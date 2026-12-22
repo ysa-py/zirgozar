@@ -53,6 +53,15 @@ esac
             assert 'package diagnostic: curl' in log
     print('Dependency installer: success, index failure, package failure and log retention passed')
 
+    # GitHub Tunnel rotation prerequisites arrive through the same automatic
+    # installer, narrowed to the gt protocol instead of the whole base set.
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok'))
+    assert proc.returncode == 0, proc.returncode
+    assert (root / 'deps-result').read_text().startswith('ok')
+    for package in ['curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest']:
+        assert (root / f'installed-{package}').exists(), f'gt install did not provide {package}'
+    print('Dependency installer: gt protocol installs the GitHub Tunnel prerequisites automatically')
+
     (root / 'apk').write_text('''#!/bin/sh
 case "$SCENARIO" in
 partial) echo 'WARNING: one repository returned HTTP 404'; echo '1 unavailable, 0 stale; 11418 distinct packages available' ;;
@@ -102,6 +111,10 @@ exit 1
                                 input=link, env=env, capture_output=True, text=True, check=True)
         assert set(result.stdout.split()) == expected, (link, result.stdout)
     print('Protocol prerequisites: L2TP, IPsec, PPTP, SSTP, IKEv2 and userspace-only nodes verified')
+    result = subprocess.run(['sh', '-c', '. "$TEST_ROOT/deps-functions"; wanted'],
+                            env=dict(env, DEPS_PROTOCOL='gt'), capture_output=True, text=True, check=True)
+    assert set(result.stdout.split()) == {'curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest'}, result.stdout
+    print('Protocol prerequisites: gt narrows the wanted set to the GitHub Tunnel rotation packages')
     probe = subprocess.run(['sh', '-c', '''. "$TEST_ROOT/deps-functions"
 wanted() { echo dnsmasq-full; }
 installed() { return 1; }
