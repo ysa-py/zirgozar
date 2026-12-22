@@ -293,16 +293,17 @@ export function loadState(tokens, configured, env = process.env, now = Date.now(
   let cursor = typeof raw.cursor === "string" && raw.cursor !== "" ? raw.cursor : null;
   if (cursor && restrict && !labels.has(cursor)) cursor = null;
 
-  let uses = normalizeUses(raw.uses, now);
+  const allUses = normalizeUses(raw.uses, now);
+  let uses = allUses;
   if (restrict) uses = uses.filter((use) => labels.has(use.label));
-  // Migrate old state files by deriving repository-wide history from the
-  // previous per-account journal. New state persists it independently so a
-  // per-account reset cannot erase the Actions budget.
+  // Migrate old state files from the complete previous journal, before the
+  // current account list is applied. Removing a label must not erase its past
+  // contribution to this repository's global Actions budget.
   if (raw.globalRuns !== undefined && !Array.isArray(raw.globalRuns)) {
     throw new CliError(`rotation state ${path}.globalRuns must be an array`, EXIT.ERROR);
   }
   const globalRuns = normalizeGlobalRuns(
-    raw.globalRuns === undefined ? uses.map((use) => use.at) : raw.globalRuns,
+    raw.globalRuns === undefined ? allUses.map((use) => use.at) : raw.globalRuns,
     now,
   );
 
@@ -702,6 +703,9 @@ export function cmdNext(env = process.env) {
     // bypass the repository-wide daily budget.
     state.globalRuns.push(now);
     state.globalRuns = normalizeGlobalRuns(state.globalRuns, now);
+    // Persist the budget before validating account inputs or attempting token
+    // lookup. A malformed forced label or missing token still used this runner.
+    saveState(state, now, env);
     const forced = forcedAccount(env);
     if (forced && !state.accounts.some((account) => account.label === forced)) {
       throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
@@ -724,8 +728,8 @@ export function cmdNext(env = process.env) {
       if (!selection.forced) {
         state.cursor = pick.label;
         state.uses = prune(state.uses, now);
-        saveState(state, now, env);
       }
+      saveState(state, now, env);
       writeOutputs({
         eligible: "false",
         label: pick.label,
@@ -733,6 +737,7 @@ export function cmdNext(env = process.env) {
         cursor: selection.forced ? state.cursor ?? "" : pick.label,
         reason: "missing_token",
         ...usedCounts(state, now),
+        ...repositoryCounts(state, now),
       }, env);
       return EXIT.NO_TOKEN;
     }
