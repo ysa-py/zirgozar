@@ -264,7 +264,7 @@ grep -q 'not tested' "$RIG/probe3.log" && ok 'an untestable Aether node is repor
 # generated config has to switch dns-remote to TCP for chain-exit routes
 # and leave it alone for reverse (Aether-output) routes.
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
-printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808}}\n' > "$ZGZ_ETC/best.json"
 rig_set enabled 1
 rig_set remote_dns 1.1.1.1; rig_set remote_dns_protocol udp; rig_set remote_dns_detour remote
 dns_remote() { node -e 'const c=require(process.argv[1]); const s=c.dns.servers.find(s=>s.tag==="dns-remote"); process.stdout.write(s ? s.address : "")' "$1"; }

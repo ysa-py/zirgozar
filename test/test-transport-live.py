@@ -104,8 +104,8 @@ def run(core, trigger, backup, primary_host, primary_port, dns):
         'routing': {'rules': [{'type': 'field', 'inboundTag': ['dns-module'], 'outboundTag': 'direct'}]},
         'inbounds': [{'listen': '127.0.0.1', 'port': inbound, 'protocol': 'socks'}],
         'outbounds': [
-            {'tag': 'primary', 'protocol': 'socks', 'settings': {'servers': [{'address': primary_host, 'port': primary_port}]}, 'streamSettings': {'sockopt': sockopt}},
-            {'tag': 'backup', 'protocol': 'socks', 'settings': {'servers': [{'address': '127.0.0.1', 'port': backup.server_address[1]}]}},
+            {'tag': 'primary', 'protocol': 'socks', 'settings': {'address': primary_host, 'port': primary_port}, 'streamSettings': {'sockopt': sockopt}},
+            {'tag': 'backup', 'protocol': 'socks', 'settings': {'address': '127.0.0.1', 'port': backup.server_address[1]}},
             {'tag': 'direct', 'protocol': 'freedom'}
         ]
     }

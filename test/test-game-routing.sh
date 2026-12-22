@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 . "$(dirname "$0")/rig.sh"
 rig_setup
-printf '%s\n' '{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.1","port":1080}]}}' > "$RIG/etc/best.json"
+printf '%s\n' '{"protocol":"socks","settings":{"address":"192.0.2.1","port":1080}}' > "$RIG/etc/best.json"
 rig_set game_domain 'games.example geosite:category-games'
 rig_set route_games 0
 sh "$RIG/lib/zgz-mkconfig" > "$RIG/off.json"

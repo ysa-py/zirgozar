@@ -1239,7 +1239,7 @@ if [ -n "$profile_routes" ] && [ -z "$balancing_entries" ]; then
 	[ "$(cfg route_mode auto)" != weighted ] || _pr_rep="$("$ZGZ_LIB/zgz-profile" replicas)" || exit 1
 	while IFS="$(printf '\t')" read -r _pr_tag _pr_w _pr_port _pr_wt _pr_kind _pr_car; do
 		[ -n "$_pr_tag" ] || continue
-		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":$_pr_port}]},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
+		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"address\":\"127.0.0.1\",\"port\":$_pr_port},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
 		# Weighted mode: the same route again under tags <tag>_W2, _W3 ...; the
 		# balancer's selector (a prefix match on <tag>) picks them all up, and a
 		# uniform random pick makes the share proportional to the copies.

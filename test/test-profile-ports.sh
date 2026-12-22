@@ -25,7 +25,7 @@ rig_setup
 P="$ZGZ_LIB/zgz-profile"
 
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
-printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808}}\n' > "$ZGZ_ETC/best.json"
 rig_set enabled 1
 MAN="$ZGZ_RUN/workers/port-manifest.tsv"
 

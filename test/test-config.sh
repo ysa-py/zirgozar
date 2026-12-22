@@ -453,7 +453,7 @@ echo "== a shunt rule that is inverted, and one with a rule-set"
 # - run the right way round it would send exactly the other traffic - and a
 # sing-box rule-set means nothing to Xray either. For sing-box both go across.
 rig_clear
-echo '{"protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4","port":443,"users":[{"id":"11111111-2222-3333-4444-555555555555","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.com"}}}' > "$RIG/etc/best.json"
+echo '{"protocol":"vless","settings":{"address":"1.2.3.4","port":443,"id":"11111111-2222-3333-4444-555555555555","encryption":"none"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.com"}}}' > "$RIG/etc/best.json"
 printf 'tag=n0\nlabel=N\nprotocol=vless\nhost=1.2.3.4\nport=443\n' > "$RIG/etc/best.meta"
 ZGZ_TEST_SECTIONS="$WORK/sections.tsv"
 printf 'r1\tshunt_rules\nr1\t.node\t_direct\nr1\t.domain_list\tdomain:a.com\\nrule-set:local:/x/geosite-x.srs\n' > "$ZGZ_TEST_SECTIONS"

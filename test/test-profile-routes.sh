@@ -15,7 +15,7 @@ if [ -z "$XRAY" ] || [ ! -x "$XRAY" ]; then echo "  skip - no xray binary (set R
 . "$ZGZ_LIB/zgz-common.sh"
 
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
-printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808}}\n' > "$ZGZ_ETC/best.json"
 printf 'protocol=aether\nhost=auto\nport=443\n' > "$ZGZ_ETC/best.meta"
 rig_set enabled 1
 

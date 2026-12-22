@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory() as tmp:
         config['lx']['mtu_align']['except']=['out']
         checked=Path(tmp)/'check.json'; checked.write_text(json.dumps(config))
         subprocess.run([os.environ['RIG_LX_STABLE'],'check','-c',str(checked)],check=True)
-    inlet={'outbounds':[{'tag':'proxy','protocol':'socks','settings':{'servers':[{'address':'127.0.0.1','port':10808}]}}]}
+    inlet={'outbounds':[{'tag':'proxy','protocol':'socks','settings':{'address':'127.0.0.1','port':10808}}]}
     result=subprocess.run(['ucode',str(files/'zgz-sbconfig'),'mode=test','lxcore=1','bridge='+str(Path(tmp)/'bridge.json')],
                           input=json.dumps(inlet),text=True,capture_output=True,check=True)
     actual=next(o for o in json.loads(result.stdout)['outbounds'] if o['tag']=='proxy')

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 . "$(dirname "$0")/rig.sh"
 rig_setup
-printf '%s\n' '{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.1","port":1080}]}}' > "$RIG/etc/best.json"
+printf '%s\n' '{"protocol":"socks","settings":{"address":"192.0.2.1","port":1080}}' > "$RIG/etc/best.json"
 rig_set route_ir 0
 rig_set direct_domain 'example.com regexp:.*\.ir$ regexp:.*\.xn--mgba3a4f16a$ ext:geosite_IR.dat:ir geosite:google-play ext:geoip_IR.dat:ir'
 rig_set direct_ip '192.0.2.0/24 geoip:ir ext:custom.dat:ir'

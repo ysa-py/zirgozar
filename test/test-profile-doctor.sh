@@ -30,7 +30,7 @@ command -v curl >/dev/null 2>&1 || { echo "  skip - no curl"; exit 0; }
 P="$ZGZ_LIB/zgz-profile"
 
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
-printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808}}\n' > "$ZGZ_ETC/best.json"
 rig_set enabled 1; rig_set aether_profile c; rig_set profile_c_mode dual-reverse
 rig_set profile_port_min 32020; rig_set profile_port_max 32099
 rig_set route_probe_timeout 4
@@ -172,7 +172,7 @@ awk -F'\t' -v w1=c-tor -v p1="$WP_c_tor" -v s1="$(cat "$WR/c-tor/start")" \
 
 mkdir -p "$WR/routes"
 outbound() { # tag port -> the file zgz-mkconfig writes for a route
-	printf '{"outbounds":[{"tag":"%s","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":%s}]},"streamSettings":{"sockopt":{"mark":255}}}]}\n' \
+	printf '{"outbounds":[{"tag":"%s","protocol":"socks","settings":{"address":"127.0.0.1","port":%s},"streamSettings":{"sockopt":{"mark":255}}}]}\n' \
 		"$1" "$2" > "$WR/routes/$1.outbound.json"
 }
 outbound C_TOR_REVERSE_OUT "$TOR"

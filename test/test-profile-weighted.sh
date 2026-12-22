@@ -18,7 +18,7 @@ if [ -z "$XRAY" ] || [ ! -x "$XRAY" ] || ! command -v python3 >/dev/null 2>&1; t
 export ZGZ_XRAY_BIN="$XRAY" ZGZ_PROFILE="$ZGZ_LIB/zgz-profile"
 
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
-printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+printf '{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808}}\n' > "$ZGZ_ETC/best.json"
 printf 'protocol=aether\nhost=auto\nport=443\n' > "$ZGZ_ETC/best.meta"
 rig_set enabled 1
 rig_set aether_profile c; rig_set profile_c_mode dual-reverse

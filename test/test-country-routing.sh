@@ -4,7 +4,7 @@
 . "$(dirname "$0")/rig.sh"
 rig_setup
 set -e
-printf '%s\n' '{"protocol":"socks","settings":{"servers":[{"address":"192.0.2.1","port":1080}]}}' > "$RIG/etc/best.json"
+printf '%s\n' '{"protocol":"socks","settings":{"address":"192.0.2.1","port":1080}}' > "$RIG/etc/best.json"
 mkdir -p "$RIG/etc/geo"
 for file in geoip.dat geosite.dat; do
  if [ -n "${RIG_GEO_DIR:-}" ]; then
