@@ -16,12 +16,12 @@ Do not solve this missing dependency by running a persistent proxy on GitHub Act
 | GitHub-hosted Actions runner | Can execute Node/Xray binaries for a bounded job | Actions terms restrict general user-traffic proxy workloads; a short job timeout also cannot satisfy the Agent lifetime | **REJECTED** |
 | GitHub self-hosted Actions runner | Can execute code on operator infrastructure | Actions terms also restrict prohibited uses of the Actions product/elements regardless of runner type | **REJECTED as a workaround** |
 | Cloudflare Quick Tunnel | Publishes a temporary HTTPS origin endpoint | Cloudflare documents it for testing/development with no uptime guarantee; Cloudflare self-serve terms prohibit VPN or similar proxy services | **REJECTED for this data plane** |
-| Cloudflare Workers / Durable Objects / TCP Sockets | Technically supports WebSockets and outbound TCP APIs | Cloudflare self-serve section 2.2.1(j) prohibits providing VPN or similar proxy services | **REJECTED for this data plane** |
+| Cloudflare Workers / Durable Objects / TCP Sockets | Technically supports WebSockets and outbound TCP APIs | the Self-Serve Subscription Agreement applicable on the 2026-12-22 review date prohibits providing VPN or similar proxy services in section 2.2.1(j) | **REJECTED for this data plane** |
 | User-owned / explicitly authorized external host | Can run a normal tunnel server and egress process | Depends on that host's actual provider terms, account permissions, network reachability and billing | **Potentially acceptable after verification** |
 
 Sources:
 - GitHub, [Terms for Additional Products and Features](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features), effective 2026-08-27. The Actions section restricts prohibited workloads regardless of whether a runner is self-hosted and restricts unrelated workloads on GitHub-hosted runners.
-- Cloudflare, [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms-update/), section 2.2.1(j): the Services must not be used to provide a virtual private network or similar proxy services.
+- Cloudflare, [archived pre-January 15, 2027 Self-Serve Subscription Agreement](https://nitpick.fyi/d/cloudflare.com/terms-c46439ae/en-us), last updated September 12, 2025 and last checked December 9, 2026, section 2.2.1(j): the Services must not be used to provide a virtual private network or similar proxy services. Cloudflare's [successor agreement](https://www.cloudflare.com/terms-update/) is effective January 15, 2027 and repeats the restriction; see [Cloudflare's announcement](https://blog.cloudflare.com/terms-and-privacy-policy-update/).
 - Cloudflare, [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/): testing/development, no uptime guarantee, temporary hostname.
 - Cloudflare, [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/): technical API reference, not a waiver of the provider restriction.
 
@@ -64,3 +64,8 @@ The first setup cannot be honestly advertised as zero-click while the execution 
 - NOT_PRODUCTION_READY: required traffic, DNS, leak, failover and hardware acceptance has not passed.
 
 A GitHub Actions green check, OAuth consent, repository creation, a successful WebSocket upgrade, or cloudflared's local /ready response is not evidence that router traffic is forwarded. Only a verified end-to-end application request and leak-test suite may promote the service to READY.
+
+
+### Contract version note
+
+This review is dated December 22, 2026. Cloudflare's published successor Self-Serve Subscription Agreement is effective January 15, 2027, so it is not cited as already effective on the review date. The previously applicable agreement's archived copy, last updated September 12, 2025 and last checked December 9, 2026, already contains section 2.2.1(j)'s VPN/similar-proxy restriction. Confirm the exact contract accepted by the relevant account before any real deployment.

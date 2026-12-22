@@ -225,7 +225,7 @@ test('production readiness remains blocked without a permitted host, Lease API a
   assert.match(decision, /BLOCKED_NO_APPROVED_EXECUTION_HOST/);
   assert.match(decision, /BLOCKED_NO_LEASE_API/);
   assert.match(decision, /BLOCKED_NO_ROUTER_SESSION_CLIENT/);
-  assert.match(decision, /Cloudflare Self-Serve Subscription Agreement/);
+  assert.match(decision, /Self-Serve Subscription Agreement/);
   assert.match(decision, /section 2\.2\.1\(j\)/);
   assert.match(setup, /Execution-host gate — do not mistake GitHub provisioning for a VPN host/);
   assert.match(setup, /Cloudflare Worker, Durable Object/);
