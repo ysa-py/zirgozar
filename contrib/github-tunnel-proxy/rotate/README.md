@@ -1,8 +1,6 @@
-# Multi-account GitHub Tunnel rotation (OpenWrt + GitHub Actions)
+# Multi-account credential and lease rotation (OpenWrt + GitHub Actions)
 
-One-account-at-a-time round-robin for GitHub Tunnel sessions, with anti-ban
-rules, a persisted cursor, a zero-downtime hand-off and an offline fallback.
-Nothing in this directory stores or transmits a GitHub token.
+One-account-at-a-time round-robin across explicitly authorized account credentials, with per-account spacing, caps, cooldown, a persisted cursor and an offline router fallback. The GitHub Actions workflow is **control-plane credential verification only**: it selects and verifies one credential per permitted run. It does not host or maintain a user-traffic Tunnel, does not launch Xray/cloudflared/relay processes, and does not create an execution host. Nothing in this directory places a GitHub token in workflow source code.
 
 | File | Installed as | Role |
 | --- | --- | --- |
@@ -17,6 +15,20 @@ Nothing in this directory stores or transmits a GitHub token.
 | `../../.github/workflows/gt-rotate-dispatch.yml` | workflow | the dispatch/schedule entry point |
 | `../../../package/luci-app-zirgozar/root/www/luci-static/resources/view/zirgozar/github_tunnel.js` | LuCI page | **Zirgozar -> GitHub Tunnel**: lease, ring cursor, accounts, tokens, anti-ban plan, adaptive watchdog |
 | `../../../package/zirgozar/files/luci.zirgozar` | `/usr/libexec/rpcd/luci.zirgozar` | `gtrotate` (read) and `gtrotate_action` (write) ubus methods behind that page |
+
+## Multi-account selection and load boundaries
+
+The account pool is a set of independently authorized identities, not a way to multiply GitHub Actions compute or bypass billing, API rate limits, usage restrictions, or enforcement. Each configured label must map to a credential that the operator is authorized to use. Do not share personal logins or tokens between people; use explicit owner consent and revocation for every identity.
+
+For the active GitHub Actions credential workflow:
+
+- **One workflow run is allowed per rolling 24-hour window for this repository**, regardless of how many account labels are configured.
+- Each allowed run selects at most one account, verifies that credential, and records the result. It never fans out a matrix or parallel account jobs.
+- Selection is strict round-robin across enabled labels. The same label is not selected twice in a row when more than one eligible account exists.
+- Defaults are deliberately low-load: minimum 24-hour gap, at most one selection per account per day and per hour, up to 15 minutes of deterministic jitter, and exponential cooldown after a reported failure.
+- Per-account settings may make limits stricter. They must not be used to increase the repository's Actions run budget or evade provider limits.
+
+The repository-wide Actions gate is separate from the per-account round-robin. Switching the selected credential does not move the Actions job to another account, does not change whose repository is billed, and does not make the job execute on a different account's runner. This is the intended separation: the account pool spreads authorized API identity use while the single repository gate bounds this repository's CI consumption.
 
 ## Rotation contract
 
