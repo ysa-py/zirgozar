@@ -15,8 +15,8 @@
 #   GT_TOKENS_JSON = {"alpha":"<token>","bravo":"<token>","charlie":"<token>"}
 # Optional repository variable:
 #   GT_ACCOUNTS = [{"label":"alpha","login":"acct-alpha","priority":30,
-#                   "minGapSeconds":300,"cooldownSeconds":900,
-#                   "maxPerHour":6,"maxPerDay":40,"jitterSeconds":90}]
+#                   "minGapSeconds":86400,"cooldownSeconds":3600,
+#                   "maxPerHour":1,"maxPerDay":1,"jitterSeconds":900}]
 #
 # Optional repository variable (required for scheduled runs):
 #   GT_ROTATE_ENABLED = true    opt this repository into scheduled runs; set by
@@ -31,9 +31,16 @@
 # step outputs only: the dispatcher masks it with ::add-mask:: and never echoes
 # it in plain text.
 #
+# A repository-wide API preflight permits at most one workflow run per rolling
+# 24 hours, across every event and every account label. The rotator keeps the
+# same global cap in its persisted state as a second independent guard. Account
+# rotation is credential administration only; it cannot shard or multiply this
+# repository-level Actions budget.
+#
 # dry_run=true uses `peek`: it shows what would be selected without writing the
-# state file, without consuming a use and without reporting a success/failure
-# outcome. A dry run is therefore never recorded as a real rotation.
+# state file, without consuming a credential use and without reporting a
+# success/failure outcome. The workflow-level API preflight still budgets the
+# runner invocation, because previews also consume Actions compute.
 
 # Execution guard for new repositories and new account contexts
 # ------------------------------------------------------------
@@ -81,9 +88,10 @@ on:
         required: false
         default: ''
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 4 * * *'
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -100,15 +108,46 @@ jobs:
     # runs in a repository that was not explicitly opted in.
     if: ${{ vars.GT_ROTATE_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.dry_run == true || inputs.confirm == 'rotate')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
+      - name: Enforce repository-wide Actions run budget
+        id: budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          response="$(curl -fsS --proto '=https' --connect-timeout 5 --max-time 10 \\
+            -H "Authorization: Bearer ${GH_TOKEN}" \\
+            -H 'Accept: application/vnd.github+json' \\
+            -H 'X-GitHub-Api-Version: 2022-11-28' \\
+            "https://api.github.com/repos/${GH_REPO}/actions/workflows/gt-rotate-dispatch.yml/runs?per_page=100")"
+          previous="$(jq -r --arg current "${CURRENT_RUN_ID}" \\
+            '[.workflow_runs[] | select((.id | tostring) != $current)] | sort_by(.created_at) | last | .created_at // empty' \\
+            <<<"$response")"
+          now_epoch="$(date -u +%s)"
+          if [ -n "$previous" ]; then
+            previous_epoch="$(date -u -d "$previous" +%s)"
+            elapsed=$((now_epoch - previous_epoch))
+            if [ "$elapsed" -lt 86400 ]; then
+              remaining=$((86400 - elapsed))
+              echo 'allowed=false' >> "$GITHUB_OUTPUT"
+              echo "::notice::Repository Actions budget used; next workflow run may start in ${remaining}s. Account count does not change this global 24-hour limit."
+              exit 0
+            fi
+          fi
+          echo 'allowed=true' >> "$GITHUB_OUTPUT"
+
       - name: Check out the repository
+        if: ${{ steps.budget.outputs.allowed == 'true' }}
         # previous: uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node
+        if: ${{ steps.budget.outputs.allowed == 'true' }}
         # previous: uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -116,6 +155,7 @@ jobs:
           package-manager-cache: false
 
       - name: Restore the rotation cursor
+        if: ${{ steps.budget.outputs.allowed == 'true' }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate
@@ -123,6 +163,7 @@ jobs:
           restore-keys: gt-rotate-state-
 
       - name: Check that a token pool is configured
+        if: ${{ steps.budget.outputs.allowed == 'true' }}
         id: pool
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
@@ -151,7 +192,7 @@ jobs:
           fi
 
       - name: Verify GitHub App control plane (no user token)
-        if: ${{ steps.pool.outputs.mode == 'github-app' }}
+        if: ${{ steps.budget.outputs.allowed == 'true' && steps.pool.outputs.mode == 'github-app' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -163,7 +204,7 @@ jobs:
 
       - name: Preview the next account (dry run, no state change)
         id: preview
-        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run == true }}
+        if: ${{ steps.budget.outputs.allowed == 'true' && steps.pool.outputs.configured == 'true' && inputs.dry_run == true }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
@@ -183,7 +224,7 @@ jobs:
 
       - name: Pick the next account (round-robin, persisted cursor)
         id: pick
-        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true }}
+        if: ${{ steps.budget.outputs.allowed == 'true' && steps.pool.outputs.configured == 'true' && inputs.dry_run != true }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
@@ -206,7 +247,7 @@ jobs:
 
       - name: Verify the selected account credential
         id: session
-        if: ${{ steps.pool.outputs.configured == 'true' && inputs.dry_run != true && steps.pick.outputs.eligible == 'true' }}
+        if: ${{ steps.budget.outputs.allowed == 'true' && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && steps.pick.outputs.eligible == 'true' }}
         env:
           GH_TOKEN: ${{ steps.pick.outputs.token }}
           GT_ACCOUNT: ${{ steps.pick.outputs.label }}
@@ -223,7 +264,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Report the real credential outcome
-        if: ${{ !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' }}
+        if: ${{ always() && steps.budget.outputs.allowed == 'true' && !cancelled() && inputs.dry_run != true && steps.pool.outputs.configured == 'true' && steps.pick.outputs.eligible == 'true' }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
@@ -236,7 +277,7 @@ jobs:
         run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" "${ERROR}"
 
       - name: Show the pool status
-        if: ${{ always() && steps.pool.outputs.configured == 'true' }}
+        if: ${{ always() && steps.budget.outputs.allowed == 'true' && steps.pool.outputs.configured == 'true' }}
         env:
           GT_TOKENS_JSON: ${{ secrets.GT_TOKENS_JSON }}
           GT_ACCOUNTS: ${{ vars.GT_ACCOUNTS }}
@@ -244,7 +285,7 @@ jobs:
         run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
 
       - name: Save the rotation cursor
-        if: ${{ always() && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
+        if: ${{ always() && steps.budget.outputs.allowed == 'true' && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate
