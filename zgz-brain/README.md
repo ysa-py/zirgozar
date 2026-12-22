@@ -44,9 +44,17 @@ in strict ring order, its deterministic jitter (window widened after
 failures, fifteen minutes by default, one hour hard cap), the cooldown a
 further failure would earn, and a per-account eligible/reason/score table.
 It never sees a token, writes no state and sends no traffic; unknown input
-fields are ignored and never echoed. The LuCI GitHub Tunnel page shows this
-recommendation through `gt-rotate-local-rr.sh plan`, which falls back to the
-same decision computed in shell when the binary is not installed.
+fields are ignored and never echoed, and rejection messages never echo the
+offending value back. The LuCI GitHub Tunnel page shows this recommendation
+through `gt-rotate-local-rr.sh plan`, which falls back to the shell ring
+planner when the binary is not installed. The shell fallback, the JS
+dispatcher (`gh-account-rotator.mjs`) and this advisor share one spacing
+contract — strict ring order, a jitter window widened per consecutive
+failure (at most three extra windows) capped at one hour, and an
+exponential cooldown — but each uses its own deterministic mix, so jitter
+values are advice and need not be bit-identical across implementations.
+Oversized windows are clamped here; the JS dispatcher's config validation
+rejects them instead.
 
 Options include `--once` (daemon: one cycle and exit), `--fix` (doctor),
 `--out PATH` (snapshot), `--from PATH` (restore).

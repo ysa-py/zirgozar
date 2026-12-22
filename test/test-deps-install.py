@@ -32,7 +32,7 @@ install_dnsmasq_full() { bounded 180 opkg install dnsmasq-full; }
 case "$1" in
 list-installed) [ ! -f "$TEST_ROOT/installed-$2" ] || echo "$2 - 1"; exit 0 ;;
 update) echo 'index diagnostic'; [ "$SCENARIO" != index ] ;;
-install) echo "package diagnostic: $2"; [ "$SCENARIO" != package ] || exit 1; touch "$TEST_ROOT/installed-$2" ;;
+install) echo "package diagnostic: $2"; [ "$SCENARIO" != package ] || exit 1; [ "$2" != "${FAIL_PKG:-}" ] || exit 1; touch "$TEST_ROOT/installed-$2" ;;
 esac
 ''')
     for name in ['uci', 'opkg']:
@@ -61,6 +61,26 @@ esac
     for package in ['curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest']:
         assert (root / f'installed-{package}').exists(), f'gt install did not provide {package}'
     print('Dependency installer: gt protocol installs the GitHub Tunnel prerequisites automatically')
+
+    # The gt set is split by severity (see gt_required in zgz-deps): a
+    # recommended package that the feed cannot provide must not fail the
+    # install, while a required one still must - the same contract as
+    # install-gt-rotate.sh's required/recommended split.
+    for installed_file in root.glob('installed-*'):
+        installed_file.unlink()
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='flock'))
+    assert proc.returncode == 0, proc.returncode
+    assert (root / 'deps-result').read_text().startswith('ok')
+    assert not (root / 'installed-flock').exists()
+    assert (root / 'installed-jshn').exists()
+    print('Dependency installer: gt install tolerates a missing recommended package')
+
+    for installed_file in root.glob('installed-*'):
+        installed_file.unlink()
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='jshn'))
+    assert proc.returncode == 1, proc.returncode
+    assert (root / 'deps-result').read_text().startswith('error ')
+    print('Dependency installer: gt install fails when a required package cannot be installed')
 
     (root / 'apk').write_text('''#!/bin/sh
 case "$SCENARIO" in

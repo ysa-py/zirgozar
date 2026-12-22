@@ -46,6 +46,13 @@ done
 # the rest down, and refuses to claim success when a *required* package is
 # still missing. Set GT_SKIP_DEPS=1 to only copy files (offline installs
 # where the package set is provisioned by the image).
+#
+# The split is the canonical contract shared with zgz-deps
+# (gt_required()/gt_wanted()) and luci.zirgozar (GT_DEPS_REQUIRED /
+# GT_DEPS_RECOMMENDED): required ∪ recommended is the full set every
+# tool tries to install, required members are hard prerequisites, and
+# recommended failures only warn. A drift test in
+# rotate-hardening.test.mjs keeps the copies equal.
 GT_REQUIRED_DEPS="curl ca-bundle jshn"
 GT_RECOMMENDED_DEPS="ucode ucode-mod-digest flock"
 
@@ -101,7 +108,7 @@ ensure_gt_deps() {
 		gt_pkg_installed "$_p" || _still="$_still $_p"
 	done
 	[ -z "$_still" ] || die "required GitHub Tunnel dependencies could not be installed:$_still (check the network and feeds, then rerun this installer; GT_SKIP_DEPS=1 installs files only)"
-	[ -z "$_failed" ] || log "warning: optional dependencies could not be installed:$_failed"
+	[ -z "$_failed" ] || log "warning: recommended dependencies could not be installed:$_failed"
 	log 'GitHub Tunnel dependencies ready'
 	return 0
 }

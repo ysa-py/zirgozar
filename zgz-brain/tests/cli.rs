@@ -968,4 +968,37 @@ fn gt_plan_reads_the_ring_from_stdin_and_never_echoes_unknown_fields() {
         .unwrap();
     let bad_out = bad.wait_with_output().unwrap();
     assert!(!bad_out.status.success(), "invalid label must be rejected");
+    let bad_err = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(
+        !bad_err.contains("bad label"),
+        "invalid label echoed to stderr: {bad_err}"
+    );
+
+    // Oversized input is rejected before parsing, and the rejection never
+    // echoes the payload back.
+    let mut payload = String::from("{\"accounts\":[{\"label\":\"");
+    payload.push_str(&"x".repeat(70_000));
+    payload.push_str("\"}]}");
+    let mut huge = Command::new(bin())
+        .arg("gt-plan")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    huge.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let huge_out = huge.wait_with_output().unwrap();
+    assert!(
+        !huge_out.status.success(),
+        "oversized input must be rejected"
+    );
+    let huge_err = String::from_utf8_lossy(&huge_out.stderr);
+    assert!(
+        !huge_err.contains("xxxx"),
+        "oversized input echoed to stderr: {huge_err}"
+    );
 }

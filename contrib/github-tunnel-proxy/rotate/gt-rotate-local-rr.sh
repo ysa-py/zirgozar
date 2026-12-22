@@ -245,6 +245,7 @@ pick_next() {
 			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
 			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
 			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
 		}
 		END {
 			if (n == 0) exit 3
@@ -271,7 +272,21 @@ pick_next() {
 				}
 				if (last > 0) {
 					jv = 0
-					if (jit[i] > 0) jv = (i * 31 + hist * 7) % jit[i]
+					if (jit[i] > 0) {
+						# Spacing contract shared with gh-account-rotator.mjs
+						# and zgz-brain gt-plan: the window widens by one extra
+						# window per consecutive failure (at most three) and is
+						# capped at one hour; this deterministic mix is the
+						# shell-local mix, so values differ from the other
+						# planners while the contract (strict ring order,
+						# bounded jitter, cooldown) stays identical.
+						base = jit[i] > 3600 ? 3600 : jit[i]
+						s = streak[nm] + 0
+						if (s > 3) s = 3
+						window = base * (1 + s)
+						if (window > 3600) window = 3600
+						jv = (i * 31 + hist * 7) % window
+					}
 					if (now < last + gap[i] + jv) ok = 0
 				}
 				if (maxh[i] > 0 && ch >= maxh[i]) ok = 0
@@ -448,7 +463,21 @@ ring_status() {
 				if (state == "eligible" && n > 1 && cursor != "" && nm == cursor) state = "anti_repeat"
 				if (last > 0) {
 					jv = 0
-					if (jit[i] > 0) jv = (i * 31 + hist * 7) % jit[i]
+					if (jit[i] > 0) {
+						# Spacing contract shared with gh-account-rotator.mjs
+						# and zgz-brain gt-plan: the window widens by one extra
+						# window per consecutive failure (at most three) and is
+						# capped at one hour; this deterministic mix is the
+						# shell-local mix, so values differ from the other
+						# planners while the contract (strict ring order,
+						# bounded jitter, cooldown) stays identical.
+						base = jit[i] > 3600 ? 3600 : jit[i]
+						s = streak[nm] + 0
+						if (s > 3) s = 3
+						window = base * (1 + s)
+						if (window > 3600) window = 3600
+						jv = (i * 31 + hist * 7) % window
+					}
 					bound = last + gap[i] + jv
 					if (now < bound) {
 						if (state == "eligible") state = "gap"
@@ -532,12 +561,15 @@ plan_json() {
 	' "$ACCOUNTS_FILE" "$STATE_FILE"
 }
 
-# plan_jitter <label> <now> - the same deterministic jitter the ring applies
-# to this label (see pick_next/ring_status), for the fallback plan.
+# plan_jitter <label> - the deterministic jitter the fallback ring applies
+# to this label (see pick_next/ring_status), for the fallback plan. Same
+# spacing contract as gh-account-rotator.mjs and zgz-brain gt-plan (window
+# widened per consecutive failure, capped at one hour); the mix itself is
+# shell-local.
 plan_jitter() {
 	LC_ALL=C awk -v want="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
-		BEGIN { n = 0; hist = 0 }
+		BEGIN { n = 0; hist = 0; streak = 0 }
 		FILENAME == ARGV[1] {
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
@@ -547,12 +579,16 @@ plan_jitter() {
 			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
 			next
 		}
-		{ if ($1 == "u" && $2 == want) hist++ }
+		{ if ($1 == "u" && $2 == want) hist++; if ($1 == "e" && $2 == want) streak = $3 + 0 }
 		END {
 			if (!(want in idx)) { print 0; exit }
 			i = idx[want]
-			if (jit[i] <= 0) { print 0; exit }
-			print (i * 31 + hist * 7) % jit[i]
+			base = jit[i] > 3600 ? 3600 : jit[i]
+			if (base <= 0) { print 0; exit }
+			s = streak > 3 ? 3 : streak
+			window = base * (1 + s)
+			if (window > 3600) window = 3600
+			print (i * 31 + hist * 7) % window
 		}
 	' "$ACCOUNTS_FILE" "$STATE_FILE"
 }

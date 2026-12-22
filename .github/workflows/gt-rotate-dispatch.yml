@@ -238,12 +238,23 @@ jobs:
         run: |
           set -euo pipefail
           echo 'failover_ok=false' >> "$GITHUB_OUTPUT"
+          # The per-attempt output file holds a real pool token, so it is
+          # created under umask 077 (mode 0600 from birth; the chmod below
+          # is belt-and-braces) and removed by this EXIT trap on every
+          # path, including a failing report under set -e. The parsed
+          # label is validated before any report call, and a missing or
+          # empty token in the output is treated as an unusable pick:
+          # reported as a failure (cooldown) WITHOUT burning a gh API call
+          # on an empty credential. Notices carry only redacted reason
+          # codes, never parsed output values.
+          out_file=''
+          trap 'rm -f "${out_file:-}"' EXIT
           attempt=0
           while [ "$attempt" -lt 5 ]; do
             attempt=$((attempt + 1))
             out_file="${RUNNER_TEMP:-/tmp}/gt-failover-output.$$"
             rm -f "$out_file"
-            : > "$out_file"
+            (umask 077; : > "$out_file") || exit 1
             chmod 600 "$out_file" 2>/dev/null || true
             set +e
             GITHUB_OUTPUT="$out_file" node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
@@ -251,21 +262,46 @@ jobs:
             set -e
             if [ "$rc" -eq 4 ]; then
               echo '::notice::No further eligible account in this run; stopping failover.'
-              rm -f "$out_file"
               break
             fi
             if [ "$rc" -eq 5 ]; then
               echo '::notice::Failover account has no token in the pool; the cursor moved past it, trying the next one.'
-              rm -f "$out_file"
               continue
             fi
             if [ "$rc" -ne 0 ]; then
-              rm -f "$out_file"
               exit "$rc"
             fi
             next_label="$(sed -n 's/^label=//p' "$out_file" | head -n 1)"
             next_secret="$(sed -n 's/^token=//p' "$out_file" | head -n 1)"
             rm -f "$out_file"
+            out_file=''
+            # The dispatcher validates labels itself; this is defence in
+            # depth against malformed or partial output. An unusable label
+            # is never reported and never verified (the cursor already
+            # moved past this pick, so the next attempt selects the next
+            # account), and its raw value is never echoed.
+            label_ok=1
+            case "$next_label" in
+              ''|*[!A-Za-z0-9._-]*) label_ok=0 ;;
+            esac
+            case "$next_label" in
+              [A-Za-z0-9]*) ;;
+              *) label_ok=0 ;;
+            esac
+            if [ "${#next_label}" -gt 64 ]; then
+              label_ok=0
+            fi
+            if [ "$label_ok" -ne 1 ]; then
+              unset next_secret
+              echo "::warning::gt-rotate failover: invalid_label_in_output (attempt ${attempt}); skipping this pick without reporting it or calling the API."
+              continue
+            fi
+            if [ -z "$next_secret" ]; then
+              node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${next_label}" failure "missing_token_in_output"
+              unset next_secret
+              echo "::warning::gt-rotate failover: missing_token_in_output for account ${next_label} (attempt ${attempt}); reported as failure without an API call."
+              continue
+            fi
             set +e
             next_login="$(GH_TOKEN="$next_secret" gh api user --jq .login 2>/dev/null)"
             verify_rc=$?

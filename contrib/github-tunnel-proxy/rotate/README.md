@@ -71,10 +71,25 @@ Three behaviours keep the ring self-healing without any server of your own:
   deterministic jitter inside a window that widens after failures
   (15 minutes by default, one-hour cap) and the exponential cooldown. It is
   a small deterministic scorer — offline, stateless, no token ever enters
-  it — and `gt-rotate-local-rr.sh plan` falls back to the identical shell
-  decision when the binary is absent, so nothing depends on it. The LuCI
+  it. When the binary is absent, `gt-rotate-local-rr.sh plan` falls back to
+  the shell ring planner, so nothing depends on it. The LuCI
   **Local brain recommendation** row and **Ask the local brain** button show
   its current advice.
+
+  All three planners — the JS dispatcher (`gh-account-rotator.mjs`), the
+  shell fallback (`gt-rotate-local-rr.sh`) and the Rust advisor
+  (`zgz-brain gt-plan`) — implement the same spacing **contract**: strict
+  ring order with the anti-repeat rule; a jitter window that starts at the
+  configured value (900s by default), widens by one extra window per
+  consecutive failure (at most three) and never exceeds one hour; and an
+  exponential failure cooldown (`×2^(streak-1)`, at most four doublings,
+  capped at six hours). Enforcement differs at the edges: the JS
+  dispatcher's config validation *rejects* `jitterSeconds` above the cap,
+  while the shell and Rust planners *clamp* defensively. The deterministic
+  mixes themselves differ per implementation, so the numeric jitter the
+  shell fallback or the brain advises need not be bit-identical to the JS
+  dispatcher's — the pick and cooldown decisions agree, the exact jitter
+  seconds are per-planner advice computed from the same inputs.
 
 ### Router-only setup (no other computer needed)
 

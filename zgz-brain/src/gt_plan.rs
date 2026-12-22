@@ -101,6 +101,10 @@ fn hash_label(label: &str) -> u64 {
 /// Deterministic jitter in `[0, window)` for one account: the configured
 /// window, widened by one extra window per consecutive failure (at most
 /// three), bounded by `max_jitter_seconds` and the one-hour hard cap.
+/// Out-of-range values are clamped here: this advisor is fed by our own
+/// shell planner (which emits at most the configured cap), while the JS
+/// dispatcher's config validation rejects oversized values up front -
+/// the same contract enforced at a different point.
 pub fn jitter_for(
     label: &str,
     uses: u64,
@@ -197,7 +201,7 @@ fn parse_account(value: &Value) -> Result<Account, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "each account needs a string label".to_string())?;
     if !valid_label(label) {
-        return Err(format!("invalid account label {label:?}"));
+        return Err("invalid account label".to_string());
     }
     let last_used_ago_seconds = match value.get("last_used_ago_seconds") {
         None | Some(Value::Null) => None,
@@ -246,7 +250,7 @@ pub fn plan(input: &Value) -> Result<Value, String> {
         None | Some(Value::Null) => None,
         Some(Value::Str(label)) => {
             if !valid_label(label) {
-                return Err(format!("invalid cursor label {label:?}"));
+                return Err("invalid cursor label".to_string());
             }
             Some(label.clone())
         }
@@ -438,6 +442,11 @@ mod tests {
     #[test]
     fn invalid_and_duplicate_labels_are_rejected() {
         assert!(plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).is_err());
+        let err = plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).unwrap_err();
+        assert!(
+            !err.contains("bad label"),
+            "error echoed the invalid label: {err}"
+        );
         assert!(plan(&parse(r#"{"accounts":[{"label":""}]}"#)).is_err());
         assert!(plan(&parse(
             r#"{"accounts":[{"label":"alpha"},{"label":"alpha"}]}"#

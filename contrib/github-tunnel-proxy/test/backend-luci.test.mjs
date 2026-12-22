@@ -868,12 +868,18 @@ test("luci backend: gtrotate reports rotation dependencies and the brain fields;
     assert.equal(typeof status.json.deps_manager, "string");
     assert.equal(typeof status.json.deps_missing, "string");
     assert.equal(typeof status.json.deps_ok, "boolean");
+    assert.equal(typeof status.json.deps_missing_recommended, "string");
     assert.equal(status.json.brain_installed, false, "the rig installs no zgz-brain binary");
     assert.equal(typeof status.json.brain_plan, "string", "the brain plan is always present as a string");
     if (status.json.deps_manager === "none") {
+      // No package manager: every package counts as missing, split by the
+      // canonical severity contract (the required set gates deps_ok).
       assert.equal(status.json.deps_ok, false);
-      for (const pkg of ["curl", "ca-bundle", "jshn", "flock", "ucode", "ucode-mod-digest"]) {
-        assert.ok(status.json.deps_missing.split(" ").includes(pkg), `deps_missing must name ${pkg} without a package manager`);
+      for (const pkg of ["curl", "ca-bundle", "jshn"]) {
+        assert.ok(status.json.deps_missing.split(" ").includes(pkg), `deps_missing (required) must name ${pkg} without a package manager`);
+      }
+      for (const pkg of ["flock", "ucode", "ucode-mod-digest"]) {
+        assert.ok(status.json.deps_missing_recommended.split(" ").includes(pkg), `deps_missing_recommended must name ${pkg} without a package manager`);
       }
     }
 

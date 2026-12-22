@@ -530,8 +530,14 @@ export function withLock(fn, env = process.env) {
  * failed should re-enter the ring more slowly than a healthy one, without a
  * separate hardcoded penalty. The widened window is capped at
  * MAX_JITTER_SECONDS, so no configuration or streak can push the gap
- * unbounded. Same inputs always give the same value, which keeps the
- * Actions dispatcher and the router-side ring in agreement.
+ * unbounded. Same inputs always give the same value, which keeps every
+ * Actions dispatcher in agreement. Configuration validation REJECTS a
+ * jitterSeconds above the cap (fail fast at startup); this function still
+ * clamps defensively so library callers can never exceed it either. The
+ * router-side shell fallback (gt-rotate-local-rr.sh) and the optional
+ * Rust advisor (zgz-brain gt-plan) implement the same contract - strict
+ * ring order, this widening rule, this cap - with their own deterministic
+ * mixes, so their jitter values are advice and need not be bit-identical.
  */
 export function jitterFor(account, uses, failureStreak = 0) {
   const configured = Math.min(Math.floor(Number(account.jitterSeconds) || 0), MAX_JITTER_SECONDS);

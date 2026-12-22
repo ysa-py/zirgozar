@@ -1512,11 +1512,18 @@ GT_PROVISION_INIT=/etc/init.d/zirgozar-gt-provision
 # shell ring produces the same decision through its fallback plan when the
 # binary is absent, so an older install keeps working unchanged.
 GT_BRAIN="$GT_ROTATE_DIR/zgz-brain"
-# The packages the rotation scripts exec at runtime. Kept in step with
-# gt_wanted() in zgz-deps and GT_REQUIRED_DEPS in install-gt-rotate.sh; the
-# page reports which of them are missing and its button installs them
-# through zgz-deps instead of a second installer.
-GT_DEPS_PACKAGES="curl ca-bundle jshn flock ucode ucode-mod-digest"
+# The packages the rotation scripts exec at runtime, split by severity:
+# required packages are hard prerequisites (the page reports deps_ok=false
+# while any is missing); recommended ones only degrade the signer/lock
+# paths and are reported separately as deps_missing_recommended. This is
+# the same contract as gt_required()/gt_wanted() in zgz-deps and
+# GT_REQUIRED_DEPS / GT_RECOMMENDED_DEPS in install-gt-rotate.sh, and the
+# page's install button goes through zgz-deps instead of a second
+# installer. A drift test in rotate-hardening.test.mjs keeps the copies
+# equal.
+GT_DEPS_REQUIRED="curl ca-bundle jshn"
+GT_DEPS_RECOMMENDED="flock ucode ucode-mod-digest"
+GT_DEPS_PACKAGES="$GT_DEPS_REQUIRED $GT_DEPS_RECOMMENDED"
 
 gt_pkg_manager() {
 	if command -v apk >/dev/null 2>&1 && [ -d /lib/apk ]; then
@@ -1538,12 +1545,13 @@ gt_pkg_installed() {
 	return $?
 }
 
-# gt_deps_missing - space separated rotation packages not installed (empty
-# when all are present). With no package manager every package counts as
-# missing, which is the honest answer for the page's install button.
+# gt_deps_missing <packages...> - space separated subset not installed
+# (empty when all are present). With no package manager every package
+# counts as missing, which is the honest answer for the page's install
+# button.
 gt_deps_missing() {
 	_gm=""
-	for _gp in $GT_DEPS_PACKAGES; do
+	for _gp in "$@"; do
 		gt_pkg_installed "$_gp" || _gm="$_gm $_gp"
 	done
 	printf '%s' "${_gm# }"
@@ -1892,7 +1900,8 @@ method_gtrotate() {
 	# network), so the page can show it on every poll and offer the automatic
 	# installer only when something is actually missing.
 	_deps_manager="$(gt_pkg_manager)"
-	_deps_missing="$(gt_deps_missing)"
+	_deps_missing="$(gt_deps_missing $GT_DEPS_REQUIRED)"
+	_deps_missing_recommended="$(gt_deps_missing $GT_DEPS_RECOMMENDED)"
 	_deps_ok=0
 	[ -z "$_deps_missing" ] && _deps_ok=1
 	# Optional local Rust brain: ask the ring for a plan (which consults
@@ -1958,6 +1967,7 @@ method_gtrotate() {
 	json_add_string "wd_grace" "$(gt_opt watchdog grace 8)"
 	json_add_boolean "deps_ok" "$_deps_ok"
 	json_add_string "deps_missing" "$_deps_missing"
+	json_add_string "deps_missing_recommended" "$_deps_missing_recommended"
 	json_add_string "deps_manager" "$_deps_manager"
 	json_add_boolean "brain_installed" "$_brain_installed"
 	json_add_string "brain_plan" "$_brain_plan"

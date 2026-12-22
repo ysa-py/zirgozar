@@ -1632,3 +1632,190 @@ test("hardening: local ring plan never consumes a use and prefers the Rust brain
     assert.equal(JSON.parse(degraded.stdout.trim()).planner, "local-rr-fallback");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+
+test("hardening: every OpenWrt tool carries the same gt dependency contract", () => {
+  const listVar = (text, name) => {
+    const m = text.match(new RegExp(`^${name}="([^"]+)"`, "m"));
+    assert.ok(m, `${name} not found`);
+    return m[1].trim().split(/\s+/).sort();
+  };
+  const sorted = (text) => text.trim().split(/\s+/).sort();
+  const installer = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
+  const backend = readFileSync(BACKEND, "utf8");
+  const deps = readFileSync(join(ROOT, "package/zirgozar/files/zgz-deps"), "utf8");
+  const required = listVar(installer, "GT_REQUIRED_DEPS");
+  const recommended = listVar(installer, "GT_RECOMMENDED_DEPS");
+  assert.deepEqual(required.filter((pkg) => recommended.includes(pkg)), [],
+    "required and recommended gt packages must be disjoint");
+  assert.deepEqual(listVar(backend, "GT_DEPS_REQUIRED"), required,
+    "luci.zirgozar GT_DEPS_REQUIRED drifted from install-gt-rotate.sh");
+  assert.deepEqual(listVar(backend, "GT_DEPS_RECOMMENDED"), recommended,
+    "luci.zirgozar GT_DEPS_RECOMMENDED drifted from install-gt-rotate.sh");
+  const fnList = (name) => {
+    const m = deps.match(new RegExp(`\\n${name}\\(\\) \\{\\n\\techo "([^"]+)"`));
+    assert.ok(m, `zgz-deps ${name}() not found`);
+    return sorted(m[1]);
+  };
+  assert.deepEqual(fnList("gt_required"), required, "zgz-deps gt_required drifted");
+  assert.deepEqual(fnList("gt_wanted"), [...required, ...recommended].sort(),
+    "zgz-deps gt_wanted must equal required + recommended");
+  const config = readFileSync(join(ROTATE, "zirgozar_gt_rotate.config"), "utf8");
+  for (const pkg of [...required, ...recommended]) {
+    assert.ok(config.includes(pkg), `zirgozar_gt_rotate.config must mention ${pkg}`);
+  }
+  const makefile = readFileSync(PKG_MAKEFILE, "utf8");
+  const dependsLine = makefile.match(/^ {2}DEPENDS:=(.*)$/m);
+  assert.ok(dependsLine, "package DEPENDS not found");
+  const depends = dependsLine[1].split(/\s+/).map((t) => t.replace(/^\+/, ""));
+  for (const pkg of [...required, ...recommended]) {
+    assert.ok(depends.includes(pkg), `Makefile DEPENDS must contain +${pkg}`);
+  }
+});
+
+function extractRunBlock(yaml, stepName) {
+  const lines = yaml.split("\n");
+  const start = lines.findIndex((l) => l.includes(`- name: ${stepName}`));
+  assert.ok(start >= 0, `step not found: ${stepName}`);
+  const runAt = lines.findIndex((l, i) => i > start && /^\s+run: \|$/.test(l));
+  assert.ok(runAt > start, `run block not found for ${stepName}`);
+  const indent = lines[runAt].match(/^(\s+)run:/)[1].length + 2;
+  const block = [];
+  for (let i = runAt + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "") { block.push(""); continue; }
+    if (!line.startsWith(" ".repeat(indent))) break;
+    block.push(line.slice(indent));
+  }
+  return `${block.join("\n")}\n`;
+}
+
+test("hardening: the failover step validates output, never burns an API call on an empty token and always cleans up", () => {
+  const workflow = readFileSync(DISPATCH, "utf8");
+  const failover = extractRunBlock(workflow, "Fail over to the next eligible account");
+  assert.match(failover, /trap .*EXIT/, "failover must clean its temp output file on every path");
+  assert.match(failover, /umask 077/, "the token-bearing temp file must be created mode 0600");
+  const dir = tempDir();
+  try {
+    const bin = join(dir, "bin"); mkdirSync(bin);
+    const shimState = join(dir, "shim-state"); mkdirSync(shimState);
+    const runTemp = join(dir, "run-temp"); mkdirSync(runTemp);
+    // Fake node implementing the rotator's next/report CLI from a picks
+    // queue (label|token|rc|extra-line); token "" writes an empty token=,
+    // SKIPTOKENLINE omits the line entirely. Only token LENGTH is ever
+    // recorded, never the token itself.
+    writeFileSync(join(bin, "node"), `#!/bin/sh
+case "$2" in
+  next)
+    stat -c %a "$GITHUB_OUTPUT" >> "$SHIM_DIR/modes" 2>/dev/null || printf 'stat-failed\\n' >> "$SHIM_DIR/modes"
+    line="$(head -n 1 "$SHIM_DIR/picks")"
+    [ -n "$line" ] || exit 4
+    tail -n +2 "$SHIM_DIR/picks" > "$SHIM_DIR/picks.tmp" && mv "$SHIM_DIR/picks.tmp" "$SHIM_DIR/picks"
+    label="$(printf '%s' "$line" | cut -d'|' -f1)"
+    token="$(printf '%s' "$line" | cut -d'|' -f2)"
+    rc="$(printf '%s' "$line" | cut -d'|' -f3)"
+    extra="$(printf '%s' "$line" | cut -d'|' -f4)"
+    [ -z "$extra" ] || printf '%s\\n' "$extra" >> "$GITHUB_OUTPUT"
+    printf 'label=%s\\n' "$label" >> "$GITHUB_OUTPUT"
+    [ "$token" = "SKIPTOKENLINE" ] || printf 'token=%s\\n' "$token" >> "$GITHUB_OUTPUT"
+    exit "$rc"
+    ;;
+  report)
+    printf 'report %s %s %s\\n' "$3" "$4" "$5" >> "$SHIM_DIR/calls"
+    exit 0
+    ;;
+esac
+exit 99
+`, { mode: 0o755 });
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+printf 'gh token_len=%s\\n' "\${#GH_TOKEN}" >> "$SHIM_DIR/calls"
+[ "\${#GH_TOKEN}" -gt 0 ] || exit 42
+printf '%s\\n' "\${SHIM_LOGIN:-octocat}"
+`, { mode: 0o755 });
+    const script = join(dir, "failover.sh");
+    writeFileSync(script, failover);
+    const runFailover = (picks) => {
+      writeFileSync(join(shimState, "picks"), picks);
+      writeFileSync(join(shimState, "calls"), "");
+      writeFileSync(join(shimState, "modes"), "");
+      const out = join(dir, "step-output.txt");
+      writeFileSync(out, "");
+      const res = spawnSync("bash", [script], {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          SHIM_DIR: shimState,
+          RUNNER_TEMP: runTemp,
+          GITHUB_OUTPUT: out,
+        },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      return {
+        res,
+        calls: readFileSync(join(shimState, "calls"), "utf8"),
+        modes: readFileSync(join(shimState, "modes"), "utf8"),
+        outputs: readFileSync(out, "utf8"),
+        leftovers: readdirSync(runTemp).filter((f) => f.startsWith("gt-failover-output")),
+      };
+    };
+    const noEmptyGhCall = (calls) => assert.ok(!calls.includes("token_len=0"),
+      `gh must never be called with an empty token: ${calls}`);
+
+    // Happy path: validated label, real verification, success reported.
+    let r = runFailover("bravo|sekrit-token|0\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    assert.match(r.calls, /gh token_len=12/);
+    assert.match(r.calls, /report bravo success/);
+    assert.match(r.outputs, /failover_ok=true/);
+    assert.match(r.outputs, /label=bravo/);
+    assert.deepEqual(r.modes.trim().split("\n"), ["600"], "temp output must be mode 0600 while the dispatcher writes the token");
+    assert.deepEqual(r.leftovers, [], "temp output must be removed after the run");
+    assert.ok(!`${r.res.stdout}\n${r.res.stderr}`.includes("sekrit"), "the token must never reach the step log");
+
+    // Empty token line: reported as failure with a redacted reason and NO
+    // API call, then the next account is tried in the same run.
+    r = runFailover("bravo||0\ncharlie|tok2|0\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    noEmptyGhCall(r.calls);
+    assert.match(r.calls, /report bravo failure missing_token_in_output/);
+    assert.match(r.calls, /report charlie success/);
+    assert.match(r.outputs, /failover_ok=true/);
+    assert.deepEqual(r.leftovers, []);
+
+    // Token line entirely absent (malformed output): same safe handling.
+    r = runFailover("bravo|SKIPTOKENLINE|0\ncharlie|tok2|0\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    noEmptyGhCall(r.calls);
+    assert.match(r.calls, /report bravo failure missing_token_in_output/);
+    assert.match(r.calls, /report charlie success/);
+
+    // Invalid label: never reported, never verified, raw value never echoed.
+    r = runFailover("bad label!|tok|0\nbravo|tok|0\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    const ghCalls = r.calls.split("\n").filter((l) => l.startsWith("gh ")).length;
+    assert.equal(ghCalls, 1, `only the valid pick may be verified: ${r.calls}`);
+    assert.ok(!/report bad/.test(r.calls), `invalid label must not be reported: ${r.calls}`);
+    assert.match(r.calls, /report bravo success/);
+    assert.match(r.res.stdout, /invalid_label_in_output/);
+    assert.ok(!r.res.stdout.includes("bad label!"), "the invalid label value must not be echoed");
+
+    // Empty label: same skip, then the next account succeeds.
+    r = runFailover("|tok|0\nbravo|tok|0\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    assert.equal(r.calls.split("\n").filter((l) => l.startsWith("gh ")).length, 1);
+    assert.match(r.calls, /report bravo success/);
+
+    // Malformed extra lines in the output are ignored.
+    r = runFailover("bravo|tok|0|garbage=1\n");
+    assert.equal(r.res.status, 0, r.res.stderr);
+    assert.match(r.calls, /report bravo success/);
+
+    // A fatal dispatcher exit propagates and the EXIT trap still cleans up.
+    r = runFailover("bravo|tok|9\n");
+    assert.equal(r.res.status, 9, r.res.stderr);
+    noEmptyGhCall(r.calls);
+    assert.deepEqual(r.leftovers, [], "trap must remove the temp output even on a fatal exit");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
