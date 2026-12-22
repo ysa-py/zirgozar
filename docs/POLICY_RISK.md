@@ -122,3 +122,21 @@ The only responsible current status is:
 A future implementation may integrate a host that the user owns or is explicitly authorized to use, but only after its provider terms explicitly permit this workload. That host must have a reachable ingress or an independently permitted reverse-connect path, a real egress route, bounded cost/usage controls, and a documented data-handling model. The project must not create accounts, accept paid upgrades, or consume provider quotas automatically to evade these gates.
 
 A genuinely automatic first deployment still requires explicit owner consent to the selected host/provider and any required network permissions. After that consent, provisioning, session renewal, health checks, and recovery can be automated. "Zero-click" cannot safely mean silently creating or using an unapproved execution service.
+
+
+## 10. Repository-level GitHub Actions budget guardrails — 2026-12-22
+
+The managed credential-check workflow now has explicit resource limits. These are CI controls only; they do not enable or authorize a user-traffic tunnel.
+
+- The scheduled workflow runs once per day, not every six hours.
+- A read-only preflight queries this repository's workflow-run history before checkout or Node setup. If any prior run of this workflow was created in the previous 24 hours, later steps are skipped. The preflight fails closed if the API request or timestamp parsing fails.
+- The active job has a five-minute hard timeout.
+- A repository-scoped concurrency group prevents parallel executions; an active run is not cancelled to make room for a duplicate.
+- The account rotator independently persists a repository-wide one-real-run-per-rolling-24-hour cap. This counter spans all labels in the pool, is migrated from old state, and survives account-selection reset. Per-account defaults are also conservative: at most one selection per account per day.
+- Manual previews count against the workflow-level budget because they still consume runner compute.
+
+**Scope limitation:** this is a per-repository guard, not a GitHub billing-account-wide meter. It cannot measure or cap other workflows or other repositories. It must not be copied across multiple accounts/repositories to multiply the budget. The project does not synchronize Actions allowances across accounts, use account rotation to avoid rate limits or billing, or create additional accounts. GitHub's Terms of Service permit no more than one free personal account per person or legal entity, with at most one additional free machine account for exclusively automated tasks; credentials and logins must not be shared among people. See [GitHub Terms of Service, Account Requirements](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service).
+
+The one-run-per-day gate is a conservative repository-level CI guardrail, not a zero-cost guarantee. Other Actions workflows remain governed by their own triggers, the repository owner's billing settings, GitHub's usage limits and provider terms. Review the [Actions limits](https://docs.github.com/en/actions/reference/limits) and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) pages for the applicable account and plan.
+
+The active workflow remains a control-plane credential check only. It must not start agent/gt-agent.mjs, cloudflared, reverse relays, Xray user-traffic sessions, or any persistent proxy process. The preserved legacy 5-minute / 35-minute workflow block is comment-only archival material and has no execution effect.
