@@ -103,14 +103,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # previous: uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        # previous: uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Restore the rotation cursor
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -227,7 +230,9 @@ jobs:
           GT_RUN_ID: ${{ github.run_id }}
           ACCOUNT: ${{ steps.pick.outputs.label }}
           OUTCOME: ${{ steps.session.outputs.credential_ok == 'true' && 'success' || 'failure' }}
-          ERROR: ${{ steps.session.outputs.credential_ok == 'true' && '' || 'credential verification did not complete' }}
+          # previous (always sent the failure text, even on success, because '' is falsy):
+          # ERROR: ${{ steps.session.outputs.credential_ok == 'true' && '' || 'credential verification did not complete' }}
+          ERROR: ${{ steps.session.outputs.credential_ok != 'true' && 'credential verification did not complete' || '' }}
         run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${ACCOUNT}" "${OUTCOME}" "${ERROR}"
 
       - name: Show the pool status
@@ -244,76 +249,3 @@ jobs:
         with:
           path: .gt-rotate
           key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
-
-# -----------------------------------------------------------------------------
-# Preserved user-supplied GitHub Tunnel v2 workflow.
-#
-# These lines and values are intentionally retained verbatim as a reference.
-# This block is comments only: GitHub Actions does not execute it. The active
-# workflow above remains the bounded control-plane credential rotation job.
-#
-# IMPORTANT: timeout-minutes=5 cancels the job long before the agent's
-# KEEP_ALIVE_MINUTES=35 deadline. Keeping both values does not make a 35-minute
-# session possible. Do not uncomment or activate this block on GitHub-hosted
-# Actions for user-traffic tunneling; see docs/POLICY_RISK.md.
-#
-# BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW (REFERENCE ONLY; NOT EXECUTED)
-# # Managed by — GitHub Tunnel v2. Do not edit; overwrites this on update.
-# name: github-tunnel-v2
-#
-# on:
-#   workflow_dispatch:
-#     inputs:
-#       session_id:
-#         description: 'Session'
-#         required: true
-#         type: string
-#       client_pub:
-#         description: 'Client key'
-#         required: true
-#         type: string
-#       xray_version:
-#         description: 'Core version'
-#         required: false
-#         type: string
-#         default: '26.9.9'
-#       slot:
-#         description: 'Stable path'
-#         required: false
-#         type: string
-#         default: ''
-#       exits:
-#         description: 'Exit countries'
-#         required: false
-#         type: string
-#         default: ''
-#
-# permissions:
-#   contents: write
-#
-# jobs:
-#   cloud-session:
-#     runs-on: ubuntu-latest
-#     timeout-minutes: 5
-#     steps:
-#       - uses: actions/checkout@v4
-#         with:
-#           sparse-checkout: agent
-#       - name: Cloud session
-#         env:
-#           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-#           SESSION_ID: ${{ inputs.session_id }}
-#           CLIENT_PUB: ${{ inputs.client_pub }}
-#           XRAY_VERSION: ${{ inputs.xray_version }}
-#           KEEP_ALIVE_MINUTES: '35'
-#           # The stable tunnel (github-tunnel/gt-slots.js): which slot this session runs, and the
-#           # connector tokens as repository secrets — masked in logs, empty when never set.
-#           SLOT: ${{ inputs.slot }}
-#           # The exit countries the user chose (runner/exits.mjs), started as soon as the session is
-#           # open so they are ready by the time the client asks. Country codes only — nothing secret.
-#           EXITS: ${{ inputs.exits }}
-#           GT_SLOT_A: ${{ secrets.GT_SLOT_A }}
-#           GT_SLOT_B: ${{ secrets.GT_SLOT_B }}
-#           GT_SLOT_C: ${{ secrets.GT_SLOT_C }}
-#         run: node agent/gt-agent.mjs
-# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW
