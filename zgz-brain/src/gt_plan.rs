@@ -154,11 +154,11 @@ fn evaluate(account: &Account, cursor: Option<&str>, multi: bool, max_jitter: u6
     let cooldown_seconds = cooldown_for(account.cooldown_seconds, account.failure_streak);
     let rest_bonus = match account.last_used_ago_seconds {
         None => 10.0,
-        Some(ago) => ((ago / 3600).min(24)) as f64,
+        Some(ago) => (ago / 3600).min(24) as f64,
     };
     let load_penalty = 40.0 * ratio(account.hour_used, account.hour_cap)
         + 40.0 * ratio(account.day_used, account.day_cap);
-    let streak_penalty = (account.failure_streak.min(10)) as f64 * 5.0;
+    let streak_penalty = account.failure_streak.min(10) as f64 * 5.0;
     let score = 100.0 + account.priority as f64 * 0.1 - load_penalty - streak_penalty + rest_bonus;
     let verdict = |eligible: bool, reason: &'static str| Verdict {
         eligible,
@@ -173,12 +173,8 @@ fn evaluate(account: &Account, cursor: Option<&str>, multi: bool, max_jitter: u6
     if account.cooldown_remaining_seconds > 0 {
         return verdict(false, "cooldown");
     }
-    if multi {
-        if let Some(cursor_label) = cursor {
-            if account.label == cursor_label {
-                return verdict(false, "anti_repeat");
-            }
-        }
+    if multi && cursor == Some(account.label.as_str()) {
+        return verdict(false, "anti_repeat");
     }
     if let Some(ago) = account.last_used_ago_seconds {
         let effective_gap = account.min_gap_seconds.saturating_add(jitter_seconds);
@@ -292,24 +288,18 @@ pub fn plan(input: &Value) -> Result<Value, String> {
                     Value::Str(account.label.clone()),
                     "ready",
                     verdict.jitter_seconds,
-                    account
-                        .min_gap_seconds
-                        .saturating_add(verdict.jitter_seconds),
+                    account.min_gap_seconds.saturating_add(verdict.jitter_seconds),
                     verdict.cooldown_seconds,
                 )
             }
-            None => (
-                false,
-                Value::Null,
-                if count == 0 {
+            None => {
+                let reason = if count == 0 {
                     "pool_empty"
                 } else {
                     "all_blocked"
-                },
-                0,
-                0,
-                0,
-            ),
+                };
+                (false, Value::Null, reason, 0, 0, 0)
+            }
         };
     let mut account_rows: Vec<Value> = Vec::with_capacity(count);
     for (account, verdict) in accounts.iter().zip(verdicts.iter()) {
@@ -318,10 +308,7 @@ pub fn plan(input: &Value) -> Result<Value, String> {
         row.set("eligible", Value::Bool(verdict.eligible));
         row.set("reason", Value::Str(verdict.reason.to_string()));
         row.set("jitter_seconds", Value::Num(verdict.jitter_seconds as f64));
-        row.set(
-            "cooldown_seconds",
-            Value::Num(verdict.cooldown_seconds as f64),
-        );
+        row.set("cooldown_seconds", Value::Num(verdict.cooldown_seconds as f64));
         row.set("score", Value::Num(verdict.score));
         account_rows.push(row);
     }
@@ -333,10 +320,7 @@ pub fn plan(input: &Value) -> Result<Value, String> {
     out.set("reason", Value::Str(reason.to_string()));
     out.set("jitter_seconds", Value::Num(jitter_seconds as f64));
     out.set("max_jitter_seconds", Value::Num(max_jitter as f64));
-    out.set(
-        "effective_gap_seconds",
-        Value::Num(effective_gap_seconds as f64),
-    );
+    out.set("effective_gap_seconds", Value::Num(effective_gap_seconds as f64));
     out.set("cooldown_seconds", Value::Num(cooldown_seconds as f64));
     out.set("accounts", Value::Arr(account_rows));
     Ok(out)
@@ -350,6 +334,19 @@ mod tests {
         crate::json::parse(text).expect("fixture must parse")
     }
 
+    fn reason_of(out: &Value, label: &str) -> String {
+        out.get("accounts")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("label").and_then(Value::as_str) == Some(label))
+            })
+            .and_then(|row| row.get("reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
     #[test]
     fn strict_ring_order_wraps_from_last_to_first_and_never_repeats() {
         let out = plan(&parse(
@@ -359,15 +356,8 @@ mod tests {
         .unwrap();
         assert_eq!(out.get("next").and_then(Value::as_str), Some("alpha"));
         assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(true));
-        let bravo = out
-            .get("accounts")
-            .and_then(Value::as_array)
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.get("label").and_then(Value::as_str) == Some("bravo"))
-            })
-            .expect("bravo row");
-        assert_eq!(bravo.get("reason").and_then(Value::as_str), Some("ready"));
+        assert_eq!(reason_of(&out, "bravo"), "ready");
+        assert_eq!(reason_of(&out, "charlie"), "anti_repeat");
     }
 
     #[test]
@@ -380,16 +370,8 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(out.get("next").and_then(Value::as_str), Some("charlie"));
-        let rows = out.get("accounts").and_then(Value::as_array).unwrap();
-        let reason = |label: &str| {
-            rows.iter()
-                .find(|row| row.get("label").and_then(Value::as_str) == Some(label))
-                .and_then(|row| row.get("reason").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_string()
-        };
-        assert_eq!(reason("alpha"), "anti_repeat");
-        assert_eq!(reason("bravo"), "cooldown");
+        assert_eq!(reason_of(&out, "alpha"), "anti_repeat");
+        assert_eq!(reason_of(&out, "bravo"), "cooldown");
     }
 
     #[test]
@@ -414,7 +396,10 @@ mod tests {
         assert!(healthy < 900);
         assert!(failing < 900, "cap must hold even after three failures");
         assert_eq!(jitter_for("alpha", 3, 0, 3, 900), 0);
-        assert_eq!(jitter_for("alpha", 3, 7200, 3, 7200), jitter_for("alpha", 3, 7200, 3, 3600));
+        assert_eq!(
+            jitter_for("alpha", 3, 7200, 3, 7200),
+            jitter_for("alpha", 3, 7200, 3, 3600)
+        );
         assert!(jitter_for("alpha", 3, 7200, 3, 3600) < 3600);
     }
 

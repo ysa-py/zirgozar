@@ -267,7 +267,7 @@ return view.extend({
 					} else if (plan) {
 						brainText = _('no eligible account right now');
 					}
-				} catch (e) { brainText = '—'; }
+				} catch (_e) { brainText = '—'; }
 			}
 			brainEl.textContent = brainText + (truthy(live.brain_installed) ? '' : ' · ' + _('Rust brain not installed; shell fallback'));
 			brainEl.style.color = '#64748b';
