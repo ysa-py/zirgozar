@@ -606,8 +606,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         if input.len() > 65536 {
             return Err("gt-plan input exceeds the 64 KiB limit".to_string());
         }
-        let text = String::from_utf8(input)
-            .map_err(|_| "gt-plan input is not valid UTF-8".to_string())?;
+        let text =
+            String::from_utf8(input).map_err(|_| "gt-plan input is not valid UTF-8".to_string())?;
         let value = zgz_brain::json::parse(&text)
             .map_err(|e| format!("gt-plan input is not valid JSON: {e}"))?;
         let plan = gt_plan::plan(&value)?;

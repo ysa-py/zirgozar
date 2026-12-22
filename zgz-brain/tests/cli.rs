@@ -940,10 +940,17 @@ fn gt_plan_reads_the_ring_from_stdin_and_never_echoes_unknown_fields() {
         .write_all(input.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("\"next\":\"bravo\""), "{text}");
-    assert!(text.contains("\"planner\":\"zgz-brain-gt-plan-v1\""), "{text}");
+    assert!(
+        text.contains("\"planner\":\"zgz-brain-gt-plan-v1\""),
+        "{text}"
+    );
     assert!(text.contains("\"reason\":\"ready\""), "{text}");
     assert!(!text.contains(secret), "unknown field echoed: {text}");
 

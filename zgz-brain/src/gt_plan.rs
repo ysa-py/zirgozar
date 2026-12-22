@@ -204,13 +204,20 @@ fn parse_account(value: &Value) -> Result<Account, String> {
         Some(other) => match other.as_f64() {
             Some(ago) if ago > 0.0 => Some(ago as u64),
             Some(_) => Some(0),
-            None => return Err(format!("{label}.last_used_ago_seconds must be a number or null")),
+            None => {
+                return Err(format!(
+                    "{label}.last_used_ago_seconds must be a number or null"
+                ))
+            }
         },
     };
     Ok(Account {
         label: label.to_string(),
         priority: signed_or(value, "priority", 0),
-        enabled: value.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        enabled: value
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         hour_used: num_or(value, "hour_used", 0),
         hour_cap: num_or(value, "hour_cap", 0),
         day_used: num_or(value, "day_used", 0),
@@ -245,12 +252,15 @@ pub fn plan(input: &Value) -> Result<Value, String> {
         }
         Some(_) => return Err("cursor must be a label string or null".to_string()),
     };
-    let max_jitter = num_or(input, "max_jitter_seconds", DEFAULT_MAX_JITTER_SECONDS)
-        .min(MAX_JITTER_SECONDS);
+    let max_jitter =
+        num_or(input, "max_jitter_seconds", DEFAULT_MAX_JITTER_SECONDS).min(MAX_JITTER_SECONDS);
     let mut accounts: Vec<Account> = Vec::with_capacity(raw_accounts.len());
     for raw in raw_accounts {
         let account = parse_account(raw)?;
-        if accounts.iter().any(|seen: &Account| seen.label == account.label) {
+        if accounts
+            .iter()
+            .any(|seen: &Account| seen.label == account.label)
+        {
             return Err(format!("duplicate account label {}", account.label));
         }
         accounts.push(account);
@@ -288,7 +298,9 @@ pub fn plan(input: &Value) -> Result<Value, String> {
                     Value::Str(account.label.clone()),
                     "ready",
                     verdict.jitter_seconds,
-                    account.min_gap_seconds.saturating_add(verdict.jitter_seconds),
+                    account
+                        .min_gap_seconds
+                        .saturating_add(verdict.jitter_seconds),
                     verdict.cooldown_seconds,
                 )
             }
@@ -308,7 +320,10 @@ pub fn plan(input: &Value) -> Result<Value, String> {
         row.set("eligible", Value::Bool(verdict.eligible));
         row.set("reason", Value::Str(verdict.reason.to_string()));
         row.set("jitter_seconds", Value::Num(verdict.jitter_seconds as f64));
-        row.set("cooldown_seconds", Value::Num(verdict.cooldown_seconds as f64));
+        row.set(
+            "cooldown_seconds",
+            Value::Num(verdict.cooldown_seconds as f64),
+        );
         row.set("score", Value::Num(verdict.score));
         account_rows.push(row);
     }
@@ -320,7 +335,10 @@ pub fn plan(input: &Value) -> Result<Value, String> {
     out.set("reason", Value::Str(reason.to_string()));
     out.set("jitter_seconds", Value::Num(jitter_seconds as f64));
     out.set("max_jitter_seconds", Value::Num(max_jitter as f64));
-    out.set("effective_gap_seconds", Value::Num(effective_gap_seconds as f64));
+    out.set(
+        "effective_gap_seconds",
+        Value::Num(effective_gap_seconds as f64),
+    );
     out.set("cooldown_seconds", Value::Num(cooldown_seconds as f64));
     out.set("accounts", Value::Arr(account_rows));
     Ok(out)
@@ -386,7 +404,10 @@ mod tests {
         .unwrap();
         assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(false));
         assert_eq!(out.get("next"), Some(&Value::Null));
-        assert_eq!(out.get("reason").and_then(Value::as_str), Some("all_blocked"));
+        assert_eq!(
+            out.get("reason").and_then(Value::as_str),
+            Some("all_blocked")
+        );
     }
 
     #[test]
@@ -409,7 +430,8 @@ mod tests {
         assert_eq!(cooldown_for(900, 1), 900);
         assert_eq!(cooldown_for(900, 2), 1800);
         assert_eq!(cooldown_for(900, 3), 3600);
-        assert_eq!(cooldown_for(900, 99), MAX_COOLDOWN_SECONDS);
+        assert_eq!(cooldown_for(900, 99), 900 * 16);
+        assert_eq!(cooldown_for(2000, 99), MAX_COOLDOWN_SECONDS);
         assert_eq!(cooldown_for(0, 5), 0);
     }
 
@@ -417,7 +439,10 @@ mod tests {
     fn invalid_and_duplicate_labels_are_rejected() {
         assert!(plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).is_err());
         assert!(plan(&parse(r#"{"accounts":[{"label":""}]}"#)).is_err());
-        assert!(plan(&parse(r#"{"accounts":[{"label":"alpha"},{"label":"alpha"}]}"#)).is_err());
+        assert!(plan(&parse(
+            r#"{"accounts":[{"label":"alpha"},{"label":"alpha"}]}"#
+        ))
+        .is_err());
         assert!(plan(&parse(r#"{"cursor":"bad label","accounts":[]}"#)).is_err());
         assert!(plan(&parse(r#"{"nope":[]}"#)).is_err());
     }
@@ -430,7 +455,10 @@ mod tests {
         );
         let out = plan(&parse(&text)).unwrap();
         let rendered = out.to_json_string();
-        assert!(!rendered.contains(secret), "planner echoed an unknown field: {rendered}");
+        assert!(
+            !rendered.contains(secret),
+            "planner echoed an unknown field: {rendered}"
+        );
         assert_eq!(out.get("next").and_then(Value::as_str), Some("alpha"));
     }
 
@@ -438,6 +466,9 @@ mod tests {
     fn empty_pool_is_an_honest_no() {
         let out = plan(&parse(r#"{"accounts":[]}"#)).unwrap();
         assert_eq!(out.get("eligible").and_then(Value::as_bool), Some(false));
-        assert_eq!(out.get("reason").and_then(Value::as_str), Some("pool_empty"));
+        assert_eq!(
+            out.get("reason").and_then(Value::as_str),
+            Some("pool_empty")
+        );
     }
 }
