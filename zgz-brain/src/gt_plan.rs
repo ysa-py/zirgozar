@@ -5,15 +5,17 @@
 //! over the same signals the shell and Actions dispatchers already use
 //! (cursor, hourly/daily usage, minimum gap, failure streak, cooldown), and
 //! it runs entirely offline on one JSON document read from stdin. It never
-//! sees a token, never touches the network and never writes state; unknown
-//! input fields are ignored and therefore can never be echoed back.
+//! sees a token, never touches the network and never writes state. Unknown
+//! input fields are ignored and a rejection names the broken rule, never the
+//! offending value, so validated account labels are the only input text that
+//! can appear in the output.
 //!
 //! Selection intentionally keeps the strict round-robin contract: the pick
 //! is the first eligible account after the cursor (wrapping to the first
 //! account after the last), never the cursor account itself while another
 //! account exists. What this planner adds on top is *dynamic spacing* for
-//! that pick - a deterministic jitter inside a window that widens after
-//! failures (up to the configured cap, fifteen minutes by default) and the
+//! that pick - a deterministic jitter inside a window that starts at fifteen
+//! minutes by default and widens after failures (up to one hour), and the
 //! exponential cooldown that a further failure would earn. Scores are
 //! reported per account for explanation only; they never reorder the ring.
 
@@ -21,8 +23,8 @@ use crate::json::Value;
 
 /// Hard upper bound for any jitter window, in seconds (one hour).
 pub const MAX_JITTER_SECONDS: u64 = 3600;
-/// Default jitter cap applied when the input does not set one (15 minutes).
-pub const DEFAULT_MAX_JITTER_SECONDS: u64 = 900;
+/// Default jitter window for an account that does not set one (15 minutes).
+pub const DEFAULT_JITTER_SECONDS: u64 = 900;
 /// Hard upper bound for a failure cooldown, in seconds (six hours).
 pub const MAX_COOLDOWN_SECONDS: u64 = 6 * 3600;
 /// Largest account list a plan document may describe.
@@ -98,13 +100,20 @@ fn hash_label(label: &str) -> u64 {
     hash
 }
 
-/// Deterministic jitter in `[0, window)` for one account: the configured
-/// window, widened by one extra window per consecutive failure (at most
-/// three), bounded by `max_jitter_seconds` and the one-hour hard cap.
-/// Out-of-range values are clamped here: this advisor is fed by our own
-/// shell planner (which emits at most the configured cap), while the JS
-/// dispatcher's config validation rejects oversized values up front -
-/// the same contract enforced at a different point.
+/// Size of the jitter window in seconds: the configured window plus one more
+/// window per consecutive failure (at most three), bounded by
+/// `max_jitter_seconds` and the one-hour hard cap. The JS dispatcher and the
+/// shell ring follow the same rule. An oversized window is clamped here,
+/// while the dispatcher's config validation rejects it up front.
+pub fn jitter_window(jitter_seconds: u64, failure_streak: u64, max_jitter_seconds: u64) -> u64 {
+    let cap = max_jitter_seconds.min(MAX_JITTER_SECONDS);
+    jitter_seconds
+        .saturating_mul(1 + failure_streak.min(3))
+        .min(cap)
+}
+
+/// Deterministic jitter in `[0, window)` for one account, where the window
+/// comes from [`jitter_window`]. Zero when the window is zero.
 pub fn jitter_for(
     label: &str,
     uses: u64,
@@ -112,13 +121,7 @@ pub fn jitter_for(
     failure_streak: u64,
     max_jitter_seconds: u64,
 ) -> u64 {
-    let cap = max_jitter_seconds.min(MAX_JITTER_SECONDS);
-    let base = jitter_seconds.min(cap);
-    if base == 0 || cap == 0 {
-        return 0;
-    }
-    let streak = failure_streak.min(3);
-    let window = base.saturating_mul(1 + streak).min(cap);
+    let window = jitter_window(jitter_seconds, failure_streak, max_jitter_seconds);
     if window == 0 {
         return 0;
     }
@@ -126,9 +129,10 @@ pub fn jitter_for(
     mixed % window
 }
 
-/// Exponential failure cooldown in seconds: the base cooldown doubled per
-/// consecutive failure (at most four doublings), capped at six hours. A
-/// streak of zero earns the base cooldown.
+/// Exponential failure cooldown in seconds after `failure_streak` consecutive
+/// failures, the latest one included: the base cooldown, doubled per earlier
+/// failure (at most four doublings) and capped at six hours. A streak of zero
+/// earns the base cooldown.
 pub fn cooldown_for(cooldown_seconds: u64, failure_streak: u64) -> u64 {
     if failure_streak == 0 {
         return cooldown_seconds.min(MAX_COOLDOWN_SECONDS);
@@ -155,7 +159,12 @@ fn evaluate(account: &Account, cursor: Option<&str>, multi: bool, max_jitter: u6
         account.failure_streak,
         max_jitter,
     );
-    let cooldown_seconds = cooldown_for(account.cooldown_seconds, account.failure_streak);
+    // The advice is what one more failure would cost, so that failure counts:
+    // it is the cooldown the dispatchers would then apply.
+    let cooldown_seconds = cooldown_for(
+        account.cooldown_seconds,
+        account.failure_streak.saturating_add(1),
+    );
     let rest_bonus = match account.last_used_ago_seconds {
         None => 10.0,
         Some(ago) => (ago / 3600).min(24) as f64,
@@ -208,11 +217,7 @@ fn parse_account(value: &Value) -> Result<Account, String> {
         Some(other) => match other.as_f64() {
             Some(ago) if ago > 0.0 => Some(ago as u64),
             Some(_) => Some(0),
-            None => {
-                return Err(format!(
-                    "{label}.last_used_ago_seconds must be a number or null"
-                ))
-            }
+            None => return Err("last_used_ago_seconds must be a number or null".to_string()),
         },
     };
     Ok(Account {
@@ -227,7 +232,7 @@ fn parse_account(value: &Value) -> Result<Account, String> {
         day_used: num_or(value, "day_used", 0),
         day_cap: num_or(value, "day_cap", 0),
         min_gap_seconds: num_or(value, "min_gap_seconds", 300),
-        jitter_seconds: num_or(value, "jitter_seconds", DEFAULT_MAX_JITTER_SECONDS),
+        jitter_seconds: num_or(value, "jitter_seconds", DEFAULT_JITTER_SECONDS),
         cooldown_seconds: num_or(value, "cooldown_seconds", 900),
         failure_streak: num_or(value, "failure_streak", 0),
         uses: num_or(value, "uses", 0),
@@ -256,8 +261,10 @@ pub fn plan(input: &Value) -> Result<Value, String> {
         }
         Some(_) => return Err("cursor must be a label string or null".to_string()),
     };
+    // The shell ring sends no cap. The default is therefore the hard cap: a
+    // lower one would cancel the widening that failures are meant to cause.
     let max_jitter =
-        num_or(input, "max_jitter_seconds", DEFAULT_MAX_JITTER_SECONDS).min(MAX_JITTER_SECONDS);
+        num_or(input, "max_jitter_seconds", MAX_JITTER_SECONDS).min(MAX_JITTER_SECONDS);
     let mut accounts: Vec<Account> = Vec::with_capacity(raw_accounts.len());
     for raw in raw_accounts {
         let account = parse_account(raw)?;
@@ -265,7 +272,7 @@ pub fn plan(input: &Value) -> Result<Value, String> {
             .iter()
             .any(|seen: &Account| seen.label == account.label)
         {
-            return Err(format!("duplicate account label {}", account.label));
+            return Err("duplicate account label".to_string());
         }
         accounts.push(account);
     }
@@ -440,20 +447,115 @@ mod tests {
     }
 
     #[test]
-    fn invalid_and_duplicate_labels_are_rejected() {
-        assert!(plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).is_err());
-        let err = plan(&parse(r#"{"accounts":[{"label":"bad label"}]}"#)).unwrap_err();
-        assert!(
-            !err.contains("bad label"),
-            "error echoed the invalid label: {err}"
-        );
-        assert!(plan(&parse(r#"{"accounts":[{"label":""}]}"#)).is_err());
-        assert!(plan(&parse(
-            r#"{"accounts":[{"label":"alpha"},{"label":"alpha"}]}"#
-        ))
-        .is_err());
-        assert!(plan(&parse(r#"{"cursor":"bad label","accounts":[]}"#)).is_err());
-        assert!(plan(&parse(r#"{"nope":[]}"#)).is_err());
+    fn jitter_window_follows_the_shared_spacing_contract() {
+        // window x (1 + min(streak, 3)) with a one-hour cap. The JS dispatcher
+        // and the shell ring are tested against the same table.
+        for (window, streak, expected) in [
+            (0, 3, 0),
+            (900, 0, 900),
+            (900, 1, 1800),
+            (900, 2, 2700),
+            (900, 3, 3600),
+            (900, 50, 3600),
+            (1200, 1, 2400),
+            (1200, 2, 3600),
+            (3600, 3, 3600),
+            (7200, 0, 3600),
+        ] {
+            assert_eq!(jitter_window(window, streak, MAX_JITTER_SECONDS), expected);
+        }
+        // An explicit cap in the input may only lower the window.
+        assert_eq!(jitter_window(900, 3, 1000), 1000);
+        assert_eq!(jitter_window(900, 3, 0), 0);
+        assert_eq!(jitter_window(u64::MAX, u64::MAX, u64::MAX), 3600);
+    }
+
+    #[test]
+    fn plan_widens_the_default_window_after_failures() {
+        let widest = |streak: u32| {
+            (0..64)
+                .map(|uses| {
+                    let text = format!(
+                        r#"{{"accounts":[{{"label":"alpha","failure_streak":{streak},"uses":{uses}}}]}}"#
+                    );
+                    let out = plan(&parse(&text)).unwrap();
+                    out.get("jitter_seconds").and_then(Value::as_f64).unwrap()
+                })
+                .fold(0.0, f64::max)
+        };
+        assert!(widest(0) < 900.0, "a healthy account keeps fifteen minutes");
+        assert!(widest(3) > 2700.0, "three failures must widen the window");
+        assert!(widest(3) < 3600.0, "the one-hour cap must hold");
+    }
+
+    #[test]
+    fn cooldown_advice_prices_the_next_failure() {
+        // With two failures on record the dispatchers would count a third one
+        // and apply four times the base, so that is the advice.
+        for (streak, expected) in [(0, 900.0), (1, 1800.0), (2, 3600.0), (9, 14_400.0)] {
+            let text = format!(
+                r#"{{"accounts":[{{"label":"alpha","cooldown_seconds":900,"failure_streak":{streak}}}]}}"#
+            );
+            let out = plan(&parse(&text)).unwrap();
+            let advised = out.get("cooldown_seconds").and_then(Value::as_f64);
+            assert_eq!(advised, Some(expected));
+        }
+    }
+
+    /// Rejections are compared whole and never printed: the message is the
+    /// very text that must not carry input values anywhere, test logs included.
+    fn rejects_with(text: &str, expected: &str) -> bool {
+        matches!(plan(&parse(text)), Err(message) if message == expected)
+    }
+
+    #[test]
+    fn invalid_and_duplicate_labels_are_rejected_without_echo() {
+        for (text, expected) in [
+            (
+                r#"{"accounts":[{"label":"bad label"}]}"#,
+                "invalid account label",
+            ),
+            (r#"{"accounts":[{"label":""}]}"#, "invalid account label"),
+            (
+                r#"{"accounts":[{"label":"unit-test-dup"},{"label":"unit-test-dup"}]}"#,
+                "duplicate account label",
+            ),
+            (
+                r#"{"accounts":[{"label":"alpha"},{"label":"unit-test-dup"},{"label":"unit-test-dup"}]}"#,
+                "duplicate account label",
+            ),
+            (
+                r#"{"accounts":[{"label":"alpha","last_used_ago_seconds":"unit-test-value"}]}"#,
+                "last_used_ago_seconds must be a number or null",
+            ),
+            (
+                r#"{"accounts":[{"label":7}]}"#,
+                "each account needs a string label",
+            ),
+            (
+                r#"{"cursor":"bad label","accounts":[]}"#,
+                "invalid cursor label",
+            ),
+            (
+                r#"{"cursor":7,"accounts":[]}"#,
+                "cursor must be a label string or null",
+            ),
+            (r#"{"nope":[]}"#, "input needs an accounts array"),
+        ] {
+            assert!(
+                rejects_with(text, expected),
+                "expected the fixed message: {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_pools_are_rejected_without_echo() {
+        let rows: Vec<String> = (0..=MAX_ACCOUNTS)
+            .map(|index| format!(r#"{{"label":"unit-test-{index}"}}"#))
+            .collect();
+        let text = format!(r#"{{"accounts":[{}]}}"#, rows.join(","));
+        assert!(rejects_with(&text, "too many accounts in plan input"));
     }
 
     #[test]
@@ -466,7 +568,7 @@ mod tests {
         let rendered = out.to_json_string();
         assert!(
             !rendered.contains(secret),
-            "planner echoed an unknown field: {rendered}"
+            "planner echoed an unknown input field"
         );
         assert_eq!(out.get("next").and_then(Value::as_str), Some("alpha"));
     }

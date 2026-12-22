@@ -6,6 +6,7 @@
 //! none of them touches the network except an explicit `probe` with configured
 //! targets.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -28,6 +29,13 @@ use zgz_brain::state::{
 use zgz_brain::{explain, gt_plan, privacy, VERSION};
 
 const DEFAULT_CONFIG_PATH: &str = "/etc/config/zirgozar";
+/// Largest document `analyze` and `gt-plan` accept on standard input (64 KiB).
+const MAX_STDIN_BYTES: usize = 65_536;
+// Command-line errors are fixed texts. An unknown argument can be anything a
+// caller passed by mistake, a credential included, so it is never repeated.
+const UNKNOWN_OPTION: &str = "unknown option - see zgz-brain --help";
+const UNKNOWN_COMMAND: &str = "unknown command - see zgz-brain --help";
+const UNEXPECTED_ARGUMENT: &str = "unexpected argument - see zgz-brain --help";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -111,7 +119,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 std::process::exit(0);
             }
             other if other.starts_with('-') => {
-                return Err(format!("unknown option {other}"));
+                return Err(UNKNOWN_OPTION.to_string());
             }
             other => {
                 if command.is_empty() {
@@ -160,10 +168,8 @@ fn print_help() {
            reset             Reset learned state (classifier, bandit, tuner)\n  \
            export            Export a redacted JSON snapshot of current state\n  \
            safe-mode         Enter global safe mode (stops adaptive changes)\n  \
-                      recover           Independent startup LKG recovery (ignores brain.enabled/apply_enabled)\
-  \
-           daemon            Opt-in probe loop (only when brain.enabled=1)\
-n  \
+           recover           Independent startup LKG recovery (ignores brain.enabled/apply_enabled)\n  \
+           daemon            Opt-in probe loop (only when brain.enabled=1)\n  \
            doctor            Local checks (use --fix or quick-fix for safe repairs)\n  \
            quick-fix         Safe local repairs: state dir, temp files, bad snapshot\n  \
            snapshot          Save a checksummed copy of current state (--out PATH)\n  \
@@ -184,6 +190,17 @@ n  \
            --version         Print version\n  \
            --help            Print this help"
     );
+}
+
+/// Read standard input, stopping one byte past the limit: enough for the
+/// caller to see that a document is too large without buffering all of it.
+fn read_stdin() -> std::io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_STDIN_BYTES as u64 + 1)
+        .read_to_end(&mut input)?;
+    Ok(input)
 }
 
 fn load_config(opts: &Options) -> BrainConfig {
@@ -580,11 +597,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     let opts = parse(args)?;
     if opts.command == "analyze" {
         if !opts.positionals.is_empty() {
-            return Err(format!("unexpected argument {}", opts.positionals[0]));
+            return Err(UNEXPECTED_ARGUMENT.to_string());
         }
-        let mut input = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::stdin(), &mut input)
-            .map_err(|_| "cannot read sample input".to_string())?;
+        let input = read_stdin().map_err(|_| "cannot read sample input".to_string())?;
         println!("{}", compat::analyze(&input)?);
         return Ok(ExitCode::SUCCESS);
     }
@@ -598,12 +613,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         // ring (gt-rotate-local-rr.sh plan) is the usual caller; the output
         // is always one JSON object so a caller can parse it without flags.
         if !opts.positionals.is_empty() {
-            return Err(format!("unexpected argument {}", opts.positionals[0]));
+            return Err(UNEXPECTED_ARGUMENT.to_string());
         }
-        let mut input = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::stdin(), &mut input)
-            .map_err(|_| "cannot read gt-plan input".to_string())?;
-        if input.len() > 65536 {
+        let input = read_stdin().map_err(|_| "cannot read gt-plan input".to_string())?;
+        if input.len() > MAX_STDIN_BYTES {
             return Err("gt-plan input exceeds the 64 KiB limit".to_string());
         }
         let text =
@@ -615,7 +628,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     if opts.command != "doctor" && !opts.positionals.is_empty() {
-        return Err(format!("unexpected argument {}", opts.positionals[0]));
+        return Err(UNEXPECTED_ARGUMENT.to_string());
     }
     let cfg = load_config(&opts);
     if cfg.state_dir == "/etc/zirgozar/brain-state" {
@@ -828,6 +841,6 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Ok(ExitCode::from(1))
             }
         }
-        other => Err(format!("unknown command {other}")),
+        _ => Err(UNKNOWN_COMMAND.to_string()),
     }
 }

@@ -28,6 +28,10 @@
 # Compaction keeps every use that is still inside the two-day cap window, the
 # cursor, the effective cooldown per label and the last failure streak.
 #
+# A damaged journal must not stop the ring: a failure streak that is negative
+# or not a number counts as none (it would make the jitter window zero, and
+# BusyBox awk ends the program on a modulo by zero), and a huge one is capped.
+#
 # A lock directory with an owner pid protects every read-modify-write. A lock
 # left behind by a killed process is recovered when its pid is gone or when it
 # is older than two minutes.
@@ -83,11 +87,8 @@ use_effective_accounts() {
 	if [ -z "${GT_TOKEN_DIR:-}" ] || [ ! -d "$GT_TOKEN_DIR" ]; then
 		return 0
 	fi
-	_eff="${TMPDIR:-/tmp}/gt-rr-accounts.$$"
-	rm -f "$_eff" 2>/dev/null
-	if ! ( umask 077; : >"$_eff" ) 2>/dev/null; then
-		return 0
-	fi
+	_eff="$(umask 077; mktemp "${TMPDIR:-/tmp}/gt-rr-accounts.XXXXXX" 2>/dev/null)" || return 0
+	ACCOUNTS_TMP="$_eff"
 	for _etf in "$GT_TOKEN_DIR"/*; do
 		[ -f "$_etf" ] || continue
 		_etl="${_etf##*/}"
@@ -108,8 +109,6 @@ use_effective_accounts() {
 			printf '%s 300 900 8 60 900\n' "$_etl" >>"$_eff"
 		fi
 	done
-	chmod 600 "$_eff" 2>/dev/null || true
-	ACCOUNTS_TMP="$_eff"
 	ACCOUNTS_FILE="$_eff"
 	return 0
 }
@@ -185,6 +184,7 @@ prune_state() {
 	_tmp="${STATE_FILE}.tmp.$$"
 	if LC_ALL=C awk -v now="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		BEGIN { un = 0; cursor = "" }
 		{
 			line = trim($0)
@@ -199,7 +199,7 @@ prune_state() {
 			} else if (f[1] == "ok") {
 				delete until[f[2]]
 			} else if (f[1] == "e") {
-				streak[f[2]] = f[3] + 0
+				streak[f[2]] = count_of(f[3])
 			}
 		}
 		END {
@@ -221,6 +221,7 @@ prune_state() {
 pick_next() {
 	LC_ALL=C awk -v now="$1" -v state="$STATE_FILE" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
 			line = trim($0)
@@ -245,7 +246,7 @@ pick_next() {
 			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
 			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
 			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
-			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = count_of(sf[3]) }
 		}
 		END {
 			if (n == 0) exit 3
@@ -314,9 +315,10 @@ account_field() {
 
 last_streak() { # label -> last "e" record or 0
 	LC_ALL=C awk -v want="$1" '
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		{
 			split($0, sf, /[ \t]+/)
-			if (sf[1] == "e" && sf[2] == want) streak = sf[3] + 0
+			if (sf[1] == "e" && sf[2] == want) streak = count_of(sf[3])
 		}
 		END { print streak + 0 }
 	' "$STATE_FILE"
@@ -357,13 +359,13 @@ cmd_next() {
 cmd_report() {
 	_label="${1:-}"
 	_outcome="${2:-}"
-	valid_label "$_label" || { log "invalid account label: ${_label}"; return 1; }
+	valid_label "$_label" || { log 'invalid account label'; return 1; }
 	case "$_outcome" in
 		success|failure|aborted) ;;
 		*) log "usage: report <label> success|failure|aborted"; return 1 ;;
 	esac
 	[ -r "$ACCOUNTS_FILE" ] || { log "accounts file is missing: ${ACCOUNTS_FILE_ORIG}"; return 1; }
-	_cool="$(account_field "$_label" 3 900)" || { log "unknown account label: ${_label}"; return 1; }
+	_cool="$(account_field "$_label" 3 900)" || { log 'unknown account label'; return 1; }
 	[ "$_outcome" = "aborted" ] && return 0
 	ensure_state_file || { log "cannot create state file ${STATE_FILE}"; return 1; }
 	if ! lock; then
@@ -412,6 +414,7 @@ ring_status() {
 	[ -r "$_rs_state" ] || _rs_state=/dev/null
 	LC_ALL=C awk -v now="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		function max(a, b) { return a > b ? a : b }
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
@@ -436,7 +439,7 @@ ring_status() {
 			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
 			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
 			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
-			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = count_of(sf[3]) }
 		}
 		END {
 			for (i = 1; i <= n; i++) {
@@ -507,6 +510,7 @@ ring_status() {
 plan_json() {
 	LC_ALL=C awk -v now="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		function valid(s) { return (s ~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) }
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
@@ -532,7 +536,7 @@ plan_json() {
 			else if (sf[1] == "c" && sf[2] != "") { cursor = sf[2] }
 			else if (sf[1] == "f" && sf[2] != "") { until[sf[2]] = sf[3] + 0 }
 			else if (sf[1] == "ok" && sf[2] != "") { delete until[sf[2]] }
-			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = sf[3] + 0 }
+			else if (sf[1] == "e" && sf[2] != "") { streak[sf[2]] = count_of(sf[3]) }
 		}
 		END {
 			printf "{\"now\":%d,\"cursor\":", now
@@ -569,6 +573,7 @@ plan_json() {
 plan_jitter() {
 	LC_ALL=C awk -v want="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		BEGIN { n = 0; hist = 0; streak = 0 }
 		FILENAME == ARGV[1] {
 			line = trim($0)
@@ -579,7 +584,7 @@ plan_jitter() {
 			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
 			next
 		}
-		{ if ($1 == "u" && $2 == want) hist++; if ($1 == "e" && $2 == want) streak = $3 + 0 }
+		{ if ($1 == "u" && $2 == want) hist++; if ($1 == "e" && $2 == want) streak = count_of($3) }
 		END {
 			if (!(want in idx)) { print 0; exit }
 			i = idx[want]
@@ -607,7 +612,7 @@ cmd_plan() {
 		_json="$(plan_json "$_now")"
 		if [ -n "$_json" ]; then
 			_out="$(printf '%s' "$_json" | "$_brain" gt-plan --json 2>/dev/null)" && case "$_out" in
-				'{'*) printf '%s\n' "$_out"; return 0 ;;
+				'{'*'"ok":true'*'}') printf '%s\n' "$_out"; return 0 ;;
 			esac
 		fi
 		log 'local Rust brain plan failed; using the shell fallback plan'
@@ -671,6 +676,8 @@ cmd_reset() {
 	return 1
 }
 
+# LuCI ends a status call that takes too long; the temporary list goes with it.
+trap 'cleanup_effective_accounts; exit 143' HUP INT TERM
 use_effective_accounts
 case "${1:-next}" in
 	next) cmd_next ;;

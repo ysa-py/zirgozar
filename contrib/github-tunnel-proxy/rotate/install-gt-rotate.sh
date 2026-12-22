@@ -92,6 +92,10 @@ ensure_gt_deps() {
 	fi
 	[ "$_mgr" != 'none' ] || die "missing packages:$_missing and this router has neither opkg nor apk"
 	log "installing missing GitHub Tunnel dependencies:$_missing"
+	# Unlike zgz-deps this installer keeps going after a failed refresh: the
+	# per-package installs below and the required recheck at the end decide,
+	# so a stale or partial index that still serves the required packages is
+	# enough, and a dead one is reported by name instead of here.
 	case "$_mgr" in
 		apk) apk update >/dev/null 2>&1 || log 'warning: package index refresh failed; trying the existing index' ;;
 		opkg) opkg update >/dev/null 2>&1 || log 'warning: package index refresh failed; trying the existing index' ;;
@@ -108,7 +112,13 @@ ensure_gt_deps() {
 		gt_pkg_installed "$_p" || _still="$_still $_p"
 	done
 	[ -z "$_still" ] || die "required GitHub Tunnel dependencies could not be installed:$_still (check the network and feeds, then rerun this installer; GT_SKIP_DEPS=1 installs files only)"
-	[ -z "$_failed" ] || log "warning: recommended dependencies could not be installed:$_failed"
+	# Name only what is still missing: $_failed can hold a required package
+	# whose install command flaked but which is in fact installed now.
+	_still_rec=""
+	for _p in $GT_RECOMMENDED_DEPS; do
+		gt_pkg_installed "$_p" || _still_rec="$_still_rec $_p"
+	done
+	[ -z "$_still_rec" ] || log "warning: recommended dependencies could not be installed:$_still_rec"
 	log 'GitHub Tunnel dependencies ready'
 	return 0
 }

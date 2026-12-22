@@ -13,14 +13,14 @@ import { once } from "node:events";
 import http from "node:http";
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync,
-  rmSync, statSync, utimesSync, writeFileSync,
+  rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
-  backoffMs, evaluate, jitterFor, prune, selectNext,
+  backoffMs, evaluate, jitterFor, jitterWindow, prune, selectNext,
 } from "../rotate/gh-account-rotator.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -478,6 +478,30 @@ function localRr(env, args, extraEnv = {}) {
   return spawnSync("sh", [LOCAL_RR, ...args], { encoding: "utf8", env: { ...process.env, ...env, ...extraEnv } });
 }
 
+/** Every environment the ring must behave the same in: the host's sh and awk
+ *  and, when BusyBox is installed, a PATH of nothing but its applets - the ash,
+ *  awk and coreutils an OpenWrt router really has. */
+function ringShells(t) {
+  const found = [{ name: "host sh", run: localRr }];
+  const busybox = spawnSync("sh", ["-c", "command -v busybox"], { encoding: "utf8" }).stdout.trim();
+  if (!busybox) {
+    t.diagnostic("BusyBox is not installed: the ring was only checked with the host's sh and awk");
+    return found;
+  }
+  const bin = tempDir();
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const applet of spawnSync(busybox, ["--list"], { encoding: "utf8" }).stdout.trim().split("\n")) {
+    symlinkSync(busybox, join(bin, applet));
+  }
+  found.push({
+    name: "BusyBox ash",
+    run: (env, args, extraEnv = {}) => spawnSync(join(bin, "ash"), [LOCAL_RR, ...args], {
+      encoding: "utf8", env: { ...process.env, ...env, ...extraEnv, PATH: bin },
+    }),
+  });
+  return found;
+}
+
 test("hardening: local fallback refuses to repeat the cursor account and recovers a stale lock", () => {
   const dir = tempDir();
   const accounts = writeLocalAccounts(dir);
@@ -586,6 +610,20 @@ test("hardening: LuCI view, ubus backend, ACL, menu and packaging agree", () => 
     assert.ok(catalog.includes("Six hard restarts per window at most"), `${rel} must carry the corrected restart-budget string`);
   }
   assert.ok((view.match(/\.catch\(function\(e\)/g) ?? []).length >= 4, "RPC failures must be caught in every action handler");
+  assert.doesNotMatch(backend, /GT_PROVISION_SOURCE="\\\$\{/, "the provisioning source must expand, not pass literal text");
+  assert.doesNotMatch(backend, /GT_PROVISION_PRIVATE="\\\$\{/, "the private flag must expand, not pass literal text");
+  assert.match(backend, /^BRAIN_BIN="\$GT_BRAIN"$/m, "the brain page must use the packaged binary path");
+  assert.match(backend, /json_add_string "deps_result"/, "gtrotate must publish the last dependency install result");
+  assert.match(view, /live\.deps_result/, "the view must show the dependency install result");
+  assert.match(view, /!Array\.isArray\(plan\) && plan\.ok === true/, "the brain plan must be a planner object, not any JSON value");
+  assert.match(view, /plan\.jitter_seconds <= 3600/, "displayed jitter must respect the one-hour cap");
+  assert.match(view, /var statusKnown = !!data\[0\]/, "a failed first load must not paint empty defaults as state");
+  assert.match(view, /The local brain recommendation could not be refreshed\./);
+  for (const rel of ["i18n.js", "lang_zh.js", "lang_ru.js"]) {
+    const catalog = readFileSync(join(ROOT, "package/luci-app-zirgozar/root/www/luci-static/resources/zirgozar", rel), "utf8");
+    assert.ok(catalog.includes("The local brain recommendation could not be refreshed."), `${rel} must carry the brain refresh failure string`);
+    assert.ok(catalog.includes("Status unavailable"), `${rel} must carry the status-unavailable string`);
+  }
   assert.doesNotMatch(view, /On GitHub the same rule runs in Actions: one account per run/, "the view must not claim Actions opens a tunnel session");
   const syntax = spawnSync(process.execPath, ["--check", VIEW], { encoding: "utf8" });
   assert.equal(syntax.status, 0, syntax.stderr);
@@ -1558,6 +1596,165 @@ test("hardening: jitter window widens with the failure streak and is capped at o
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The spacing contract every planner implements: one more window per
+// consecutive failure (at most three), never above one hour. The Rust planner
+// is tested against the same table in zgz-brain/src/gt_plan.rs.
+const JITTER_WINDOWS = [
+  // [configured window, failure streak, effective window]
+  [0, 3, 0], [900, 0, 900], [900, 1, 1800], [900, 2, 2700], [900, 3, 3600], [900, 50, 3600],
+  [1200, 1, 2400], [1200, 2, 3600], [3600, 3, 3600], [7200, 0, 3600],
+];
+
+test("hardening: the dispatcher and the shell ring widen the jitter window by the same rule", (t) => {
+  for (const [configured, streak, expected] of JITTER_WINDOWS) {
+    assert.equal(jitterWindow({ jitterSeconds: configured }, streak), expected, `dispatcher: ${configured}s at streak ${streak}`);
+  }
+  for (const streak of [-1, -50, Number.NaN, undefined, null, "x"]) {
+    assert.equal(jitterWindow({ jitterSeconds: 900 }, streak), 900, "an unusable streak counts as no failure");
+  }
+  const dir = tempDir();
+  try {
+    const env = { GT_ACCOUNTS_FILE: join(dir, "accounts.list"), GT_STATE_FILE: join(dir, "rotation.state") };
+    const last = 1_999_999_000;
+    for (const shell of ringShells(t)) {
+      for (const [configured, streak, expected] of JITTER_WINDOWS) {
+        // The shell mix is (ring position * 31 + uses * 7) % window. One sample
+        // just below the expected window and one just above it determine the
+        // window exactly: any other size gives a different pair of values.
+        const samples = expected === 0 ? [1] : [Math.floor((expected - 32) / 7), Math.ceil((expected - 31) / 7)];
+        for (const uses of samples) {
+          const jitter = expected === 0 ? 0 : (31 + uses * 7) % expected;
+          const where = `${shell.name}: ${configured}s at streak ${streak}, ${uses} uses`;
+          writeFileSync(env.GT_ACCOUNTS_FILE, `a 0 10 0 0 ${configured}\n`);
+          writeFileSync(env.GT_STATE_FILE, `${`u a ${last}\n`.repeat(uses)}e a ${streak}\n`);
+          const status = shell.run(env, ["status"], { GT_LOCAL_NOW: String(last) });
+          const next = Number(/^ring a .* next=(\d+) /m.exec(status.stdout)?.[1]);
+          assert.equal(next === 0 ? 0 : next - last, jitter, `${where} (status) ${status.stderr}`);
+          const plan = shell.run(env, ["plan"], { GT_LOCAL_NOW: String(last + 7200) });
+          assert.equal(JSON.parse(plan.stdout).jitter_seconds, jitter, `${where} (plan) ${plan.stderr}`);
+          if (jitter === 0) continue;
+          const early = shell.run(env, ["next"], { GT_LOCAL_NOW: String(last + jitter - 1) });
+          assert.equal(early.status, 3, `${where}: next must wait for the whole gap`);
+          const due = shell.run(env, ["next"], { GT_LOCAL_NOW: String(last + jitter) });
+          assert.equal(due.stdout.trim(), "a", `${where}: next must allow the use once the gap is over`);
+        }
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: a damaged failure streak in the shell journal is harmless in every awk", (t) => {
+  const dir = tempDir();
+  try {
+    const accounts = join(dir, "accounts.list");
+    const state = join(dir, "rotation.state");
+    writeFileSync(accounts, "a 0 100 100 100 60\nb 0 100 100 100 60\n");
+    const now = 2_000_000_000;
+    // -1 used to make the window zero, and BusyBox awk stops on "% 0"; a value
+    // the shell cannot add to used to end the report while holding the lock.
+    for (const shell of ringShells(t)) {
+      for (const [streak, counted] of [["-1", 0], ["-7", 0], ["junk", 0], ["1e30", 1_000_000], ["2.9", 2]]) {
+        const env = { GT_ACCOUNTS_FILE: accounts, GT_STATE_FILE: state };
+        const at = { GT_LOCAL_NOW: String(now) };
+        const where = `${shell.name}, streak ${streak}`;
+        writeFileSync(state, `u a ${now - 9000}\nu b ${now - 9000}\ne a ${streak}\nc b\n`);
+        const status = shell.run(env, ["status"], at);
+        assert.equal(status.status, 0, `${where}: ${status.stderr}`);
+        assert.equal(status.stderr, "", where);
+        assert.match(status.stdout, new RegExp(`^ring a state=eligible .* streak=${counted}$`, "m"), where);
+        const plan = JSON.parse(shell.run(env, ["plan"], at).stdout);
+        assert.equal(plan.next, "a", where);
+        const doc = JSON.parse(shell.run(env, ["plan-json"], at).stdout);
+        assert.equal(doc.accounts[0].failure_streak, counted, where);
+        const next = shell.run(env, ["next"], at);
+        assert.equal(next.stdout.trim(), "a", `${where}: ${next.stderr}`);
+        const report = shell.run(env, ["report", "a", "failure"], at);
+        assert.equal(report.status, 0, `${where}: ${report.stderr}`);
+        assert.equal(existsSync(`${state}.lock`), false, `${where}: the lock must be released`);
+        const until = Number(readFileSync(state, "utf8").match(/^f a (\d+)$/m)?.[1]);
+        const seconds = 100 * 2 ** Math.min(counted, 4);
+        assert.equal(until - now, seconds, `${where}: the next cooldown follows the usable streak`);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: selecting an account keeps its failure streak, so repeated failures back off until a success", () => {
+  const dir = tempDir();
+  const env = rotationEnv(dir, {
+    GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token" }),
+    GT_ACCOUNTS: JSON.stringify([account("alpha", { cooldownSeconds: 100 })]),
+  });
+  const edit = (change) => {
+    const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    change(state);
+    writeFileSync(env.GT_ROTATE_STATE, JSON.stringify(state));
+  };
+  try {
+    // The real cycle: next selects, the verification fails, the cooldown ends.
+    for (const [streak, seconds] of [["1", 100], ["2", 200], ["3", 400], ["4", 800]]) {
+      const picked = runRotator(["next"], env);
+      assert.equal(picked.status, 0, picked.stderr);
+      const failed = runRotator(["report", "alpha", "failure", "fixture"], env);
+      assert.equal(failed.outputs.failure_streak, streak);
+      assert.equal(failed.outputs.retry_after_ms, String(seconds * 1000));
+      edit((state) => { state.cooldowns.alpha = Date.now() - 1; });
+    }
+    assert.equal(runRotator(["next"], env).status, 0);
+    assert.equal(runRotator(["report", "alpha", "success"], env).outputs.failure_streak, "0");
+    assert.equal(runRotator(["next"], env).status, 0);
+    assert.equal(runRotator(["report", "alpha", "failure", "fixture"], env).outputs.failure_streak, "1", "only a success resets the streak");
+
+    // A damaged state file cannot lock an account out beyond the cap.
+    edit((state) => { state.cooldowns.alpha = Date.now() + 1000 * DAY; });
+    const blocked = runRotator(["next"], env);
+    assert.equal(blocked.status, 4, blocked.stderr);
+    const retry = Number(blocked.outputs.retry_after_ms);
+    assert.ok(retry > 5 * HOUR && retry <= 6 * HOUR, `a restored cooldown must respect the six-hour cap, got ${retry}ms`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: the dispatcher never repeats an unusable label, forced account or duplicate", () => {
+  const dir = tempDir();
+  const tokenShaped = `ghp_${"unittest".repeat(4)}`;
+  const pasted = "unit-test-pasted value";
+  const cases = [
+    ["a pool with label and token swapped", ["next"], { GT_TOKENS_JSON: JSON.stringify({ [tokenShaped]: "alpha" }), GT_ACCOUNTS: "" }, 2, /GT_TOKENS_JSON entry 1 has an invalid account label/],
+    ["an unusable pool label", ["next"], { GT_TOKENS_JSON: JSON.stringify({ alpha: "unit-test-alpha-token", [pasted]: "x" }) }, 2, /GT_TOKENS_JSON entry 2 has an invalid account label/],
+    ["a credential as a configured label", ["next"], { GT_ACCOUNTS: JSON.stringify([account(tokenShaped)]) }, 2, /GT_ACCOUNTS\.label must match/],
+    ["a duplicate configured label", ["next"], { GT_ACCOUNTS: JSON.stringify([account("alpha"), account("unit-test-pasted"), account("unit-test-pasted")]) }, 2, /GT_ACCOUNTS contains a duplicate label at index 2/],
+    ["an invalid forced account", ["next"], { GT_FORCED_ACCOUNT: pasted }, 2, /GT_FORCED_ACCOUNT is not a valid account label/],
+    ["an invalid forced account in a dry run", ["peek"], { GT_FORCED_ACCOUNT: pasted }, 2, /GT_FORCED_ACCOUNT is not a valid account label/],
+    ["a credential as the forced account", ["peek"], { GT_FORCED_ACCOUNT: tokenShaped }, 2, /GT_FORCED_ACCOUNT is not a valid account label/],
+    ["an unknown forced account", ["next"], { GT_FORCED_ACCOUNT: "unit-test-pasted" }, 2, /GT_FORCED_ACCOUNT is not in the current ring/],
+    ["an invalid reported label", ["report", pasted, "failure"], {}, 2, /invalid account label/],
+    ["an unknown reported label", ["report", "unit-test-pasted", "failure"], {}, 2, /unknown account label/],
+  ];
+  try {
+    for (const [name, args, extra, status, message] of cases) {
+      const result = runRotator(args, rotationEnv(dir, extra));
+      assert.equal(result.status, status, name);
+      assert.match(result.stderr, message, name);
+      const visible = result.stdout + result.stderr + JSON.stringify(result.outputs);
+      assert.ok(!visible.includes("unit-test-pasted") && !visible.includes(tokenShaped), `${name}: the value must not be repeated`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: the mask command escapes its data, so the runner registers the real token", () => {
+  const dir = tempDir();
+  try {
+    // The runner decodes %25, %0D and %0A in command data. Unescaped, it would
+    // register "unit<newline>token%" as the secret and print the real value.
+    const token = "unit%0Atoken%25";
+    const run = runRotator(["next"], rotationEnv(dir, { GT_TOKENS_JSON: JSON.stringify({ alpha: token }), GT_ACCOUNTS: "" }));
+    assert.equal(run.status, 0, run.stderr);
+    const data = /^::add-mask::(.*)$/m.exec(run.stdout)[1];
+    assert.equal(data.replaceAll("%0D", "\r").replaceAll("%0A", "\n").replaceAll("%25", "%"), token);
+    assert.equal(run.outputs.token, token, "the step output keeps the exact token");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("hardening: same-dispatch failover walks past a failed and a tokenless account to the next eligible one", () => {
   const dir = tempDir();
   try {
@@ -1594,6 +1791,87 @@ test("hardening: the dispatch workflow fails over in the same run and only fails
   assert.match(workflow, /BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW/);
   assert.doesNotMatch(workflow.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n"),
     /node\s+contrib\/github-tunnel-proxy\/agent\/gt-agent\.mjs/, "failover must stay a control-plane check");
+});
+
+test("hardening: the standalone installer installs gt deps over apk and opkg, partial indexes included", () => {
+  const installer = readFileSync(join(ROTATE, "install-gt-rotate.sh"), "utf8");
+  const start = installer.indexOf("GT_REQUIRED_DEPS=");
+  const end = installer.indexOf("\nensure_gt_deps\n", start);
+  assert.ok(start >= 0 && end > start, "installer dependency section not found");
+  const body = installer.slice(start, end);
+  const dir = tempDir();
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "apk"), `#!/bin/sh
+case "$1" in
+  info) [ ! -f "$RIG/installed-$3" ] || echo "$3 - 1"; exit 0 ;;
+  update) echo "apk update $SCENARIO" >> "$RIG/calls"; case "$SCENARIO" in partial) echo '1 unavailable, 0 stale; 11418 distinct packages available'; exit 1 ;; dead) echo 'DNS lookup failed'; exit 1 ;; esac; exit 0 ;;
+  add) echo "apk add $2" >> "$RIG/calls"; [ "$2" != "\${FAIL_PKG:-}" ] || exit 1; touch "$RIG/installed-$2" ;;
+esac
+`, { mode: 0o755 });
+    writeFileSync(join(bin, "opkg"), `#!/bin/sh
+case "$1" in
+  list-installed) [ ! -f "$RIG/installed-$2" ] || echo "$2 - 1"; exit 0 ;;
+  update) echo "opkg update $SCENARIO" >> "$RIG/calls"; [ "$SCENARIO" != dead ] ;;
+  install) echo "opkg install $2" >> "$RIG/calls"; [ "$2" != "\${FAIL_PKG:-}" ] || exit 1; touch "$RIG/installed-$2" ;;
+esac
+`, { mode: 0o755 });
+    const harness = join(dir, "ensure.sh");
+    writeFileSync(harness, [
+      "log() { printf 'gt-rotate-install: %s\\n' \"$*\" >&2; }",
+      "die() { log \"ERROR: $*\"; exit 1; }",
+      body,
+      'gt_pkg_manager() { echo "${RIG_MANAGER:-apk}"; }',
+      "ensure_gt_deps",
+      "",
+    ].join("\n"));
+    const run = (extra) => {
+      for (const f of readdirSync(dir).filter((f) => f.startsWith("installed-"))) rmSync(join(dir, f));
+      rmSync(join(dir, "calls"), { force: true });
+      const result = spawnSync("sh", [harness], {
+        encoding: "utf8", timeout: 30_000,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RIG: dir, ...extra },
+      });
+      return { ...result, calls: existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8") : "" };
+    };
+    const all = ["curl", "ca-bundle", "jshn", "flock", "ucode", "ucode-mod-digest"];
+
+    // Partial apk index: the refresh fails, the installs still land.
+    let r = run({ SCENARIO: "partial" });
+    assert.equal(r.status, 0, r.stderr);
+    for (const pkg of all) assert.ok(existsSync(join(dir, `installed-${pkg}`)), `partial apk index: ${pkg}`);
+    assert.match(r.stderr, /package index refresh failed/);
+
+    // Dead index but a usable existing one: same outcome, by the recheck.
+    r = run({ SCENARIO: "dead" });
+    assert.equal(r.status, 0, r.stderr);
+    for (const pkg of all) assert.ok(existsSync(join(dir, `installed-${pkg}`)), `dead apk index: ${pkg}`);
+
+    // A required package the feed cannot provide fails by name.
+    r = run({ SCENARIO: "partial", FAIL_PKG: "jshn" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /required GitHub Tunnel dependencies could not be installed: jshn/);
+
+    // A missing recommended package warns under its own name only.
+    r = run({ SCENARIO: "partial", FAIL_PKG: "flock" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /warning: recommended dependencies could not be installed: flock$/m);
+    assert.doesNotMatch(r.stderr, /recommended dependencies could not be installed:[^\n]*\b(curl|ca-bundle|jshn)\b/);
+
+    // opkg takes the same path, and fails the same way.
+    r = run({ SCENARIO: "ok", RIG_MANAGER: "opkg" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.calls, /opkg install curl/);
+    r = run({ SCENARIO: "dead", RIG_MANAGER: "opkg", FAIL_PKG: "curl" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /required GitHub Tunnel dependencies could not be installed: curl/);
+
+    // GT_SKIP_DEPS=1 copies files only and touches no package manager.
+    r = run({ SCENARIO: "dead", GT_SKIP_DEPS: "1" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.calls, "");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("hardening: local ring plan never consumes a use and prefers the Rust brain when present", () => {
@@ -1664,6 +1942,10 @@ test("hardening: every OpenWrt tool carries the same gt dependency contract", ()
   for (const pkg of [...required, ...recommended]) {
     assert.ok(config.includes(pkg), `zirgozar_gt_rotate.config must mention ${pkg}`);
   }
+  const pythonTests = readFileSync(join(ROOT, "test/test-deps-install.py"), "utf8");
+  for (const pkg of [...required, ...recommended]) {
+    assert.ok(pythonTests.includes(`'${pkg}'`), `test-deps-install.py must pin the gt set member ${pkg}`);
+  }
   const makefile = readFileSync(PKG_MAKEFILE, "utf8");
   const dependsLine = makefile.match(/^ {2}DEPENDS:=(.*)$/m);
   assert.ok(dependsLine, "package DEPENDS not found");
@@ -1673,21 +1955,60 @@ test("hardening: every OpenWrt tool carries the same gt dependency contract", ()
   }
 });
 
+/**
+ * The shell text of one step's `run:` block scalar, exactly as the YAML parser
+ * hands it to the shell. Every header a workflow may use is understood: literal
+ * `|` and folded `>`, chomping `-` and `+`, an explicit indentation digit, a
+ * comment after the indicator, and files with CRLF line ends. Only the named
+ * step is searched, so a step without a block fails the test instead of
+ * silently yielding the script of the step after it.
+ */
 function extractRunBlock(yaml, stepName) {
-  const lines = yaml.split("\n");
-  const start = lines.findIndex((l) => l.includes(`- name: ${stepName}`));
+  const lines = yaml.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+  const blank = (line) => /^ *$/.test(line);
+  const indentOf = (line) => /^ */.exec(line)[0].length;
+
+  const title = /^ *- name: *(["']?)(.*?)\1(?: +#.*)? *$/;
+  const start = lines.findIndex((line) => title.exec(line)?.[2] === stepName);
   assert.ok(start >= 0, `step not found: ${stepName}`);
-  const runAt = lines.findIndex((l, i) => i > start && /^\s+run: \|$/.test(l));
-  assert.ok(runAt > start, `run block not found for ${stepName}`);
-  const indent = lines[runAt].match(/^(\s+)run:/)[1].length + 2;
-  const block = [];
-  for (let i = runAt + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === "") { block.push(""); continue; }
-    if (!line.startsWith(" ".repeat(indent))) break;
-    block.push(line.slice(indent));
+  const key = lines[start].indexOf("name:");
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => !blank(line) && !/^ *#/.test(line) && indentOf(line) < key);
+  const step = end < 0 ? rest : rest.slice(0, end);
+
+  const header = new RegExp(`^ {${key}}run: *([|>])([-+]?[1-9]?|[1-9][-+])(?: +#.*)? *$`);
+  const runAt = step.findIndex((line) => header.test(line));
+  assert.ok(runAt >= 0, `run block not found for ${stepName}`);
+  const [, style, flags] = header.exec(step[runAt]);
+
+  // The first line of text (and any blank line above it) sets the indentation
+  // unless the header does; the text ends at the first line indented less.
+  const body = step.slice(runAt + 1);
+  const digit = /[1-9]/.exec(flags)?.[0];
+  const first = body.findIndex((line) => !blank(line));
+  const opening = first < 0 ? body : body.slice(0, first + 1);
+  const indent = digit ? key + Number(digit) : Math.max(key + 1, ...opening.map(indentOf));
+  const after = body.findIndex((line) => !blank(line) && indentOf(line) < indent);
+  const content = (after < 0 ? body : body.slice(0, after)).map((line) => line.slice(indent));
+
+  // Trailing blank lines belong to the chomping rule, not to the text. In a
+  // folded block one line break between two plain lines becomes a space and n
+  // of them become n - 1; around indented lines they stay as they are.
+  let last = content.length;
+  while (last > 0 && content[last - 1] === "") last -= 1;
+  let text = "";
+  for (let i = 0; i < last;) {
+    text += content[i];
+    let next = i + 1;
+    while (next < last && content[next] === "") next += 1;
+    if (next < last) {
+      const folds = style === ">" && [content[i], content[next]].every((line) => /^[^ \t]/.test(line));
+      text += folds ? "\n".repeat(next - i - 1) || " " : "\n".repeat(next - i);
+    }
+    i = next;
   }
-  return `${block.join("\n")}\n`;
+  if (flags.includes("-")) return text;
+  return text + "\n".repeat((last > 0 ? 1 : 0) + (flags.includes("+") ? content.length - last : 0));
 }
 
 test("hardening: the failover step validates output, never burns an API call on an empty token and always cleans up", () => {
@@ -1818,4 +2139,193 @@ printf '%s\\n' "\${SHIM_LOGIN:-octocat}"
     noEmptyGhCall(r.calls);
     assert.deepEqual(r.leftovers, [], "trap must remove the temp output even on a fatal exit");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("hardening: run blocks are extracted for every block style, with comments and CRLF line ends", () => {
+  const source = ["echo one", "echo two", "", "echo three", "  indented", "echo four", "", ""];
+  const literal = "echo one\necho two\n\necho three\n  indented\necho four";
+  const folded = "echo one echo two\necho three\n  indented\necho four";
+  const workflow = (header, eol) => [
+    "jobs:", "  check:", "    steps:",
+    "      - name: Before", "        run: |", "          echo before",
+    "      - name: Target step # why", "        env:", "          A: 1", `        run: ${header}`,
+    ...source.map((line) => (line ? `          ${line}` : "")),
+    "      - name: After", "        run: |", "          echo after", "",
+  ].join(eol);
+  for (const [header, expected] of [
+    ["|", `${literal}\n`], ["|-", literal], ["|+", `${literal}\n\n\n`],
+    [">", `${folded}\n`], [">-", folded], [">+", `${folded}\n\n\n`],
+    ["| # why", `${literal}\n`], ["|-  # why: |", literal], [">+ # why", `${folded}\n\n\n`],
+    ["|2", `${literal}\n`], ["|2-", literal], [">-2", folded],
+  ]) {
+    for (const [name, eol] of [["LF", "\n"], ["CRLF", "\r\n"]]) {
+      assert.equal(extractRunBlock(workflow(header, eol), "Target step"), expected, `run: ${header} (${name})`);
+    }
+  }
+
+  const plain = ["steps:", "  - name: First", "    run: echo inline", "  - name: Second", "    run: |", "      echo second", ""].join("\n");
+  assert.equal(extractRunBlock(plain, "Second"), "echo second\n");
+  assert.throws(() => extractRunBlock(plain, "First"), /run block not found for First/, "a step without a block must not yield the next step's script");
+  assert.throws(() => extractRunBlock(plain, "Sec"), /step not found: Sec/, "a step name must match as a whole");
+
+  // The failover harness below keeps testing the real script if the workflow
+  // is ever checked out with CRLF or its block header is written differently.
+  const real = readFileSync(DISPATCH, "utf8");
+  const failover = "Fail over to the next eligible account";
+  const script = extractRunBlock(real, failover);
+  assert.equal(extractRunBlock(real.replaceAll("\n", "\r\n"), failover), script);
+  const at = real.indexOf("run: |\n", real.indexOf(`- name: ${failover}`));
+  const stripped = `${real.slice(0, at)}run: |- # why\n${real.slice(at + "run: |\n".length)}`;
+  assert.equal(`${extractRunBlock(stripped, failover)}\n`, script);
+});
+
+/** Run one step of the dispatch workflow under bash, the way the runner does,
+ *  with stand-ins for the commands it calls. */
+function runDispatchStep(t, stepName, tools, env = {}) {
+  const dir = tempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  const temp = join(dir, "runner-temp");
+  mkdirSync(bin);
+  mkdirSync(temp);
+  for (const [name, body] of Object.entries(tools)) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const script = join(dir, "step.sh");
+  writeFileSync(script, extractRunBlock(readFileSync(DISPATCH, "utf8"), stepName));
+  const output = join(dir, "step-output");
+  writeFileSync(output, "");
+  const result = spawnSync("bash", ["-e", script], {
+    cwd: ROOT, encoding: "utf8", timeout: 60_000,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_OUTPUT: output, RIG: dir, ...env },
+  });
+  const calls = join(dir, "calls");
+  return {
+    ...result,
+    output: readFileSync(output, "utf8"),
+    calls: existsSync(calls) ? readFileSync(calls, "utf8").trimEnd().split("\n") : [],
+    left: readdirSync(temp),
+  };
+}
+
+test("hardening: the failover step reads CRLF, multi-line and ambiguous dispatcher output safely", (t) => {
+  const tools = {
+    // Stands in for the dispatcher: the first "next" writes the prepared bytes.
+    node: `[ "$2" = next ] || printf '%s\\n' "$2 $3 $4 $5" >> "$RIG/calls"
+[ "$2" = next ] || exit 0
+[ ! -e "$RIG/served" ] || exit 4
+: > "$RIG/served"
+printf '%s' "$RIG_OUTPUT" >> "$GITHUB_OUTPUT"`,
+    gh: `printf 'gh %s\\n' "$GH_TOKEN" >> "$RIG/calls"\nprintf 'octocat\\n'`,
+  };
+  const verified = ["gh unit-test-token", "report bravo success"];
+  const noToken = ["report bravo failure missing_token_in_output"];
+  for (const [name, output, calls] of [
+    ["CRLF line ends", "label=bravo\r\ntoken=unit-test-token\r\n", verified],
+    ["a multi-line value that contains other keys", "login<<EOF_1\nx\nlabel=evil\ntoken=unit-test-forged\nEOF_1\nlabel=bravo\ntoken=unit-test-token\n", verified],
+    ["a multi-line value with CRLF line ends", "login<<EOF_1\r\ntoken=unit-test-forged\r\nEOF_1\r\nlabel=bravo\r\ntoken=unit-test-token\r\n", verified],
+    ["a token that is only a CR", "label=bravo\r\ntoken=\r\n", noToken],
+    ["a repeated token", "label=bravo\ntoken=unit-test-one\ntoken=unit-test-two\n", noToken],
+    ["a multi-line token", "label=bravo\ntoken<<EOF_1\nunit-test-token\nEOF_1\n", noToken],
+    ["a repeated label", "label=bravo\nlabel=charlie\ntoken=unit-test-token\n", []],
+    ["a multi-line value that never ends", "login<<EOF_1\nx\nlabel=bravo\ntoken=unit-test-token\n", []],
+  ]) {
+    const run = runDispatchStep(t, "Fail over to the next eligible account", tools, { RIG_OUTPUT: output });
+    assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+    assert.deepEqual(run.calls, calls, name);
+    assert.equal(run.output, calls === verified ? "failover_ok=false\nfailover_ok=true\nlabel=bravo\nlogin=octocat\n" : "failover_ok=false\n", name);
+    assert.ok(!(run.stdout + run.stderr).includes("unit-test-"), `${name}: no token may reach the log`);
+    if (!calls.length) assert.match(run.stdout, /invalid_label_in_output/, name);
+    assert.deepEqual(run.left, [], `${name}: the token file must be removed`);
+  }
+});
+
+test("hardening: only one plain login verifies a credential, so an API reply cannot forge step outputs", (t) => {
+  const workflow = readFileSync(DISPATCH, "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
+  assert.equal(workflow.match(/\bgh api user\b/g).length, 2);
+  assert.equal(workflow.match(/timeout --kill-after=5 30 gh api user --jq \.login/g).length, 2, "a hanging API call must not use up the job");
+  const tools = {
+    node: `case "$2" in next) [ ! -e "$RIG/served" ] || exit 4; : > "$RIG/served"; printf 'label=bravo\\ntoken=unit-test-token\\n' >> "$GITHUB_OUTPUT" ;; esac`,
+    gh: `printf '%s\\n' "$RIG_LOGIN"`,
+  };
+  for (const [login, ok] of [
+    ["octocat", true], ["octo-cat_corp", true],
+    ["octocat\nlabel=evil\ncredential_ok=true\nfailover_ok=true", false],
+    ["octo cat", false], ["octocat<<EOF", false], ["::error::octocat", false], ["", false],
+  ]) {
+    const env = { RIG_LOGIN: login, GT_ACCOUNT: "alpha", GH_TOKEN: "unit-test-token" };
+    const first = runDispatchStep(t, "Verify the selected account credential", tools, env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.output, ok ? `credential_ok=true\nlogin=${login}\n` : "credential_ok=false\nlogin=\n", JSON.stringify(login));
+    const failover = runDispatchStep(t, "Fail over to the next eligible account", tools, env);
+    assert.equal(failover.status, 0, failover.stderr);
+    assert.equal(failover.output, ok ? `failover_ok=false\nfailover_ok=true\nlabel=bravo\nlogin=${login}\n` : "failover_ok=false\n", JSON.stringify(login));
+    if (!ok && login) assert.ok(!(first.stdout + failover.stdout).includes(login), "a refused reply must not be echoed");
+  }
+});
+
+test("hardening: failover makes at most five attempts, and a forced account is asked for only once", (t) => {
+  const endless = runDispatchStep(t, "Fail over to the next eligible account", {
+    node: `printf '%s\\n' "$2 $3 $4" >> "$RIG/calls"
+[ "$2" = next ] || exit 0
+printf 'label=account-%s\\ntoken=unit-test-token\\n' "$(grep -c next "$RIG/calls")" >> "$GITHUB_OUTPUT"`,
+    gh: "exit 1",
+  });
+  assert.equal(endless.status, 0, endless.stderr);
+  assert.equal(endless.calls.filter((call) => call.startsWith("next")).length, 5);
+  assert.deepEqual(endless.calls.filter((call) => call.startsWith("report")), [1, 2, 3, 4, 5].map((n) => `report account-${n} failure`));
+  assert.equal(endless.output, "failover_ok=false\n");
+  assert.deepEqual(endless.left, []);
+
+  // Exit 5 (no token) moves on to the next account, but never for a forced one.
+  const pick = (env) => runDispatchStep(t, "Pick the next account (round-robin, persisted cursor)", {
+    node: `printf '%s\\n' "$2" >> "$RIG/calls"; exit 5`,
+  }, env);
+  const free = pick({ GT_FORCED_ACCOUNT: "" });
+  assert.equal(free.status, 5);
+  assert.equal(free.calls.length, 6, "the first pick plus five more");
+  const forced = pick({ GT_FORCED_ACCOUNT: "alpha" });
+  assert.equal(forced.status, 5);
+  assert.equal(forced.calls.length, 1);
+  assert.doesNotMatch(forced.stdout, /moved past/, "a forced account must not be reported as skipped");
+});
+
+test("hardening+integration: the workflow steps and the real dispatcher fail over past two revoked tokens", (t) => {
+  const dir = tempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pool = { alpha: "unit-test-alpha-token", bravo: "unit-test-bravo-token", charlie: "unit-test-charlie-token" };
+  const env = { ...rotationEnv(dir, { GT_TOKENS_JSON: JSON.stringify(pool) }), GT_FORCED_ACCOUNT: "" };
+  const tools = {
+    node: `exec "${process.execPath}" "$@"`,
+    gh: `[ "$GH_TOKEN" = "${pool.charlie}" ] || exit 1\nprintf 'charlie-login\\n'`,
+  };
+  const logs = [];
+  const step = (name, extra = {}) => {
+    const run = runDispatchStep(t, name, tools, { ...env, ...extra });
+    assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+    assert.deepEqual(run.left, [], name);
+    logs.push(run.stdout, run.stderr);
+    return parseGithubOutput(run.output);
+  };
+  const picked = step("Pick the next account (round-robin, persisted cursor)");
+  assert.equal(picked.label, "alpha");
+  assert.equal(picked.token, pool.alpha);
+  const session = step("Verify the selected account credential", { GH_TOKEN: picked.token, GT_ACCOUNT: picked.label });
+  assert.equal(session.credential_ok, "false");
+  assert.equal(runRotator(["report", picked.label, "failure", "credential verification did not complete"], env).status, 0);
+  const failover = step("Fail over to the next eligible account");
+  // The report commands append their own outputs to the same step file, as
+  // they do on a real runner; the failover verdict is read among them.
+  assert.equal(failover.failover_ok, "true");
+  assert.equal(failover.label, "charlie");
+  assert.equal(failover.login, "charlie-login");
+  assert.equal(failover.outcome, "success");
+
+  const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+  assert.equal(state.cursor, "charlie");
+  assert.deepEqual(state.failureStreak, { alpha: 1, bravo: 1 });
+  assert.deepEqual(Object.keys(state.cooldowns).sort(), ["alpha", "bravo"]);
+  // Each token appears in the log once, in the command that masks it.
+  const lines = logs.join("\n").split("\n");
+  for (const token of Object.values(pool)) {
+    assert.deepEqual(lines.filter((line) => line.includes(token)), [`::add-mask::${token}`]);
+  }
 });

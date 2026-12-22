@@ -154,7 +154,8 @@ jobs:
           # dispatcher has already advanced the cursor past it (without
           # counting a use), so pick again instead of failing the whole run on
           # one misconfigured entry. The loop is bounded; other exit codes
-          # stay fatal.
+          # stay fatal. A forced account is not moved past: asking again would
+          # only repeat the same answer, so its missing token fails the run.
           attempt=0
           rc=0
           while true; do
@@ -162,7 +163,7 @@ jobs:
             node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
             rc=$?
             set -e
-            if [ "$rc" -eq 5 ] && [ "$attempt" -lt 5 ]; then
+            if [ "$rc" -eq 5 ] && [ -z "${GT_FORCED_ACCOUNT:-}" ] && [ "$attempt" -lt 5 ]; then
               attempt=$((attempt + 1))
               echo '::notice::Selected account has no token in the pool; the cursor moved past it, picking the next account.'
               continue
@@ -189,12 +190,15 @@ jobs:
           # A failure here does not fail the step yet: the outcome is reported
           # (which puts this account on cooldown) and the failover step below
           # tries the next eligible account in the same run. The final gate
-          # step fails the job only when no account could be verified.
+          # step fails the job only when no account could be verified. The
+          # call is time-bounded, and the answer becomes a step output, so
+          # anything but one plain login (an empty or multi-line reply, which
+          # could forge further outputs) counts as a failed verification.
           set +e
-          login="$(gh api user --jq .login 2>/dev/null)"
+          login="$(timeout --kill-after=5 30 gh api user --jq .login 2>/dev/null)"
           rc=$?
           set -e
-          if [ "$rc" -eq 0 ] && [ -n "${login}" ]; then
+          if [ "$rc" -eq 0 ] && [[ "$login" =~ ^[A-Za-z0-9_-]{1,100}$ ]]; then
             echo "authenticated as ${login}"
             {
               echo "credential_ok=true"
@@ -238,24 +242,38 @@ jobs:
         run: |
           set -euo pipefail
           echo 'failover_ok=false' >> "$GITHUB_OUTPUT"
-          # The per-attempt output file holds a real pool token, so it is
-          # created under umask 077 (mode 0600 from birth; the chmod below
-          # is belt-and-braces) and removed by this EXIT trap on every
-          # path, including a failing report under set -e. The parsed
-          # label is validated before any report call, and a missing or
-          # empty token in the output is treated as an unusable pick:
-          # reported as a failure (cooldown) WITHOUT burning a gh API call
-          # on an empty credential. Notices carry only redacted reason
-          # codes, never parsed output values.
+          # The per-attempt output file holds a real pool token, so it gets an
+          # unpredictable name, is created under umask 077 (mode 0600 from
+          # birth) and is removed by this EXIT trap on every path, including a
+          # failing report under set -e. The parsed label is validated before
+          # any report call, and a missing or empty token in the output is
+          # treated as an unusable pick: reported as a failure (cooldown)
+          # WITHOUT burning a gh API call on an empty credential. Notices carry
+          # only redacted reason codes, never parsed output values.
           out_file=''
           trap 'rm -f "${out_file:-}"' EXIT
+          # Print one value of an Actions output file. A CR at the end of a
+          # line is dropped, the body of a multi-line entry (key<<DELIMITER) is
+          # skipped so that nothing inside it can pass for a key, and a value
+          # that is missing, repeated or itself multi-line prints nothing.
+          read_output() {
+            awk -v want="$1" '
+              { sub(/\r$/, "") }
+              closing != "" { if ($0 == closing) closing = ""; next }
+              match($0, /^[A-Za-z_][A-Za-z0-9_-]*<</) {
+                if (substr($0, 1, RLENGTH - 2) == want) seen += 2
+                closing = substr($0, RLENGTH + 1)
+                next
+              }
+              index($0, want "=") == 1 { seen++; value = substr($0, length(want) + 2) }
+              END { if (seen == 1) print value }
+            ' "$2"
+          }
           attempt=0
           while [ "$attempt" -lt 5 ]; do
             attempt=$((attempt + 1))
-            out_file="${RUNNER_TEMP:-/tmp}/gt-failover-output.$$"
-            rm -f "$out_file"
-            (umask 077; : > "$out_file") || exit 1
-            chmod 600 "$out_file" 2>/dev/null || true
+            rm -f "${out_file:-}"
+            out_file="$(umask 077; mktemp "${RUNNER_TEMP:-/tmp}/gt-failover-output.XXXXXX")"
             set +e
             GITHUB_OUTPUT="$out_file" node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs next
             rc=$?
@@ -271,8 +289,8 @@ jobs:
             if [ "$rc" -ne 0 ]; then
               exit "$rc"
             fi
-            next_label="$(sed -n 's/^label=//p' "$out_file" | head -n 1)"
-            next_secret="$(sed -n 's/^token=//p' "$out_file" | head -n 1)"
+            next_label="$(read_output label "$out_file")"
+            next_secret="$(read_output token "$out_file")"
             rm -f "$out_file"
             out_file=''
             # The dispatcher validates labels itself; this is defence in
@@ -303,11 +321,11 @@ jobs:
               continue
             fi
             set +e
-            next_login="$(GH_TOKEN="$next_secret" gh api user --jq .login 2>/dev/null)"
+            next_login="$(GH_TOKEN="$next_secret" timeout --kill-after=5 30 gh api user --jq .login 2>/dev/null)"
             verify_rc=$?
             set -e
             unset next_secret
-            if [ "$verify_rc" -eq 0 ] && [ -n "${next_login}" ]; then
+            if [ "$verify_rc" -eq 0 ] && [[ "$next_login" =~ ^[A-Za-z0-9_-]{1,100}$ ]]; then
               node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs report "${next_label}" success ""
               {
                 echo 'failover_ok=true'

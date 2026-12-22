@@ -693,6 +693,7 @@ test("luci backend: GitHub App RPC queues by label and reports safe status witho
     const log = join(rig.dir, "github-args.log");
     writeFileSync(helper, `#!/bin/sh
 printf '%s\n' "$*" >> "$GT_FIXTURE_LOG"
+printf 'private=%s source=%s\n' "$GT_PROVISION_PRIVATE" "$GT_PROVISION_SOURCE" >> "$GT_FIXTURE_LOG"
 case "$2" in
   status) printf '%s\n' '{"ok":true,"accounts":[],"jobs":[]}' ;;
   connect|provision|diagnose|retry|disconnect) printf '%s\n' '{"ok":true,"job":{"label":"alpha","state":"queued"}}' ;;
@@ -714,6 +715,11 @@ esac
     assert.equal(queued.json.ok, true);
     assert.equal(queued.json.job.state, "queued");
     assert.match(readFileSync(log, "utf8"), /github connect alpha/);
+    // The settings reach the helper as values, not as literal ${...} text:
+    // a stored github_private=0 and the packaged workflow source directory.
+    rig.uci("zirgozar_gt_rotate.rotation.github_private", "0");
+    assert.equal(rig.action({ action: "github-connect", label: "alpha" }).json.ok, true);
+    assert.match(readFileSync(log, "utf8"), /private=0 source=\/usr\/share\/zirgozar\/github-tunnel/);
     assert.ok(!readFileSync(log, "utf8").includes(PEER_TOKEN));
     const revoked = rig.action({ action: "github-revoke", label: "alpha" });
     assert.equal(revoked.json.ok, true);
@@ -869,6 +875,7 @@ test("luci backend: gtrotate reports rotation dependencies and the brain fields;
     assert.equal(typeof status.json.deps_missing, "string");
     assert.equal(typeof status.json.deps_ok, "boolean");
     assert.equal(typeof status.json.deps_missing_recommended, "string");
+    assert.equal(typeof status.json.deps_result, "string", "the last dependency install result is reported");
     assert.equal(status.json.brain_installed, false, "the rig installs no zgz-brain binary");
     assert.equal(typeof status.json.brain_plan, "string", "the brain plan is always present as a string");
     if (status.json.deps_manager === "none") {
@@ -912,5 +919,38 @@ test("luci backend: gtrotate reports rotation dependencies and the brain fields;
       while (Date.now() < until) { /* detached job poll */ }
     }
     assert.match(calls, /^install gt$/m, "the detached job must run zgz-deps install gt");
+    // The fixture installer reported nothing, so the job wrapper must leave
+    // the generic failure in deps-result for the page to show.
+    const waitResult = (ok) => {
+      const until = Date.now() + 10_000;
+      while (Date.now() < until) {
+        if (ok(rig.run("gtrotate").json.deps_result)) return;
+        const stop = Date.now() + 100; while (Date.now() < stop) { /* poll */ }
+      }
+      throw new Error("deps_result never updated");
+    };
+    waitResult((v) => typeof v === "string" && v.startsWith("error The package operation failed"));
+
+    // An installer that fails without a result is recorded the same way.
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\nexit 3\n`, { mode: 0o755 });
+    assert.equal(rig.action({ action: "deps-install" }).json.ok, true);
+    waitResult((v) => typeof v === "string" && v.startsWith("error The package operation failed"));
+
+    // An installer that reports its own result is passed through untouched.
+    writeFileSync(fakeDeps, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${callsLog}\nprintf 'ok\\n' > "$ZGZ_RUN/deps-result"\n`, { mode: 0o755 });
+    assert.equal(rig.action({ action: "deps-install" }).json.ok, true);
+    waitResult((v) => v === "ok");
+
+    // The brain page looks for the binary where the packages install it:
+    // $GT_ROTATE_DIR/zgz-brain, in the rig the stand-in library directory.
+    const brainAbsent = rig.run("brain");
+    assert.equal(brainAbsent.json && brainAbsent.json.installed, false);
+    const brainBin = join(rig.dir, "lib", "zirgozar", "zgz-brain");
+    writeFileSync(brainBin, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", { mode: 0o755 });
+    const brain = rig.run("brain");
+    assert.equal(brain.json && brain.json.installed, true, `brain at the packaged path must be found: ${brain.stdout}`);
+    assert.match(brain.json.status_json, /"ok":true/);
+    const gtrotateBrain = rig.run("gtrotate");
+    assert.equal(gtrotateBrain.json.brain_installed, true);
   } finally { rig.cleanup(); }
 });

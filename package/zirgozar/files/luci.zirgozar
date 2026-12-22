@@ -1393,7 +1393,12 @@ printf("%s\n%s\n%s\nn0\t%s\t%s\t%s\t%d\t%J\n",x.source,x.tag,x.original,x.name,x
 			run_job "Installing dependencies" /bin/sh -c '
 				rm -f "$1/deps.json" "$1/deps-result"
 				"$2" install
+				_rc=$?
 				rm -f "$1/deps.json"
+				if [ ! -s "$1/deps-result" ]; then
+					printf "error %s\n" "The package operation failed. See the installation log for the original error." > "$1/deps-result"
+				fi
+				exit "$_rc"
 			' sh "$ZGZ_RUN" "$DEPS" || return
 			;;
 		stats_reset)
@@ -1606,13 +1611,13 @@ gt_github() {
 	[ -n "$_gt_rotate" ] || _gt_rotate="$(gt_opt rotation provision_enable_rotation 0)"
 	env GT_PROVISION_ROOT="$(gt_opt rotation provision_state_dir /etc/zirgozar/gt-provision)" \
 		GT_TOKEN_DIR="$(gt_opt rotation token_dir /etc/zirgozar/gt-tokens)" \
-		GT_PROVISION_SOURCE="\${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
+		GT_PROVISION_SOURCE="${GT_PROVISION_SOURCE:-/usr/share/zirgozar/github-tunnel}" \
 		GT_GITHUB_CLIENT_ID="$_gt_client_id" \
 		GT_PROVISION_AUTO="$_gt_auto" \
 		GT_PROVISION_REPO="$_gt_repo" \
 		GT_PROVISION_BRANCH="$_gt_branch" \
 		GT_PROVISION_VISIBILITY="$_gt_visibility" \
-		GT_PROVISION_PRIVATE="\${_gt_private:-1}" \
+		GT_PROVISION_PRIVATE="${_gt_private:-1}" \
 		GT_PROVISION_ROTATE="$_gt_rotate" \
 		GT_PATHS_JSON="$(gt_opt rotation github_paths_json '')" \
 		GT_GITHUB_PROXY="$(gt_opt rotation github_proxy '')" \
@@ -1903,6 +1908,7 @@ method_gtrotate() {
 	_deps_missing_recommended="$(gt_deps_missing $GT_DEPS_RECOMMENDED)"
 	_deps_ok=0
 	[ -z "$_deps_missing" ] && _deps_ok=1
+	_deps_result="$(head -n 1 "$ZGZ_RUN/deps-result" 2>/dev/null || true)"
 	# Optional local Rust brain: ask the ring for a plan (which consults
 	# zgz-brain gt-plan when installed and falls back to the shell decision
 	# otherwise). The JSON is passed through as one string; the page parses
@@ -1968,6 +1974,7 @@ method_gtrotate() {
 	json_add_string "deps_missing" "$_deps_missing"
 	json_add_string "deps_missing_recommended" "$_deps_missing_recommended"
 	json_add_string "deps_manager" "$_deps_manager"
+	json_add_string "deps_result" "$_deps_result"
 	json_add_boolean "brain_installed" "$_brain_installed"
 	json_add_string "brain_plan" "$_brain_plan"
 
@@ -2499,7 +2506,12 @@ method_gtrotate_action() {
 			run_job "Installing GitHub Tunnel dependencies" /bin/sh -c '
 				rm -f "$1/deps.json" "$1/deps-result"
 				"$2" install gt
+				_rc=$?
 				rm -f "$1/deps.json"
+				if [ ! -s "$1/deps-result" ]; then
+					printf "error %s\n" "The package operation failed. See the installation log for the original error." > "$1/deps-result"
+				fi
+				exit "$_rc"
 			' sh "$ZGZ_RUN" "$DEPS" || return
 			gt_reply action deps-install started 1
 			;;
@@ -2605,7 +2617,7 @@ method_gtrotate_action() {
 # every method still answers with installed=0 so the page and the rest of
 # Zirgozar work unchanged. The status call is read-only and bounded; probing
 # runs only against targets configured in UCI and only on an explicit action.
-BRAIN_BIN="$ZGZ_LIB/zgz-brain"
+BRAIN_BIN="$GT_BRAIN"
 BRAIN_CONFIG=/etc/config/zirgozar
 
 brain_opt() {
