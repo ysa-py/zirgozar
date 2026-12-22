@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { once } from "node:events";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { ringOrder } from "../rotate/gh-account-rotator.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROTATE = join(HERE, "..", "rotate");
@@ -138,6 +139,17 @@ test("rotation: shell helpers are valid POSIX sh and clean under node --check", 
   }
   const nodeCheck = spawnSync(process.execPath, ["--check", ROTATOR], { encoding: "utf8" });
   assert.equal(nodeCheck.status, 0, nodeCheck.stderr);
+});
+
+test("rotation: default multi-account policy spreads credential use across days", () => {
+  const ring = ringOrder([{ label: "alpha" }, { label: "bravo" }]);
+  assert.deepEqual(ring.map((account) => account.label), ["alpha", "bravo"]);
+  for (const account of ring) {
+    assert.equal(account.minGapSeconds, 86_400, "each account has a 24-hour minimum gap by default");
+    assert.equal(account.maxPerHour, 1, "each account is selected at most once per hour by default");
+    assert.equal(account.maxPerDay, 1, "each account is selected at most once per day by default");
+    assert.equal(account.jitterSeconds, 900, "selection timing includes up to 15 minutes of deterministic jitter");
+  }
 });
 
 test("rotation: actions dispatcher walks the ring one account per run and persists the cursor", () => {
