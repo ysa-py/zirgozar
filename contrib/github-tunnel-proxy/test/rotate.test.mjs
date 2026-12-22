@@ -262,7 +262,7 @@ test("rotation: one repository-wide Actions run per day cannot be multiplied by 
     const afterReset = runRotator(["next"], env);
     assert.equal(afterReset.status, 4, "reset must not grant an extra Actions run");
     const status = runRotator(["status"], env);
-    assert.match(status.stdout, /repository_runs_last_day=1\\/1/);
+    assert.match(status.stdout, /repository_runs_last_day=1\/1/);
     assert.match(status.stdout, /repository_budget=cooldown/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
