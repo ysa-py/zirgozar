@@ -416,9 +416,26 @@ owners, memory/load/worker processes/fds/connections. `overall` is `healthy`, `d
 `fail_closed_no_route` or `core_failure`. It never admits, removes, restarts or
 kills anything (the monitor does that, with its thresholds, cooldowns and restart
 budget), so a healthy idle route is never touched by it. Layers are probed in
-parallel. Verified by `test/test-profile-health.sh` (33 checks): one layer broken
+parallel. Verified by `test/test-profile-health.sh` (44 checks): one layer broken
 at a time yields that layer's verdict only, siblings stay healthy and their
 processes alive, no state file changes, all-broken is fail-closed. Not in LuCI.
+
+### `zgz-profile doctor [json]` / `zgz-profile probe [json]`
+
+The doctor is a readiness gate layered on top of the same read-only probes. It
+returns exit `0` only when the enabled topology is healthy, `1` for degraded or
+failed routes, and `2` when no profile is configured. JSON mode returns
+`ok`, `overall`, a stable `error_codes` array and the complete `health json`
+report. Codes identify the observable failing boundary (`E_WORKER_DOWN`,
+`E_CARRIER_PROBE`, `E_AETHER_PROBE`, `E_ROUTE_E2E`, `E_CORE_API`,
+`E_NO_HEALTHY_ROUTE`, `E_NO_PROFILE`); they do not pretend to distinguish DNS,
+TLS, ALPN or Tor/Psiphon internals without protocol-specific instrumentation.
+The worker/carrier/Aether/exit evidence is gathered with bounded HTTP(S) probes
+through the actual local SOCKS listeners; remote DNS is used for route probes.
+`test/test-profile-health.sh` now drives both Profile A and Profile B through
+independent local SOCKS fixtures, including Topology B's Psiphon-carrier,
+Aether-output and Tor-chain-exit boundaries. These deterministic fixtures test
+proxy and health semantics, not the real external Psiphon/Tor/ISP data path.
 
 ## Public subscription compatibility (measured)
 

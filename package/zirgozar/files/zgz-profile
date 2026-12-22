@@ -25,7 +25,8 @@
 #   zgz-profile plan | routes | upstreams | workers | validate
 #   zgz-profile ports | release WORKER
 #   zgz-profile prepare WORKER | run WORKER
-#   zgz-profile tick | monitor | status [json] | health [json] | events
+#   zgz-profile tick | monitor | status [json] | health [json] | doctor [json]
+#   zgz-profile probe [json] | events
 #   zgz-profile check-settings | dns-verify | dns-status | dns-gate [status|open|close|follow]
 
 set -e
@@ -39,6 +40,8 @@ REGISTRY="$WROOT/route-registry.tsv"
 ROUTES="$WROOT/routes"
 EVENTS="$WROOT/events.log"
 TAB="$(printf '\t')"
+PROFILE_BIN="$0"
+case "$PROFILE_BIN" in */*) : ;; *) PROFILE_BIN="$ZGZ_LIB/$PROFILE_BIN" ;; esac
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
 now() { date +%s; }
@@ -1212,6 +1215,51 @@ cmd_dns_verify() {
 	cat "$WROOT/dns-verify.json"
 }
 
+# A machine-usable readiness gate. `health` is intentionally observational and
+# remains successful when it reports a degraded route; automation needs a
+# distinct command whose process status can be used as a gate. Re-run health in
+# a child so its probe cleanup trap cannot replace this command's own cleanup.
+# The report is the same layer-by-layer evidence as `health json`; error codes
+# describe the failing boundary, not a speculative diagnosis inside Tor,
+# Psiphon, TLS or DNS (those are not separately observable through SOCKS).
+cmd_doctor() {
+	mkdir -p "$WROOT" || die "Could not create profile worker state."
+	_tmp="$WROOT/doctor.$$.json"
+	trap 'rm -f "$_tmp"' EXIT
+	trap 'exit 1' HUP INT TERM
+	"$PROFILE_BIN" health json > "$_tmp" || die "Could not collect profile health evidence."
+	_overall="$(awk -F'\"overall\":\"' 'NF > 1 { split($2, a, "\""); print a[1]; exit }' "$_tmp")"
+	[ -n "$_overall" ] || die "Profile health report was not valid JSON."
+	_codes="$( {
+		case "$_overall" in
+			no_profile) echo E_NO_PROFILE ;;
+			core_failure) echo E_CORE_API ;;
+			fail_closed_no_route) echo E_NO_HEALTHY_ROUTE ;;
+		esac
+		awk -F'"verdict":"' '{ for (i = 2; i <= NF; i++) { split($i, a, "\""); print a[1] } }' "$_tmp" | while IFS= read -r _v; do
+			case "$_v" in
+				worker_failure) echo E_WORKER_DOWN ;;
+				carrier_failure) echo E_CARRIER_PROBE ;;
+				aether_failure) echo E_AETHER_PROBE ;;
+				app_exit_failure) echo E_ROUTE_E2E ;;
+			esac
+		done
+	} | sort -u | awk 'BEGIN { printf "[" } { if (NR > 1) printf ","; printf "\"%s\"", $0 } END { print "]" }')"
+	[ -n "$_codes" ] || _codes='[]'
+	_ok=false; _rc=1
+	case "$_overall" in healthy) _ok=true; _rc=0 ;; no_profile) _rc=2 ;; esac
+	if [ "${1:-}" = json ] || [ "${1:-}" = --json ]; then
+		printf '{"ok":%s,"overall":"%s","error_codes":%s,"report":' "$_ok" "$_overall" "$_codes"
+		cat "$_tmp"
+		printf '}\n'
+	else
+		printf 'doctor: %s (%s)\n' "$( [ "$_ok" = true ] && echo PASS || echo FAIL )" "$_overall"
+		[ "$_codes" = '[]' ] || printf 'error_codes: %s\n' "$_codes"
+		printf 'per-route layers: run zgz-profile doctor json\n'
+	fi
+	return "$_rc"
+}
+
 # Event history. `events` on its own is what it always was: the last fifty
 # lines. `events 20` is the last twenty, `events p-main` only the lines that
 # mention that route tag (or worker, or `quarantine`, or any other word), and
@@ -1285,8 +1333,9 @@ case "${1:-}" in
 	events) shift; cmd_events "$@" ;;
 	check-settings) cmd_check_settings ;;
 	health) shift; cmd_health "$@" ;;
+	doctor|probe) shift; cmd_doctor "$@" ;;
 	dns-verify) cmd_dns_verify ;;
 	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events [N|PATTERN|json]|check-settings|dns-verify|dns-status|dns-gate" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|doctor|probe [json]|events [N|PATTERN|json]|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac
