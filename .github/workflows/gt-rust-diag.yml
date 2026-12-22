@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# TEMPORARY diagnostic workflow: runs the same fmt/clippy/test gate as
+# rust-brain.yml and posts the full output as a PR comment because the
+# sandbox reviewing the PR cannot download raw job logs. Delete this
+# file (and its comment) once the gate is green.
+name: gt-rust-diag (temporary)
+on:
+  push:
+    paths:
+      - '.github/workflows/gt-rust-diag.yml'
+      - 'zgz-brain/**'
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust 1.85.1 and target
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain 1.85.1 x86_64-unknown-linux-musl
+      - name: Format, lint and test - full output to a PR comment
+        working-directory: zgz-brain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          {
+            echo "### gt-rust-diag (temporary)"
+            echo '```text'
+            echo "--- cargo fmt --check ---"
+            cargo +1.85.1 fmt --check
+            echo "fmt rc=$?"
+            echo "--- cargo clippy -D warnings ---"
+            cargo +1.85.1 clippy --offline --all-targets -- -D warnings
+            echo "clippy rc=$?"
+            echo "--- cargo test ---"
+            cargo +1.85.1 test --offline
+            echo "test rc=$?"
+            echo '```'
+          } > /tmp/diag.md 2>&1
+          head -c 60000 /tmp/diag.md > /tmp/diag-post.md
+          branch="${GITHUB_REF_NAME#refs/heads/}"
+          gh pr comment "$branch" --body-file /tmp/diag-post.md || true
+          cat /tmp/diag-post.md
