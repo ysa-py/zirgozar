@@ -29,6 +29,23 @@ var _ = i18n.tr;
  * instead of stacking another one on LuCI's page-lifetime queue. */
 var livePoller = null;
 
+/*
+ * Account-label contract, shared with LABEL_RE and CREDENTIAL_RE in
+ * gh-account-rotator.mjs and valid_label in zgz-brain and
+ * gt-rotate-local-rr.sh: one to 64 characters, a letter or digit first,
+ * then letters, digits, dots, - and _. A credential shape is never a label:
+ * a token pasted into a label field is refused and never echoed. Keeping
+ * the bound at module scope - and the same width as the rotator's LABEL_RE -
+ * is what lets a whole 64-character label reach its account row instead of
+ * the "no eligible account right now" path.
+ */
+var labelLike = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+var credentialLike = /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/;
+
+function isLabelLike(value) {
+	return typeof value === 'string' && labelLike.test(value) && !credentialLike.test(value);
+}
+
 /* jshn booleans arrive as JSON true/false, while a few older fields are
  * strings such as "1". Accept both shapes so the page never reports a running
  * service as stopped merely because the representation changed. */
@@ -278,17 +295,27 @@ return view.extend({
 				if (statusKnown && live.brain_plan) {
 					try {
 						var plan = JSON.parse(String(live.brain_plan));
-						var labelLike = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 						if (plan && typeof plan === 'object' && !Array.isArray(plan) && plan.ok === true) {
-							if (typeof plan.next === 'string' && labelLike.test(plan.next)) {
-								var jitterOk = typeof plan.jitter_seconds === 'number'
-									&& Number.isInteger(plan.jitter_seconds)
-									&& plan.jitter_seconds >= 0 && plan.jitter_seconds <= 3600;
+							var jitterOk = typeof plan.jitter_seconds === 'number'
+								&& Number.isInteger(plan.jitter_seconds)
+								&& plan.jitter_seconds >= 0 && plan.jitter_seconds <= 3600;
+							var gapOk = typeof plan.effective_gap_seconds === 'number'
+								&& Number.isInteger(plan.effective_gap_seconds)
+								&& plan.effective_gap_seconds >= 0 && plan.effective_gap_seconds <= 86400;
+							var coolOk = typeof plan.cooldown_seconds === 'number'
+								&& Number.isInteger(plan.cooldown_seconds)
+								&& plan.cooldown_seconds >= 0 && plan.cooldown_seconds <= 21600;
+							if (typeof plan.next === 'string' && isLabelLike(plan.next)) {
 								brainText = plan.next
 									+ (jitterOk ? ' · jitter ' + plan.jitter_seconds + 's' : '')
-									+ (typeof plan.planner === 'string' && labelLike.test(plan.planner) ? ' · ' + plan.planner : '');
-							} else {
+									+ (gapOk ? ' · gap ' + plan.effective_gap_seconds + 's' : '')
+									+ (coolOk ? ' · cooldown ' + plan.cooldown_seconds + 's' : '')
+									+ (typeof plan.planner === 'string' && isLabelLike(plan.planner) ? ' · ' + plan.planner : '');
+							} else if (plan.next == null) {
 								brainText = _('no eligible account right now');
+							} else {
+								/* A non-null value that is not a plain label is never shown. */
+								brainText = '—';
 							}
 						}
 					} catch (_e) { brainText = '—'; }
@@ -430,8 +457,8 @@ return view.extend({
 				E('tr', { 'class': 'tr' }, E('td', { 'class': 'td left', 'colspan': '2' },
 					pui.btn(_('Store the token'), 'primary', function() {
 						var label = txt('gt-new-label'), token = txt('gt-new-token');
-						if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(label)) {
-							say(message, _('The label may only hold letters, digits, dots, - and _ (max 63; start with a letter or digit).'), true);
+						if (!isLabelLike(label)) {
+							say(message, _('The label may only hold letters, digits, dots, - and _ (max 64; start with a letter or digit).'), true);
 							return null;
 						}
 						return act('token-add', { label: label, token: token }).then(function(r) {
@@ -474,7 +501,7 @@ return view.extend({
 				}, 'check'), ' ',
 				pui.btn(_('Connect with GitHub'), 'primary', function() {
 					var label = txt('gt-new-label');
-					if (label && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(label)) { say(githubNotice, _('Invalid account label.'), true); return null; }
+					if (label && !isLabelLike(label)) { say(githubNotice, _('Invalid account label.'), true); return null; }
 					return runAction(act('github-connect', { label: label }), function() { say(githubNotice, _('Authorization queued. Open GitHub when the code appears below.'), false); }, _('Could not start GitHub authorization.'));
 				}, 'send'), ' ',
 				pui.btn(_('Diagnose account'), 'soft-blue', function() {

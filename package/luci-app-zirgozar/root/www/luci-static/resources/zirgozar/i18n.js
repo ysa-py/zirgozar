@@ -1258,7 +1258,7 @@ var FA = {
 	'Router doctor': 'پزشک روتر',
 	'Save GitHub settings': 'ذخیره تنظیمات گیت‌هاب',
 	'Status / approval': 'وضعیت / تایید',
-	'The label may only hold letters, digits, dots, - and _ (max 63; start with a letter or digit).': 'برچسب فقط می‌تواند حرف، رقم، نقطه، - و _ داشته باشد (حداکثر ۶۳؛ با حرف یا رقم شروع شود).',
+	'The label may only hold letters, digits, dots, - and _ (max 64; start with a letter or digit).': 'برچسب فقط می‌تواند حرف، رقم، نقطه، - و _ داشته باشد (حداکثر ۶۴؛ با حرف یا رقم شروع شود).',
 	'Workflow': 'گردش کار',
 	'reconnect required': 'نیاز به اتصال دوباره',
 	'Account holding the lease': 'اکانت دارنده اجاره',

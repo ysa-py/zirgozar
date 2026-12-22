@@ -9,6 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// Token-shaped fixtures are built at run time so no contiguous credential
+// pattern exists in this file: the secret-scan gate must stay green while the
+// tests still exercise realistic shapes.
+const HP: &str = "ghp_";
+const GH_PAT: &str = "github_pat_";
+const GL_PAT: &str = "glpat-";
+const HEX: &str = "0123456789abcdef";
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_zgz-brain")
 }
@@ -994,6 +1002,46 @@ fn gt_plan_rejections_never_repeat_the_offending_value() {
         assert!(err.contains(expected), "{expected}: message missing");
         assert!(!err.contains(SECRET), "{expected}: input value repeated");
     }
+}
+
+#[test]
+fn gt_plan_refuses_credential_shaped_labels_without_echo() {
+    for label in [
+        format!("{HP}{HEX}{HEX}"),
+        format!("{GH_PAT}0123456789_abcdef012345"),
+        format!("{GL_PAT}0123456789abcdef01234567"),
+    ] {
+        let input = format!("{{\"accounts\":[{{\"label\":\"{label}\"}}]}}");
+        let out = gt_plan(input.as_bytes());
+        assert_eq!(out.status.code(), Some(2), "{label}: exit status");
+        assert!(out.stdout.is_empty(), "{label}: stdout must stay empty");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("invalid account label"), "{label}: message");
+        assert!(!err.contains(label.as_str()), "{label}: value repeated");
+    }
+}
+
+#[test]
+fn gt_plan_accepts_64_character_labels_and_refuses_65() {
+    let full = format!("a{}", "b".repeat(63));
+    assert_eq!(full.len(), 64);
+    let input = format!("{{\"accounts\":[{{\"label\":\"{full}\"}}]}}");
+    let out = gt_plan(input.as_bytes());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    let want = format!("\"next\":\"{full}\"");
+    assert!(text.contains(want.as_str()));
+    let over = "c".repeat(65);
+    let input = format!("{{\"accounts\":[{{\"label\":\"{over}\"}}]}}");
+    let out = gt_plan(input.as_bytes());
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("invalid account label"));
+    assert!(!err.contains(over.as_str()));
 }
 
 #[test]

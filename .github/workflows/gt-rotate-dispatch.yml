@@ -309,6 +309,12 @@ jobs:
             if [ "${#next_label}" -gt 64 ]; then
               label_ok=0
             fi
+            # A credential shape is never an account label (the dispatcher's
+            # CREDENTIAL_RE is a subset of this check): refuse the pick and
+            # never echo the value in a log line.
+            if printf '%s' "$next_label" | LC_ALL=C grep -Eq 'gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}'; then
+              label_ok=0
+            fi
             if [ "$label_ok" -ne 1 ]; then
               unset next_secret
               echo "::warning::gt-rotate failover: invalid_label_in_output (attempt ${attempt}); skipping this pick without reporting it or calling the API."

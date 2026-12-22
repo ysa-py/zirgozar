@@ -68,11 +68,52 @@ short_sleep() {
 	sleep 0.2 2>/dev/null || sleep 1
 }
 
+# cred_shaped <text> - true when the text carries a GitHub or GitLab
+# credential shape, the same shapes CREDENTIAL_RE matches in
+# gh-account-rotator.mjs. A credential is never an account label: labels are
+# printed in status lines and logs, so a token pasted into a label field is
+# refused instead of being echoed. Labels may only use [A-Za-z0-9_.-], and
+# "-" and "." are the only non-word characters in that set, so a credential
+# can only start at the beginning or right after one of them; the scan walks
+# exactly those positions. The greedy alphabet run of at least sixteen
+# characters must end at a word boundary, which is the \b semantics of the
+# dispatcher's regular expression.
+cred_shaped() {
+	_crd="${1:-}"
+	while :; do
+		_crpre=''
+		case "$_crd" in
+			gh[pousr]_?*) _crpre=a ;;
+			github_pat_?*) _crpre=b ;;
+			glpat-?*) _crpre=c ;;
+		esac
+		if [ -n "$_crpre" ]; then
+			case "$_crpre" in
+				a) _crt="${_crd#gh[pousr]_}"; _crrun="${_crt%%[!A-Za-z0-9]*}" ;;
+				b) _crt="${_crd#github_pat_}"; _crrun="${_crt%%[!A-Za-z0-9_]*}" ;;
+				c) _crt="${_crd#glpat-}"; _crrun="${_crt%%[!A-Za-z0-9_-]*}" ;;
+			esac
+			_crafter="${_crt#*"$_crrun"}"
+			if [ "${#_crrun}" -ge 16 ]; then
+				case "${_crafter}" in ''|[!A-Za-z0-9_]*) return 0 ;; esac
+			fi
+		fi
+		case "$_crd" in
+			*[-.]*) _crd="${_crd#*[-.]}" ;;
+			*) return 1 ;;
+		esac
+	done
+}
+
+# Account label contract, shared with LABEL_RE in gh-account-rotator.mjs and
+# valid_label in zgz-brain and luci.zirgozar: one to 64 characters, a letter
+# or digit first, then letters, digits, dots, - and _, never credential-shaped.
 valid_label() {
 	case "${1:-}" in
 		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) return 1 ;;
 	esac
-	[ "${#1}" -le 63 ]
+	cred_shaped "${1}" && return 1
+	[ "${#1}" -le 64 ]
 }
 
 
@@ -222,12 +263,33 @@ pick_next() {
 	LC_ALL=C awk -v now="$1" -v state="$STATE_FILE" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
 		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
+		function cred(s,  st, t, r, p, run, nxt) {
+			for (st = 1; st <= length(s); st++) {
+				if (st > 1 && substr(s, st - 1, 1) ~ /[A-Za-z0-9_]/) continue
+				t = substr(s, st)
+				if (t ~ /^gh[pousr]_/) { r = substr(t, 5); p = match(r, /[^A-Za-z0-9]/) }
+				else if (t ~ /^github_pat_/) { r = substr(t, 12); p = match(r, /[^A-Za-z0-9_]/) }
+				else if (t ~ /^glpat-/) { r = substr(t, 7); p = match(r, /[^A-Za-z0-9_-]/) }
+				else continue
+				run = (p == 0) ? length(r) : p - 1
+				if (run < 16) continue
+				if (p == 0) return 1
+				nxt = substr(r, p, 1)
+				if (nxt !~ /[A-Za-z0-9_]/) return 1
+			}
+			return 0
+		}
+		function label_ok(s) {
+			if (s !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) return 0
+			if (length(s) > 64) return 0
+			return !cred(s)
+		}
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
 			split(line, f, /[ \t]+/)
-			if (f[1] == "" || (f[1] in idx)) next
+			if (f[1] == "" || !label_ok(f[1]) || (f[1] in idx)) next
 			n++
 			name[n] = f[1]
 			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
@@ -344,6 +406,14 @@ cmd_next() {
 		unlock
 		return 3
 	fi
+	# The ring only carries label-shaped names, but the state file is
+	# writable by the operator: never print a selection that fails the label
+	# contract (a token-shaped name would otherwise be echoed here).
+	if ! valid_label "$_label"; then
+		log 'local ring produced an unusable account label; refusing to select it'
+		unlock
+		return 1
+	fi
 	if ! printf 'u %s %s\nc %s\n' "$_label" "$_now" "$_label" >>"$STATE_FILE" 2>/dev/null; then
 		log "cannot write state file ${STATE_FILE}"
 		unlock
@@ -416,12 +486,33 @@ ring_status() {
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
 		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
 		function max(a, b) { return a > b ? a : b }
+		function cred(s,  st, t, r, p, run, nxt) {
+			for (st = 1; st <= length(s); st++) {
+				if (st > 1 && substr(s, st - 1, 1) ~ /[A-Za-z0-9_]/) continue
+				t = substr(s, st)
+				if (t ~ /^gh[pousr]_/) { r = substr(t, 5); p = match(r, /[^A-Za-z0-9]/) }
+				else if (t ~ /^github_pat_/) { r = substr(t, 12); p = match(r, /[^A-Za-z0-9_]/) }
+				else if (t ~ /^glpat-/) { r = substr(t, 7); p = match(r, /[^A-Za-z0-9_-]/) }
+				else continue
+				run = (p == 0) ? length(r) : p - 1
+				if (run < 16) continue
+				if (p == 0) return 1
+				nxt = substr(r, p, 1)
+				if (nxt !~ /[A-Za-z0-9_]/) return 1
+			}
+			return 0
+		}
+		function label_ok(s) {
+			if (s !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) return 0
+			if (length(s) > 64) return 0
+			return !cred(s)
+		}
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
 			split(line, f, /[ \t]+/)
-			if (f[1] == "" || (f[1] in idx)) next
+			if (f[1] == "" || !label_ok(f[1]) || (f[1] in idx)) next
 			n++
 			name[n] = f[1]
 			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
@@ -511,13 +602,33 @@ plan_json() {
 	LC_ALL=C awk -v now="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
 		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
-		function valid(s) { return (s ~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) }
+		function cred(s,  st, t, r, p, run, nxt) {
+			for (st = 1; st <= length(s); st++) {
+				if (st > 1 && substr(s, st - 1, 1) ~ /[A-Za-z0-9_]/) continue
+				t = substr(s, st)
+				if (t ~ /^gh[pousr]_/) { r = substr(t, 5); p = match(r, /[^A-Za-z0-9]/) }
+				else if (t ~ /^github_pat_/) { r = substr(t, 12); p = match(r, /[^A-Za-z0-9_]/) }
+				else if (t ~ /^glpat-/) { r = substr(t, 7); p = match(r, /[^A-Za-z0-9_-]/) }
+				else continue
+				run = (p == 0) ? length(r) : p - 1
+				if (run < 16) continue
+				if (p == 0) return 1
+				nxt = substr(r, p, 1)
+				if (nxt !~ /[A-Za-z0-9_]/) return 1
+			}
+			return 0
+		}
+		function label_ok(s) {
+			if (s !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) return 0
+			if (length(s) > 64) return 0
+			return !cred(s)
+		}
 		BEGIN { n = 0; cnt = 0; cursor = "" }
 		FILENAME == ARGV[1] {
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
 			split(line, f, /[ \t]+/)
-			if (f[1] == "" || !valid(f[1]) || (f[1] in idx)) next
+			if (f[1] == "" || !label_ok(f[1]) || (f[1] in idx)) next
 			n++
 			name[n] = f[1]
 			gap[n] = (f[2] == "" ? 300 : f[2] + 0)
@@ -540,7 +651,7 @@ plan_json() {
 		}
 		END {
 			printf "{\"now\":%d,\"cursor\":", now
-			if (cursor != "" && valid(cursor)) printf "\"%s\"", cursor; else printf "null"
+			if (cursor != "" && label_ok(cursor)) printf "\"%s\"", cursor; else printf "null"
 			printf ",\"accounts\":["
 			for (i = 1; i <= n; i++) {
 				nm = name[i]
@@ -574,12 +685,33 @@ plan_jitter() {
 	LC_ALL=C awk -v want="$1" '
 		function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
 		function count_of(v) { v += 0; return v > 1000000 ? 1000000 : (v >= 1 ? int(v) : 0) }
+		function cred(s,  st, t, r, p, run, nxt) {
+			for (st = 1; st <= length(s); st++) {
+				if (st > 1 && substr(s, st - 1, 1) ~ /[A-Za-z0-9_]/) continue
+				t = substr(s, st)
+				if (t ~ /^gh[pousr]_/) { r = substr(t, 5); p = match(r, /[^A-Za-z0-9]/) }
+				else if (t ~ /^github_pat_/) { r = substr(t, 12); p = match(r, /[^A-Za-z0-9_]/) }
+				else if (t ~ /^glpat-/) { r = substr(t, 7); p = match(r, /[^A-Za-z0-9_-]/) }
+				else continue
+				run = (p == 0) ? length(r) : p - 1
+				if (run < 16) continue
+				if (p == 0) return 1
+				nxt = substr(r, p, 1)
+				if (nxt !~ /[A-Za-z0-9_]/) return 1
+			}
+			return 0
+		}
+		function label_ok(s) {
+			if (s !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) return 0
+			if (length(s) > 64) return 0
+			return !cred(s)
+		}
 		BEGIN { n = 0; hist = 0; streak = 0 }
 		FILENAME == ARGV[1] {
 			line = trim($0)
 			if (line == "" || substr(line, 1, 1) == "#") next
 			split(line, f, /[ \t]+/)
-			if (f[1] == "" || (f[1] in idx)) next
+			if (f[1] == "" || !label_ok(f[1]) || (f[1] in idx)) next
 			n++; idx[f[1]] = n
 			jit[n] = (f[6] == "" ? 900 : f[6] + 0)
 			next
@@ -598,6 +730,175 @@ plan_jitter() {
 	' "$ACCOUNTS_FILE" "$STATE_FILE"
 }
 
+# plan_out_ok - read one zgz-brain gt-plan answer on stdin and print
+# "yes -", "yes <label>" or "no". "yes" requires one well-formed JSON
+# object whose top-level "ok" member is the literal true; whitespace and
+# pretty printing are fine and any key order is accepted. A nested
+# '"ok":true', the string '"ok":"true"', a non-object document, broken JSON
+# or trailing data all answer "no", so a tampered answer degrades to the
+# shell fallback plan instead of being forwarded to the LuCI page. A
+# top-level "next" that is a string must also be a plain account label -
+# anything else is a forged document, and the answer is printed only when it
+# is safe to print; the caller validates it again before forwarding.
+plan_out_ok() {
+	LC_ALL=C awk '
+		function skip_ws() {
+			while (i <= n) {
+				c = substr(s, i, 1)
+				if (c == " " || c == "\t" || c == "\r" || c == "\n") i++
+				else break
+			}
+		}
+		function cred(s,  st, t, r, p, run, nxt) {
+			for (st = 1; st <= length(s); st++) {
+				if (st > 1 && substr(s, st - 1, 1) ~ /[A-Za-z0-9_]/) continue
+				t = substr(s, st)
+				if (t ~ /^gh[pousr]_/) { r = substr(t, 5); p = match(r, /[^A-Za-z0-9]/) }
+				else if (t ~ /^github_pat_/) { r = substr(t, 12); p = match(r, /[^A-Za-z0-9_]/) }
+				else if (t ~ /^glpat-/) { r = substr(t, 7); p = match(r, /[^A-Za-z0-9_-]/) }
+				else continue
+				run = (p == 0) ? length(r) : p - 1
+				if (run < 16) continue
+				if (p == 0) return 1
+				nxt = substr(r, p, 1)
+				if (nxt !~ /[A-Za-z0-9_]/) return 1
+			}
+			return 0
+		}
+		function label_ok(s) {
+			if (s !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/) return 0
+			if (length(s) > 64) return 0
+			return !cred(s)
+		}
+		function parse_string(  c, esc, start) {
+			if (substr(s, i, 1) != "\"") return 0
+			i++
+			start = i
+			while (i <= n) {
+				c = substr(s, i, 1)
+				if (c == "\\") {
+					esc = substr(s, i + 1, 1)
+					if (esc == "u") {
+						if (substr(s, i + 2, 4) !~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) return 0
+						i += 6
+					} else if (esc == "\"" || esc == "\\" || esc == "/" || esc == "b" || esc == "f" || esc == "n" || esc == "r" || esc == "t") {
+						i += 2
+					} else return 0
+				} else if (c == "\"") {
+					str_val = substr(s, start, i - start)
+					i++
+					return 1
+				} else if (c < " ") {
+					return 0
+				} else i++
+			}
+			return 0
+		}
+		function parse_number(  c) {
+			if (substr(s, i, 1) == "-") i++
+			if (substr(s, i, 1) !~ /^[0-9]$/) return 0
+			while (substr(s, i, 1) ~ /^[0-9]$/) i++
+			if (substr(s, i, 1) == ".") {
+				i++
+				if (substr(s, i, 1) !~ /^[0-9]$/) return 0
+				while (substr(s, i, 1) ~ /^[0-9]$/) i++
+			}
+			c = substr(s, i, 1)
+			if (c == "e" || c == "E") {
+				i++
+				c = substr(s, i, 1)
+				if (c == "+" || c == "-") i++
+				if (substr(s, i, 1) !~ /^[0-9]$/) return 0
+				while (substr(s, i, 1) ~ /^[0-9]$/) i++
+			}
+			return 1
+		}
+		function parse_value(  c) {
+			skip_ws()
+			c = substr(s, i, 1)
+			if (c == "{") return parse_object()
+			if (c == "[") return parse_array()
+			if (c == "\"") return parse_string()
+			if (substr(s, i, 4) == "true") { i += 4; return 1 }
+			if (substr(s, i, 5) == "false") { i += 5; return 1 }
+			if (substr(s, i, 4) == "null") { i += 4; return 1 }
+			if (c == "-" || c ~ /^[0-9]$/) return parse_number()
+			return 0
+		}
+		function parse_array(  first) {
+			i++
+			depth++
+			skip_ws()
+			if (substr(s, i, 1) == "]") { i++; depth--; return 1 }
+			first = 1
+			while (1) {
+				if (!first) {
+					skip_ws()
+					if (substr(s, i, 1) != ",") return 0
+					i++
+				}
+				first = 0
+				if (!parse_value()) return 0
+				skip_ws()
+				if (substr(s, i, 1) == "]") { i++; depth--; return 1 }
+			}
+		}
+		function parse_object(  first, key, c) {
+			i++
+			if (depth == 0) root_obj = 1
+			depth++
+			skip_ws()
+			if (substr(s, i, 1) == "}") { i++; depth--; return 1 }
+			first = 1
+			while (1) {
+				if (!first) {
+					skip_ws()
+					if (substr(s, i, 1) != ",") return 0
+					i++
+				}
+				first = 0
+				skip_ws()
+				if (!parse_string()) return 0
+				key = str_val
+				skip_ws()
+				if (substr(s, i, 1) != ":") return 0
+				i++
+				skip_ws()
+				c = substr(s, i, 1)
+				if (depth == 1 && key == "ok") {
+					if (substr(s, i, 4) == "true") top_ok = 1
+					else top_ok = 0
+				} else if (depth == 1 && key == "next") {
+					if (c == "\"") next_kind = 1
+					else if (substr(s, i, 4) == "null") next_kind = 0
+					else next_kind = 2
+					top_next = ""
+				}
+				if (!parse_value()) return 0
+				if (depth == 1 && key == "next" && next_kind == 1) top_next = str_val
+				skip_ws()
+				if (substr(s, i, 1) == "}") { i++; depth--; return 1 }
+			}
+		}
+		{ text = text $0 "\n" }
+		END {
+			s = text; n = length(s); i = 1; depth = 0
+			root_obj = 0; top_ok = 0; next_kind = -1; top_next = ""; str_val = ""
+			ok = parse_value()
+			skip_ws()
+			if (!ok || i <= n || !root_obj || top_ok != 1) { print "no"; exit }
+			if (next_kind == 1) {
+				if (!label_ok(top_next)) { print "no"; exit }
+				print "yes " top_next
+			} else if (next_kind == 0 || next_kind == -1) {
+				print "yes -"
+			} else {
+				print "no"
+			}
+		}
+	'
+}
+
 # plan - ask the local Rust brain (zgz-brain gt-plan) for a dynamic rotation
 # recommendation when the binary is installed, and fall back to the shell
 # ring decision when it is not. This command never consumes a use: pick_next
@@ -611,28 +912,57 @@ cmd_plan() {
 	if [ -x "$_brain" ]; then
 		_json="$(plan_json "$_now")"
 		if [ -n "$_json" ]; then
-			_out="$(printf '%s' "$_json" | "$_brain" gt-plan --json 2>/dev/null)" && case "$_out" in
-				'{'*'"ok":true'*'}') printf '%s\n' "$_out"; return 0 ;;
+			_out="$(printf '%s' "$_json" | "$_brain" gt-plan --json 2>/dev/null)" || _out=''
+			_verdict=''
+			[ -n "$_out" ] && _verdict="$(printf '%s' "$_out" | plan_out_ok)"
+			case "$_verdict" in
+				yes\ -)
+					printf '%s\n' "$_out"
+					return 0
+					;;
+				yes\ *)
+					_bnext="${_verdict#yes }"
+					if valid_label "$_bnext"; then
+						printf '%s\n' "$_out"
+						return 0
+					fi
+					;;
 			esac
 		fi
-		log 'local Rust brain plan failed; using the shell fallback plan'
+		log 'local Rust brain plan was rejected; using the shell fallback plan'
 	fi
 	_label="$(pick_next "$_now")"
 	_rc=$?
 	case "$_rc" in
 		0) ;;
 		*)
-			printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"all_blocked","jitter_seconds":0}'
+			printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"all_blocked","jitter_seconds":0,"effective_gap_seconds":0,"cooldown_seconds":0}'
 			return 0
 			;;
 	esac
 	valid_label "$_label" || {
-		printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"invalid_label","jitter_seconds":0}'
+		printf '%s\n' '{"ok":true,"planner":"local-rr-fallback","eligible":false,"next":null,"reason":"invalid_label","jitter_seconds":0,"effective_gap_seconds":0,"cooldown_seconds":0}'
 		return 0
 	}
+	# Mirror the Rust planner's advice fields so both planners answer in one
+	# shape: jitter window in seconds, the effective gap (base gap + jitter)
+	# and the advised cooldown after the next failure (base cooldown doubled
+	# per failure, at most four doublings, hard-capped at six hours).
 	_jit="$(plan_jitter "$_label" "$_now")"
 	case "$_jit" in ''|*[!0-9]*) _jit=0 ;; esac
-	printf '{"ok":true,"planner":"local-rr-fallback","eligible":true,"next":"%s","reason":"ready","jitter_seconds":%s}\n' "$_label" "$_jit"
+	_gap="$(account_field "$_label" 2 300)"
+	case "$_gap" in ''|*[!0-9]*) _gap=300 ;; esac
+	_base_cool="$(account_field "$_label" 3 900)"
+	case "$_base_cool" in ''|*[!0-9]*) _base_cool=900 ;; esac
+	[ "$_base_cool" -gt 21600 ] && _base_cool=21600
+	_streak="$(last_streak "$_label")"
+	case "$_streak" in ''|*[!0-9]*) _streak=0 ;; esac
+	_exp="$_streak"
+	[ "$_exp" -gt 4 ] && _exp=4
+	_cool_adv=$((_base_cool * (1 << _exp)))
+	[ "$_cool_adv" -gt 21600 ] && _cool_adv=21600
+	_gap_eff=$((_gap + _jit))
+	printf '{"ok":true,"planner":"local-rr-fallback","eligible":true,"next":"%s","reason":"ready","jitter_seconds":%s,"effective_gap_seconds":%s,"cooldown_seconds":%s}\n' "$_label" "$_jit" "$_gap_eff" "$_cool_adv"
 	return 0
 }
 

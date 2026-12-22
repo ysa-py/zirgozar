@@ -203,10 +203,15 @@ LABELS="$(node -e '
 	try { pool = JSON.parse(raw); } catch { console.error("GT_TOKENS_JSON is not valid JSON"); process.exit(2); }
 	if (!pool || typeof pool !== "object" || Array.isArray(pool)) { console.error("GT_TOKENS_JSON must be an object"); process.exit(2); }
 	const re = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+	const credRe = /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/;
 	const labels = [];
+	let entry = 0;
 	for (const [label, token] of Object.entries(pool)) {
-		if (!re.test(label)) { console.error("invalid account label: " + JSON.stringify(label)); process.exit(2); }
-		if (typeof token !== "string" || !token || /[\u0000-\u001f\u007f\s]/.test(token)) { console.error("empty or invalid token for " + label); process.exit(2); }
+		entry++;
+		// Refusals carry the entry position, never the value: a credential
+		// pasted into a label field must not be repeated back on a runner log.
+		if (!re.test(label) || credRe.test(label)) { console.error("GT_TOKENS_JSON entry " + entry + ": invalid account label"); process.exit(2); }
+		if (typeof token !== "string" || !token || /[\u0000-\u001f\u007f\s]/.test(token)) { console.error("GT_TOKENS_JSON entry " + entry + ": empty or invalid token"); process.exit(2); }
 		labels.push(label);
 	}
 	if (!labels.length) { console.error("GT_TOKENS_JSON has no accounts"); process.exit(2); }
@@ -223,8 +228,10 @@ if [ -n "$ONLY_LABELS" ]; then
 		const wanted = (process.env.GT_ONLY || "").split(",").map((s) => s.trim()).filter(Boolean);
 		if (!wanted.length) { console.error("--only needs at least one label"); process.exit(2); }
 		const re = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-		for (const w of wanted) {
-			if (!re.test(w)) { console.error("invalid label in --only: " + JSON.stringify(w)); process.exit(2); }
+		const credRe = /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/;
+		for (let wi = 0; wi < wanted.length; wi++) {
+			const w = wanted[wi];
+			if (!re.test(w) || credRe.test(w)) { console.error("--only argument " + (wi + 1) + ": invalid account label"); process.exit(2); }
 			if (!labels.includes(w)) console.error("warning: " + w + " is not in GT_TOKENS_JSON; ignored");
 		}
 		const chosen = labels.filter((l) => wanted.includes(l));
@@ -288,6 +295,8 @@ push_files() { # push_files <owner> <repo> <token> <label>
 	case "$_p_label" in
 		''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) printf 'push_files: missing or invalid label\n' >&2; return 1 ;;
 	esac
+	# Same 64-character bound as the pool validation above.
+	[ "${#_p_label}" -le 64 ] || { printf 'push_files: missing or invalid label\n' >&2; return 1; }
 	_p_work="$(mktemp -d)"
 	_p_dir="$_p_work/repo"
 	trap 'rm -rf "$_p_work"' 0 1 2 15
