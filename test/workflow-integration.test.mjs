@@ -81,10 +81,13 @@ test('the retained dispatch workflow is a bounded control-plane check, not a tun
     .split(String.fromCharCode(10))
     .filter((line) => !line.trimStart().startsWith('#'))
     .join(String.fromCharCode(10));
-  assert.match(executableWorkflow, /^permissions:\s*\n\s+contents: read/m);
+  assert.match(executableWorkflow, /^permissions:\s*\n(?:\s+actions: read\n)?\s+contents: read/m);
   assert.match(executableWorkflow, /^  workflow_dispatch:/m);
   assert.match(executableWorkflow, /^  rotate:/m);
-  assert.match(executableWorkflow, /timeout-minutes: 10/);
+  assert.match(executableWorkflow, /timeout-minutes: 5/);
+  assert.match(executableWorkflow, /cron: '17 4 \\* \\* \\*'/, 'credential rotation is scheduled once per day');
+  assert.match(executableWorkflow, /Enforce repository-wide Actions run budget/);
+  assert.match(executableWorkflow, /actions: read/);
   assert.match(executableWorkflow, /gh-account-rotator\.mjs/);
   for (const forbidden of [
     /timeout-minutes:\s*345/,
@@ -134,8 +137,11 @@ test('the requested 5/35-minute session workflow is preserved but cannot execute
   assert.match(preserved, /^# END PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW$/m);
 
   // The actual workflow remains a read-only control-plane job, not a tunnel host.
-  assert.match(executableWorkflow, /^permissions:\s*\n\s+contents: read/m);
-  assert.match(executableWorkflow, /timeout-minutes: 10/);
+  assert.match(executableWorkflow, /^permissions:\s*\n(?:\s+actions: read\n)?\s+contents: read/m);
+  assert.match(executableWorkflow, /timeout-minutes: 5/);
+  assert.match(executableWorkflow, /cron: '17 4 \\* \\* \\*'/, 'credential rotation is scheduled once per day');
+  assert.match(executableWorkflow, /Enforce repository-wide Actions run budget/);
+  assert.match(executableWorkflow, /actions: read/);
   for (const forbidden of [
     /SESSION_ID:/,
     /CLIENT_PUB:/,
