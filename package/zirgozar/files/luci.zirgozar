@@ -1523,7 +1523,6 @@ GT_BRAIN="$GT_ROTATE_DIR/zgz-brain"
 # equal.
 GT_DEPS_REQUIRED="curl ca-bundle jshn"
 GT_DEPS_RECOMMENDED="flock ucode ucode-mod-digest"
-GT_DEPS_PACKAGES="$GT_DEPS_REQUIRED $GT_DEPS_RECOMMENDED"
 
 gt_pkg_manager() {
 	if command -v apk >/dev/null 2>&1 && [ -d /lib/apk ]; then
