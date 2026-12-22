@@ -32,10 +32,11 @@
 # it in plain text.
 #
 # A repository-wide API preflight permits at most one workflow run per rolling
-# 24 hours, across every event and every account label. The rotator keeps the
-# same global cap in its persisted state as a second independent guard. Account
-# rotation is credential administration only; it cannot shard or multiply this
-# repository-level Actions budget.
+# 24 hours, across every event and every account label. The account rotator is a
+# separate credential-selection layer: it enforces per-account spacing, caps,
+# round-robin order and cooldowns, but does not manage or reset the Actions budget.
+# Account rotation is credential administration only; it cannot shard or multiply
+# this repository-level Actions budget.
 #
 # dry_run=true uses `peek`: it shows what would be selected without writing the
 # state file, without consuming a credential use and without reporting a
