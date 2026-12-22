@@ -52,6 +52,15 @@ function makeStateDir() {
   return mkdtempSync(join(tmpdir(), "gt-rotate-test-"));
 }
 
+// The round-robin and per-account tests below isolate account policy from the
+// independent repository-wide Actions budget. This helper ages only that
+// budget journal; per-account uses/cooldowns remain untouched.
+function clearRepositoryBudget(env) {
+  const state = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+  state.globalRuns = [];
+  writeFileSync(env.GT_ROTATE_STATE, JSON.stringify(state));
+}
+
 const ACCOUNTS = [
   { label: "alpha", priority: 30, minGapSeconds: 0, cooldownSeconds: 2, jitterSeconds: 0, maxPerHour: 100, maxPerDay: 100 },
   { label: "bravo", priority: 20, minGapSeconds: 0, cooldownSeconds: 2, jitterSeconds: 0, maxPerHour: 100, maxPerDay: 100 },
@@ -150,6 +159,7 @@ test("rotation: actions dispatcher walks the ring one account per run and persis
   try {
     const order = [];
     for (let i = 0; i < 7; i += 1) {
+      if (i > 0) clearRepositoryBudget(env);
       const run = runRotator(["next"], env);
       assert.equal(run.status, 0, run.stderr);
       assert.equal(run.outputs.eligible, "true");
@@ -203,11 +213,57 @@ test("rotation: a reported failure puts the account on cooldown and the next tur
     assert.equal(failed.status, 0, failed.stderr);
     assert.notEqual(failed.outputs.cooldown_until, "0");
 
+    clearRepositoryBudget(env);
     const second = runRotator(["next"], env);
     assert.equal(second.outputs.label, "bravo", "the cooling account must be skipped");
 
     const status = runRotator(["status"], env);
     assert.match(status.stdout, /alpha\s+cooldown/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+
+test("rotation: one repository-wide Actions run per day cannot be multiplied by account count or reset", () => {
+  const dir = makeStateDir();
+  const env = {
+    GT_ROTATE_STATE: join(dir, "state.json"),
+    GT_TOKENS_JSON: JSON.stringify(fakeTokens(["alpha", "bravo", "charlie"])),
+    GT_ACCOUNTS: JSON.stringify(ACCOUNTS),
+  };
+  try {
+    const first = runRotator(["next"], env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.outputs.label, "alpha");
+    assert.equal(first.outputs.repository_runs_last_day, "1");
+    assert.equal(first.outputs.repository_daily_cap, "1");
+
+    const second = runRotator(["next"], env);
+    assert.equal(second.status, 4, "a second account must not get a second repository Actions run");
+    assert.equal(second.outputs.reason, "repository_daily_cap");
+    assert.equal(second.outputs.eligible, "false");
+    assert.ok(Number(second.outputs.retry_after_ms) > 0);
+
+    const forced = runRotator(["next"], { ...env, GT_FORCED_ACCOUNT: "bravo" });
+    assert.equal(forced.status, 4, "forcing another account must not bypass the global budget");
+    assert.equal(forced.outputs.reason, "repository_daily_cap");
+
+    const preview = runRotator(["peek"], env);
+    assert.equal(preview.status, 4, "preview runs respect the same workflow budget");
+    assert.equal(preview.outputs.reason, "repository_daily_cap");
+
+    const reset = runRotator(["reset"], env);
+    assert.equal(reset.status, 0, reset.stderr);
+    const persisted = JSON.parse(readFileSync(env.GT_ROTATE_STATE, "utf8"));
+    assert.equal(persisted.globalRuns.length, 1, "reset must retain the rolling repository run history");
+
+    const afterReset = runRotator(["next"], env);
+    assert.equal(afterReset.status, 4, "reset must not grant an extra Actions run");
+    const status = runRotator(["status"], env);
+    assert.match(status.stdout, /repository_runs_last_day=1\\/1/);
+    assert.match(status.stdout, /repository_budget=cooldown/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -223,7 +279,9 @@ test("rotation: the hourly cap is enforced and reports when the next slot opens"
   };
   try {
     assert.equal(runRotator(["next"], env).outputs.label, "alpha");
+    clearRepositoryBudget(env);
     assert.equal(runRotator(["next"], env).outputs.label, "bravo");
+    clearRepositoryBudget(env);
     const blocked = runRotator(["next"], env);
     assert.equal(blocked.status, 4, "a fully capped pool must refuse instead of reusing an account");
     assert.equal(blocked.outputs.eligible, "false");
