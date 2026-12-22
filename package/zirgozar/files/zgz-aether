@@ -309,30 +309,42 @@ else
 	elif [ "$_chains" = 1 ]; then MB="$AUXPORT"
 	else MB="$PORT"; fi
 fi
-for _port in "$PORT" "$UPORT" "$AUXPORT" "$PSIPORT" "$MAINPORT" "$TB" "$PB" "$MB"; do
-	[ -n "$_port" ] || continue
-	case "$_port" in *[!0-9]*) fail 'Invalid Aether SOCKS port.' ;; esac
-	[ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || fail 'Invalid Aether SOCKS port.'
-done
-[ "$PORT" != "$UPORT" ] || fail 'Aether and its exit-node need different SOCKS ports.'
-if [ -z "$WDIR" ]; then
-	[ "$AUXPORT" != "$PORT" ] && [ "$AUXPORT" != "$UPORT" ] || fail 'Aether auxiliary and exit-node SOCKS ports must be different.'
-fi
-# Every listener this one process will bind must be a different port. Aether
-# would find out for itself, but only after it had half started.
-_dups="$(printf '%s\n' "$UPORT" "$TB" "$PB" "$MB" | awk 'NF' | sort | uniq -d)"
-[ -z "$_dups" ] || fail "Aether listeners collide on port $_dups; every listener of one process needs its own port."
 # One Tor/Psiphon chain next to the other service's reverse carrier in a single
 # (non-worker) Aether process: the layout Zirgozar 5.9.18 already ships. The
 # chain keeps the main port, the carrier needs no fixed listener (Aether picks a
 # loopback one), and Aether's own WARP exit moves to the auxiliary port. Workers
-# are given explicit ports and never use this layout.
+# are given explicit ports and never use this layout. This is settled *before*
+# validation, so the ports that are checked are the ports that will be bound,
+# and --bind is passed exactly once below: the previous layout passed the main
+# port first and Aether's own port after the carrier flags, which only worked
+# because Aether 2.4's argument parser lets the last --bind win - and put two
+# listeners on the main port until it did.
 if [ -z "$WDIR" ]; then
 	case "$TOR:$PSIPHON" in
 		chain:reverse) PB=0; MB="$AUXPORT" ;;
 		reverse:chain) TB=0; MB="$AUXPORT" ;;
 	esac
 fi
+for _port in "$PORT" "$UPORT" "$AUXPORT" "$PSIPORT" "$MAINPORT" "$MB"; do
+	[ -n "$_port" ] || continue
+	case "$_port" in *[!0-9]*) fail 'Invalid Aether SOCKS port.' ;; esac
+	[ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || fail 'Invalid Aether SOCKS port.'
+done
+# A carrier bind of 0 asks Aether for a loopback port of the system's choosing.
+for _port in "$TB" "$PB"; do
+	[ -n "$_port" ] || continue
+	case "$_port" in *[!0-9]*) fail 'Invalid Aether SOCKS port.' ;; esac
+	[ "$_port" -le 65535 ] || fail 'Invalid Aether SOCKS port.'
+done
+[ -n "$MB" ] || fail 'Aether has no SOCKS listener.'
+[ "$PORT" != "$UPORT" ] || fail 'Aether and its exit-node need different SOCKS ports.'
+if [ -z "$WDIR" ]; then
+	[ "$AUXPORT" != "$PORT" ] && [ "$AUXPORT" != "$UPORT" ] || fail 'Aether auxiliary and exit-node SOCKS ports must be different.'
+fi
+# Every listener this one process will bind must be a different port. Aether
+# would find out for itself, but only after it had half started.
+_dups="$(printf '%s\n' "$UPORT" "$TB" "$PB" "$MB" | awk 'NF && $0 != 0' | sort | uniq -d)"
+[ -z "$_dups" ] || fail "Aether listeners collide on port $_dups; every listener of one process needs its own port."
 if [ -n "$WDIR" ]; then STATE="$WDIR/state"; else STATE="$ZGZ_ETC/aether/$ID"; fi
 API_ECH="$(get api_ech)"
 case "$API_ECH" in ''|auto|0|1) : ;; *) fail 'Invalid Aether account ECH setting.' ;; esac
@@ -344,7 +356,7 @@ API_DNS="$(get api_ech_dns)"; API_DNS="${API_DNS:-$ECH_DOH}"
 export AETHER_ECH_DNS="${AETHER_ECH_DNS:-$ECH_DOH}"
 API_FLAG=--enroll-address
 if printf '%s\n' "$HELP" | grep -q -- '--api-address'; then API_FLAG=--api-address; fi
-set -- "$BIN" --config "$STATE/identity.toml" --bind "127.0.0.1:$PORT" --mark "${ZGZ_OUT_MARK:-255}"
+set -- "$BIN" --config "$STATE/identity.toml" --bind "127.0.0.1:$MB" --mark "${ZGZ_OUT_MARK:-255}"
 case "$(get quick_reconnect)" in
 	0) set -- "$@" --no-quick-reconnect ;;
 	''|1) set -- "$@" --quick-reconnect ;;
@@ -394,7 +406,6 @@ fi
 aether_modes_validate "$TOR" "$PSIPHON" "$PROTO" "$TRANSPORT" || fail "$ZGZ_MODE_ERR"
 case "$TOR" in off) : ;; chain) set -- "$@" --tor --tor-bind "127.0.0.1:$TB" ;; reverse) set -- "$@" --tor-reverse --tor-bind "127.0.0.1:$TB" ;; only) set -- "$@" --tor-only ;; esac
 case "$PSIPHON" in off) : ;; chain) set -- "$@" --psiphon --psiphon-bind "127.0.0.1:$PB" ;; reverse) set -- "$@" --psiphon-reverse --psiphon-bind "127.0.0.1:$PB" ;; only) set -- "$@" --psiphon-only ;; esac
-[ "$MB" = "$PORT" ] || set -- "$@" --bind "127.0.0.1:$MB"
 psiphon_mode_valid "$(get psiphon_mode)" || fail 'Invalid Psiphon connection mode. Use auto, cdn or direct.'
 # Values are separate argv entries, never executable shell text.
 for KEY in dns exit_loc fragment_size fragment_delay ech_dns ech_domain sni noize region psiphon_mode cdn_ips cdn_sni cdn_sets api_host api_sni exit_loc_secs stats_secs h2_peer validate_secs startup_secs reconnect_secs tls_ciphers tls13_ciphers tls_groups tls_key_shares tls_sigalgs tls_cert_compression tls_alps tls_trust_anchors tls_server_padding keepalive tor_relay_ports tor_bridge_file psiphon_config team access_id access_secret access_token route_block route_direct routes perf log_level; do

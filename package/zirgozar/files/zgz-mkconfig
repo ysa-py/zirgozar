@@ -1615,10 +1615,31 @@ if bridge_is_aether; then
 	fi
 	rules="{\"type\":\"field\",\"inboundTag\":[\"dns-aether-bootstrap\"],\"outboundTag\":\"$_ab_via\"}${rules:+,$rules}"
 
-	# Tor and Psiphon expose a TCP-only SOCKS exit in only/chain mode.
-	# The encrypted bootstrap resolver above remains independent of the exit.
+	# Tor and Psiphon expose a TCP-only SOCKS exit in only/chain mode: Tor's
+	# SOCKS5 has no UDP associate at all, so a UDP dns-remote sent through a
+	# Tor chain exit (Profile B) is refused and name resolution dies while
+	# socks5h probes still pass. The encrypted bootstrap resolver above
+	# remains independent of the exit.
+	#
+	# The modes that matter are the *effective* ones. In a profile they come
+	# from zgz-profile's plan (the selected node's own record normally says
+	# nothing about Tor/Psiphon at all), so the routes it registered count
+	# exactly like the single-instance record does.
+	_tcp_dns_exit=0
+	if grep -Eq '"(tor|psiphon)"[[:space:]]*:[[:space:]]*"(only|chain)"' "$ZGZ_ETC/bridge.json" 2>/dev/null; then
+		_tcp_dns_exit=1
+	fi
+	if [ -n "$profile_routes" ]; then
+		while IFS="$(printf '\t')" read -r _td_tag _td_w _td_port _td_wt _td_kind _td_car; do
+			case "$_td_kind" in
+				tor-chain-exit|psiphon-chain-exit) _tcp_dns_exit=1 ;;
+			esac
+		done <<EOF
+$profile_routes
+EOF
+	fi
 	if [ "$remote_proto" = udp ] && [ "$(cfg remote_dns_detour remote)" != direct ] &&
-		grep -Eq '"(tor|psiphon)"[[:space:]]*:[[:space:]]*"(only|chain)"' "$ZGZ_ETC/bridge.json"; then
+		[ "$_tcp_dns_exit" = 1 ]; then
 		remote_server="{\"tag\":\"dns-remote\",\"address\":\"tcp://$remote_address:$remote_port\",$remote_options}"
 	fi
 fi

@@ -173,7 +173,7 @@ return view.extend({
 		o.default = '1'; o.rmempty = false; o.depends('profile_c_mode', 'dual-reverse');
 
 		o = s.taboption('profiles', form.ListValue, 'profile_psiphon_mode', _('Psiphon connection'),
-			_('Default: CDN for profiles A and B, the config\'s own setting for profile C.'));
+			_('Default: CDN for profile A only; profiles B and C keep the setting of the config itself.'));
 		o.value('', _('Default'));
 		o.value('auto', _('Automatic'));
 		o.value('cdn', _('CDN'));
@@ -234,7 +234,8 @@ return view.extend({
 			[ 'route_restart_max',       _('Restart budget for a hung worker'), '0,50',    '5' ],
 			[ 'route_restart_cooldown',  _('Re-arm the restart budget after (seconds)'), '60,86400', '1800' ],
 			[ 'route_egress_secs',       _('Check the exit address every (seconds)'), '1,86400', '900' ],
-			[ 'route_score_latency_ref', _('Latency that costs score points (ms)'), '50,60000', '400' ]
+			[ 'route_score_latency_ref', _('Latency that costs score points (ms)'), '50,60000', '400' ],
+			[ 'route_bootstrap_grace_secs', _('Bootstrap grace for a new route (seconds)'), '0,86400', '600' ]
 		].forEach(function(d) {
 			o = s.taboption('health', form.Value, d[0], d[1]);
 			o.datatype = 'range(' + d[2] + ')'; o.placeholder = d[3];

@@ -62,6 +62,7 @@ route_fail_threshold 3   route_recover_threshold 2   route_quarantine_secs 300
 route_max_latency_ms 0   (0 = no latency quarantine)   route_min_samples 5
 route_stall_secs 120     route_restart_max 5          route_health_interval 30
 route_restart_cooldown 1800   route_egress_secs 900   route_score_latency_ref 400
+route_bootstrap_grace_secs 600
 ```
 
 `route_restart_cooldown` (60-86400 s): once `route_restart_max` restarts are
@@ -70,7 +71,9 @@ alone overnight still recovers. The restarts stay rate limited by the same
 exponential backoff; re-arming alone kills nothing.
 `route_egress_secs` (1-86400 s): how often a route's public exit address is
 measured again. `route_score_latency_ref` (50-60000 ms): the latency that starts
-costing score points.
+costing score points. `route_bootstrap_grace_secs` (0-86400 s, 0 disables):
+how long a never-yet-verified route's worker may bootstrap before failing
+probes count as failure - see "Bootstrap is not failure" below.
 
 Existing installations are not migrated: no new option changes behaviour while
 `aether_profile` is empty, and Profile C defaults to `dual-chain`.
@@ -102,6 +105,66 @@ The **exit address** is measured at admission and again every `route_egress_secs
 a change is kept (`egress_prev`, `egress_changed_at`) and written to the event
 log rather than silently overwriting what the page showed. Two routes may well
 report the same address - that is measured, not assumed to differ.
+
+## Bootstrap is not failure, and `zgz-profile doctor`
+
+A chain route's listener is bound almost immediately, while what it waits for
+takes minutes: the reverse carrier first, then the Aether tunnel over it, then
+Tor's or Psiphon's own bootstrap through that tunnel. Profile B is the sharp
+case - Aether binds its Tor listener before its Psiphon carrier has even
+started, so the route's probes fail from the first tick. Judging those probes
+as `FAILED` killed the worker, procd respawned it, and the bootstrap started
+over: a route that could never come up, while Profile A (whose carrier is
+standing before its Psiphon chain starts) was unaffected.
+
+So until a route has answered once (`ever_verified` in its state file), a live
+worker with a bound listener inside `route_bootstrap_grace_secs` (default 600)
+is `PROBE_PENDING`: out of balancing, but neither quarantined nor restarted.
+A dead process or a missing listener is still `FAILED` at once, and after the
+grace the normal judgement applies. The monitor records the stage that owns a
+failure as a stable code in the event log, e.g.
+`quarantined: process, listener or probe failure [E_CHAIN_HANDSHAKE]`.
+
+Three companions from the same investigation:
+
+- **Profile B's carrier is no longer forced to Psiphon CDN.** The CDN default
+  now applies to Profile A only, where Psiphon is the chain *exit*. On a
+  reverse *carrier*, CDN-only protocols meant Aether's chained-protocol list
+  (TCP fronted-meek only, tactics disabled) for the one hop that has to
+  bootstrap from the direct side - a degraded fronting path took the whole
+  route down. An explicit `profile_psiphon_mode` still wins for every profile.
+- **Remote DNS follows the effective exit.** Tor's SOCKS5 has no UDP associate,
+  so a UDP `dns-remote` sent through a Tor chain exit is refused: name
+  resolution dies while `socks5h` probes still pass. The generated config now
+  applies the TCP rewrite using the *effective* modes from the profile plan
+  (the selected node's own record normally says nothing about Tor/Psiphon),
+  so Profile B gets `tcp://` remote DNS and dual-reverse keeps UDP.
+- **`--bind` is passed exactly once.** The legacy single-instance nested
+  layout (one chain beside the other's reverse carrier) passed the main port
+  first and Aether's own port after the carrier flags, relying on Aether
+  2.4's last-flag-wins parser - which also put two listeners on the main
+  port until it did. The wrapper now settles the layout before validation
+  and binds Aether's own port once.
+
+`zgz-profile doctor [json]` answers, per route and per stage, what the
+monitor's single probe cannot: is the worker alive and ours
+(`E_WORKER_DEAD`), is the listener bound and ours (`E_BIND`), does the core
+outbound recorded for the route dial the manifest port with the bypass mark
+(`E_MARK_ROUTE`), does the carrier answer (`E_CARRIER_DOWN`), does the Aether
+output answer (`E_TUNNEL_DOWN`), does the chain exit answer
+(`E_CHAIN_HANDSHAKE`), does DNS through the route answer (`E_DNS_LOOP`), did
+HTTPS negotiate an ALPN (`E_TLS_ALPN`, a warning), is the monitor reporting a
+stall (`E_BACKPRESSURE_DEADLOCK`), and is a released manifest port still bound
+by somebody (`E_TEARDOWN_LEAK`, global). Every stage is a real request
+through its own listener; a stage below a broken one reads `blocked`, not
+`failed`. Exit status is 1 when any stage failed or a port leaked.
+
+`scripts/diag_psiphon_tor.sh [--json FILE] [--bench N] [--quick]` wraps
+doctor with two independent audits (listener present on the manifest port;
+core outbound port/mark agree) and a TTFB differential - repeated real
+requests through each route listener, median reported - so Profile A and
+Profile B can be compared like for like. It changes no configuration and
+starts or stops nothing.
 
 ## Listeners
 

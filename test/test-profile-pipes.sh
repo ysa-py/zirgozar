@@ -83,7 +83,11 @@ check "$("$P" plan | while IFS="$(printf '\t')" read -r _w _profile _tor _psipho
 run "[profile B] routes" 0 "$P" routes
 check "$("$P" routes | grep '^PROFILE_B_OUT' | while IFS="$(printf '\t')" read -r _tag _worker _port _weight _kind _carrier; do printf '%s|%s|' "$_kind" "$_carrier"; done)" 'tor-chain-exit|psiphon-reverse|' 'Profile B output is the Tor chain exit carried over Psiphon reverse'
 run "[profile B] validate" 0 "$P" validate
-check "$("$P" validate | grep -c 'ok b tor=chain psiphon=reverse protocol=masque/h2 psiphon_mode=cdn')" 1 'Profile B validates against the required MASQUE/H2 reverse transport'
+check "$("$P" validate | grep -c 'ok b tor=chain psiphon=reverse protocol=masque/h2 psiphon_mode=node')" 1 'Profile B validates against the required MASQUE/H2 reverse transport, without forcing CDN onto its carrier'
+rig_set aether_profile a
+run "[profile A] validate" 0 "$P" validate
+check "$("$P" validate | grep -c 'ok a tor=reverse psiphon=chain protocol=masque/h2 psiphon_mode=cdn')" 1 'Profile A still defaults its Psiphon chain exit to CDN'
+rig_set aether_profile b
 
 # every route name of the full set, as primary
 rig_set aether_profile 'a b c'; rig_set profile_c_mode dual-reverse

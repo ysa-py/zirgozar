@@ -256,4 +256,26 @@ check "$(cat "$ZGZ_RUN/rejected" 2>/dev/null | wc -l | tr -d " ")" 0 'a failed A
 ZGZ_FAKE_AETHER_MS=-2 ZGZ_LOG="$RIG/probe3.log" sh "$RIG/lib/zgz-probe" select >/dev/null 2>&1 || true
 grep -q 'not tested' "$RIG/probe3.log" && ok 'an untestable Aether node is reported as not tested, with the reason' || bad 'untestable Aether node had no explanation'
 
+# ---------------------------------- remote DNS transport follows the effective exit
+# Tor's SOCKS5 has no UDP associate, so a UDP dns-remote sent through a Tor
+# chain exit (Profile B) is refused and name resolution dies while socks5h
+# probes still pass. The node's own record normally says nothing about
+# Tor/Psiphon - the effective modes come from the profile plan - so the
+# generated config has to switch dns-remote to TCP for chain-exit routes
+# and leave it alone for reverse (Aether-output) routes.
+printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
+printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
+rig_set enabled 1
+rig_set remote_dns 1.1.1.1; rig_set remote_dns_protocol udp; rig_set remote_dns_detour remote
+dns_remote() { node -e 'const c=require(process.argv[1]); const s=c.dns.servers.find(s=>s.tag==="dns-remote"); process.stdout.write(s ? s.address : "")' "$1"; }
+rig_set aether_profile a
+"$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/dns-a.json"
+check "$(dns_remote "$RIG/dns-a.json")" 'tcp://1.1.1.1:53' 'Profile A (Psiphon chain exit) sends remote DNS over TCP, not UDP'
+rig_set aether_profile b
+"$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/dns-b.json"
+check "$(dns_remote "$RIG/dns-b.json")" 'tcp://1.1.1.1:53' 'Profile B (Tor chain exit) sends remote DNS over TCP, not UDP (Tor has no UDP associate)'
+rig_set aether_profile c; rig_set profile_c_mode dual-reverse
+"$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/dns-c.json"
+check "$(dns_remote "$RIG/dns-c.json")" '1.1.1.1' 'dual-reverse routes keep the configured UDP remote DNS (Aether output, not a Tor/Psiphon exit)'
+
 rig_report

@@ -25,7 +25,7 @@
 #   zgz-profile plan | routes | upstreams | workers | validate
 #   zgz-profile ports | release WORKER
 #   zgz-profile prepare WORKER | run WORKER
-#   zgz-profile tick | monitor | status [json] | health [json] | events
+#   zgz-profile tick | monitor | status [json] | health [json] | doctor [json] | events
 #   zgz-profile check-settings | dns-verify | dns-status | dns-gate [status|open|close|follow]
 
 set -e
@@ -323,10 +323,17 @@ cmd_upstreams() {
 	done
 }
 
-# a and b ask for Psiphon CDN; c keeps whatever the node says unless told.
+# Profile A asks for Psiphon CDN: there Psiphon is the chain *exit*, and
+# fronted-meek over the CDN is the connection shape that exit wants.
+# Profile B's Psiphon is the reverse *carrier* instead: forcing CDN-only
+# protocols onto the carrier removed every non-fronted fallback for the one
+# hop that has to bootstrap from the direct side, so a degraded fronting
+# path took the whole route down. The carrier keeps the node's own setting
+# (automatic when unset), and an explicit profile_psiphon_mode still wins
+# for every profile. Profile C likewise keeps the node's setting.
 worker_psiphon_mode() {
 	_wm="$(cfg profile_psiphon_mode '')"
-	if [ -z "$_wm" ]; then case "$1" in a|b) _wm=cdn ;; esac; fi
+	if [ -z "$_wm" ]; then case "$1" in a) _wm=cdn ;; esac; fi
 	echo "$_wm"
 }
 
@@ -524,7 +531,7 @@ cmd_run() {
 	_st="$(proc_start_id "$$")"
 	manifest_live | awk -F'\t' -v w="$_w" -v pid="$$" -v st="$_st" 'BEGIN { OFS = "\t" } NF { if ($4 == w) { $6 = pid; $7 = st; $9 = "running" } print }' | manifest_write
 	lock_drop
-	echo "$$" > "$_dir/pid"; echo "$_st" > "$_dir/start"
+	echo "$$" > "$_dir/pid"; echo "$_st" > "$_dir/start"; now > "$_dir/started"
 	ZGZ_WORKER_DIR="$_dir"
 	export ZGZ_WORKER_DIR
 	exec "$ZGZ_LIB/zgz-aether" run
@@ -677,6 +684,29 @@ route_enter() {
 
 median() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)]; else print 0 }'; }
 
+# The stage that owns a route's failure, as one stable code. The monitor
+# writes it into the event log and `doctor` reports it per layer, so a
+# failure can be told apart - bootstrap still running, listener gone, chain
+# handshake refused, stall with connections open - without reading Aether's
+# log. Empty when nothing is wrong.
+#   code                  meaning
+#   E_WORKER_DEAD         the worker process is gone or not the recorded one
+#   E_BIND                the route listener is missing or held by a foreign pid
+#   E_CARRIER_DOWN        the reverse carrier's own listener does not answer
+#   E_TUNNEL_DOWN         Aether's own (main) listener does not answer
+#   E_CHAIN_HANDSHAKE     listeners answer, the chain exit does not
+#   E_MARK_ROUTE          the core's route outbound disagrees with the manifest
+#   E_DNS_LOOP            the route answers, but DNS through it does not
+#   E_TLS_ALPN            HTTPS answered with no ALPN negotiated (warning)
+#   E_LATENCY_LIMIT       median latency over the configured limit
+#   E_BACKPRESSURE_DEADLOCK  connections open, no bytes, probe failing
+#   E_TEARDOWN_LEAK       a dead worker's port is still held (global check)
+route_stage_code() { # proc listener probe -> code (empty when healthy)
+	[ "$1" = 1 ] || { echo E_WORKER_DEAD; return 0; }
+	[ "$2" = 1 ] || { echo E_BIND; return 0; }
+	case "$3" in fail) echo E_CHAIN_HANDSHAKE ;; *) echo "" ;; esac
+}
+
 tick_route() { # tag worker port kind carrier
 	_tag="$1"; _w="$2"; _port="$3"; _kind="$4"; _car="$5"
 	_dir="$WROOT/$_w"
@@ -688,6 +718,7 @@ tick_route() { # tag worker port kind carrier
 	_rcool="$(cfg_num route_restart_cooldown 1800)"
 	_egs="$(cfg_num route_egress_secs 900)"
 	_sref="$(cfg_num route_score_latency_ref 400)"
+	_grace="$(cfg_num route_bootstrap_grace_secs 600)"
 
 	_pid="$(cat "$_dir/pid" 2>/dev/null)" || _pid=""
 	_pst="$(cat "$_dir/start" 2>/dev/null)" || _pst=""
@@ -756,6 +787,31 @@ tick_route() { # tag worker port kind carrier
 	esac
 	if [ "$_maxms" -gt 0 ] && [ "$_good" -ge "$_minsamp" ] && [ "$_lat" -gt "$_maxms" ]; then _quar=1; _reason="median latency ${_lat}ms over the limit of ${_maxms}ms"; fi
 
+	# Bootstrap is not failure. A chain route's listener is bound from the
+	# first second, while what it waits for - the carrier, the tunnel, then
+	# Tor's or Psiphon's own bootstrap through that tunnel - takes minutes
+	# (Profile B binds its Tor listener before its Psiphon carrier has even
+	# started, so its probes fail from the first tick). Judging that as
+	# FAILED killed the worker, procd respawned it, and the bootstrap started
+	# over: a route that could never come up. Until a route has answered
+	# once (ever_verified), a live worker with a bound listener inside the
+	# grace window is PROBE_PENDING - out of balancing, but neither
+	# quarantined nor restarted. A dead process or a missing listener is
+	# still FAILED at once, and after the grace the normal judgement applies.
+	_code=""
+	case "$_raw" in
+		FAILED|DEGRADED) _code="$(route_stage_code "$_proc" "$_lis" "$_probe")" ;;
+		ACTIVE_WITHOUT_EXPECTED_PROGRESS) _code=E_BACKPRESSURE_DEADLOCK ;;
+	esac
+	[ "$_quar" = 1 ] && [ -z "$_code" ] && _code=E_LATENCY_LIMIT
+	_wstart="$(num_or "$(cat "$_dir/started" 2>/dev/null)" 0)"
+	if [ "$(sget "$_tag" ever_verified)" != 1 ] && [ "$_wstart" -gt 0 ] && [ "$_grace" -gt 0 ] &&
+		[ "$_proc" = 1 ] && [ "$_lis" = 1 ] && [ "$_probe" = fail ] &&
+		[ $((_t - _wstart)) -lt "$_grace" ]; then
+		_state=PROBE_PENDING; _raw=PROBE_PENDING; _quar=0; _code=""
+		_reason="bootstrapping: worker started $((_t - _wstart))s ago (grace ${_grace}s), carrier/tunnel not answering yet"
+	fi
+
 	if [ "$_qu" -gt 0 ]; then
 		# Quarantined: out until the cooldown has passed AND complete-route
 		# probes have succeeded the required number of times in a row.
@@ -766,7 +822,7 @@ tick_route() { # tag worker port kind carrier
 		else _state=RECOVERING; _reason="needs $_okmax verified probes after the cooldown (have $_oks)"; fi
 	elif [ "$_quar" = 1 ]; then
 		sset "$_tag" quarantined_until $((_t + _qsecs)); _qu=$((_t + _qsecs))
-		route_leave "$_tag"; ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
+		route_leave "$_tag"; ev "$_tag" "quarantined: $_reason${_code:+ [$_code]}"; _state=QUARANTINED
 	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
 		route_enter "$_tag"
 		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
@@ -813,7 +869,8 @@ tick_route() { # tag worker port kind carrier
 	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && _el=1
 	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
 	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"; sset "$_tag" score "$_score"
-	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]"
+	case "$_state" in TRAFFIC_VERIFIED) sset "$_tag" ever_verified 1 ;; esac
+	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]${_code:+ [$_code]}"
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "$_port" "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_usage" "$_kind" "$_car" "$_own" "$_score" "$_reason"
 }
 
@@ -1152,6 +1209,215 @@ cmd_health() {
 	fi
 }
 
+# ----------------------------------------------------------------- doctor
+# `doctor` answers, per route and per stage, the question the monitor's
+# single probe cannot: is the listener bound and ours, does the core's
+# outbound for this route carry the bypass mark to the manifest's port, does
+# the carrier answer, does the tunnel answer, does the chain exit answer,
+# does DNS through the route answer, and did TLS negotiate an ALPN? Each
+# stage is measured with a real request through its own listener - never a
+# guessed process or port state - and reported with a stable error code
+# (route_stage_code above, plus E_MARK_ROUTE / E_DNS_LOOP / E_TLS_ALPN /
+# E_TEARDOWN_LEAK). A stage below a broken one is "blocked", not "failed".
+# Exit status is 1 when any stage failed, 0 otherwise, so the command can
+# gate a script. `doctor json` is the machine-readable form.
+#
+#   doctor [json]
+tls_probe() { # port url outfile -> "CODE MS ALPN" (ALPN none when not seen)
+	_tl_out="$(curl -s -o /dev/null --socks5-hostname "127.0.0.1:$1" --connect-timeout 5 \
+		--max-time "$(cfg_num route_probe_timeout 8)" -w '%{http_code} %{time_total}' \
+		"$2" 2>"$3.log")" || _tl_out=""
+	_tl_code="${_tl_out%% *}"; _tl_ms="$(awk -v t="${_tl_out#* }" 'BEGIN { m = int(t * 1000 + 0.5); if (m < 1) m = 1; print m }')"
+	_tl_alpn="$(awk '/server accepted/ { v = $NF } END { print v }' "$3.log")"
+	printf '%s %s %s\n' "${_tl_code:-000}" "$_tl_ms" "${_tl_alpn:-none}" > "$3"
+}
+
+cmd_doctor() {
+	# shellcheck disable=SC3043 # BusyBox ash (OpenWrt /bin/sh) implements local
+	local djson=0 a
+	for a in "$@"; do case "$a" in json|--json|-j) djson=1 ;; esac; done
+	_dd="$WROOT/doctor.$$"; mkdir -p "$_dd"
+	trap 'rm -rf "$_dd"' EXIT
+	route_defs > "$_dd/defs"
+	if [ ! -s "$_dd/defs" ]; then
+		if [ "$djson" = 1 ]; then echo '{"overall":"no_profile","routes":[],"leaks":[]}'; else echo "doctor: no profile is enabled (legacy single-instance mode)"; fi
+		return 0
+	fi
+	manifest_live > "$_dd/manifest"
+	# Real requests, one background job per layer, as in cmd_health.
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_rp="$(port_peek "$_w" "$_role")"
+		case "$_w" in a|c-tor) _car=tor ;; b|c-psiphon) _car=psiphon ;; *) _car="" ;; esac
+		if [ -n "$_car" ]; then
+			health_probe "$(port_peek "$_w" "$_car")" "$_dd/$_tag.carrier" &
+		fi
+		if [ "$_role" = main ]; then
+			health_probe "$_rp" "$_dd/$_tag.route" &
+		else
+			health_probe "$(port_peek "$_w" main)" "$_dd/$_tag.tunnel" &
+			health_probe "$_rp" "$_dd/$_tag.route" &
+		fi
+		if [ -n "$_rp" ]; then
+			( dns_verify_one "$_rp" A > "$_dd/$_tag.dns" ) &
+			case "$(cfg route_probe_url 'https://www.gstatic.com/generate_204')" in
+				https://*) tls_probe "$_rp" "$(cfg route_probe_url 'https://www.gstatic.com/generate_204')" "$_dd/$_tag.tls" & ;;
+			esac
+		fi
+	done < "$_dd/defs"
+	wait
+	# Teardown leaks, global: a manifest port whose owner is gone (released)
+	# yet something still listens there was never really given back.
+	_leaks=""
+	while IFS="$TAB" read -r _lp _la _ln _lw _lf _lpid _lst _lt _lss; do
+		[ "$_lss" = released ] || continue
+		port_in_use "$_lp" || continue
+		_leaks="${_leaks:+$_leaks,}$_lp:$_lw"
+	done < "$_dd/manifest"
+	_failed=0; _warned=0
+	while IFS="$TAB" read -r _tag _w _role _kind; do
+		_dir="$WROOT/$_w"
+		_pid="$(cat "$_dir/pid" 2>/dev/null)" || _pid=""
+		_pst="$(cat "$_dir/start" 2>/dev/null)" || _pst=""
+		_rp="$(port_peek "$_w" "$_role")"
+		_mp="$(port_peek "$_w" main)"
+		: > "$_dd/$_tag.checks"
+		_chk() { printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | tr -d '"\\\t')" >> "$_dd/$_tag.checks"; }
+		# worker: the recorded process is alive and is that process.
+		if proc_is_owned "$_pid" "$_pst"; then _s_worker=ok; _c_worker=""; _d_worker="worker pid $_pid alive"
+		else _s_worker=failed; _c_worker=E_WORKER_DEAD; _d_worker="worker process missing or replaced"; fi
+		# bind: the route listener is listening and held by the worker (or
+		# below a child of it, as Psiphon holds its own), never foreign.
+		_s_bind=unknown; _c_bind=""; _d_bind="no manifest port for $_role"
+		if [ -n "$_rp" ]; then
+			if ! port_in_use "$_rp"; then _s_bind=failed; _c_bind=E_BIND; _d_bind="nothing listens on $_rp"
+			else
+				_s_bind=ok; _d_bind="listening on $_rp"
+				_op="$(port_owner_pid "$_rp" 2>/dev/null)" || _op=""
+				if [ -n "$_op" ] && [ "$_op" != "$_pid" ] && ! grep -q "^PPid:[[:space:]]*$_pid\$" "${ZGZ_PROC:-/proc}/$_op/status" 2>/dev/null; then
+					_s_bind=failed; _c_bind=E_BIND; _d_bind="$_rp held by foreign pid $_op"
+				fi
+			fi
+		fi
+		# mark: the outbound the core was given for this route dials the
+		# manifest's port with the bypass mark, or traffic to the route
+		# loops through the transparent rules instead of reaching it.
+		_s_mark=unknown; _c_mark=E_MARK_ROUTE; _d_mark="no core outbound recorded for $_tag yet"
+		_ofile="$ROUTES/$_tag.outbound.json"
+		if [ -s "$_ofile" ]; then
+			# mkconfig writes compact JSON (no spaces); weighted mode suffixes
+			# the tag (_W2, ...), which is still this route's outbound.
+			if grep -Eq "\"tag\"[[:space:]]*:[[:space:]]*\"${_tag}(_W[0-9]+)?\"" "$_ofile" &&
+				grep -Eq "\"port\"[[:space:]]*:[[:space:]]*${_rp}([^0-9]|$)" "$_ofile" &&
+				grep -Eq "\"mark\"[[:space:]]*:[[:space:]]*${ZGZ_OUT_MARK:-255}([^0-9]|$)" "$_ofile"; then
+				_s_mark=ok; _c_mark=""; _d_mark="core outbound dials 127.0.0.1:$_rp with mark ${ZGZ_OUT_MARK:-255}"
+			else
+				_s_mark=failed; _d_mark="core outbound for $_tag disagrees with the manifest (port $_rp, mark ${ZGZ_OUT_MARK:-255})"
+			fi
+		fi
+		# carrier / tunnel / exit: layer order decides blocked vs failed.
+		case "$_w" in a|c-tor) _car=tor ;; b|c-psiphon) _car=psiphon ;; *) _car="" ;; esac
+		_blocked=0
+		[ "$_s_worker" = failed ] && _blocked=1
+		if [ -z "$_car" ]; then _s_carrier=not_applicable; _c_carrier=""; _d_carrier="no reverse carrier"
+		elif [ "$_blocked" = 1 ]; then _s_carrier=blocked; _c_carrier=E_CARRIER_DOWN; _d_carrier="blocked by the worker stage"
+		else
+			_res="$(cat "$_dd/$_tag.carrier" 2>/dev/null)"
+			case "$_res" in ok*) _s_carrier=ok; _c_carrier=""; _d_carrier="carrier listener answers a real request (${_res#ok }ms)" ;;
+				*) _s_carrier=failed; _c_carrier=E_CARRIER_DOWN; _d_carrier="carrier listener does not answer a real request"; _blocked=1 ;; esac
+		fi
+		if [ "$_role" = main ]; then _s_tunnel=not_applicable; _c_tunnel=""; _d_tunnel="the route listener is the tunnel output"
+		elif [ "$_blocked" = 1 ]; then _s_tunnel=blocked; _c_tunnel=E_TUNNEL_DOWN; _d_tunnel="blocked by an earlier stage"
+		else
+			_res="$(cat "$_dd/$_tag.tunnel" 2>/dev/null)"
+			case "$_res" in ok*) _s_tunnel=ok; _c_tunnel=""; _d_tunnel="Aether output listener answers (${_res#ok }ms)" ;;
+				*) _s_tunnel=failed; _c_tunnel=E_TUNNEL_DOWN; _d_tunnel="Aether output listener ($_mp) does not answer"; _blocked=1 ;; esac
+		fi
+		_res="$(cat "$_dd/$_tag.route" 2>/dev/null)"
+		_rms=""; case "$_res" in ok*) _rms="${_res#ok }" ;; esac
+		if [ "$_role" = main ]; then _exit_code=E_TUNNEL_DOWN; else _exit_code=E_CHAIN_HANDSHAKE; fi
+		if [ "$_blocked" = 1 ]; then _s_exit=blocked; _c_exit="$_exit_code"; _d_exit="blocked by an earlier stage"
+		else
+			case "$_res" in ok*) _s_exit=ok; _c_exit=""; _d_exit="route answers a real request (${_rms}ms)" ;;
+				*) _s_exit=failed; _c_exit="$_exit_code"; _d_exit="route listener ($_rp) does not answer a real request"; _blocked=1 ;; esac
+		fi
+		if [ "$_blocked" = 1 ]; then _s_dns=blocked; _c_dns=E_DNS_LOOP; _d_dns="blocked by an earlier stage"
+		elif [ -s "$_dd/$_tag.dns" ]; then
+			_res="$(cat "$_dd/$_tag.dns")"
+			case "$_res" in
+				ok*) _s_dns=ok; _c_dns=""; _d_dns="DNS through the route answers (${_res#ok }ms)" ;;
+				empty) _s_dns=warning; _c_dns=E_DNS_LOOP; _d_dns="DNS through the route returned no A record" ;;
+				*) _s_dns=failed; _c_dns=E_DNS_LOOP; _d_dns="route answers but DNS through it does not (check the remote DNS transport to the exit)" ;;
+			esac
+		else _s_dns=unknown; _c_dns=E_DNS_LOOP; _d_dns="not measured"; fi
+		_s_tls=unknown; _c_tls=""; _d_tls="no HTTPS probe configured"
+		if [ -s "$_dd/$_tag.tls" ]; then
+			read -r _tcode _tms _talpn < "$_dd/$_tag.tls"
+			case "$_tcode" in 200|204)
+				if [ -n "$_talpn" ] && [ "$_talpn" != none ]; then _s_tls=ok; _d_tls="HTTPS answered, ALPN $_talpn (${_tms}ms)"
+				else _s_tls=warning; _c_tls=E_TLS_ALPN; _d_tls="HTTPS answered with no ALPN negotiated (${_tms}ms)"; fi ;;
+				*) _s_tls=unknown; _d_tls="HTTPS probe inconclusive (HTTP $_tcode)" ;;
+			esac
+		fi
+		_s_stall=ok; _c_stall=""; _d_stall="no stall reported by the monitor"
+		if [ "$(sget "$_tag" state)" = ACTIVE_WITHOUT_EXPECTED_PROGRESS ]; then
+			_s_stall=failed; _c_stall=E_BACKPRESSURE_DEADLOCK; _d_stall="connections open, no bytes, probe failing"
+		fi
+		_chk worker "$_s_worker" "$_c_worker" "$_d_worker"
+		_chk bind "$_s_bind" "$_c_bind" "$_d_bind"
+		_chk mark "$_s_mark" "$_c_mark" "$_d_mark"
+		_chk carrier "$_s_carrier" "$_c_carrier" "$_d_carrier"
+		_chk tunnel "$_s_tunnel" "$_c_tunnel" "$_d_tunnel"
+		_chk exit "$_s_exit" "$_c_exit" "$_d_exit"
+		_chk dns "$_s_dns" "$_c_dns" "$_d_dns"
+		_chk tls "$_s_tls" "$_c_tls" "$_d_tls"
+		_chk stall "$_s_stall" "$_c_stall" "$_d_stall"
+		_verdict=healthy
+		for _st in "$_s_worker" "$_s_bind" "$_s_mark" "$_s_carrier" "$_s_tunnel" "$_s_exit" "$_s_dns" "$_s_tls" "$_s_stall"; do
+			case "$_st" in
+				failed) _verdict=failed ;;
+				warning|unknown) [ "$_verdict" = failed ] || _verdict=degraded ;;
+			esac
+		done
+		case "$_verdict" in failed) _failed=$((_failed + 1)) ;; degraded) _warned=$((_warned + 1)) ;; esac
+		printf '%s\t%s\t%s\t%s\t%s\n' "$_tag" "$_w" "${_rp:-none}" "$_verdict" "${_rms:-}" > "$_dd/$_tag.summary"
+	done < "$_dd/defs"
+	_overall=healthy
+	[ "$_failed" -eq 0 ] || _overall=failed
+	if [ "$_overall" != failed ] && [ "$_warned" -gt 0 ]; then _overall=degraded; fi
+	[ -z "$_leaks" ] || _overall=failed
+	if [ "$djson" = 1 ]; then
+		printf '{"overall":"%s","leaks":"%s","routes":[' "$_overall" "$_leaks"
+		_f=1
+		while IFS="$TAB" read -r _tag _w _role _kind; do
+			IFS="$TAB" read -r _x _y _port _verdict _rms < "$_dd/$_tag.summary"
+			[ "$_f" = 1 ] || printf ','; _f=0
+			case "$_rms" in ''|*[!0-9]*) _rms=null ;; esac
+			printf '{"route":"%s","worker":"%s","port":%s,"verdict":"%s","exit_kind":"%s","latency_ms":%s,"checks":[' \
+				"$_tag" "$_w" "$_port" "$_verdict" "$_kind" "$_rms"
+			_g=1
+			while IFS='|' read -r _stage _status _code _detail; do
+				[ "$_g" = 1 ] || printf ','; _g=0
+				printf '{"stage":"%s","status":"%s","code":"%s","detail":"%s"}' "$_stage" "$_status" "$_code" "$_detail"
+			done < "$_dd/$_tag.checks"
+			printf ']}'
+		done < "$_dd/defs"
+		printf ']}\n'
+	else
+		printf 'doctor: %s\n' "$_overall"
+		while IFS="$TAB" read -r _tag _w _role _kind; do
+			IFS="$TAB" read -r _x _y _port _verdict _rms < "$_dd/$_tag.summary"
+			printf '%s (%s, port %s): %s%s\n' "$_tag" "$_kind" "$_port" "$_verdict" "${_rms:+ - route ${_rms}ms}"
+			while IFS='|' read -r _stage _status _code _detail; do
+				if [ -n "$_code" ]; then printf '  %-8s %-13s [%s] %s\n' "$_stage" "$_status" "$_code" "$_detail"
+				else printf '  %-8s %-13s %s\n' "$_stage" "$_status" "$_detail"; fi
+			done < "$_dd/$_tag.checks"
+		done < "$_dd/defs"
+		[ -z "$_leaks" ] || printf 'leaked listeners (dead owner, still bound): %s [E_TEARDOWN_LEAK]\n' "$_leaks"
+	fi
+	[ "$_overall" = failed ] && return 1
+	return 0
+}
+
 # ------------------------------------------------------------ DNS verify
 # DNS through each route, proven independently of every other route and of
 # the router's resolver. The lookup is a DNS-over-HTTPS request made through
@@ -1285,8 +1551,9 @@ case "${1:-}" in
 	events) shift; cmd_events "$@" ;;
 	check-settings) cmd_check_settings ;;
 	health) shift; cmd_health "$@" ;;
+	doctor) shift; cmd_doctor "$@" ;;
 	dns-verify) cmd_dns_verify ;;
 	dns-gate) shift; cmd_dns_gate "$@" ;;
 	dns-status) cat "$WROOT/dns-verify.json" 2>/dev/null || echo '{"checked":0,"routes":[]}' ;;
-	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|events [N|PATTERN|json]|check-settings|dns-verify|dns-status|dns-gate" ;;
+	*) die "Usage: zgz-profile plan|workers|routes|replicas|route-leave|route-enter|route-tags|upstreams|validate|ports|release|prepare|run|tick|monitor|status|health|doctor|events [N|PATTERN|json]|check-settings|dns-verify|dns-status|dns-gate" ;;
 esac

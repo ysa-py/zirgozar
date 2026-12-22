@@ -327,4 +327,60 @@ rig_set enabled 0
 check "$("$P" tick 2>&1)" 'Main switch is off - not monitoring' 'with the main switch off the monitor does nothing'
 rig_set enabled 1
 
+echo "== bootstrap is not failure: a new route gets its grace window"
+# Profile B binds its Tor listener before its Psiphon carrier has even
+# started, and Tor's own bootstrap through that carrier takes minutes.
+# Judging the failing probes during that window as FAILED killed the
+# worker, procd respawned it, and the bootstrap started over - a route
+# that could never come up. Until a route has answered once, a live
+# worker with a bound listener inside route_bootstrap_grace_secs is
+# PROBE_PENDING: out of balancing, but neither quarantined nor restarted.
+# A respawned worker re-records itself in the manifest (that is what
+# `zgz-profile run` does before exec); start_worker only rewrites the
+# pid/start files, so mirror the manifest too or the allocator would hand
+# the route a different port than the one this worker bound.
+manifest_fix() { # worker port purpose
+	awk -F'\t' -v w="$1" -v p="$2" -v n="$3" -v pid="$(cat "$WR/$1/pid")" -v st="$(cat "$WR/$1/start")" 'BEGIN { OFS = "\t" } NF { if ($4 == w && $3 == n) { $1 = p; $6 = pid; $7 = st; $9 = "running" } print }' "$WR/port-manifest.tsv" > "$WR/port-manifest.new" && mv -f "$WR/port-manifest.new" "$WR/port-manifest.tsv"
+}
+rig_set route_bootstrap_grace_secs 600
+rig_set route_fail_threshold 1
+rig_set route_restart_max 5
+mode "$PSI" fail
+rm -f "$WR/routes/C_PSIPHON_REVERSE_OUT.state"
+date +%s > "$WR/c-psiphon/started"
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" PROBE_PENDING 'a never-verified route still bootstrapping is pending, not failed'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 0 'and it carries no traffic meanwhile'
+check "$(RS C_PSIPHON_REVERSE_OUT "['reason']" | grep -c bootstrapping)" 1 'and the reason says it is bootstrapping'
+check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" '' 'no quarantine is started for a bootstrapping route'
+check "$(alive "$WP_c_psiphon")" alive 'and its worker is not killed for bootstrapping slowly'
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" PROBE_PENDING 'still pending on the next tick inside the grace window'
+check "$(alive "$WP_c_psiphon")" alive 'and still the same unrestarted worker'
+# Once the grace window is spent the normal judgement applies, with the
+# stage code that says which hop is not answering yet.
+printf '%s\n' $(( $(date +%s) - 10000 )) > "$WR/c-psiphon/started"
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" QUARANTINED 'past the grace window a failing route is quarantined like any other'
+check "$("$P" events | grep -c 'C_PSIPHON_REVERSE_OUT quarantined: .*\[E_CHAIN_HANDSHAKE\]')" 1 'the quarantine event carries the stage code'
+check "$(alive "$WP_c_psiphon")" gone 'and a hung worker past grace is restarted again'
+# grace 0 disables the window outright.
+start_worker c-psiphon "$PSI"
+manifest_fix c-psiphon "$PSI" C_PSIPHON_AETHER_OUTPUT
+rm -f "$WR/routes/C_PSIPHON_REVERSE_OUT.state"
+date +%s > "$WR/c-psiphon/started"
+rig_set route_bootstrap_grace_secs 0
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" QUARANTINED 'grace 0 disables the bootstrap window'
+check "$(alive "$WP_c_psiphon")" gone 'and the worker is judged at once'
+rig_unset route_bootstrap_grace_secs
+mode "$PSI" ok
+start_worker c-psiphon "$PSI"
+manifest_fix c-psiphon "$PSI" C_PSIPHON_AETHER_OUTPUT
+rm -f "$WR/routes/C_PSIPHON_REVERSE_OUT.state"
+date +%s > "$WR/c-psiphon/started"
+tick; S
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'a worker that answers inside its window verifies normally'
+check "$(st C_PSIPHON_REVERSE_OUT ever_verified)" 1 'and is remembered as having verified, so later failures are judged at once'
+
 rig_report

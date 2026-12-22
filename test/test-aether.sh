@@ -123,8 +123,9 @@ for PAIR in chain:reverse reverse:chain; do
  if "$ZGZ_LIB/zgz-aether" run &&
   grep -qx '127.0.0.1:10808' "$ZGZ_RUN/aether-argv" &&
   grep -qx '127.0.0.1:10810' "$ZGZ_RUN/aether-argv" &&
-  grep -qx '127.0.0.1:0' "$ZGZ_RUN/aether-argv"; then
-  ok "nested $PAIR uses separate ports for WARP and both carriers"
+  grep -qx '127.0.0.1:0' "$ZGZ_RUN/aether-argv" &&
+  [ "$(grep -cx -- '--bind' "$ZGZ_RUN/aether-argv")" = 1 ]; then
+  ok "nested $PAIR uses separate ports for WARP and both carriers, with exactly one --bind"
  else
   bad "nested $PAIR has a missing or overlapping listener"
  fi
