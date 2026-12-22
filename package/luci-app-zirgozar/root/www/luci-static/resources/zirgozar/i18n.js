@@ -1333,6 +1333,7 @@ var FA = {
 	'The automatic dependency installer could not be started.': 'نصب‌کننده خودکار وابستگی‌ها آغاز نشد.',
 	'Ask the local brain': 'پرسش از مغز محلی',
 	'Local brain recommendation refreshed.': 'پیشنهاد مغز محلی تازه شد.',
+	'The local brain recommendation could not be refreshed.': 'پیشنهاد مغز محلی تازه نشد.',
 	'Missing OpenWrt packages are installed by the Install dependencies automatically button (or by zgz-deps install gt). The local Rust brain (zgz-brain, optional) only advises on spacing: the next account in strict ring order, a deterministic jitter of up to fifteen minutes and an exponential cooldown after a failure. When it is not installed, the shell fallback applies the same strict ring order with its own deterministic jitter and cooldown advice.': 'بسته‌های نصب‌نشده OpenWrt با دکمه نصب خودکار وابستگی‌ها (یا با zgz-deps install gt) نصب می‌شوند. مغز محلی Rust (zgz-brain، اختیاری) تنها درباره فاصله‌گذاری نظر می‌دهد: اکانت بعدی با ترتیب سخت حلقه، جیتر قطعی تا پانزده دقیقه و سردسازی نمایی پس از خطا. اگر نصب نباشد، جایگزین شل همان ترتیب سخت حلقه را با فاصله‌گذاری قطعی و کول‌داون مخصوص خودش اعمال می‌کند.',
 	'Token stored for %s.': 'توکن برای %s ذخیره شد.',
 	'Tunnel': 'تونل',

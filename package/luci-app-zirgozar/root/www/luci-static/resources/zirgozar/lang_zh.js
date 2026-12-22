@@ -2305,6 +2305,7 @@ return baseclass.extend({ strings: {
 	"The automatic dependency installer could not be started.": "自动依赖安装程序无法启动。",
 	"Ask the local brain": "询问本地大脑",
 	"Local brain recommendation refreshed.": "本地大脑建议已刷新。",
+	"The local brain recommendation could not be refreshed.": "本地大脑建议无法刷新。",
 	"Missing OpenWrt packages are installed by the Install dependencies automatically button (or by zgz-deps install gt). The local Rust brain (zgz-brain, optional) only advises on spacing: the next account in strict ring order, a deterministic jitter of up to fifteen minutes and an exponential cooldown after a failure. When it is not installed, the shell fallback applies the same strict ring order with its own deterministic jitter and cooldown advice.": "未安装的 OpenWrt 包可通过“自动安装依赖”按钮（或 zgz-deps install gt）安装。本地 Rust 大脑（zgz-brain，可选）仅建议间隔：严格轮换顺序中的下一个账户、最长十五分钟的确定性抖动，以及失败后的指数冷却。未安装时，shell 后备方案采用相同的严格轮换顺序，并使用其自身的确定性抖动和冷却建议。",
 	"Token stored for %s.": "已为 %s 保存令牌。",
 	"Tunnel": "隧道",

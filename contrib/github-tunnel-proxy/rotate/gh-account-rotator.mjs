@@ -48,6 +48,9 @@ const USES_RETENTION_MS = 2 * DAY;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 const STATE_VERSION = 2;
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// The shape of a GitHub or GitLab credential: redacted from every diagnostic,
+// and never accepted as an account label because labels are printed.
+const CREDENTIAL_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/;
 const LOCK_TIMEOUT_DEFAULT_MS = 10_000;
 const LOCK_STALE_DEFAULT_MS = 30_000;
 
@@ -113,8 +116,21 @@ export function redactSecrets(value, tokens = {}) {
   for (const token of Object.values(tokens)) {
     if (typeof token === "string" && token.length >= 4) out = out.split(token).join("[redacted]");
   }
-  out = out.replace(/\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,})\b/g, "[redacted]");
+  out = out.replace(new RegExp(CREDENTIAL_RE, "g"), "[redacted]");
   return out.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 400);
+}
+
+function isLabel(value) {
+  return typeof value === "string" && LABEL_RE.test(value) && !CREDENTIAL_RE.test(value);
+}
+
+/**
+ * Escape the data of a workflow command the way @actions/core does. The runner
+ * decodes %25, %0D and %0A, so an unescaped token containing one of them would
+ * be registered as a different secret and its real value printed in clear.
+ */
+function commandData(value) {
+  return String(value).replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 }
 
 function ownValue(object, key, fallback) {
@@ -139,8 +155,10 @@ export function loadTokens(env = process.env) {
     throw new CliError("GT_TOKENS_JSON must be a JSON object mapping labels to tokens", EXIT.USAGE);
   }
   const tokens = {};
-  for (const [label, token] of Object.entries(parsed)) {
-    if (!LABEL_RE.test(label)) throw new CliError(`GT_TOKENS_JSON has an invalid account label: ${JSON.stringify(label)}`, EXIT.USAGE);
+  for (const [index, [label, token]] of Object.entries(parsed).entries()) {
+    // The label is a key of a secret. An unusable one may well be the token
+    // itself (label and token swapped), so only its position is reported.
+    if (!isLabel(label)) throw new CliError(`GT_TOKENS_JSON entry ${index + 1} has an invalid account label; the format is {"<label>":"<token>"}`, EXIT.USAGE);
     if (typeof token !== "string") throw new CliError(`token for ${label} must be a string`, EXIT.USAGE);
     if (token === "") {
       tokens[label] = "";
@@ -168,8 +186,8 @@ function numberField(raw, key, label, { min = 0, max = undefined, integer = fals
 
 export function normalizeAccount(raw, source = "account") {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new CliError(`${source} must be an object`, EXIT.USAGE);
-  if (typeof raw.label !== "string" || !LABEL_RE.test(raw.label)) {
-    throw new CliError(`${source}.label must match ${LABEL_RE}`, EXIT.USAGE);
+  if (!isLabel(raw.label)) {
+    throw new CliError(`${source}.label must match ${LABEL_RE} and must not be a credential`, EXIT.USAGE);
   }
   const where = `${source}(${raw.label})`;
   const account = { label: raw.label };
@@ -200,7 +218,7 @@ export function normalizeAccounts(rawAccounts, source = "GT_ACCOUNTS") {
   const seen = new Set();
   for (const raw of rawAccounts) {
     const account = normalizeAccount(raw, source);
-    if (seen.has(account.label)) throw new CliError(`${source} contains duplicate label ${account.label}`, EXIT.USAGE);
+    if (seen.has(account.label)) throw new CliError(`${source} contains a duplicate label at index ${accounts.length}`, EXIT.USAGE);
     seen.add(account.label);
     accounts.push(account);
   }
@@ -289,7 +307,7 @@ export function loadState(tokens, configured, env = process.env, now = Date.now(
 
   const labels = new Set(accounts.map((account) => account.label));
   const restrict = configured !== null || accounts.length > 0;
-  let cursor = typeof raw.cursor === "string" && raw.cursor !== "" ? raw.cursor : null;
+  let cursor = isLabel(raw.cursor) ? raw.cursor : null;
   if (cursor && restrict && !labels.has(cursor)) cursor = null;
 
   let uses = normalizeUses(raw.uses, now);
@@ -299,7 +317,9 @@ export function loadState(tokens, configured, env = process.env, now = Date.now(
   if (raw.cooldowns && typeof raw.cooldowns === "object" && !Array.isArray(raw.cooldowns)) {
     for (const [label, until] of Object.entries(raw.cooldowns)) {
       if (restrict && !labels.has(label)) continue;
-      if (typeof until === "number" && Number.isFinite(until) && until > 0) cooldowns[label] = until;
+      // No failure earns more than the cap, so a longer cooldown comes from a
+      // damaged or hand-edited file and must not lock the account out.
+      if (typeof until === "number" && Number.isFinite(until) && until > 0) cooldowns[label] = Math.min(until, now + MAX_BACKOFF);
     }
   }
   const failureStreak = {};
@@ -523,27 +543,32 @@ export function withLock(fn, env = process.env) {
 }
 
 /**
- * Deterministic jitter in [0, effectiveWindow) derived from label + use
- * count. The window starts at the account's jitterSeconds (900s by default,
- * i.e. up to fifteen minutes) and widens with the consecutive-failure streak
- * - one extra window per failure, up to three - because an account that just
- * failed should re-enter the ring more slowly than a healthy one, without a
- * separate hardcoded penalty. The widened window is capped at
- * MAX_JITTER_SECONDS, so no configuration or streak can push the gap
- * unbounded. Same inputs always give the same value, which keeps every
- * Actions dispatcher in agreement. Configuration validation REJECTS a
- * jitterSeconds above the cap (fail fast at startup); this function still
- * clamps defensively so library callers can never exceed it either. The
- * router-side shell fallback (gt-rotate-local-rr.sh) and the optional
- * Rust advisor (zgz-brain gt-plan) implement the same contract - strict
- * ring order, this widening rule, this cap - with their own deterministic
- * mixes, so their jitter values are advice and need not be bit-identical.
+ * Size of the jitter window in seconds. It starts at the account's
+ * jitterSeconds (900s by default, i.e. up to fifteen minutes) and widens by one
+ * more window per consecutive failure, up to three, because an account that
+ * just failed should re-enter the ring more slowly than a healthy one. It never
+ * exceeds MAX_JITTER_SECONDS, so no configuration or streak can push the gap
+ * unbounded. Configuration validation rejects a jitterSeconds above the cap;
+ * library callers are clamped here as well.
  */
-export function jitterFor(account, uses, failureStreak = 0) {
+export function jitterWindow(account, failureStreak = 0) {
   const configured = Math.min(Math.floor(Number(account.jitterSeconds) || 0), MAX_JITTER_SECONDS);
   if (configured <= 0) return 0;
   const streak = Math.max(0, Math.min(Math.floor(Number(failureStreak) || 0), 3));
-  const window = Math.min(configured * (1 + streak), MAX_JITTER_SECONDS);
+  return Math.min(configured * (1 + streak), MAX_JITTER_SECONDS);
+}
+
+/**
+ * Deterministic jitter in [0, jitterWindow) derived from label + use count.
+ * Same inputs always give the same value, which keeps every Actions dispatcher
+ * in agreement. The router-side shell fallback (gt-rotate-local-rr.sh) and the
+ * optional Rust advisor (zgz-brain gt-plan) implement the same contract -
+ * strict ring order, this widening rule, this cap - with their own
+ * deterministic mixes, so their jitter values are advice and need not be
+ * bit-identical.
+ */
+export function jitterFor(account, uses, failureStreak = 0) {
+  const window = jitterWindow(account, failureStreak);
   if (window <= 0) return 0;
   const idHash = [...String(account.label)].reduce((acc, ch) => (acc * 33 + ch.charCodeAt(0)) % 100003, 7);
   const count = uses.filter((use) => use.label === account.label).length;
@@ -594,7 +619,7 @@ export function selectNext(state, now, forced = null) {
 
   if (forced) {
     const account = ring.find((candidate) => candidate.label === forced);
-    if (!account) throw new CliError(`forced account ${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
+    if (!account) throw new CliError("forced account is not in the current ring", EXIT.USAGE);
     if (antiRepeat && account.label === state.cursor) {
       return { pick: null, nextAt: null, reason: "anti_repeat", forced: true, account: account.label };
     }
@@ -617,8 +642,11 @@ export function selectNext(state, now, forced = null) {
   return { pick: null, nextAt, reason: nextAt === null ? "no_eligible_account" : "capped_or_cooling", forced: false };
 }
 
+/** The forced label, typed by whoever starts the run: never repeated in errors. */
 function forcedAccount(env) {
-  return env.GT_FORCED_ACCOUNT?.trim() || null;
+  const forced = env.GT_FORCED_ACCOUNT?.trim() || null;
+  if (forced !== null && !isLabel(forced)) throw new CliError("GT_FORCED_ACCOUNT is not a valid account label", EXIT.USAGE);
+  return forced;
 }
 
 function writeOutputs(values, env = process.env) {
@@ -667,7 +695,9 @@ function markUse(state, label, now) {
   state.uses.push({ label, at: now });
   delete state.cooldowns[label];
   delete state.lastError[label];
-  delete state.failureStreak[label];
+  // The failure streak stays: being selected proves nothing about the account.
+  // Only a reported success clears it, otherwise every failure would count as
+  // the first one and neither the cooldown nor the jitter window could grow.
 }
 
 export function cmdNext(env = process.env) {
@@ -679,7 +709,7 @@ export function cmdNext(env = process.env) {
     state.uses = prune(state.uses, now);
     const forced = forcedAccount(env);
     if (forced && !state.accounts.some((account) => account.label === forced)) {
-      throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
+      throw new CliError("GT_FORCED_ACCOUNT is not in the current ring", EXIT.USAGE);
     }
     const selection = selectNext(state, now, forced);
 
@@ -714,7 +744,7 @@ export function cmdNext(env = process.env) {
 
     // Mask before anything can print or store the token. A short value is
     // masked too; an arbitrary minimum length only creates a leak window.
-    process.stdout.write(`::add-mask::${token}\n`);
+    process.stdout.write(`::add-mask::${commandData(token)}\n`);
     markUse(state, pick.label, now);
     const pruned = prune(state.uses, now); // keep the returned array - do not discard it
     state.uses = pruned;
@@ -742,7 +772,7 @@ export function cmdPeek(env = process.env) {
   const forced = forcedAccount(env);
   const forcedConfig = forced ? state.accounts.find((account) => account.label === forced) : null;
   if (forced && !forcedConfig && env.GT_ACCOUNTS?.trim()) {
-    throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
+    throw new CliError("GT_FORCED_ACCOUNT is not in the current ring", EXIT.USAGE);
   }
   if (forced && !ownValue(tokens, forced, "")) {
     log(`account ${forced} has no token in GT_TOKENS_JSON (dry-run)`);
@@ -750,7 +780,7 @@ export function cmdPeek(env = process.env) {
     return EXIT.NO_TOKEN;
   }
   if (forced && !forcedConfig) {
-    throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
+    throw new CliError("GT_FORCED_ACCOUNT is not in the current ring", EXIT.USAGE);
   }
   const selection = selectNext(state, now, forced);
   if (!selection.pick) {
@@ -788,7 +818,7 @@ export function cmdReport(label, outcome, error, env = process.env) {
   if (!label || !["success", "failure"].includes(outcome)) {
     throw new CliError("usage: report <label> success|failure [error]", EXIT.USAGE);
   }
-  if (!LABEL_RE.test(label)) throw new CliError(`invalid account label: ${JSON.stringify(label)}`, EXIT.USAGE);
+  if (!isLabel(label)) throw new CliError("invalid account label", EXIT.USAGE);
 
   return withLock(() => {
     const now = Date.now();
@@ -798,7 +828,7 @@ export function cmdReport(label, outcome, error, env = process.env) {
     state.uses = prune(state.uses, now);
     const ring = ringOrder(state.accounts);
     const account = ring.find((candidate) => candidate.label === label);
-    if (!account) throw new CliError(`unknown account label: ${label}`, EXIT.USAGE);
+    if (!account) throw new CliError("unknown account label", EXIT.USAGE);
 
     let backoff = 0;
     if (outcome === "success") {
