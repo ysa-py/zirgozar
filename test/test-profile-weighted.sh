@@ -38,7 +38,10 @@ rig_set route_weight_C_TOR_REVERSE_OUT 3; rig_set route_weight_C_PSIPHON_REVERSE
 # --- the generated configuration
 rig_set route_mode weighted; sed -i '/^route_pin=/d' "$RIG/uci.conf"
 "$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2> "$RIG/gen.err"
-if "$XRAY" run -test -config "$RIG/gen.json" > "$RIG/test.out" 2>&1 && ! grep -q Warning "$RIG/test.out"; then ok 'Xray accepts the weighted configuration without any warning'; else bad "Xray rejected the weighted configuration: $(grep -v Info "$RIG/test.out" | head -3)"; fi
+# As in test-profile-routes.sh: the canonical blackhole earns one known
+# deprecation warning from Xray 26.12.22+, which find_xray's per-core
+# conversion removes on the router. Any other warning still fails here.
+if "$XRAY" run -test -config "$RIG/gen.json" > "$RIG/test.out" 2>&1 && ! grep Warning "$RIG/test.out" | grep -v 'blackhole" outbound is deprecated' | grep -q .; then ok 'Xray accepts the weighted configuration without any warning'; else bad "Xray rejected the weighted configuration: $(grep -v Info "$RIG/test.out" | head -3)"; fi
 check "$(grep -o '"tag": *"C_TOR_REVERSE_OUT[_W0-9]*"' "$RIG/gen.json" | wc -l | tr -d ' ')" 3 'C-TOR appears as three outbounds'
 check "$(grep -o '"tag": *"C_PSIPHON_REVERSE_OUT[_W0-9]*"' "$RIG/gen.json" | wc -l | tr -d ' ')" 1 'C-PSIPHON appears once'
 if grep -q '"type":"random"' "$RIG/gen.json" && ! grep -q 'leastLoad' "$RIG/gen.json"; then ok 'the balancer is a uniform random pick (no leastLoad cost bias)'; else bad 'weighted mode did not produce a random balancer'; fi

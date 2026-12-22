@@ -4,8 +4,9 @@
 # Part of Zirgozar - https://github.com/dreamboxone/zirgozar
 #
 # The route balancer against a real Xray: generated configurations are
-# accepted without deprecation warnings, and a quarantined route really leaves
-# the balancer (and returns) while its sibling keeps running. Needs an Xray
+# accepted without deprecation warnings (the one known exception is spelled
+# out at accepted() below), and a quarantined route really leaves the
+# balancer (and returns) while its sibling keeps running. Needs an Xray
 # binary: RIG_XRAY=/path/to/xray. Without one it says so and passes nothing.
 
 . "$(dirname "$0")/rig.sh"
@@ -24,7 +25,13 @@ gen() { # profile cmode rmode
 	"$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2> "$RIG/gen.err"
 }
 rig_clear_pin() { sed -i '/^route_pin=/d' "$RIG/uci.conf"; }
-accepted() { "$XRAY" run -test -config "$RIG/gen.json" > "$RIG/test.out" 2>&1 && ! grep -q 'Warning' "$RIG/test.out"; }
+# The generated configuration is the canonical one: flat endpoints, and the
+# block outbound a blackhole. Xray 26.12.22+ warns that blackhole is
+# deprecated (it is built as freedom+firewall there); on the router
+# find_xray rewrites it per core before launch, which is checked separately
+# below, so that one known warning is not a rejection here. Every other
+# warning still is.
+accepted() { "$XRAY" run -test -config "$RIG/gen.json" > "$RIG/test.out" 2>&1 && ! grep 'Warning' "$RIG/test.out" | grep -v 'blackhole" outbound is deprecated' | grep -q .; }
 
 for combo in "c dual-reverse auto" "c dual-reverse active-active" "c dual-reverse weighted" "c dual-reverse failover" "c dual-chain auto" "a dual-chain auto" "b dual-chain auto"; do
 	set -- $combo
@@ -34,6 +41,23 @@ rig_set aether_profile ''
 "$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2>/dev/null
 if accepted; then ok 'the single-instance configuration raises no deprecation warning (freedom.domainStrategy)'; else bad "single-instance configuration: $(grep Warning "$RIG/test.out" | head -2)"; fi
 if grep -q '"settings": *{ *"domainStrategy"' "$RIG/gen.json"; then bad 'a freedom outbound still carries the deprecated domainStrategy'; else ok 'no freedom outbound carries settings.domainStrategy'; fi
+
+# What the router launches is the per-core conversion of the canonical
+# config, not the canonical config itself: for a core that reads freedom
+# firewall rules the blackhole becomes freedom+firewall and then no warning
+# of any kind may remain. A pre-firewall core keeps the blackhole it reads.
+cp "$RIG/gen.json" "$RIG/gen-modern.json"
+xray_config_for "$RIG/gen-modern.json" "$XRAY" || true
+_fwver="$("$XRAY" version 2>/dev/null | sed -n 's/^Xray \([0-9][0-9.]*\).*/\1/p' | head -1)"
+if printf '%s\n' "$_fwver" | awk -F. 'NR == 1 { ok = $1 > 26 || ($1 == 26 && ($2 > 11 || ($2 == 11 && $3 + 0 >= 30))) } END { exit !ok }'; then
+	if ! grep -q '"protocol":"blackhole"' "$RIG/gen-modern.json" && grep -q '"firewall":\[{"action":"block"' "$RIG/gen-modern.json" && "$XRAY" run -test -config "$RIG/gen-modern.json" > "$RIG/test.out" 2>&1 && ! grep -q 'Warning' "$RIG/test.out"; then
+		ok 'a modern core gets freedom+firewall instead of the deprecated blackhole, with no warning'
+	else
+		bad "the modern conversion was refused or still warns: $(grep Warning "$RIG/test.out" 2>/dev/null | head -2)"
+	fi
+else
+	if grep -q '"protocol":"blackhole"' "$RIG/gen-modern.json"; then ok 'a pre-firewall core keeps the blackhole outbound it can read'; else bad 'the blackhole outbound was rewritten for a core that cannot read firewall rules'; fi
+fi
 
 # --- live: quarantine removes exactly one route, re-entry restores it
 gen c dual-reverse active-active

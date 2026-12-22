@@ -522,7 +522,7 @@ finalmask_pattern_min() {
 xray_flatten_config() {
 	local config="$1" mode="${2:-}" flat rc=0
 	sb_tls_pin_required "$config" && return 1
-	grep -qE '"(vnext|servers|mux|multiplex|echOutbound)"[[:space:]]*:' "$config" || return 0
+	grep -qE '"(vnext|servers|mux|multiplex|echOutbound|firewall)"[[:space:]]*:|"protocol"[[:space:]]*:[[:space:]]*"blackhole"' "$config" || return 0
 	flat="$(mktemp "$config.flat.XXXXXX")" || return 1
 	ZGZ_ECH_MARK="${ZGZ_OUT_MARK:-255}" LC_ALL=C awk -v XCONFIG="${mode:-compat}" -f "$ZGZ_LIB/zgz-parse" "$config" > "$flat" || rc=$?
 	if [ "$rc" = 0 ]; then
@@ -533,9 +533,15 @@ xray_flatten_config() {
 	[ "$rc" = 3 ]
 }
 
+# The modern spelling of a configuration - multiplex inside settings
+# instead of a top-level mux, freedom+firewall instead of a blackhole
+# outbound - is read by Xray-patterniha 26.11.30+ and by the official core
+# 26.12.22+; in this version scheme both are the same "26.11.30 or newer"
+# side of the line. Older cores get the compat spelling, which every core
+# reads, so the conversion is per program, never one baked-in form.
 xray_config_for() {
 	local config="$1" program="$2" mode=""
-	if [ -n "$program" ] && grep -qE '"mux"[[:space:]]*:' "$config" &&
+	if [ -n "$program" ] && grep -qE '"mux"[[:space:]]*:|"protocol"[[:space:]]*:[[:space:]]*"blackhole"' "$config" &&
 		core_version_cached "$program" | awk -F. 'NR == 1 { ok = $1 > 26 || ($1 == 26 && ($2 > 11 || ($2 == 11 && $3+0 >= 30))) } END { exit !ok }'; then
 		mode=modern
 	fi
@@ -548,6 +554,7 @@ find_xray() {
 	_pref="$(xray_preferred)"
 	_xpool="$_pref $(xray_by_version)"
 	_pattern_min=''
+	_fw_required=0
 	if [ -s "$_cfg" ]; then
 		# FinalMask type "merge" is not in the official Xray-core (26.11.9
 		# answers "unknown config id: merge"). It is in Xray-patterniha from
@@ -563,7 +570,14 @@ find_xray() {
 		if grep -q '"close"[[:space:]]*:[[:space:]]*{' "$_cfg"; then _pattern_min=26.11.12; fi
 		if grep -qE '"(tcpHandshakeTimeout|tlsHandshakeTimeout|tcpKeepAliveCount|successDefinition|tcp4|tcp6|udp4|udp6|removeHeaderSpace)"|"(failedDialFallbackDialerProxy|noResponseFallbackDialerProxy|noIPFallbackDialerProxy)"|"dialMode"[[:space:]]*:[[:space:]]*"[^"]*oob[46]\.' "$_cfg"; then _pattern_min=26.11.20; fi
 		if grep -qE '"passPrimaryConnAddress"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"borrow"' "$_cfg"; then _pattern_min=26.11.21; fi
-		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"firewall"[[:space:]]*:[[:space:]]*\[|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		# A freedom firewall rule list stays in the configuration only when
+		# it has conditions a blackhole cannot say (the compat flatten above
+		# already turned a plain blocking rule back into one). It is read by
+		# Xray-patterniha 26.11.22+ and by the official core 26.12.22+ -
+		# different builds of the same feature, so it filters the pool by
+		# what each candidate actually is instead of forcing patterniha.
+		if grep -qE '"firewall"[[:space:]]*:[[:space:]]*\[' "$_cfg"; then _fw_required=1; fi
 		local _mask_min
 		_mask_min="$(finalmask_pattern_min "$_cfg")" || return 1
 		_pattern_min="${_mask_min:-$_pattern_min}"
@@ -579,6 +593,25 @@ find_xray() {
 			warn "These settings require Xray-patterniha $_pattern_min or newer. Update it on the App Update page."
 			return 1
 		fi
+	fi
+	if [ "$_fw_required" = 1 ]; then
+		_fw_pool=""
+		for _x in $_xpool; do
+			[ -n "$_x" ] && [ -x "$_x" ] || continue
+			case "$_x" in */xray-patterniha) _fwant=26.11.22 ;; *) _fwant=26.12.22 ;; esac
+			if core_version_cached "$_x" | awk -F. -v want="$_fwant" '
+				BEGIN { split(want, v, ".") }
+				{ for (i = 1; i <= 3; i++) { if ($i + 0 > v[i]) exit 0; if ($i + 0 < v[i]) exit 1 }; exit 0 }
+				END { if (NR == 0) exit 1 }
+			'; then
+				_fw_pool="$_fw_pool $_x"
+			fi
+		done
+		_xpool="$_fw_pool"
+		[ -n "$_xpool" ] || {
+			warn "A freedom firewall rule needs Xray-patterniha 26.11.22 or the official Xray 26.12.22 or newer. Update the core on the App Update page."
+			return 1
+		}
 	fi
 	if [ -s "$_cfg" ] && grep -q '"tag"[[:space:]]*:[[:space:]]*"aether-entry"' "$_cfg"; then
 		_xpool="$(patterniha_path)"

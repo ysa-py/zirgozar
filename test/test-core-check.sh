@@ -78,6 +78,42 @@ if command -v ucode >/dev/null 2>&1; then
 else
 	echo 'skip - legacy Xray JSON normalization runtime requires ucode'
 fi
+# The blackhole migration, both directions (no core needed - these are
+# string-level assertions on the flatten, the real-core proof is in
+# test-profile-routes.sh): modern cores read freedom+firewall and warn on
+# blackhole, older cores have no firewall field at all, so each generation
+# must be handed its own spelling.
+cat > "$ZGZ_RUN/blackhole.json" <<'EOF'
+{"outbounds":[{"tag":"block","protocol":"blackhole"},{"tag":"block-http","protocol":"blackhole","settings":{"response":{"type":"http"}}},{"tag":"block-custom","protocol":"blackhole","settings":{"response":{"type":"custom","customResponseData":"aGVsbG8="}}}]}
+EOF
+cp "$ZGZ_RUN/blackhole.json" "$ZGZ_RUN/blackhole-modern.json"
+if xray_flatten_config "$ZGZ_RUN/blackhole-modern.json" modern &&
+   ! grep -q '"blackhole"' "$ZGZ_RUN/blackhole-modern.json" &&
+   grep -q '"firewall":\[{"action":"block","logLevel":"none"}' "$ZGZ_RUN/blackhole-modern.json" &&
+   grep -q '"reply":{"type":"http"}' "$ZGZ_RUN/blackhole-modern.json" &&
+   grep -q '"reply":{"type":"custom","customResponseData":"aGVsbG8="}' "$ZGZ_RUN/blackhole-modern.json"; then
+	ok 'a blackhole outbound becomes freedom+firewall for modern cores, response included'
+else
+	bad 'a blackhole outbound was not migrated for modern cores'
+fi
+cp "$ZGZ_RUN/blackhole.json" "$ZGZ_RUN/blackhole-compat.json"
+if xray_flatten_config "$ZGZ_RUN/blackhole-compat.json" &&
+   grep -q '"protocol":"blackhole"' "$ZGZ_RUN/blackhole-compat.json" &&
+   ! grep -q '"firewall"' "$ZGZ_RUN/blackhole-compat.json"; then
+	ok 'a blackhole outbound is left alone for older cores'
+else
+	bad 'a blackhole outbound was changed for older cores'
+fi
+cat > "$ZGZ_RUN/firewall.json" <<'EOF'
+{"outbounds":[{"tag":"plain-block","protocol":"freedom","settings":{"firewall":[{"action":"block","logLevel":"none"}]}},{"tag":"guard","protocol":"freedom","settings":{"firewall":[{"action":"block","port":"53"}]}}]}
+EOF
+if xray_flatten_config "$ZGZ_RUN/firewall.json" &&
+   grep -q '"tag":"plain-block","protocol":"blackhole"' "$ZGZ_RUN/firewall.json" &&
+   grep -q '"tag":"guard","protocol":"freedom","settings":{"firewall":\[{"action":"block","port":"53"}\]}' "$ZGZ_RUN/firewall.json"; then
+	ok 'a plain blocking firewall rule becomes a blackhole, a conditioned one is untouched'
+else
+	bad 'freedom firewall rules were not normalized for older cores'
+fi
 valid_dial_mode 'oob.9,8;ttl4.1,10;ttl6._,12' && ok 'TTL and OOB dial modes can be combined' || bad 'valid TTL mode refused'
 if valid_dial_mode 'ttl.0,12' || valid_dial_mode 'ttl.1;ttl4.2'; then bad 'invalid TTL accepted'; else ok 'invalid TTL is rejected'; fi
 eval "$(sed -n '/^try_compatible_singbox() {/,/^}/p' "$RIG_SRC/package/zirgozar/files/zirgozar.init")"

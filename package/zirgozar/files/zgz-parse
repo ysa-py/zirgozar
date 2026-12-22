@@ -2086,11 +2086,66 @@ function xray_flat_outbound(p,   proto, st, key, entries, server, raw, users, me
 	return jset(p, "settings", merged)
 }
 
+# A blackhole outbound is deprecated since Xray 26.12.22 built it as a
+# freedom outbound with one blocking firewall rule, and every core before
+# that has no "firewall" field to read - so one JSON cannot serve both.
+# The canonical form stays blackhole (sing-box translation and every older
+# core read it as they always have); the modern flatten rewrites it the way
+# upstream itself does, response included, and the compat flatten rewrites
+# a plain blocking freedom rule back - but only a rule with no conditions,
+# because a blackhole cannot say "block port 53". A conditioned rule is
+# left exactly as written, for the cores that read firewall rules.
+function xray_blackhole(p, modern,   st, resp, rule, t, d, fw, rules, r, ll, reply) {
+	if (jstr(p, "protocol") == "blackhole") {
+		if (!modern) return p
+		st = jraw(p, "settings")
+		resp = (st == "" ? "" : jraw(st, "response"))
+		rule = "{\"action\":\"block\",\"logLevel\":\"none\"}"
+		if (resp != "") {
+			t = tolower(jstr(resp, "type"))
+			if (t == "http") rule = jset(rule, "reply", "{\"type\":\"http\"}")
+			else if (t == "custom") {
+				d = jraw(resp, "customResponseData")
+				rule = jset(rule, "reply", "{\"type\":\"custom\",\"customResponseData\":" (d == "" ? "\"\"" : d) "}")
+			} else if (t != "" && t != "none") return p
+		}
+		p = jset(p, "protocol", "\"freedom\"")
+		return jset(p, "settings", "{\"firewall\":[" rule "]}")
+	}
+	if (modern || jstr(p, "protocol") != "freedom") return p
+	st = jraw(p, "settings")
+	fw = jraw(st, "firewall")
+	if (fw == "" || substr(jtrim(fw), 1, 1) != "[" || jdrop(st, "firewall") != "{}") return p
+	if (jraw(p, "streamSettings") != "" || jraw(p, "mux") != "") return p
+	if (jsplit(fw, rules) != 1) return p
+	r = rules[1]
+	if (tolower(jstr(r, "action")) != "block") return p
+	if (jraw(r, "network") != "" || jraw(r, "port") != "" || jraw(r, "ip") != "" || jraw(r, "blockDelay") != "") return p
+	ll = tolower(jstr(r, "logLevel"))
+	if (ll != "" && ll != "none") return p
+	d = jraw(r, "delay")
+	if (d != "" && d != "\"0-0\"" && d != "0") return p
+	resp = ""
+	reply = jraw(r, "reply")
+	if (reply != "") {
+		t = tolower(jstr(reply, "type"))
+		if (t == "http") resp = "{\"type\":\"http\"}"
+		else if (t == "custom") {
+			d = jraw(reply, "customResponseData")
+			resp = "{\"type\":\"custom\",\"customResponseData\":" (d == "" ? "\"\"" : d) "}"
+		} else if (t != "" && t != "none") return p
+	}
+	p = jset(p, "protocol", "\"blackhole\"")
+	if (resp == "") return jset(p, "settings", "{}")
+	return jset(p, "settings", "{\"response\":" resp "}")
+}
+
 function xray_config(doc, modern,   arr, n, i, p, out, change, tags, ss, tls, raw, tag, base, suffix, helpers, linked, hs, sock) {
 	n = jsplit(jraw(doc, "outbounds"), arr)
 	for (i = 1; i <= n; i++) tags[jstr(arr[i], "tag")] = 1
 	for (i = 1; i <= n; i++) {
 		p = xray_multiplex(xray_flat_outbound(arr[i]))
+		p = xray_blackhole(p, modern)
 		if (modern && jstr(p, "protocol") ~ /^(vless|vmess)$/ && jraw(p, "mux") != "") p = jdrop(p, "mux")
 		ss = jraw(p, "streamSettings")
 		tls = jraw(ss, "tlsSettings")
@@ -2117,6 +2172,7 @@ function xray_config(doc, modern,   arr, n, i, p, out, change, tags, ss, tls, ra
 				}
 				raw = xray_multiplex(xray_flat_outbound(jset(raw, "tag", "\"" jesc(tag) "\"")))
 				if (modern && jstr(raw, "protocol") ~ /^(vless|vmess)$/) raw = jdrop(raw, "mux")
+				raw = xray_blackhole(raw, modern)
 				helpers = helpers "," raw
 			}
 			sock = jraw(tls, "echSockopt"); if (sock == "") sock = "{}"
