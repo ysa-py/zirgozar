@@ -183,7 +183,13 @@ try:
 
     # every route down. First the problem, unmitigated: the gate is still open.
     routes[PSI].stop(); time.sleep(3)
-    r = q('problem.example.com', 1, timeout=3); say('before_gate', 'silent' if r.get('error') == 'TimeoutError' else 'answered:%s' % r)
+    # Older cores drop the query on the floor when every route is down (the
+    # client simply times out); Xray 26.12.22+ answers SERVFAIL instead
+    # (upstream mergeQueryErrors fix). Either way no route answered it -
+    # which is the defect the gate exists to replace with an explicit
+    # refusal at the resolver.
+    r = q('problem.example.com', 1, timeout=3)
+    say('before_gate', 'silent' if r.get('error') == 'TimeoutError' else ('noanswer:%s' % r['rcode'] if r.get('rcode') and not r.get('answers') else 'answered:%s' % r))
 
     # then the gate follows the registry
     registry([(TOR, 0), (PSI, 0)]); say('follow_rc_closed', gate('follow').returncode); say('state_closed', gstate())
@@ -239,7 +245,10 @@ check "$(val state_open)" open 'the gate is open while routes are admitted'
 check "$(val healthy_ip)" True 'a healthy lookup is answered through a route'
 check "$(val state_one_down)" open 'one quarantined route leaves the gate open'
 check "$(val one_down_isolated)" True 'the surviving route answers every lookup'
-check "$(val before_gate)" silent 'without the gate the lookup gets no reply at all (the defect, measured)'
+case "$(val before_gate)" in
+	silent|noanswer:*) ok 'without the gate the lookup is not answered by any route (a hang on older cores, an error response on newer ones)' ;;
+	*) bad "without the gate the lookup was answered unexpectedly: $(val before_gate)" ;;
+esac
 check "$(val follow_rc_closed)" 0 'dns-gate follow succeeds when no route is admitted'
 check "$(val state_closed)" closed 'the gate closes when no route is admitted'
 check "$(val servers_empty)" True 'the resolver has no upstream while closed (nothing is forwarded anywhere)'
