@@ -95,3 +95,30 @@ Inspected upstream sources:
 ## 8. Decision
 
 **Do not run a persistent user-traffic tunnel on GitHub-hosted Actions.** Keep Actions limited to ordinary project CI. Keep the runner source as an experimental code sample for static/unit-test review only. A future deployment design must use an execution environment and network providers whose policies explicitly permit the intended use; it must independently verify cost, reachability, data handling, and availability. The current zero-recurring-cost requirement cannot override provider terms or create a guarantee that a free host will permit long-lived proxy workloads.
+
+
+## 9. Execution-host provider gate — 2026-12-22
+
+Cloudflare's current [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms-update/) section 2.2.1(j) says customers must not use the Services to provide "a virtual private network or other similar proxy services". This is a product-use restriction, not a technical limitation. A Worker, Durable Object, TCP Socket API, WebSocket relay, Quick Tunnel, or Cloudflare Tunnel must therefore **not** be deployed by this project as the user-traffic VPN/proxy data plane under the self-serve agreement. Technical support for WebSockets or outbound TCP does not grant permission to use those products for this purpose.
+
+Cloudflare separately documents Quick Tunnels as testing/development tools, with no uptime guarantee and temporary hostnames; they are not a production substitute. See [Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) and [TCP sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/). Do not implement a Cloudflare Worker / Durable Object proxy as a workaround for the Actions restriction.
+
+GitHub's [Terms for Additional Products and Features](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features), effective 2026-08-27, restrict Actions itself (including elements of Actions when self-hosted runners are used) and restrict GitHub-hosted runner workloads unrelated to the repository software lifecycle. A self-hosted runner does not turn GitHub Actions into an approved general-purpose VPN service. A five-minute job timeout and a 35-minute application keep-alive are not a valid or functioning long-lived runtime design.
+
+### Consequence
+
+There is currently **no provider-approved execution host configured or provisioned by this repository**. GitHub App Device Flow can authorize a GitHub account and the Go helper can provision repository control-plane files; neither creates an independently authorized network egress host. The Lease API service for claim/report/heartbeat is also not implemented in this repository, and the router has no integrated session-fetch/data-plane client.
+
+The only responsible current status is:
+
+- GitHub account control/provisioning: implemented in source; real owner consent and live account acceptance pending.
+- Local account-token storage and round-robin selection: implemented and covered by tests.
+- GitHub-hosted persistent runner: prohibited by the documented GitHub policy gate.
+- Cloudflare self-serve VPN/proxy relay: prohibited by the provider restriction above.
+- External user-owned / explicitly authorized execution host: not configured or verified.
+- Router-side session client and real TCP/UDP/DNS forwarding: missing.
+- Production acceptance: **NOT_PRODUCTION_READY**.
+
+A future implementation may integrate a host that the user owns or is explicitly authorized to use, but only after its provider terms explicitly permit this workload. That host must have a reachable ingress or an independently permitted reverse-connect path, a real egress route, bounded cost/usage controls, and a documented data-handling model. The project must not create accounts, accept paid upgrades, or consume provider quotas automatically to evade these gates.
+
+A genuinely automatic first deployment still requires explicit owner consent to the selected host/provider and any required network permissions. After that consent, provisioning, session renewal, health checks, and recovery can be automated. "Zero-click" cannot safely mean silently creating or using an unapproved execution service.

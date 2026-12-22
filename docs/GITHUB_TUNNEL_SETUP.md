@@ -111,3 +111,17 @@ See docs/PRODUCTION-ACCEPTANCE.md for the full gate matrix.
 The package installs `zgz-gt-provision` as an argv[0]-selected compatibility alias to the same `zgz-gt-crypto` executable. Supported legacy commands are `device-start`, `device-poll LABEL`, `provision`, `refresh LABEL`, `connectivity` and `version`. Device Flow and provisioning are durable queued jobs; per-job repository, token-directory, branch, visibility, rotation and public App client-ID options are stored for worker recovery. `provision` imports only an absolute-path private mode-0600 PAT file, retains the source and refuses to overwrite a different destination token. `refresh` operates on GitHub App local state only.
 
 The shim intentionally rejects `legacy_oauth_app` conversion, custom workflow/rotator/API/state paths, blocking polling, forced early refresh and `refresh --update-secret`. Refreshed GitHub App tokens are never copied into Actions secrets. Remote GitHub App grant revocation is available through the explicit `zgz-gt-crypto github revoke LABEL` command and the LuCI confirmation action. It requires the owner's client-secret file on the router; when that file is not provisioned, the owner can still revoke through GitHub account settings. This compatibility does not implement a router data plane; this repository still has no supported session-fetch client or end-to-end traffic forwarder.
+
+
+## Execution-host gate — do not mistake GitHub provisioning for a VPN host
+
+As of 2026-12-22, this integration does not provision an execution host for user traffic. GitHub App Device Flow, repository creation, workflow publication, and account verification are control-plane operations only. The repository does not implement the Lease API server or a router-side session-fetch/data-plane client.
+
+Do not deploy the experimental Agent on GitHub Actions: GitHub's current Additional Product Terms restrict that use, including restrictions that apply regardless of self-hosted runner use. Do not move the same workload to a Cloudflare Worker, Durable Object, TCP Socket, Quick Tunnel, or Cloudflare Tunnel: section 2.2.1(j) of Cloudflare's current Self-Serve Subscription Agreement prohibits use of its Services to provide VPN or similar proxy services. Technical support for WebSockets/TCP is not permission to provide this workload.
+
+References:
+- [GitHub Actions Additional Product Terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).
+- [Cloudflare Self-Serve Subscription Agreement](https://www.cloudflare.com/terms-update/).
+- [Cloudflare Quick Tunnel limitations](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+A deployment can proceed only after an operator explicitly selects an external host/provider that permits the intended VPN workload and supplies/authorizes that resource. The project must then implement and test the host adapter, authenticated session protocol, router client, Xray/profile integration, fw4/nft routing, TCP/UDP/DNS policy, leak prevention and failure recovery. Until those gates are passed, report BLOCKED / NOT_PRODUCTION_READY; never report READY based on GitHub workflow success, repository provisioning, a WebSocket handshake, or a local connector health endpoint.

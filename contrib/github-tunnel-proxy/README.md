@@ -80,3 +80,12 @@ This closes first-use bearer-token theft and replay across a runner process rest
 ## Strict reference opener and vector
 
 `agent/open-seal.mjs` is the Node reference opener; `tools/gtcrypto` is a Go implementation cross-built for supported OpenWrt package architectures, using vendored BSD-3-Clause crypto modules. CI tests the Go implementation against a fixed envelope independently generated with Node's X25519/HKDF/AES-GCM implementation. `zgz-gt-auth` separately signs runner commands. Neither primitive is wired into a network client or persistent session manager. The opener rejects expired/missing `endsAt` values, but a caller must persist consumed session IDs and request IDs to reject replay across process restarts. CI build/vector results do not replace execution on a target OpenWrt device.
+
+
+## Production execution-host gate (2026-12-22)
+
+This source bundle is not a deployable user-traffic tunnel. Do not run it on GitHub-hosted Actions: the current GitHub Actions terms restrict that use, and the archived 5-minute job timeout cannot satisfy the 35-minute Agent deadline. Do not port the same proxy workload to Cloudflare Workers, Durable Objects, TCP Sockets, Quick Tunnels, or Cloudflare Tunnel under the self-serve agreement: Cloudflare section 2.2.1(j) prohibits VPN or similar proxy services. A protocol being technically available does not grant provider permission.
+
+No provider-approved execution host, Lease API service, or integrated router session client is currently configured in this repository. The account/provisioning controls and local rotation helpers are not the missing data plane. A real deployment requires an explicitly authorized external host whose terms permit VPN traffic, plus a router client, a complete authenticated session lifecycle, TCP/UDP/DNS routing, leak tests and target-device acceptance. See [the execution-host decision](../../docs/GITHUB_TUNNEL_EXECUTION_HOST.md). Until then the only valid release status is NOT_PRODUCTION_READY.
+
+See also [the production execution-host decision](../../docs/GITHUB_TUNNEL_EXECUTION_HOST.md).

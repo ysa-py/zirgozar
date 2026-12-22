@@ -210,3 +210,27 @@ test('relay change callback handles and reports asynchronous publication failure
   assert.match(callback, /relay change callback failed/);
   assert.doesNotMatch(callback, /catch\s*\(e\)\s*\{\s*\}/);
 });
+
+
+test('production readiness remains blocked without a permitted host, Lease API and router data-plane client', () => {
+  const decision = fs.readFileSync(
+    path.join(repositoryRoot, 'docs', 'GITHUB_TUNNEL_EXECUTION_HOST.md'),
+    'utf8',
+  );
+  const policy = fs.readFileSync(
+    path.join(repositoryRoot, 'docs', 'POLICY_RISK.md'),
+    'utf8',
+  );
+  const setup = fs.readFileSync(
+    path.join(repositoryRoot, 'docs', 'GITHUB_TUNNEL_SETUP.md'),
+    'utf8',
+  );
+  assert.match(decision, /BLOCKED — no approved execution host or complete router data plane/);
+  assert.match(decision, /BLOCKED_NO_APPROVED_EXECUTION_HOST/);
+  assert.match(decision, /BLOCKED_NO_LEASE_API/);
+  assert.match(decision, /BLOCKED_NO_ROUTER_SESSION_CLIENT/);
+  assert.match(policy, /Cloudflare Self-Serve Subscription Agreement/);
+  assert.match(policy, /section 2\.2\.1\(j\)/);
+  assert.match(setup, /Execution-host gate — do not mistake GitHub provisioning for a VPN host/);
+  assert.match(setup, /Cloudflare Worker, Durable Object/);
+});

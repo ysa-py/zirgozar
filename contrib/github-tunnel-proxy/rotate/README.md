@@ -354,3 +354,12 @@ lease was healthy. `sh -n` and `node --check` cover the remaining helpers.
 Go formatting/vet/tests for `tools/amnezia` and `tools/gtcrypto` are enforced by
 `.github/workflows/go-checks.yml` (and again in `release.yml`); see
 `.github/workflows/test-github-tunnel-runner.yml` for the Node suite.
+
+
+## Important: account rotation is not a working tunnel by itself
+
+The scripts in this directory implement local credential storage, account selection, Lease-client calls, session-file staging, health supervision and offline round-robin behavior. They do **not** implement the external Lease API server used at /api/rotation/claim, /api/rotation/report, and /api/rotation/heartbeat. No such server is included in this repository. The default http://127.0.0.1:3000 URL is a placeholder for a separately supplied control plane, not a service started by the installer.
+
+The local fallback can select a locally stored account, but it does not fetch a remote encrypted session or create a working Xray data path. Replacing the current symlink and invoking the Zirgozar reload hook does not prove that the selected token is consumed by a tunnel core. Treat this directory as experimental rotation/control integration until an approved execution host, Lease service, router session client, and end-to-end traffic tests are supplied.
+
+Do not deploy the GitHub-hosted long-lived Agent or rehost the proxy on Cloudflare self-serve products. See [the execution-host decision](../../../docs/GITHUB_TUNNEL_EXECUTION_HOST.md) and [the provider-risk review](../../../docs/POLICY_RISK.md).
