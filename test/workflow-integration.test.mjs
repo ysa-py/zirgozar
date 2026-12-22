@@ -85,7 +85,7 @@ test('the retained dispatch workflow is a bounded control-plane check, not a tun
   assert.match(executableWorkflow, /^  workflow_dispatch:/m);
   assert.match(executableWorkflow, /^  rotate:/m);
   assert.match(executableWorkflow, /timeout-minutes: 5/);
-  assert.match(executableWorkflow, /cron: '17 4 \\* \\* \\*'/, 'credential rotation is scheduled once per day');
+  assert.match(executableWorkflow, /cron: '17 4 \* \* \*'/, 'credential rotation is scheduled once per day');
   assert.match(executableWorkflow, /Enforce repository-wide Actions run budget/);
   assert.match(executableWorkflow, /actions: read/);
   assert.match(executableWorkflow, /gh-account-rotator\.mjs/);
@@ -139,7 +139,7 @@ test('the requested 5/35-minute session workflow is preserved but cannot execute
   // The actual workflow remains a read-only control-plane job, not a tunnel host.
   assert.match(executableWorkflow, /^permissions:\s*\n(?:\s+actions: read\n)?\s+contents: read/m);
   assert.match(executableWorkflow, /timeout-minutes: 5/);
-  assert.match(executableWorkflow, /cron: '17 4 \\* \\* \\*'/, 'credential rotation is scheduled once per day');
+  assert.match(executableWorkflow, /cron: '17 4 \* \* \*'/, 'credential rotation is scheduled once per day');
   assert.match(executableWorkflow, /Enforce repository-wide Actions run budget/);
   assert.match(executableWorkflow, /actions: read/);
   for (const forbidden of [
