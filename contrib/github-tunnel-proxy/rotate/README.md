@@ -22,6 +22,7 @@ The account pool is a set of independently authorized identities, not a way to m
 
 For the active GitHub Actions credential workflow:
 
+- The multi-account selector currently consumes the explicitly authorized token map in the legacy `GT_TOKENS_JSON` secret (PAT mode). The `github-app` workflow mode currently verifies the repository with the built-in read-only token and does **not** rotate multiple GitHub App Device Flow identities. Do not describe that App rotation as implemented yet.
 - **One workflow run is allowed per rolling 24-hour window for this repository**, regardless of how many account labels are configured.
 - Each allowed run selects at most one account, verifies that credential, and records the result. It never fans out a matrix or parallel account jobs.
 - Selection is strict round-robin across enabled labels. The same label is not selected twice in a row when more than one eligible account exists.
