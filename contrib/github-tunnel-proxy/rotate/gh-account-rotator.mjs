@@ -46,17 +46,21 @@ const DAY = 86_400_000;
 const MAX_BACKOFF = 6 * HOUR;
 const USES_RETENTION_MS = 2 * DAY;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
-const STATE_VERSION = 2;
+// One real Actions credential-check run per repository per rolling 24-hour
+// window. This is global across the whole account pool, so adding accounts
+// cannot multiply the repository's Actions execution budget.
+const GLOBAL_MAX_RUNS_PER_DAY = 1;
+const STATE_VERSION = 3;
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const LOCK_TIMEOUT_DEFAULT_MS = 10_000;
 const LOCK_STALE_DEFAULT_MS = 30_000;
 
 const DEFAULTS = {
-  minGapSeconds: 300,
-  cooldownSeconds: 900,
-  maxPerHour: 6,
-  maxPerDay: 40,
-  jitterSeconds: 90,
+  minGapSeconds: 86_400,
+  cooldownSeconds: 3_600,
+  maxPerHour: 1,
+  maxPerDay: 1,
+  jitterSeconds: 900,
   priority: 0,
   enabled: true,
 };
@@ -228,12 +232,26 @@ function normalizeUses(rawUses, now) {
   return prune(uses, now);
 }
 
+function normalizeGlobalRuns(rawRuns, now) {
+  if (!Array.isArray(rawRuns)) return [];
+  const runs = [];
+  for (const raw of rawRuns) {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) continue;
+    // Clamp future timestamps so corrupt clocks cannot lock out the repository
+    // indefinitely; they count as a run now, which fails safely.
+    const at = raw > now + MAX_CLOCK_SKEW_MS ? now : raw;
+    if (at > now - USES_RETENTION_MS) runs.push(at);
+  }
+  return runs.sort((a, b) => a - b);
+}
+
 function baseState(accounts) {
   return {
     version: STATE_VERSION,
     cursor: null,
     accounts,
     uses: [],
+    globalRuns: [],
     cooldowns: {},
     failureStreak: {},
     lastError: {},
@@ -277,6 +295,16 @@ export function loadState(tokens, configured, env = process.env, now = Date.now(
 
   let uses = normalizeUses(raw.uses, now);
   if (restrict) uses = uses.filter((use) => labels.has(use.label));
+  // Migrate old state files by deriving repository-wide history from the
+  // previous per-account journal. New state persists it independently so a
+  // per-account reset cannot erase the Actions budget.
+  if (raw.globalRuns !== undefined && !Array.isArray(raw.globalRuns)) {
+    throw new CliError(`rotation state ${path}.globalRuns must be an array`, EXIT.ERROR);
+  }
+  const globalRuns = normalizeGlobalRuns(
+    raw.globalRuns === undefined ? uses.map((use) => use.at) : raw.globalRuns,
+    now,
+  );
 
   const cooldowns = {};
   if (raw.cooldowns && typeof raw.cooldowns === "object" && !Array.isArray(raw.cooldowns)) {
@@ -299,7 +327,7 @@ export function loadState(tokens, configured, env = process.env, now = Date.now(
       if (typeof message === "string") lastError[label] = message.slice(0, 400);
     }
   }
-  return { version: STATE_VERSION, cursor, accounts, uses, cooldowns, failureStreak, lastError };
+  return { version: STATE_VERSION, cursor, accounts, uses, globalRuns, cooldowns, failureStreak, lastError };
 }
 
 function fsyncDirectory(directory) {
@@ -347,6 +375,7 @@ function serializeState(state) {
     cursor: state.cursor ?? null,
     accounts: state.accounts,
     uses: state.uses,
+    globalRuns: state.globalRuns ?? [],
     cooldowns: state.cooldowns,
     failureStreak: state.failureStreak ?? {},
     lastError: state.lastError ?? {},
@@ -358,6 +387,7 @@ export function saveState(state, now, env = process.env) {
   const clean = {
     ...state,
     uses: prune(state.uses, now),
+    globalRuns: normalizeGlobalRuns(state.globalRuns ?? [], now),
     cooldowns: { ...(state.cooldowns ?? {}) },
     failureStreak: { ...(state.failureStreak ?? {}) },
     lastError: { ...(state.lastError ?? {}) },
@@ -371,6 +401,7 @@ export function saveState(state, now, env = process.env) {
   atomicWriteFile(path, serializeState(clean));
   // Keep the in-memory copy in sync with what was persisted.
   state.uses = clean.uses;
+  state.globalRuns = clean.globalRuns;
   state.failureStreak = clean.failureStreak;
   state.lastError = clean.lastError;
 }
@@ -611,6 +642,25 @@ function usedCounts(state, now) {
   };
 }
 
+export function repositoryBudget(state, now) {
+  const recent = normalizeGlobalRuns(state.globalRuns ?? [], now).filter((at) => at > now - DAY);
+  if (recent.length >= GLOBAL_MAX_RUNS_PER_DAY) {
+    return {
+      eligible: false,
+      reason: "repository_daily_cap",
+      nextAt: recent[recent.length - GLOBAL_MAX_RUNS_PER_DAY] + DAY,
+      used: recent.length,
+      limit: GLOBAL_MAX_RUNS_PER_DAY,
+    };
+  }
+  return { eligible: true, reason: "ready", nextAt: now, used: recent.length, limit: GLOBAL_MAX_RUNS_PER_DAY };
+}
+
+function repositoryCounts(state, now) {
+  const budget = repositoryBudget(state, now);
+  return { repository_runs_last_day: String(budget.used), repository_daily_cap: String(budget.limit) };
+}
+
 function noEligible(selection, state, now, env, extra = {}) {
   const retry = typeof selection.nextAt === "number" && Number.isFinite(selection.nextAt) ? Math.max(0, selection.nextAt - now) : 0;
   log(`no eligible account right now (${selection.reason})${retry ? `; earliest next slot in ${Math.ceil(retry / 1000)}s` : ""}`);
@@ -619,6 +669,7 @@ function noEligible(selection, state, now, env, extra = {}) {
     retry_after_ms: String(retry),
     reason: selection.reason,
     cursor: state.cursor ?? "",
+    ...repositoryCounts(state, now),
     ...extra,
   }, env);
   return { retryAfterMs: retry, reason: selection.reason };
@@ -639,6 +690,18 @@ export function cmdNext(env = process.env) {
     const configured = loadConfiguredAccounts(tokens, env);
     const state = loadState(tokens, configured, env, now);
     state.uses = prune(state.uses, now);
+    state.globalRuns = normalizeGlobalRuns(state.globalRuns, now);
+    const budget = repositoryBudget(state, now);
+    if (!budget.eligible) {
+      noEligible({ pick: null, nextAt: budget.nextAt, reason: budget.reason }, state, now, env);
+      saveState(state, now, env);
+      return EXIT.NO_ELIGIBLE;
+    }
+    // Count the runner invocation before account selection. A missing token or
+    // all-cooling pool still consumes Actions compute; another label cannot
+    // bypass the repository-wide daily budget.
+    state.globalRuns.push(now);
+    state.globalRuns = normalizeGlobalRuns(state.globalRuns, now);
     const forced = forcedAccount(env);
     if (forced && !state.accounts.some((account) => account.label === forced)) {
       throw new CliError(`GT_FORCED_ACCOUNT=${JSON.stringify(forced)} is not in the current ring`, EXIT.USAGE);
@@ -689,6 +752,7 @@ export function cmdNext(env = process.env) {
       token,
       cursor: state.cursor ?? "",
       ...usedCounts(state, now),
+      ...repositoryCounts(state, now),
     }, env);
     return EXIT.OK;
   }, env);
@@ -701,6 +765,12 @@ export function cmdPeek(env = process.env) {
   const configured = loadConfiguredAccounts(tokens, env);
   const state = loadState(tokens, configured, env, now);
   state.uses = prune(state.uses, now);
+  state.globalRuns = normalizeGlobalRuns(state.globalRuns, now);
+  const budget = repositoryBudget(state, now);
+  if (!budget.eligible) {
+    noEligible({ pick: null, nextAt: budget.nextAt, reason: budget.reason }, state, now, env, { dry_run: "true" });
+    return EXIT.NO_ELIGIBLE;
+  }
   const forced = forcedAccount(env);
   const forcedConfig = forced ? state.accounts.find((account) => account.label === forced) : null;
   if (forced && !forcedConfig && env.GT_ACCOUNTS?.trim()) {
@@ -742,6 +812,7 @@ export function cmdPeek(env = process.env) {
     login: pick.login ?? "",
     cursor: pick.label,
     ...usedCounts(state, now),
+    ...repositoryCounts(state, now),
   }, env);
   return EXIT.OK;
 }
@@ -813,6 +884,9 @@ export function cmdStatus(env = process.env) {
         `failures=${failures} token=${ownValue(tokens, account.label, "") ? "present" : "MISSING"}\n`,
     );
   }
+  const budget = repositoryBudget(state, now);
+  process.stdout.write(`repository_runs_last_day=${budget.used}/${budget.limit}\n`);
+  process.stdout.write(`repository_budget=${budget.eligible ? "available" : "cooldown"}\n`);
   process.stdout.write(`cursor=${state.cursor ?? "none"}\n`);
   return EXIT.OK;
 }
@@ -826,11 +900,14 @@ export function cmdReset(env = process.env) {
     const state = loadState(tokens, configured, env, now);
     state.cursor = null;
     state.uses = [];
+    // Reset account-selection state only. The rolling repository Actions
+    // budget survives reset to prevent account-pool budget multiplication.
+    state.globalRuns = normalizeGlobalRuns(state.globalRuns, now);
     state.cooldowns = {};
     state.failureStreak = {};
     state.lastError = {};
     saveState(state, now, env);
-    writeOutputs({ reset: "true", eligible: "true", dry_run: "false" }, env);
+    writeOutputs({ reset: "true", eligible: "true", dry_run: "false", ...repositoryCounts(state, now) }, env);
     return EXIT.OK;
   }, env);
 }
