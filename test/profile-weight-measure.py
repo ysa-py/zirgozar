@@ -5,7 +5,14 @@
 # (they are stand-ins and are reported as such: this proves the balancer's
 # distribution, not a VPN connection). Usage:
 #   profile-weight-measure.py XRAY GEN_JSON WORKDIR N [leave TAG|enter TAG ...]
-import json, os, socket, subprocess, sys, threading, time, socketserver
+import json
+import os
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
 
 xray, gen, work, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 zgz_profile = os.environ['ZGZ_PROFILE']

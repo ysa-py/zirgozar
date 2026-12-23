@@ -3,10 +3,10 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Verify release discovery and stale-prebuilt replacement without the network."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='zgz-xray-version-') as directory:

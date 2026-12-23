@@ -3,12 +3,12 @@
 """Profile the real AWK parser during existing regression and fuzz suites."""
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PARSER = ROOT / "package/zirgozar/files/zgz-parse"
@@ -16,7 +16,7 @@ PARSER = ROOT / "package/zirgozar/files/zgz-parse"
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     source = PARSER.read_bytes()
-    declared = set(re.findall(rb"^\s*function\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(", source, re.M))
+    declared = set(re.findall(rb"^\s*function\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(", source, re.MULTILINE))
     assert declared, "no parser functions found"
     awk = shutil.which("awk")
     gawk = shutil.which("gawk")
@@ -56,7 +56,7 @@ os.execv(awk, [awk] + args)
             subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=240)
         seen = set()
         runs = 0
-        pattern = re.compile(rb"^\s*(?:(\d+)\s+)?function\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(", re.M)
+        pattern = re.compile(rb"^\s*(?:(\d+)\s+)?function\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(", re.MULTILINE)
         for path in profiles.glob("*.prof"):
             entries = pattern.findall(path.read_bytes())
             assert set(name for _, name in entries) == declared, f"incomplete profile {path.name}"

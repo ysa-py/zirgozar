@@ -6,13 +6,12 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import urllib.request
 import zlib
-
+from pathlib import Path
 
 LIST_URL = "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed"
 # Psiphon's public signing key, as pinned by Aether 2.4 and PattN/PattNG.

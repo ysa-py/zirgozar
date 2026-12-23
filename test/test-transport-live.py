@@ -3,7 +3,6 @@
 """Exercise dial-level fallback through a local SOCKS path with the real core."""
 import contextlib
 import json
-from pathlib import Path
 import socket
 import socketserver
 import struct
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 
 def exact(conn, length):

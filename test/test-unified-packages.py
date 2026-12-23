@@ -5,10 +5,10 @@
 import argparse
 import io
 import shutil
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--apk', required=True)

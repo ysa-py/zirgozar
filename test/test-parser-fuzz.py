@@ -4,11 +4,11 @@
 import base64
 import json
 import os
-from pathlib import Path
 import random
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PARSER = ROOT / "package/zirgozar/files/zgz-parse"

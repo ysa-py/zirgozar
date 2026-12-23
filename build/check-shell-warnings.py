@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Inventory ShellCheck warning-level findings and reject new occurrences."""
 import argparse
-from collections import Counter
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from collections import Counter
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INITIAL_BASE = "3ea0de455c7f6868e67c66e379c8fa267158e597"

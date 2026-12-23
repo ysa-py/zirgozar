@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Index content-defined ranges of the unchanged, installable release packages."""
-import hashlib
 import gzip
+import hashlib
 import io
 import json
-from pathlib import Path
 import sys
 import tarfile
 import zlib
+from pathlib import Path
 
 MIN_CHUNK = 64 * 1024
 MAX_CHUNK = 1024 * 1024

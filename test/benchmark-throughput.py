@@ -6,13 +6,13 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 

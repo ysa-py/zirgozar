@@ -9,7 +9,11 @@ non-zero when a mandatory job did not succeed or when something was skipped
 for a reason that is not on the explicit allow-list.  A skip that nobody
 explained is a defect, not a result.
 """
-import json, os, re, subprocess, sys
+import json
+import os
+import re
+import subprocess
+import sys
 
 repo, run_id = os.environ['REPO'], os.environ['RUN_ID']
 gate_status = os.environ.get('GATE_STATUS', '')          # PUBLISH ALLOWED / BLOCKED / RELEASE NOT REQUESTED
@@ -22,7 +26,7 @@ def gh_jobs():
     return [json.loads(l) for l in out.splitlines() if l.strip()]
 
 wf = open('.github/workflows/release.yml').read()
-expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
+expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.MULTILINE)))
 
 # Steps that are legitimately skipped, with the reason that is shown to the user.
 ALLOWED_STEP_SKIPS = [

@@ -6,11 +6,16 @@ Proves that: a clean test-only run PASSES; an explicitly requested release that
 the gate BLOCKED is reported once as BLOCKED and does not raise a second error;
 a genuinely failed mandatory job still FAILS; and an unexplained skip FAILS.
 """
-import json, os, re, subprocess, sys, tempfile
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 wf = open(os.path.join(ROOT, '.github/workflows/release.yml')).read()
-archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
+archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.MULTILINE)))
 assert archs, 'no architecture matrix found'
 
 def job(name, conclusion='success', steps=None):

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Verify the comparison policy and exercise the real linters when supplied."""
 import importlib.util
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 path = Path(__file__).resolve().parents[1] / "build/check-language-warnings.py"
 spec = importlib.util.spec_from_file_location("language_warnings", path)

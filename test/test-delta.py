@@ -2,20 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Exercise binary reconstruction, verification and fallback without the network."""
-import hashlib
 import gzip
-import io
+import hashlib
 import importlib.util
+import io
 import json
 import os
-from pathlib import Path
 import random
 import shutil
 import subprocess
 import sys
-import tempfile
 import tarfile
+import tempfile
 import zlib
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]

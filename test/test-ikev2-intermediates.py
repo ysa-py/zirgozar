@@ -3,10 +3,10 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Verify the offline issuer collection without contacting CA websites."""
 import hashlib
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / 'package/zirgozar/files/ikev2-intermediates'

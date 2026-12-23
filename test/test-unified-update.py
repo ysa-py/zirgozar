@@ -4,9 +4,9 @@
 """Run the production updater against unified and legacy release fixtures."""
 import hashlib
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'package/zirgozar/files/zgz-cores').read_text()

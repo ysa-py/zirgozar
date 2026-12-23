@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Compare scoped JavaScript/Python diagnostics against the same trusted base."""
-from collections import Counter
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INITIAL_BASE = "a41291634ae7896496f26f3075ff6b1ff4141780"

@@ -2,8 +2,8 @@
 """Count downloads of every asset in every public release, with pagination."""
 import json
 import os
-from pathlib import Path
 import urllib.request
+from pathlib import Path
 
 
 class NoPublicReleases(Exception):

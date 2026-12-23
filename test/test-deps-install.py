@@ -1,9 +1,9 @@
 """Exercise installer outcomes without touching the host package manager."""
 import os
 import re
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 source = Path(__file__).resolve().parents[1] / 'package/zirgozar/files/zgz-deps'
 with tempfile.TemporaryDirectory() as tmp:
@@ -23,7 +23,7 @@ bounded() { shift; "$@"; }
 install_dnsmasq_full() { bounded 180 opkg install dnsmasq-full; }
 ''')
     common = source.with_name('zgz-common.sh').read_text()
-    helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{[\s\S]*?^\}', common, re.M).group(0)
+    helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{[\s\S]*?^\}', common, re.MULTILINE).group(0)
                         for name in ['pkg_lock', 'pkg_unlock', 'pkg_failure', 'pkg_refresh'])
     with (root / 'zgz-common.sh').open('a') as stream:
         stream.write('\n' + helpers + '\n')

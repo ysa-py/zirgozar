@@ -2,9 +2,9 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 import base64
 import json
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 source = (Path(__file__).resolve().parents[1] / 'package/zirgozar/files/zgz-ikev2config').read_text()
 # Run the production CA loading path without opening VICI or starting IPsec.

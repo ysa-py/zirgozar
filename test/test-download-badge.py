@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Regression: an empty release list is NOT APPLICABLE, a broken API still fails."""
+import contextlib
 import importlib.util
 import io
-import contextlib
 import os
 import tempfile
 from pathlib import Path

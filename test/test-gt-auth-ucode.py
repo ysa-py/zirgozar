@@ -5,11 +5,11 @@ import base64
 import hashlib
 import hmac
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 def b64url(data: bytes) -> str:
@@ -47,7 +47,7 @@ def main() -> int:
         assert result.stderr == b"", result.stderr
         headers = json.loads(result.stdout)
         digest = hashlib.sha256(body).hexdigest()
-        canonical = f"POST\n/x\n{request_id}\n{expiry}\n{digest}".encode("utf-8")
+        canonical = f"POST\n/x\n{request_id}\n{expiry}\n{digest}".encode()
         expected = b64url(hmac.new(key, canonical, hashlib.sha256).digest())
         assert headers == {"requestId": request_id, "expiresAt": expiry, "signature": expected}
         assert key_text.encode() not in result.stdout + result.stderr

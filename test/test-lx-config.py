@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
-from base64 import b64encode
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from base64 import b64encode
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 files = root / 'package/zirgozar/files'

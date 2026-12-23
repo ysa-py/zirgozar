@@ -14,8 +14,8 @@ import http.server
 import json
 import pathlib
 import re
-import select
 import secrets
+import select
 import shlex
 import shutil
 import socket
@@ -104,7 +104,7 @@ def download(url: str, destination: pathlib.Path, expected_sha256: str) -> None:
 
 
 class AssetHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:
         assets: dict[str, pathlib.Path] = self.server.assets  # type: ignore[attr-defined]
         file_path = assets.get(self.path)
         if file_path is None or not file_path.is_file():
@@ -131,7 +131,7 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
     def _allowed_host(host: str) -> bool:
         return host.lower() == "downloads.openwrt.org"
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:
         # Older OpenWrt BusyBox wget uses absolute-form GET through http_proxy
         # instead of CONNECT for HTTPS URLs.
         target = urllib.parse.urlsplit(self.path)
@@ -188,7 +188,7 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
             log(f"Guest HTTPS proxy upstream error for {url}: {error}")
             self.send_error(502, "OpenWrt HTTPS upstream is unavailable")
 
-    def do_CONNECT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_CONNECT(self) -> None:
         host, separator, port = self.path.rpartition(":")
         host = host.strip("[]")
         if not separator or not self._allowed_host(host) or port != "443":
@@ -692,7 +692,7 @@ def main() -> int:
             f"http://127.0.0.1:{http_port}/cgi-bin/luci",
             allow_access_denied=True,
         )
-        if not luci_home or not re.search(rb"luci|login", luci_home, re.I):
+        if not luci_home or not re.search(rb"luci|login", luci_home, re.IGNORECASE):
             raise RuntimeError("LuCI CGI endpoint did not return its landing/login document")
         service_page = wait_for_http(
             f"http://127.0.0.1:{http_port}/cgi-bin/luci/admin/services/zirgozar/settings",

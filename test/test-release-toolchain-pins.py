@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Guard pinned Go toolchains and non-duplicating release workflow triggers."""
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-versions = re.findall(r"^\s*go-version:\s*['\"]?([^'\"#\s]+)", workflow, re.M)
+versions = re.findall(r"^\s*go-version:\s*['\"]?([^'\"#\s]+)", workflow, re.MULTILINE)
 
 if not versions:
     print("FAIL: no setup-go version selectors found")
