@@ -662,7 +662,7 @@ xray_block_capability() { # core binary -> enforces|unknown
 }
 
 xray_block_outbound() {
-	local src core=''
+	local src core='' first=''
 	for src in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null || true)"; do
 		# Executable as well as readable: a file we cannot run can never
 		# report a version, and a version we cannot read is the one thing
@@ -670,9 +670,16 @@ xray_block_outbound() {
 		# core that may well enforce, and skipping to the next candidate
 		# means asking one we can run.
 		[ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] && [ -x "$src" ] || continue
-		core="$src"
-		break
+		# The first runnable candidate is only a fallback. A core that
+		# cannot parse a firewall rule can never act on one, so the search
+		# goes on for one that can - the same rule find_xray applies when a
+		# configuration carries such a rule. Otherwise a fork or an older
+		# generation sitting earlier in the list would decide the outbound
+		# for a core that would have enforced it.
+		[ -n "$first" ] || first="$src"
+		if [ "$(xray_block_capability "$src")" = enforces ]; then core="$src"; break; fi
 	done
+	[ -n "$core" ] || core="$first"
 	if [ "$(xray_block_capability "$core")" = enforces ]; then
 		printf '%s\n' '{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }'
 	else

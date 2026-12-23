@@ -128,4 +128,19 @@ check "$got" \
 check "$(grep -c '^version' "$CALLS" 2>/dev/null)" 1 \
 	'and it is the chosen core that gets asked its version'
 
+echo "== the core that can hold the rule is the one that gets it"
+# `xray-notag` is runnable and would be picked by "first candidate wins", but
+# it cannot parse a firewall rule at all, so whatever it does with one is
+# beside the point. The measured core behind it on PATH is the one that can.
+: > "$CALLS"
+# A fresh version cache, so the count below is the count for this decision
+# and not a repeat of the one two sections back.
+rm -f "$ZGZ_RUN/core.versions"
+got="$(ZGZ_XRAY_BIN="$RIG/core/xray-notag" xray_block_outbound)"
+check "$got" \
+	'{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }' \
+	'the core that parses the rule is chosen over an earlier one that cannot'
+check "$(grep -c '^version' "$CALLS" 2>/dev/null)" 1 \
+	'and only the core that could hold the rule is asked what version it is'
+
 rig_report

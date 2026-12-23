@@ -613,7 +613,7 @@ jobs:
           # The evidence a block outbound is chosen on: the schema tag, a
           # measured version, and never `xray run -test` - which prints
           # Configuration OK. for a rule that lets traffic straight past.
-          run_suite test/test-block-capability.sh 18
+          run_suite test/test-block-capability.sh 20
           run_suite test/test-block-enforcement.sh 70
           run_suite test/test-package-publish.sh 17
           run_suite test/test-profile-numbers.sh 20

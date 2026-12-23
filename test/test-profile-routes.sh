@@ -31,7 +31,11 @@ for combo in "c dual-reverse auto" "c dual-reverse active-active" "c dual-revers
 	# The block outbound is chosen from the core's own evidence, so when a
 	# config comes out carrying a deprecated `blackhole` the reason belongs
 	# next to the failure instead of three jobs away in a log nobody can read.
-	if gen "$1" "$2" "$3" && accepted; then ok "Xray accepts profile $1 ($2, $3) without any warning"; else bad "Xray rejected profile $1 ($2, $3): block-capability=$(xray_block_capability "${ZGZ_XRAY_BIN:-${RIG_XRAY:-$(command -v xray 2>/dev/null)}}" 2>/dev/null || echo unknown) $(tail -2 "$RIG/test.out")"; fi
+	if gen "$1" "$2" "$3" && accepted; then ok "Xray accepts profile $1 ($2, $3) without any warning"; else
+		_cap="$(xray_block_capability "${ZGZ_XRAY_BIN:-${RIG_XRAY:-$(command -v xray 2>/dev/null)}}" 2>/dev/null || echo unknown)"
+		echo "::error::profile $1 ($2, $3): block-capability=$_cap $(tail -2 "$RIG/test.out")"
+		bad "Xray rejected profile $1 ($2, $3): block-capability=$_cap $(tail -2 "$RIG/test.out")"
+	fi
 done
 rig_set aether_profile ''
 "$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2>/dev/null
