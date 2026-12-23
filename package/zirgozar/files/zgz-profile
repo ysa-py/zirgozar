@@ -659,47 +659,154 @@ route_tags() { # route tag -> all outbound tags of that route
 	else echo "$1"; fi
 }
 
+# The tags an `api lso` answer names, as one space-separated line. The answer
+# is read to the end: a consumer that stops early leaves the producer with
+# EPIPE, which is the regression test/test-profile-pipes.sh exists for.
+lso_tag_list() { # stdin: the answer of `api lso`
+	grep -o '"tag": *"[^"]*"' | sed 's/.*: *"\(.*\)"/\1/' | tr '\n' ' '
+}
+
+# Every tag in the core that belongs to this route: the expected set, plus any
+# replica an older configuration left behind (`<route>` or `<route>_W<n>`).
+# Exit status is what makes an empty list usable:
+#   0  the core was asked; the lines are what it holds
+#   1  the core could not be asked (API down, refused, malformed)
+#   2  there is no core binary, so there is no balancer at all
+route_held_tags() { # route tag -> the tags the core holds for it
+	[ -x "$(xray_bin)" ] || return 2
+	_ht_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_ht_all="$(printf '%s\n' "$_ht_out" | lso_tag_list)"
+	_ht_expect="$(route_tags "$1")"
+	_ht_have=""
+	for _ht_t in $_ht_expect; do
+		case " $_ht_all " in *" $_ht_t "*) _ht_have="$_ht_have $_ht_t" ;; esac
+	done
+	# A replica an older configuration left behind belongs to this route too:
+	# it is still carrying its share of the traffic.
+	for _ht_c in $_ht_all; do
+		case "$_ht_c" in
+			"$1"|"$1"_W*)
+				case " $_ht_expect " in
+					*" $_ht_c "*) ;;
+					*) _ht_have="$_ht_have $_ht_c" ;;
+				esac
+				;;
+		esac
+	done
+	[ -n "$_ht_have" ] || return 0
+	printf '%s\n' $_ht_have
+}
+
+# The admission state of a whole route, never of one tag of it:
+#   ADMITTED        every tag the route is made of is in the core
+#   NOT_ADMITTED    the core answered and at least one tag is missing
+#   UNKNOWN         the core could not be asked, so nothing may be assumed
+#   NOT_APPLICABLE  there is no core binary, hence no balancer to hold it
+# A boolean cannot carry the difference between "asked and absent" and "could
+# not ask", and only the first of those is a decision.
+route_core_state() { # route tag
+	# The two refusals are decided here, from the binary itself, so the
+	# answer never depends on the exit status of a nested command
+	# substitution: "there is no core" and "the core would not answer" are
+	# different states and only the second one is a question.
+	if [ ! -x "$(xray_bin)" ]; then
+		printf '%s\n' NOT_APPLICABLE
+		return 0
+	fi
+	if ! _cs_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)"; then
+		printf '%s\n' UNKNOWN
+		return 1
+	fi
+	_cs_all="$(printf '%s\n' "$_cs_out" | lso_tag_list)"
+	_cs_need=0
+	_cs_have=0
+	for _cs_t in $(route_tags "$1"); do
+		_cs_need=$((_cs_need + 1))
+		case " $_cs_all " in *" $_cs_t "*) _cs_have=$((_cs_have + 1)) ;; esac
+	done
+	if [ "$_cs_need" -gt 0 ] && [ "$_cs_have" -ge "$_cs_need" ]; then
+		printf '%s\n' ADMITTED
+		return 0
+	fi
+	printf '%s\n' NOT_ADMITTED
+	return 1
+}
+
 # Leaving is only true when nothing of the route is left in the balancer:
 # because it was removed, because it was never there, or because there is no
-# core to ask. A core that was asked and refused is a failure to leave, and a
-# caller that reports it stops describing a route as "out of balancing" while
-# the core still routes to it. The exit status is the only thing that changed;
-# a caller that ignores it keeps today's behaviour.
+# core to ask. A core that was asked and refused, a core that could not be
+# asked at all, or a core that still holds any tag of the route afterwards -
+# replicas included - is a failure to leave, and a caller that reports it
+# stops describing a route as "out of balancing" while the core still routes
+# to it. The exit status is the only thing that changed; a caller that ignores
+# it keeps today's behaviour.
 route_leave() { # out of the balancer; the worker and its siblings stay as they are
-	_rl_gone=0; _rl_fail=0
-	for _rl_t in $(route_tags "$1"); do
-		xray_has "$_rl_t" || continue
+	# No core: there is no balancer, so nothing is held and nothing can stay.
+	[ -x "$(xray_bin)" ] || return 0
+	# Could not ask: an unresponsive API is UNKNOWN, never "it left".
+	_rl_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_rl_all="$(printf '%s\n' "$_rl_out" | lso_tag_list)"
+	_rl_expect="$(route_tags "$1")"
+	_rl_held=""
+	for _rl_t in $_rl_expect; do
+		case " $_rl_all " in *" $_rl_t "*) _rl_held="$_rl_held $_rl_t" ;; esac
+	done
+	# A replica an older configuration left behind belongs to this route too:
+	# it is still carrying its share of the traffic.
+	for _rl_c in $_rl_all; do
+		case "$_rl_c" in
+			"$1"|"$1"_W*)
+				case " $_rl_expect " in
+					*" $_rl_c "*) ;;
+					*) _rl_held="$_rl_held $_rl_c" ;;
+				esac
+				;;
+		esac
+	done
+	_rl_gone=0
+	for _rl_t in $_rl_held; do
 		if "$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1; then
 			_rl_gone=1
 		else
-			_rl_fail=1
+			return 1
 		fi
 	done
+	# A partial removal is not a leave: ask again, and believe only the answer.
+	_rl_after="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_rl_after_all="$(printf '%s\n' "$_rl_after" | lso_tag_list)"
+	for _rl_t in $_rl_expect; do
+		case " $_rl_after_all " in *" $_rl_t "*) return 1 ;; esac
+	done
 	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
-	[ "$_rl_fail" = 0 ] || return 1
 	return 0
 }
 
-# Admission is never inferred. The route is in the balancer only when the core
-# says so: it already listed it, or the core accepted this add, or there is no
-# core running at all to have a balancer. Everything else - an unreachable API,
-# a rejected configuration, a stored outbound that is not there, an unknown
-# core state - returns 1, so a caller can keep the route out instead of
-# reporting an admission that did not happen.
-route_enter() {
-	xray_has "$1" && return 0
-	# Nothing to ask: no core binary means no balancer exists, and turning
-	# that into a refusal would report "the core rejected this route" for a
-	# machine that has no core to reject anything.
+# Admission is never inferred, and it is never partial. A weighted route is
+# admitted only when every tag it is made of - the primary and every replica -
+# is in the core: the presence of the primary says nothing about `_W2`, and a
+# route reported admitted while half its replicas are missing would keep
+# sharing traffic the registry believes it does not have. Everything that is
+# not a confirmed full set returns 1, so a caller keeps the route out instead
+# of reporting an admission that did not happen.
+route_enter() { # route tag
+	case "$(route_core_state "$1")" in
+		ADMITTED) return 0 ;;
+		# Nothing to ask: no core binary means no balancer exists, and
+		# turning that into a refusal would report "the core rejected this
+		# route" for a machine that has no core to reject anything.
+		NOT_APPLICABLE) return 0 ;;
+	esac
 	[ -x "$(xray_bin)" ] || return 0
 	[ -s "$ROUTES/$1.outbound.json" ] || return 1
 	if "$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1; then
+		# The add is only believed once the listing shows the whole set.
+		[ "$(route_core_state "$1")" = ADMITTED ] || return 1
 		ev "$1" "re-entered balancing"
 		return 0
 	fi
 	# The core answered "no" to an add of something it may already hold: the
 	# listing, not the add, decides whether the route is in the balancer.
-	xray_has "$1" || return 1
+	[ "$(route_core_state "$1")" = ADMITTED ] || return 1
 	ev "$1" "re-entered balancing"
 	return 0
 }
@@ -937,13 +1044,34 @@ dns_gate_apply() { # open|closed reason
 dns_gate_follow() {
 	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
 	_gpin="$(cfg route_pin '')"
-	_gn="$(awk -F'\t' -v pin="$_gpin" '$5 == 1 && (pin == "" || $1 == pin) { n++ } END { print n + 0 }' "$REGISTRY" 2>/dev/null)" || _gn=0
-	if [ "${_gn:-0}" -le 0 ]; then
-		dns_gate_apply closed "no verified route is admitted"
-	elif [ ! -x "$(xray_bin)" ]; then
+	# The registry is a record of what the last tick observed, not the core's
+	# present answer. Before the gate opens, every route it counts is asked
+	# for again: a registry written before a core restart, a replica the core
+	# has since dropped, an API that now refuses, or a pin whose route is no
+	# longer held must all end as "closed" rather than as a resolver pointed
+	# at a core that no longer carries the route.
+	_gn=0; _gunk=0; _gmiss=0
+	if [ -s "$REGISTRY" ]; then
+		while IFS="$TAB" read -r _gt _gw _gp _gst _gel _gr1 _gr2 _gr3 _gu _gk _gc _go _gs _gr; do
+			[ "${_gel:-0}" = 1 ] || continue
+			[ -z "$_gpin" ] || [ "$_gt" = "$_gpin" ] || continue
+			case "$(route_core_state "$_gt")" in
+				ADMITTED) _gn=$((_gn + 1)) ;;
+				NOT_APPLICABLE) _gmiss=$((_gmiss + 1)) ;;
+				*) _gunk=$((_gunk + 1)) ;;
+			esac
+		done < "$REGISTRY"
+	fi
+	if [ "${_gn:-0}" -gt 0 ]; then
+		dns_gate_apply open "$_gn verified route(s) admitted"
+	elif [ "${_gunk:-0}" -gt 0 ]; then
+		# Unknown is not "not admitted", and it is not "admitted" either:
+		# the gate closes until somebody can ask the core again.
+		dns_gate_apply closed "the core could not be asked whether it holds the route"
+	elif [ "${_gmiss:-0}" -gt 0 ] || [ ! -x "$(xray_bin)" ]; then
 		dns_gate_apply closed "no core is installed to hold an admitted route"
 	else
-		dns_gate_apply open "$_gn verified route(s) admitted"
+		dns_gate_apply closed "no verified route is admitted"
 	fi
 }
 

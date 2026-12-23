@@ -482,3 +482,77 @@ blocked · IPv6 permitted and blocked · core restart · schema chosen by
 - `sh build/build-apk.sh` (SDK host unreachable); IPK built earlier in the session.
 
 Release decision remains **`NOT_PRODUCTION_READY`**.
+
+---
+
+## §5 — Weighted-route admission, verified removal, and a DNS Gate that asks the core
+
+**Labels: VERIFIED-LOCAL + VERIFIED-REAL-CORE (state machine and `api lso` path);
+NOT RUN (the dnsmasq-backed suite — no `dnsmasq` on this host, it runs in CI).**
+
+### What the product now does
+
+| Piece | Behaviour |
+|---|---|
+| `route_tags` | the tags a route is made of (primary plus every `_W<n>` replica), from the stored outbound |
+| `route_held_tags` | the tags the core holds for that route: the expected set **plus any `<route>` / `<route>_W<n>` replica the core still carries that is no longer in the stored outbound**. Exit status: `0` asked, `1` the API would not answer, `2` there is no core binary |
+| `route_core_state` | `ADMITTED` (every tag present), `NOT_ADMITTED` (asked and something is missing), `UNKNOWN` (the API would not answer), `NOT_APPLICABLE` (no core binary, hence no balancer to hold it) |
+| `route_leave` | removes **every** tag of the route including stale replicas, asks again afterwards, and returns 1 if anything remains or the API would not answer; returns 0 only when nothing is left — or when there is no core, because there is no balancer to leave |
+| `route_enter` | admits the **full set** after `ado`, not just the primary tag, and returns 1 when the set is not confirmed |
+| `dns_gate_follow` | asks `route_core_state` for every registry row that is verified and pin-eligible, and keeps three distinct closed reasons: `no verified route is admitted`, `no core is installed to hold an admitted route`, `the core could not be asked whether it holds the route` |
+
+The distinction the model exists for: **"asked and absent" is a decision, "could
+not ask" is a question.** A registry written before a core restart, a replica
+the core has since dropped, an API that now refuses, or a pin whose route is no
+longer held must all end as *closed* rather than as a resolver pointed at a core
+that no longer carries the route.
+
+### Proven against a real core (v26.12.22)
+
+| Observation | Result |
+|---|---|
+| `route-enter C_TOR_REVERSE_OUT` with the core holding it | rc 0 — `ADMITTED` |
+| `route-enter C_PSIPHON_REVERSE_OUT` with the core holding it | rc 0 — `ADMITTED` |
+| core process stopped, binary present | rc 1 — `UNKNOWN` (never "admitted", never "no core") |
+| core binary absent | rc 0 — `NOT_APPLICABLE` |
+| `api lso` answer | lists `C_TOR_REVERSE_OUT` / `C_PSIPHON_REVERSE_OUT` by tag, on `api_port` as configured |
+
+The harness for that run rebuilt the DNS Gate suite's exact configuration
+(Profile C dual-reverse, `api-in` bound where the suite binds it) with
+`dnsmasq` as the only missing piece.
+
+### `test/test-profile-dnsgate.sh` — fixture repaired, suite NOT RUN here
+
+The suite rewrites `api-in` to **21853** in the generated JSON while UCI
+`api_port` stayed at its default 10853. Nothing read UCI before, so the
+mismatch was invisible; the gate now asks the live core over `xray_api()`
+(`127.0.0.1:<api_port>`) and would have found a dead port, an honest `UNKNOWN`,
+and a closed gate — a regression the fixture itself caused. The suite now sets
+`api_port 21853` **before** `zgz-mkconfig`, so the configuration is generated
+bound to the port the harness binds (the JSON rewrite becomes a no-op) and
+`xray_api()` points at the core that is actually running.
+
+**No `dnsmasq` on this host → the suite self-skips locally and is proven only
+in CI.** Label: `NOT RUN` (local), CI is the authority for this one.
+
+### Results
+
+| Suite | Result |
+|---|---|
+| `test-profile-pipes.sh` (no pipeline may end in `grep -q`) | **82 passed, 0 failed** |
+| `test-profile-admission.sh` | **39 passed, 0 failed** |
+| `test-profile-monitor.sh` | **64 passed, 0 failed** |
+| `test-profile-routes.sh` | **14 passed, 0 failed** |
+| `test-profiles.sh` | **105 passed, 0 failed** |
+| `test-profile-dns.sh` | **10 passed, 0 failed** |
+| `test-profile-weighted.sh` | **13 passed, 0 failed** |
+| `test-block-enforcement.sh` | **77 passed, 0 failed** |
+| **full `sh test/run.sh`** | **40 suites / 2410 ok / 0 FAIL / 12 skip / exit 0** (`.arena-artifacts/run-p4.log`) |
+
+`sh -n` clean; `shellcheck --severity=error` clean; `check-shell-warnings.py`
+reports **0 new findings** against `ac10fbd`; `test-warning-policy.py` passes.
+
+### Not covered here
+
+The dnsmasq-backed assertions of `test-profile-dnsgate.sh` (REFUSED within a
+second, no second upstream, resolver not restarted) — `NOT RUN` locally, CI.

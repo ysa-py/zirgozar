@@ -33,6 +33,11 @@ printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port"
 printf 'protocol=aether\nhost=auto\nport=443\n' > "$ZGZ_ETC/best.meta"
 rig_set enabled 1; rig_set aether_profile c; rig_set profile_c_mode dual-reverse; rig_set route_mode auto
 rig_set dns_port 21053; rig_set dnsmasq_port 21054; rig_set lan_zone lo; rig_set route_health_interval 3600
+# The gate asks the live core which routes it holds, over `api-in`. The
+# harness below rewrites that inbound's port, so the configuration has to be
+# generated with the same port the harness will bind, or the two disagree and
+# every honest answer looks like an API that will not answer.
+rig_set api_port 21853
 "$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2> "$RIG/gen.err" || { bad "no configuration: $(cat "$RIG/gen.err")"; rig_report; exit 1; }
 sh "$ZGZ_LIB/zgz-dns-local" config > "$ZGZ_RUN/resolver.conf" 2> "$RIG/dnsconf.err" || { bad "no resolver configuration: $(cat "$RIG/dnsconf.err")"; rig_report; exit 1; }
 sh "$ZGZ_LIB/zgz-dns-local" hosts >/dev/null 2>&1 || true
