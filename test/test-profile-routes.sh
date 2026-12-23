@@ -13,6 +13,13 @@ rig_setup
 XRAY="${RIG_XRAY:-$(command -v xray 2>/dev/null)}"
 if [ -z "$XRAY" ] || [ ! -x "$XRAY" ]; then echo "  skip - no xray binary (set RIG_XRAY)"; exit 0; fi
 . "$ZGZ_LIB/zgz-common.sh"
+# The core under test, named for the generator as well as for this script.
+# Without it zgz-mkconfig has to find one on its own, and a configuration
+# generated without one carries a `blackhole` block outbound that 26.12.22
+# deprecates - which is a warning, and this suite fails on warnings. The
+# live section below exported the same variable; it now applies to the
+# configurations it is about to check too.
+export ZGZ_XRAY_BIN="$XRAY"
 
 printf '%s\n' '{"type":"aether","id":"a1","protocol":"masque","transport":"h2","scan":"balanced","ip":"v4"}' > "$ZGZ_ETC/bridge.json"
 printf '{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]}}\n' > "$ZGZ_ETC/best.json"
@@ -32,9 +39,21 @@ for combo in "c dual-reverse auto" "c dual-reverse active-active" "c dual-revers
 	# config comes out carrying a deprecated `blackhole` the reason belongs
 	# next to the failure instead of three jobs away in a log nobody can read.
 	if gen "$1" "$2" "$3" && accepted; then ok "Xray accepts profile $1 ($2, $3) without any warning"; else
-		_cap="$(xray_block_capability "${ZGZ_XRAY_BIN:-${RIG_XRAY:-$(command -v xray 2>/dev/null)}}" 2>/dev/null || echo unknown)"
-		echo "::error::profile $1 ($2, $3): block-capability=$_cap $(tail -2 "$RIG/test.out")"
-		bad "Xray rejected profile $1 ($2, $3): block-capability=$_cap $(tail -2 "$RIG/test.out")"
+		# Everything the outbound decision could have been made from, next to
+		# the failure: which candidates the emitter saw and what each one
+		# said, and which outbounds in the config are actually the deprecated
+		# protocol. Without these the reason lives in a log this environment
+		# cannot read.
+		_cands=''
+		for _c in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null)"; do
+			[ -n "$_c" ] || continue
+			_cands="$_cands | $_c exec=$( [ -x "$_c" ] && echo y || echo n ) tag=$( xray_parses_block "$_c" >/dev/null 2>&1 && echo y || echo n ) cap=$(xray_block_capability "$_c" 2>/dev/null || echo unknown)"
+		done
+		[ -n "$_cands" ] || _cands=' | (no candidates)'
+		_bh="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(",".join(o.get("tag","?") for o in c.get("outbounds",[]) if o.get("protocol")=="blackhole") or "none")' "$RIG/gen.json" 2>/dev/null || echo '?')"
+		_msg="profile $1 ($2, $3): blackhole-outbounds=$_bh candidates=$_cands $(tail -2 "$RIG/test.out")"
+		echo "::error::$_msg"
+		bad "$_msg"
 	fi
 done
 rig_set aether_profile ''
