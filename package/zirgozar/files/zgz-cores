@@ -636,7 +636,7 @@ install_singbox() {
 	if [ ! -s "$_bin" ]; then
 		rm -f "$_bin"
 		say_message "The $_kind download failed. GitHub did not answer, or the connection broke half way. Check that the tunnel is up and try again."
-		warn "$_kind download from $_url failed after $_n tries"
+		warn "$_kind download from $(url_safe "$_url") failed after $_n tries"
 		return 1
 	fi
 	install_binary "$_bin" "$_target" "$_kind" || return $?

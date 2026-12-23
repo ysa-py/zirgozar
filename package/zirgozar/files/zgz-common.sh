@@ -187,6 +187,68 @@ warn() {
 	return 0
 }
 
+# What an address may look like once it has been written to the runtime log or
+# to syslog. Both destinations outlive the moment they describe: the log is
+# what the Log page shows and what a user copies into a bug report, and syslog
+# is what survives the page being cleared.
+#
+# Two different things are called an address here.
+#
+#   A subscription address is the credential that buys the subscription. Its
+#   path is the token, so only the scheme and the authority survive; the
+#   subscription's own name is already on the same line and says which source
+#   it was.
+#
+#   A download address is an operational fact - which host refused, which file
+#   came back short - and its path is the only thing that says which file. It
+#   keeps scheme, authority and path, and loses everything that can carry a
+#   secret: userinfo before the host, and the query and the fragment after it.
+#
+# Nothing here may be defeated by a path that contains an "@" or a "?": the
+# authority is cut off first, at the first "/", "?" or "#", and only then is
+# userinfo removed from it.
+url_authority() { # scheme://anything -> host[:port], with no userinfo
+	_ua_rest="${1#*://}"
+	_ua_auth="${_ua_rest%%[/?#]*}"
+	case "$_ua_auth" in
+		*@*) _ua_auth="${_ua_auth##*@}" ;;
+	esac
+	printf '%s\n' "$_ua_auth"
+}
+
+url_safe() { # scheme + authority + path; never userinfo, query or fragment
+	case "$1" in
+		*://*) : ;;
+		*) printf '%s\n' "$1"; return 0 ;;
+	esac
+	_us_scheme="${1%%://*}"
+	_us_rest="${1#*://}"
+	_us_raw="${_us_rest%%[/?#]*}"
+	_us_auth="$(url_authority "$1")"
+	_us_tail="${_us_rest#"$_us_raw"}"
+	case "$_us_tail" in
+		/*) _us_path="${_us_tail%%[?#]*}" ;;
+		*) _us_path="" ;;
+	esac
+	printf '%s://%s%s\n' "$_us_scheme" "$_us_auth" "$_us_path"
+}
+
+url_redact() { # scheme + authority only: the path is the credential
+	case "$1" in
+		*://*) : ;;
+		*) printf '%s\n' "$1"; return 0 ;;
+	esac
+	_ur_scheme="${1%%://*}"
+	_ur_rest="${1#*://}"
+	_ur_raw="${_ur_rest%%[/?#]*}"
+	_ur_auth="$(url_authority "$1")"
+	_ur_tail="${_ur_rest#"$_ur_raw"}"
+	case "$_ur_tail" in
+		/*|'?'*|'#'*) printf '%s://%s/...\n' "$_ur_scheme" "$_ur_auth" ;;
+		*) printf '%s://%s\n' "$_ur_scheme" "$_ur_auth" ;;
+	esac
+}
+
 # Kept to the last few hundred lines. It lives in RAM, and a router that has
 # been up for a month would otherwise be carrying a month of it.
 log_trim() {
@@ -1579,7 +1641,7 @@ download_checked() {
 		rm -f "$_dl_hd"
 		if [ "$_dl_rc" = 0 ]; then
 			_dl_ok=1
-			[ "$_dl_try" = "$_url" ] || log "$_url was unreachable - took it from $_dl_try instead"
+			[ "$_dl_try" = "$_url" ] || log "$(url_safe "$_url") was unreachable - took it from $(url_safe "$_dl_try") instead"
 			break
 		fi
 		rm -f "$_dl_part"
@@ -1593,7 +1655,7 @@ download_checked() {
 			404|410) say_message "The download failed: the file does not exist on the server (HTTP 404)." ;;
 			*) say_message "The download failed: the server did not answer, or the connection broke half way." ;;
 		esac
-		warn "download failed: $_url (HTTP $(cat "$ZGZ_RUN/download-status" 2>/dev/null || echo -))"
+		warn "download failed: $(url_safe "$_url") (HTTP $(cat "$ZGZ_RUN/download-status" 2>/dev/null || echo -))"
 		return 1
 	fi
 	# Half a file is worse than none: it looks installed and fails later.
@@ -1601,7 +1663,7 @@ download_checked() {
 	if [ "$_dl_got" -lt 1024 ]; then
 		rm -f "$_dl_part"
 		say_message "The download came back cut short."
-		warn "download truncated: $_url"
+		warn "download truncated: $(url_safe "$_url")"
 		return 1
 	fi
 	mv -f "$_dl_part" "$_dest" || { rm -f "$_dl_part"; return 1; }
@@ -2710,7 +2772,7 @@ ensure_kmods_feed() {
 	http="$(curl -fsSL --connect-timeout 8 --max-time 30 --retry 1 -w '%{http_code}' -o "$index" "$candidate" 2>"$ZGZ_RUN/kmods-fetch.log")" || code=$?
 	if [ "$code" != 0 ]; then
 		rm -f "$index"
-		warn "kernel repository fetch failed (curl $code, HTTP $http): $candidate"
+		warn "kernel repository fetch failed (curl $code, HTTP $http): $(url_safe "$candidate")"
 		case "$code" in
 			6) say_message "The kernel repository hostname could not be resolved. Check router DNS." ;;
 			60|77) say_message "The kernel repository certificate could not be verified. Check CA certificates and the router clock." ;;
@@ -2729,7 +2791,7 @@ ensure_kmods_feed() {
 	mkdir -p "$root/repositories.d" || return 1
 	printf '%s\n' "$candidate" > "$root/repositories.d/zirgozar-kmods.list.new" && \
 		mv -f "$root/repositories.d/zirgozar-kmods.list.new" "$root/repositories.d/zirgozar-kmods.list" || return 1
-	log "added verified matching kernel repository: $candidate"
+	log "added verified matching kernel repository: $(url_safe "$candidate")"
 	return 0
 }
 
