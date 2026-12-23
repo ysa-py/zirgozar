@@ -8,7 +8,10 @@ results in `TEST-REPORT.md`. Nothing here is a claim about a router.
 ```sh
 git clone https://github.com/ysa-py/zirgozar.git && cd zirgozar
 git checkout arena/65187c9a-zirgozar          # PR #41
-git rev-parse HEAD                             # 41964cd… at the audited snapshot
+git rev-parse HEAD                             # the head you are on; it moves
+                                               # with every push. 41964cd… was
+                                               # the audited snapshot, not this
+                                               # document's head
 ```
 
 Never force-push, never merge, never switch to another branch for this work.

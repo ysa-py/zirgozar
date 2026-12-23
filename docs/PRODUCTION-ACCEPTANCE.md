@@ -205,8 +205,8 @@ Commit `65ae338f821754dd7f24826b2c0873ac71dee8c9` replaces that grep with ucode 
 
 ### Evidence boundaries and release decision
 
-- Exact-head CI workflows: `CI_VERIFIED`.
-- OpenWrt 25.12.6 x86_64 system boot + package install + rpcd/ubus health in QEMU: `OPENWRT_QEMU_VERIFIED`.
+- CI workflows at `65ae338f821754dd7f24826b2c0873ac71dee8c9`: `CI_VERIFIED`.
+- OpenWrt 25.12.6 x86_64 system boot + package install + rpcd/ubus health in QEMU at `65ae338f821754dd7f24826b2c0873ac71dee8c9`: `OPENWRT_QEMU_VERIFIED`.
 - Live owner-authorized GitHub App consent/provision/revoke: `BLOCKED`; mock/API tests do not substitute for owner authorization.
 - Router-side permitted tunnel provider/session client and real TCP/UDP traffic-forwarding data plane: `MISSING`.
 - Real-network egress, IPv4/IPv6 forwarding, DNS leak prevention, failover and packet-path verification: `NOT_TESTED`.
