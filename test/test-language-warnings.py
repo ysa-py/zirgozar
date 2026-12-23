@@ -12,8 +12,8 @@ policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 def finding(**changes):
-    return dict(path="file.js", code="no-undef", message="Unknown variable",
-                line=4, column=1, source="foo()", fatal=False) | changes
+    return {"path": "file.js", "code": "no-undef", "message": "Unknown variable",
+                "line": 4, "column": 1, "source": "foo()", "fatal": False} | changes
 
 old = finding()
 moved = finding(line=12)

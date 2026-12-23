@@ -53,10 +53,10 @@ def load_reviewed_findings(manifest):
             raise ValueError(f"Reviewed binding does not match source: {location}")
         if category == "c" and not re.search(r"catch\s*\(\s*" + re.escape(name) + r"\s*\)", source):
             raise ValueError(f"Invalid catch binding review: {location}")
-        reviewed.append(dict(path=path, code="no-unused-vars",
-                             message=f"'{name}' is defined but never used.",
-                             source=source.strip(), line=line, column=column,
-                             fatal=False))
+        reviewed.append({"path": path, "code": "no-unused-vars",
+                             "message": f"'{name}' is defined but never used.",
+                             "source": source.strip(), "line": line, "column": column,
+                             "fatal": False})
     return reviewed
 
 def normalize(root, path, code, message, line, column, fatal=False):
@@ -66,8 +66,8 @@ def normalize(root, path, code, message, line, column, fatal=False):
     relative = path.resolve().relative_to(root.resolve()).as_posix()
     lines = path.read_text(encoding="utf-8").splitlines()
     source = lines[line - 1].strip() if 1 <= line <= len(lines) else ""
-    return dict(path=relative, code=code, message=message, line=line,
-                column=column, source=source, fatal=fatal)
+    return {"path": relative, "code": code, "message": message, "line": line,
+                "column": column, "source": source, "fatal": fatal}
 
 def invoke(command, cwd):
     result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=180, check=False)
@@ -134,11 +134,11 @@ def main(base, output, eslint, ruff):
     manifest = json.loads((ROOT / "build/reviewed-js-warnings.json").read_text(encoding="utf-8"))
     pending, accepted = classify(current, load_reviewed_findings(manifest))
     output.mkdir(parents=True, exist_ok=True)
-    report = dict(baseline=base, head=git("rev-parse", "HEAD").decode().strip(),
-                  eslint=subprocess.check_output([eslint, "--version"], text=True).strip(),
-                  ruff=subprocess.check_output([ruff, "--version"], text=True).strip(),
-                  files=names, new_findings=new, retained_findings=retained,
-                  reviewed_findings=accepted, unreviewed_findings=pending)
+    report = {"baseline": base, "head": git("rev-parse", "HEAD").decode().strip(),
+                  "eslint": subprocess.check_output([eslint, "--version"], text=True).strip(),
+                  "ruff": subprocess.check_output([ruff, "--version"], text=True).strip(),
+                  "files": names, "new_findings": new, "retained_findings": retained,
+                  "reviewed_findings": accepted, "unreviewed_findings": pending}
     (output / "warnings.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = (f"## JavaScript and Python warning policy\n\n"
                f"Checked {len(names)} files. New findings: **{len(new)}**; "

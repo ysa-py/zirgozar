@@ -109,7 +109,7 @@ def query(port, name, proto='udp', address='127.0.0.1'):
 
 
 def helper(command):
-    return subprocess.run(['sh', str(root / 'lib/zgz-dns-local'), command], env=os.environ, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    return subprocess.run(['sh', str(root / 'lib/zgz-dns-local'), command], env=os.environ, check=True, capture_output=True, timeout=10)
 
 
 core = Upstream()

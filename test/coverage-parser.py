@@ -59,7 +59,7 @@ os.execv(awk, [awk] + args)
         pattern = re.compile(rb"^\s*(?:(\d+)\s+)?function\s+([A-Za-z_][A-Za-z_0-9]*)\s*\(", re.MULTILINE)
         for path in profiles.glob("*.prof"):
             entries = pattern.findall(path.read_bytes())
-            assert set(name for _, name in entries) == declared, f"incomplete profile {path.name}"
+            assert {name for _, name in entries} == declared, f"incomplete profile {path.name}"
             seen.update(name for count, name in entries if count and int(count) > 0)
             runs += 1
         assert runs > 0 and {b"do_vless", b"do_vmess", b"do_line"} <= seen, "coverage instrumentation did not observe known parser paths"

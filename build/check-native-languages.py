@@ -27,7 +27,7 @@ def main(output):
             flags = ["-S"] if "-S" in first.split()[1:] else []
             result = subprocess.run(["ucode", *flags, "-c", "-o", str(Path(directory) / "compiled.uc"), str(path)],
                                     capture_output=True, text=True, timeout=45, check=False)
-            compiled.append(dict(path=name, returncode=result.returncode, stderr=result.stderr))
+            compiled.append({"path": name, "returncode": result.returncode, "stderr": result.stderr})
             if result.returncode:
                 failures.append(name)
     assert compiled, "no standalone ucode scripts found"

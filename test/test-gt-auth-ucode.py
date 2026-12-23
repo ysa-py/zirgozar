@@ -39,7 +39,7 @@ def main() -> int:
         def invoke(route="/x", ident=request_id, expires=expiry, payload=body, key_path=keyfile):
             return subprocess.run(
                 [ucode, "-L", module_dir, str(script), str(key_path), route, ident, str(expires)],
-                input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                input=payload, capture_output=True, check=False,
             )
 
         result = invoke()
