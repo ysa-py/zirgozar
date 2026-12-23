@@ -1655,16 +1655,21 @@ esac
 log_step "DNS[$dns_port]: Direct DNS: $dd_proto://$dd_addr:$dd_port, Remote DNS: $(printf '%s' "$remote_server" | sed -n 's/.*"address":"\([^"]*\)".*/\1/p')$([ "$fakedns" = "1" ] && echo ' + FakeDNS')"
 
 # ----------------------------------------------------------------- output
-# The `block` outbound below is freedom with a blocking `firewall` rule, not
-# `blackhole`: Xray 26.12.22 deprecates `blackhole` ("will be removed soon")
-# and names exactly this replacement, and every test that runs a generated
-# config against a real core greps the core's output for warnings - so keeping
-# `blackhole` costs a red suite on the current release. Both tags parse on
-# v26.11.9 and v26.12.22 (`Configuration OK.` on each); `firewall` is enforced
-# from 26.12.22 on, while v26.11.9 still knows only `finalRules` and silently
-# drops an unknown key. Two readers are taught about the shape: find_xray must
-# not raise the patterniha floor for a block-all rule (the current official
-# core takes it), and zgz-sbconfig maps it back to `blackhole` for sing-box.
+# The `block` outbound is chosen for the core that will load it, because the
+# three candidate schemas are not interchangeable. Measured with real traffic
+# against official v26.11.9, official v26.12.22 and Xray-patterniha 26.11.20:
+# only 26.12.22 declares `firewall`, and only it prints a deprecation notice
+# for `blackhole` and for `finalRules`. So a core that declares `firewall`
+# gets freedom with a blocking rule - the shape Xray names as the replacement
+# - and every older core gets `blackhole`, which blocks on all of them without
+# a notice. Configuration acceptance is not enforcement: v26.11.9 parses
+# `firewall` and ignores it, which would turn the block outbound into a plain
+# freedom dial, so the probe reads the core's struct tags and find_xray
+# refuses a core that cannot carry the rule it was given. Two readers are
+# taught about the shape: find_xray must not raise the patterniha floor for a
+# block-all rule (official cores take it), and zgz-sbconfig maps it back to
+# `blackhole` for sing-box.
+_block_out="$(xray_block_outbound)"
 
 cat <<EOF
 {
@@ -1716,7 +1721,7 @@ ${chain_outs}
     $dns_tls_out
     { "tag": "direct", "protocol": "freedom", "settings": { ${freedom_settings} }, "streamSettings": { "sockopt": { "domainStrategy": "UseIP", "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "dns-out", "protocol": "dns", "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
-    { "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }
+    ${_block_out}
   ],
   "dns": {
     "tag": "dns-module",

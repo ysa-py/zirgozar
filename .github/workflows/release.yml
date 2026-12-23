@@ -605,6 +605,12 @@ jobs:
           }
           run_suite test/test-profiles.sh 105
           run_suite test/test-profile-routes.sh 14
+          # The block outbound really blocks: the schema zgz-mkconfig writes is
+          # run against real sockets, and a permitted destination, a blocked
+          # one, a balancer with no usable member, a failed primary, a DNS query
+          # on the gated path, UDP and IPv6 all have to behave - including the
+          # control that proves the harness can tell a pass-through apart.
+          run_suite test/test-block-enforcement.sh 70
           run_suite test/test-package-publish.sh 17
           run_suite test/test-profile-numbers.sh 20
           run_suite test/test-profile-settings.sh 59

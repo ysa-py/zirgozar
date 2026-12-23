@@ -421,3 +421,64 @@ make either run pass.
   is **not** closed by this work: see `docs/psiphon-tor-topology.md`.
 
 Release decision remains **`NOT_PRODUCTION_READY`**.
+
+---
+
+## BLOCK-001 — version-aware blocking, verified with real packets — 2026-12-23
+
+Branch `arena/65187c9a-zirgozar`, base `ac10fbd6e671df6e66381fed6beeafcd80c8b890`.
+
+### The measurement that decided the design
+
+Three cores, each built from its own tag, each given the same scenario: a local
+TCP server, a SOCKS5 client, a connection counter on the server, and one
+destination routed to the outbound under test.
+
+| Schema | official v26.12.22 | official v26.11.9 | patterniha v26.11.20 |
+|---|---|---|---|
+| `freedom` + `firewall:[{action:block}]` | blocks, no notice | **reaches — 200, server sees it** | **reaches — 200, server sees it** |
+| `blackhole` | blocks, **deprecation notice** | blocks, clean | blocks, clean |
+| `freedom` + `finalRules:[{action:block}]` | blocks, **deprecation notice** | blocks, clean | blocks, clean |
+| `freedom` (harness control) | reaches | reaches | — |
+
+Labels: **VERIFIED-REAL-CORE**. The harness itself is proven by the last row —
+if it could not detect a pass-through, every "blocked" above would be worthless.
+
+### What shipped
+
+| Command | Result | Label |
+|---|---|---|
+| `RIG_XRAY=/tmp/xbuild/xray122 sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `RIG_XRAY=/tmp/xbuild/xray119 sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `RIG_XRAY=/tmp/xbuild/patterniha sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `sh test/test-block-enforcement.sh` (no core) | `skip - no xray binary`, exit 0 | NOT RUN |
+| `RIG_XRAY=… sh test/run.sh` (full suite) | **40 suites, 2410 passed, 0 failed, 12 skip, exit 0** — `.arena-artifacts/run-p2.log` | VERIFIED-LOCAL |
+| `test-profile-routes.sh` / `weighted` / `dns` | 14/0, 13/0, 10/0 | VERIFIED-REAL-CORE |
+| `test-aether.sh` (with ucode) | 71/0 | VERIFIED-LOCAL |
+| `test-config.sh` | 274/0 | VERIFIED-LOCAL |
+| `test-encrypted-dns.sh` | 33/0 | VERIFIED-LOCAL |
+| `test-transport.sh` (patterniha) | 17/0 | VERIFIED-REAL-CORE |
+| `test-profile-admission.sh` / `test-log-redaction.sh` | 39/0, 29/0 | VERIFIED-LOCAL |
+| `shellcheck --severity=error`, `sh -n`, `node --check`, `py_compile` | clean | VERIFIED-LOCAL |
+| `test/test-warning-policy.py`, `build/check-shell-warnings.py <base>` | passed, 0 new warnings | VERIFIED-LOCAL |
+| `ruff check test/ build/` | 45 findings — **identical to the base commit `ac10fbd`** (line-number drift only) | VERIFIED-LOCAL |
+| `sh build/build-apk.sh` | not run — OpenWrt SDK host unreachable | BLOCKED |
+| Physical Google WiFi AC-1304 | not run | HARDWARE-PENDING |
+
+### Scenario coverage inside the 77 checks
+
+positive control · negative control · server-side zero egress · harness
+pass-through control · dispatcher selection · destination with no rule ·
+dangling outbound tag (runtime fail-closed, because Xray accepts it at parse
+time) · balancer with no member, with and without `fallbackTag` · failed
+primary falling back to block · DNS query on the gated path · UDP permitted and
+blocked · IPv6 permitted and blocked · core restart · schema chosen by
+`zgz-mkconfig` · every generated balancer names a fallback.
+
+### Not covered by this work
+
+- Real Tor, Psiphon or Aether traffic (AETH-001 remains BLOCKED).
+- Router, nftables, dnsmasq-on-device, AC-1304 hardware.
+- `sh build/build-apk.sh` (SDK host unreachable); IPK built earlier in the session.
+
+Release decision remains **`NOT_PRODUCTION_READY`**.

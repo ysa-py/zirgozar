@@ -604,6 +604,41 @@ xray_config_for() {
 	xray_flatten_config "$config" "$mode"
 }
 
+# The blocking outbound, in the schema the core in front of us actually
+# enforces. Measured with real traffic - a local server, a SOCKS client, and
+# a connection counter on the server itself - against three cores:
+#
+#   schema                        26.12.22   26.11.9   patterniha 26.11.20
+#   freedom + firewall            blocks     passes    passes
+#   blackhole                     blocks*    blocks    blocks
+#   freedom + finalRules          blocks*    blocks    blocks
+#
+# (* = Xray prints a deprecation Warning, which the profile suites treat as a
+# failure.) Every earlier core parses `firewall` and ignores it, so a config
+# that carried only that key would have been accepted, started, and then let
+# the very traffic it is supposed to drop straight through - the fail-closed
+# rule is what decides this, not whether `xray run -test` says "Configuration
+# OK.". `blackhole` is the safe default when nothing can be probed: it blocks
+# on every generation ever released, so an unknown core can degrade to a
+# notice, never to unrestricted traffic.
+#
+# The probe reads the binary's own struct tags rather than its version
+# string: a core that declares `json:"firewall"` is one that enforces it.
+xray_block_outbound() {
+	local src core=''
+	for src in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null || true)"; do
+		[ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] || continue
+		core="$src"
+		break
+	done
+	if [ -n "$core" ] && grep -aq 'json:"firewall"' "$core" 2>/dev/null; then
+		printf '%s\n' '{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }'
+	else
+		printf '%s\n' '{ "tag": "block", "protocol": "blackhole" }'
+	fi
+	return 0
+}
+
 find_xray() {
 	_cfg="$1"
 	[ -z "$_cfg" ] || xray_flatten_config "$_cfg" || return 1
@@ -687,9 +722,23 @@ find_xray() {
 		: > "$_xerr"
 		chmod 600 "$_xlog" "$_xerr"
 	fi
+	# A configuration that carries a `firewall` rule list can only be run by a
+	# core that declares that key. Every earlier Xray - official v26.11.9 and
+	# Xray-patterniha 26.11.20 - parses it, ignores it, and then dials the very
+	# destination the block outbound exists to drop, so accepting one here
+	# would be a silent fail-open rather than a refusal. A file that is not
+	# identifiable as Xray at all (a test stand-in) is left to the -test check
+	# below, which is the only judgement it can be given.
+	_need_fw=0
+	if [ -n "$_cfg" ] && grep -q '"firewall"[[:space:]]*:[[:space:]]*\[' "$_cfg" 2>/dev/null; then _need_fw=1; fi
 	for _x in $_xpool; do
 		[ -n "$_x" ] || continue
 		[ -x "$_x" ] || continue
+		if [ "$_need_fw" = 1 ] &&
+		   grep -aq 'json:"finalRules"' "$_x" 2>/dev/null &&
+		   ! grep -aq 'json:"firewall"' "$_x" 2>/dev/null; then
+			continue
+		fi
 		if [ -n "$_cfg" ]; then
 			if [ -n "$_geo" ]; then
 				_xok=0; XRAY_LOCATION_ASSET="$_geo" "$_x" run -test -config "$_cfg" >"$_xerr" 2>&1 || _xok=$?
