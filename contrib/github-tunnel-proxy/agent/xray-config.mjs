@@ -20,7 +20,9 @@ export const STATUS_HOST = 'status.gt.internal';
 // SOCKS port — so the exit country is the client's choice of USER, with no new session and no
 // second tunnel on the client. A slot with nothing behind its port yet simply refuses.
 export function buildXrayConfig({ uuid, wsPath, wsPort = WS_PORT, statusPort = STATUS_PORT, exits = [] }) {
-    const exitOutbounds = exits.map((x) => ({ tag: `exit-${x.id}`, protocol: 'socks', settings: { servers: [{ address: '127.0.0.1', port: x.port }] } }));
+    // Flat endpoint: Xray 26.12.22 removed the nested `settings.servers` form and
+    // refuses to start on it. Both Xray generations take `address`/`port` here.
+    const exitOutbounds = exits.map((x) => ({ tag: `exit-${x.id}`, protocol: 'socks', settings: { address: '127.0.0.1', port: x.port } }));
     const exitRules = exits.map((x) => ({ type: 'field', user: [`${x.id}@gt`], outboundTag: `exit-${x.id}` }));
     return {
         log: { loglevel: 'warning', access: 'none' },

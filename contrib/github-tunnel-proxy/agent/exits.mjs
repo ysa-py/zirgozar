@@ -73,7 +73,8 @@ export function buildExitXrayConfig({ port, provider, dev = '', psiphonPort = 0 
         // Bound to the tun DEVICE: `ip rule oif <dev>` is what sends it into the tun.
         outbounds.push({ tag: 'out', protocol: 'freedom', settings: { domainStrategy: 'UseIPv4' }, streamSettings: { sockopt: { interface: dev } } });
     } else if (provider === 'psiphon') {
-        outbounds.push({ tag: 'out', protocol: 'socks', settings: { servers: [{ address: '127.0.0.1', port: psiphonPort }] } });
+        // Flat endpoint: Xray 26.12.22 removed the nested `settings.servers` form.
+        outbounds.push({ tag: 'out', protocol: 'socks', settings: { address: '127.0.0.1', port: psiphonPort } });
         // Psiphon SOCKS does not carry UDP. Block every UDP packet (including UDP DNS) instead
         // of silently sending it through the runner's unrelated default route. TCP remains proxied.
         outbounds.push({ tag: 'udp-block', protocol: 'blackhole' });

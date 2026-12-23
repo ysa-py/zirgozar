@@ -1239,7 +1239,12 @@ if [ -n "$profile_routes" ] && [ -z "$balancing_entries" ]; then
 	[ "$(cfg route_mode auto)" != weighted ] || _pr_rep="$("$ZGZ_LIB/zgz-profile" replicas)" || exit 1
 	while IFS="$(printf '\t')" read -r _pr_tag _pr_w _pr_port _pr_wt _pr_kind _pr_car; do
 		[ -n "$_pr_tag" ] || continue
-		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":$_pr_port}]},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
+		# Flat endpoint, not settings.servers: Xray 26.12.22 removed the
+		# nested form for every proxy outbound (SOCKS, HTTP, Shadowsocks,
+		# Trojan servers, VLESS/VMess vnext) and refuses to start on it.
+		# The flat shape is the one zgz-parse has always emitted for a node
+		# and the one both Xray generations accept.
+		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"address\":\"127.0.0.1\",\"port\":$_pr_port},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
 		# Weighted mode: the same route again under tags <tag>_W2, _W3 ...; the
 		# balancer's selector (a prefix match on <tag>) picks them all up, and a
 		# uniform random pick makes the share proportional to the copies.
@@ -1650,6 +1655,13 @@ esac
 log_step "DNS[$dns_port]: Direct DNS: $dd_proto://$dd_addr:$dd_port, Remote DNS: $(printf '%s' "$remote_server" | sed -n 's/.*"address":"\([^"]*\)".*/\1/p')$([ "$fakedns" = "1" ] && echo ' + FakeDNS')"
 
 # ----------------------------------------------------------------- output
+# The `block` outbound below stays `blackhole` on purpose. Xray 26.12.22
+# deprecates it in favour of freedom with a blocking `firewall` rule, and the
+# config still validates (`Configuration OK.`) with only that notice - but a
+# `firewall` array anywhere in a config raises the patterniha floor in
+# find_xray (zgz-common.sh), which would force every generated config onto the
+# fork, and zgz-sbconfig would refuse the conversion to sing-box. Swapping the
+# encoding would trade a deprecation notice for a core-selection regression.
 
 cat <<EOF
 {

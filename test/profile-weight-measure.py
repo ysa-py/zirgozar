@@ -11,9 +11,17 @@ xray, gen, work, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 zgz_profile = os.environ['ZGZ_PROFILE']
 cfg = json.load(open(gen))
 routes = {}
+def endpoint_port(settings):
+    """The endpoint port of a SOCKS outbound, in the flat form Xray requires
+    from 26.12.22 on, or in the nested form older configs still carry."""
+    if 'port' in settings:
+        return settings['port']
+    return settings['servers'][0]['port']
+
+
 for o in cfg['outbounds']:
     if o.get('protocol') == 'socks' and o['tag'].split('_W')[0] in ('C_TOR_REVERSE_OUT', 'C_PSIPHON_REVERSE_OUT'):
-        routes[o['tag'].split('_W')[0]] = o['settings']['servers'][0]['port']
+        routes[o['tag'].split('_W')[0]] = endpoint_port(o['settings'])
 counts = {t: 0 for t in routes}
 lock = threading.Lock()
 

@@ -24,6 +24,10 @@ release/
 __pycache__/
 *.pyc
 
+# local toolchains and test-run scratch, never shipped
+.venv/
+.arena-artifacts/
+
 # Optional Rust helper build products
 /tools/zgz-brain/target/
 
