@@ -622,8 +622,42 @@ xray_config_for() {
 # on every generation ever released, so an unknown core can degrade to a
 # notice, never to unrestricted traffic.
 #
-# The probe reads the binary's own struct tags rather than its version
-# string: a core that declares `json:"firewall"` is one that enforces it.
+# Evidence for what a core does with a block rule, in the order it is trusted.
+# Two different questions, and the difference between them is the whole point:
+#
+#   xray_parses_block     can this binary parse a `firewall` rule at all?
+#                         The struct tag answers that: without the field the
+#                         rule is dropped on the floor and the traffic goes
+#                         through. This is what choosing a core needs.
+#   xray_block_capability will this binary drop the packet? Parsing is not
+#                         enforcing. Only a version from the table above -
+#                         measured against a server-side counter, never
+#                         against `xray run -test` - answers yes, and
+#                         anything else answers unknown.
+#
+# An unknown capability is not a maybe: it selects `blackhole`, which blocks
+# on every generation ever released. A binary that carries the tag and does
+# not enforce it, a fork that enforces under another name, a core whose
+# version cannot be read - all of them end in the same safe place.
+XRAY_BLOCK_VERIFIED='26.12.22'
+
+xray_parses_block() { # core binary -> 0 when the schema is there
+	[ -n "$1" ] && [ -r "$1" ] || return 1
+	grep -aq 'json:"firewall"' "$1" 2>/dev/null
+}
+
+xray_block_capability() { # core binary -> enforces|unknown
+	xray_parses_block "$1" || { printf '%s\n' unknown; return 0; }
+	_bcv="$(core_version_cached "$1" 2>/dev/null)" || _bcv=""
+	_bcv="$(printf '%s\n' "$_bcv" | head -1)"
+	_bcv="${_bcv#v}"
+	[ -n "$_bcv" ] || { printf '%s\n' unknown; return 0; }
+	case " $XRAY_BLOCK_VERIFIED " in
+		*" $_bcv "*) printf '%s\n' enforces; return 0 ;;
+	esac
+	printf '%s\n' unknown
+}
+
 xray_block_outbound() {
 	local src core=''
 	for src in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null || true)"; do
@@ -631,7 +665,7 @@ xray_block_outbound() {
 		core="$src"
 		break
 	done
-	if [ -n "$core" ] && grep -aq 'json:"firewall"' "$core" 2>/dev/null; then
+	if [ "$(xray_block_capability "$core")" = enforces ]; then
 		printf '%s\n' '{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }'
 	else
 		printf '%s\n' '{ "tag": "block", "protocol": "blackhole" }'
@@ -736,7 +770,13 @@ find_xray() {
 		[ -x "$_x" ] || continue
 		if [ "$_need_fw" = 1 ] &&
 		   grep -aq 'json:"finalRules"' "$_x" 2>/dev/null &&
-		   ! grep -aq 'json:"firewall"' "$_x" 2>/dev/null; then
+		   ! xray_parses_block "$_x"; then
+			# The config carries a firewall rule and this candidate cannot
+			# even parse one: taking it would start, print Configuration OK,
+			# and let the traffic through. Whether it would enforce a rule
+			# it can parse is xray_block_capability's question, not this
+			# one's - choosing a core and trusting a block are different
+			# decisions.
 			continue
 		fi
 		if [ -n "$_cfg" ]; then

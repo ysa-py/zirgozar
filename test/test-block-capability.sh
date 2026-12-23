@@ -1,0 +1,114 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
+# Part of Zirgozar - https://github.com/dreamboxone/zirgozar
+#
+# BLK-002: a block outbound is chosen on evidence that a packet is dropped,
+# and on nothing less.
+#
+# The choice used to be one `grep` over the binary for `json:"firewall"`. That
+# string says which schema the binary parses - without the field a firewall
+# rule is dropped on the floor and the traffic goes through - but it does not
+# say the rule acts on a packet. A core can carry the tag and not enforce it,
+# a fork can enforce under another name, and `xray run -test` prints
+# "Configuration OK." for a rule that lets everything straight past, so it is
+# never consulted here at all.
+#
+# What is left is layered, and the last layer decides: the schema has to be
+# there, and the version has to be one that has been measured against a
+# server-side connection counter (test/test-block-enforcement.sh, and the
+# matrix in zgz-common.sh). Anything missing answers `unknown`, and `unknown`
+# selects `blackhole`, which blocks on every generation ever released. The
+# failure mode of this function is a deprecation notice, never an open pipe.
+#
+# The cores here are shell scripts carrying the struct tag as a comment and
+# answering `version` the way Xray does. They prove the decision; they are
+# not evidence about any real binary - that is test-block-enforcement.sh,
+# which needs one.
+
+unset RIG_XRAY
+. "$(dirname "$0")/rig.sh"
+rig_setup
+. "$ZGZ_LIB/zgz-common.sh"
+
+CALLS="$RIG/core-calls.log"
+export ZGZ_CALLS="$CALLS"
+
+mkcore() { # name, version text (empty = will not answer), tag yes/no, mode
+	{
+		printf '#!/bin/sh\n'
+		printf 'printf "%%s\\n" "$*" >> "%s"\n' "$CALLS"
+		printf 'case "$1" in\n'
+		printf '\tversion) printf "Xray %%s (Xray, Penetrates Everything.) Custom (go1.22.0)\\n" "%s" ;;\n' "$2"
+		printf '\trun) exit 0 ;;\n'
+		printf 'esac\n'
+		printf 'exit 0\n'
+		[ "$3" = tag ] && printf '# json:"firewall"\n'
+	} > "$RIG/core/$1"
+	chmod "$4" "$RIG/core/$1"
+}
+
+mkdir -p "$RIG/core"
+: > "$CALLS"
+mkcore xray-verified 26.12.22 tag 755
+mkcore xray-unmeasured 26.9.9 tag 755
+mkcore xray-notag 26.12.22 notag 755
+mkcore xray-noexec 26.12.22 tag 644
+# Same bytes as the verified one, but it will not say what version it is.
+{
+	printf '#!/bin/sh\n'
+	printf 'printf "%%s\\n" "$*" >> "%s"\n' "$CALLS"
+	printf 'case "$1" in\n'
+	printf '\tversion) exit 1 ;;\n'
+	printf '\trun) exit 0 ;;\n'
+	printf 'esac\n'
+	printf 'exit 0\n'
+	printf '# json:"firewall"\n'
+} > "$RIG/core/xray-silent"
+chmod 755 "$RIG/core/xray-silent"
+
+cap() { xray_block_capability "$1"; }
+parses() {
+	xray_parses_block "$1" >/dev/null 2>&1
+	printf '%s\n' "$?"
+}
+out() {
+	ZGZ_XRAY_BIN="$1"
+	xray_block_outbound
+}
+
+echo "== the schema alone is not evidence that a packet is dropped"
+check "$(cap "$RIG/core/xray-unmeasured")" unknown 'a core whose version has never been measured is unknown'
+check "$(cap "$RIG/core/xray-notag")" unknown 'a core that cannot parse the rule is unknown'
+check "$(cap "$RIG/core/xray-noexec")" unknown 'a core whose version cannot be read is unknown'
+check "$(cap "$RIG/core/xray-silent")" unknown 'a core that will not say what it is, is unknown'
+check "$(cap '')" unknown 'and so is no core at all'
+
+echo "== only a measured version is evidence"
+check "$(cap "$RIG/core/xray-verified")" enforces 'the schema and a measured version together are evidence'
+check "$(parses "$RIG/core/xray-notag")" 1 'the parse check itself says no for the core without the tag'
+check "$(parses "$RIG/core/xray-verified")" 0 'and yes for the one that has it'
+
+echo "== an unknown core gets the outbound that blocks everywhere"
+check "$(out "$RIG/core/xray-verified")" \
+	'{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }' \
+	'the measured core is given the rule that was measured to block'
+check "$(out "$RIG/core/xray-unmeasured")" '{ "tag": "block", "protocol": "blackhole" }' \
+	'an unmeasured core is given blackhole, never freedom'
+check "$(out "$RIG/core/xray-notag")" '{ "tag": "block", "protocol": "blackhole" }' \
+	'a core that cannot parse the rule is given blackhole'
+check "$(out "$RIG/core/xray-noexec")" '{ "tag": "block", "protocol": "blackhole" }' \
+	'a core whose version cannot be read is given blackhole'
+out "$RIG/core/absent" >/dev/null
+check "$?" 0 'asking with no core at all is not an error'
+check "$(printf '%s' "$ZGZ_XRAY_BIN" >/dev/null; xray_block_outbound)" '{ "tag": "block", "protocol": "blackhole" }' \
+	'and the outbound still blocks'
+
+echo "== the core is never run to ask whether the rule works"
+: > "$CALLS"
+out "$RIG/core/xray-verified" >/dev/null
+out "$RIG/core/xray-unmeasured" >/dev/null
+check "$(grep -c '^run' "$CALLS" 2>/dev/null)" 0 'the emitter never runs the core'
+check "$(grep -c -- '-test' "$CALLS" 2>/dev/null)" 0 'and never with -test, which says Configuration OK. for a rule that does not block'
+
+rig_report
