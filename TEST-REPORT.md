@@ -372,3 +372,52 @@ Commit `65ae338f821754dd7f24826b2c0873ac71dee8c9` replaces that grep with ucode 
 The x86_64 QEMU result is not hardware evidence and does not prove a functioning VPN data plane. Release decision remains **`NOT_PRODUCTION_READY`**.
 
 PR #21, #22 and #23 remain open/unmerged. No PR was merged or closed; no branch was deleted; no force-push or direct `master` change was performed.
+
+## Log redaction and route admission — 2026-12-23
+
+### What was run
+
+| Command | Result | Label |
+|---|---|---|
+| `sh test/run.sh` (ucode available, `RIG_UCODE_MODULE_DIR` unset) | **2266 assertions passed, 0 failed, 17 skip lines, 61 summary blocks, exit 0** — `.arena-artifacts/run-after.log` | VERIFIED-LOCAL |
+| same command, before these changes | 2194 passed, 0 failed, 17 skips, 59 summaries — `.arena-artifacts/run-ucode.log` | VERIFIED-LOCAL (baseline) |
+| `sh test/run.sh` without ucode, earlier in the same session | 2045 passed, 0 failed, 19 skips, 55 summaries — `.arena-artifacts/run-before.log` | VERIFIED-LOCAL (baseline) |
+| `sh test/test-log-redaction.sh` | **29 passed, 0 failed** | VERIFIED-LOCAL |
+| `sh test/test-profile-admission.sh` | **39 passed, 0 failed** | VERIFIED-LOCAL |
+| `sh test/test-profiles.sh` | **105 passed, 0 failed** (was 103; +2 for Profile B) | VERIFIED-LOCAL |
+| `shellcheck --severity=error` on every touched script | clean | VERIFIED-LOCAL |
+| `python3 build/check-shell-warnings.py <base> …` (POSIX) | 0 new, 1 retained | VERIFIED-LOCAL |
+| same, `--busybox-shellcheck` | 0 new, 4 retained | VERIFIED-LOCAL |
+| `python3 test/test-warning-policy.py` | passed | VERIFIED-LOCAL |
+| `sudo sh build/build-ipk.sh` | both IPKs built; payload unpacked and both fixes verified present inside | VERIFIED-LOCAL |
+| `sh build/build-apk.sh` | not run — OpenWrt SDK host unreachable | BLOCKED |
+
+The 17 skips are all environment-gated and unchanged from the baseline:
+`RIG_XRAY` (7), nft/kernel (4), `RIG_APK`/`RIG_PACKAGE_DIST` (1), uci+jshn (1),
+openvpn (1), dnsmasq (1), `RIG_UCODE_MODULE_DIR` digest module (1),
+TLS live DNS (1).
+
+### The two new suites are regressions, not decorations
+
+| Suite | Against the fixed sources | Against the pre-fix sources |
+|---|---|---|
+| `test/test-log-redaction.sh` | 29 passed, 0 failed | **3 passed, 26 failed** — including `the subscription token reached the log: … reading http://127.0.0.1:31987/sub/s3cr3t-token-value-9f8e?sig=anothersecret` |
+| `test/test-profile-admission.sh` | 39 passed, 0 failed | **22 passed, 12 failed** — gate `open` where it must be `closed`, `eligible` 1 where it must be 0, no `re-entered balancing` event, no refusal event, `route-enter` exiting 0 on a refusal |
+
+The pre-fix runs were done by restoring `git show HEAD:<file>` over the working
+copy and re-running, then restoring the fixed file. No test was weakened to
+make either run pass.
+
+### Evidence boundaries
+
+- The admission suite drives a **stand-in** core (a shell script honouring
+  `api lso|ado|rmo`), stand-in SOCKS workers and real `curl` probes. It is not
+  Xray, not Tor, not Psiphon and not Aether.
+- The redaction suite's live fetch runs against a **local** HTTP server holding
+  a synthetic token. No external subscription was read.
+- No real Aether binary, no real network, no router and no AC-1304 hardware
+  were involved in any of the above.
+- AETH-001 (Profile B, *Psiphon reverse + Tor chain produces no usable sites*)
+  is **not** closed by this work: see `docs/psiphon-tor-topology.md`.
+
+Release decision remains **`NOT_PRODUCTION_READY`**.
