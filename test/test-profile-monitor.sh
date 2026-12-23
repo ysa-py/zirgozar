@@ -187,6 +187,32 @@ check "$(cat "$RIG/tick.err")" "" 'no error on stderr'
 check "$(st C_TOR_REVERSE_OUT quarantined_until)" "" 'an idle route is not quarantined'
 check "$(alive "$WP_c_tor")$(alive "$WP_c_psiphon")" alivealive 'an idle route is not restarted either'
 
+echo "== the budget returns only after sustained health, not after one good probe"
+# A route that flaps - one healthy tick, then hung again - would restart
+# forever if a single good probe handed the budget back. The budget is seeded
+# the way a run that has already spent three restarts leaves it, the route is
+# proven healthy above, and only the injected monotonic clock moves: this
+# isolates the re-arm rule from the breaker, which its own section covers.
+rig_set route_restart_max 5
+rig_set route_restart_cooldown 60
+BCLOCK="$(cut -d. -f1 /proc/uptime)"
+printf 'restarts=3\nlast_restart=0\nhealthy_since=0\n' >> "$WR/routes/C_TOR_REVERSE_OUT.state"
+ZGZ_MONO_NOW=$((BCLOCK + 500)); export ZGZ_MONO_NOW
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 3 'one healthy tick does not refill the budget'
+check "$(st C_TOR_REVERSE_OUT healthy_since)" "$((BCLOCK + 500))" 'it starts a streak instead'
+ZGZ_MONO_NOW=$((BCLOCK + 530)); export ZGZ_MONO_NOW
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 3 'half the window of health is not enough'
+ZGZ_MONO_NOW=$((BCLOCK + 561)); export ZGZ_MONO_NOW
+tick
+check "$(st C_TOR_REVERSE_OUT restarts)" 0 'a sustained period of health does refill it'
+check "$("$P" events | grep -c 'restart budget re-armed after 60s of continuous health')" 1 'and the re-arm says why'
+printf 'restarts=0\nlast_restart=0\nhealthy_since=0\n' >> "$WR/routes/C_TOR_REVERSE_OUT.state"
+unset ZGZ_MONO_NOW
+rig_set route_restart_max 5
+rig_set route_restart_cooldown 1800
+
 echo "== the exit address is measured, and a change is reported"
 check "$(RS C_TOR_REVERSE_OUT "['egress_ip']")" 203.0.113.7 'the address the world sees is measured through the route'
 printf '198.51.100.9\n' > "$RIG/egress.txt"
@@ -220,6 +246,13 @@ echo "== a spent restart budget is re-armed on a clock, never in a burst"
 rig_set route_restart_max 1
 rig_set route_restart_cooldown 6
 rig_set route_quarantine_secs 10
+# The breaker reads a monotonic clock through mono_now(), and that clock is
+# injected: the window is moved rather than slept through, so this is a test
+# of the arithmetic instead of of how long a second takes. The base is the
+# machine's real uptime, so a timestamp written by an earlier section still
+# belongs to this boot and only the window itself is under test.
+CLOCK="$(cut -d. -f1 /proc/uptime)"
+export ZGZ_MONO_NOW="$CLOCK"
 mode "$TOR" fail
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a hung worker is restarted once'
@@ -228,15 +261,18 @@ check "$(alive "$WP_c_tor")" gone 'the restart really ended the process'
 start_worker c-tor "$TOR"
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a spent budget stops the restarts'
-sleep 7
+ZGZ_MONO_NOW=$((CLOCK + 7)); export ZGZ_MONO_NOW
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 0 'the budget is re-armed once the cooldown has passed'
 check "$("$P" events | grep -c 'restart budget re-armed after 6s')" 1 'and the re-arming is in the event log'
 check "$(alive "$WP_c_tor")" alive 're-arming alone kills nothing: the backoff still applies'
-sleep 11
+ZGZ_MONO_NOW=$((CLOCK + 18)); export ZGZ_MONO_NOW
 tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
 mode "$TOR" ok
+# Quarantine is wall-clock and only the monotonic clock moved here, so the
+# fixture is put back the way the old sleeps used to let it expire.
+printf 'quarantined_until=0\n' >> "$WR/routes/C_TOR_REVERSE_OUT.state"
 
 echo "== a setting that is not a number"
 # A save through the page is validated, but a value can arrive from an older

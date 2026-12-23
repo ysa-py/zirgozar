@@ -556,3 +556,54 @@ reports **0 new findings** against `ac10fbd`; `test-warning-policy.py` passes.
 
 The dnsmasq-backed assertions of `test-profile-dnsgate.sh` (REFUSED within a
 second, no second upstream, resolver not restarted) — `NOT RUN` locally, CI.
+
+---
+
+## §6 — The restart circuit breaker runs on monotonic time
+
+**Labels: VERIFIED-LOCAL.**
+
+### What changed
+
+| Piece | Before | Now |
+|---|---|---|
+| Clock | `now()` — `date +%s`, the wall clock | the breaker reads `mono_now()` — `cut -d. -f1 /proc/uptime` |
+| Injection | none: every window was slept through | `ZGZ_MONO_NOW` overrides it, following the `ZGZ_LKG_NOW` pattern the repo already uses |
+| Re-arm on health | **one** healthy tick set `restarts=0`, so a route that flapped could restart forever with a budget refilled faster than it is spent | the budget returns only after `route_restart_cooldown` seconds of **continuous** health, tracked in `healthy_since`, and the streak is broken the moment the route is not healthy again |
+| Reboot | n/a (the wall clock continued across reboots) | a monotonic clock only moves backwards across a reboot; `last_restart > now` is recognised as a previous boot and the budget is cleared, so a count carried over can never trip the breaker on a machine that has not restarted anything |
+| Bounded restarts | `route_restart_max` + exponential backoff | unchanged — it was already correct |
+
+Only the **breaker** moved to monotonic time. Progress, quarantine and the
+egress interval are all compared against stamps written with `now()`, and
+mixing the two clocks would have made a 900-second egress interval fire on the
+first tick — an earlier draft of this change did exactly that and the egress
+tests caught it. `_t` stays wall-clock; `_mt` is the breaker's own clock.
+
+### Tests
+
+`test/test-profile-monitor.sh`:
+
+- `a spent restart budget is re-armed on a clock, never in a burst` — the two
+  `sleep 7` / `sleep 11` are gone. The clock is set to the machine's real
+  uptime and then moved by 7 and 18 seconds, so the window is crossed by
+  arithmetic rather than by waiting. **The assertions are byte-for-byte the
+  same ones.**
+- `the budget returns only after sustained health, not after one good probe`
+  (new) — a budget seeded with three restarts spent, on a route already
+  proven `TRAFFIC_VERIFIED`: one healthy tick does **not** refill it and
+  starts a streak instead; half the window does not refill it; moving past
+  the window does, and the event says `restart budget re-armed after 60s of
+  continuous health`.
+
+| Suite | Result |
+|---|---|
+| `test-profile-monitor.sh` | **69 passed, 0 failed** (was 64) |
+| `test-profile-settings.sh` | 59 passed, 0 failed |
+| `test-profiles.sh` | 105 passed, 0 failed |
+| `test-profile-admission.sh` | 39 passed, 0 failed |
+| `test-profile-pipes.sh` | 82 passed, 0 failed |
+| `test-block-enforcement.sh` | 77 passed, 0 failed |
+| **full `sh test/run.sh`** | **40 suites / 2415 ok / 0 FAIL / 12 skip / exit 0** (`.arena-artifacts/run-p5.log`) |
+
+`sh -n`, `shellcheck --severity=error`, `test-warning-policy.py` and
+`check-shell-warnings.py` (0 new findings) all pass.

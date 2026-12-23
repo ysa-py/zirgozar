@@ -42,6 +42,22 @@ TAB="$(printf '\t')"
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
 now() { date +%s; }
+
+# Monotonic seconds since boot. The restart breaker measures how often
+# something happens, not what the calendar says: an NTP step, a daylight-
+# saving jump or a router with no RTC must not stretch or shorten a cooldown,
+# and a clock that can jump backwards must never be able to re-arm it early.
+# ZGZ_MONO_NOW is the injection point - a test moves this clock instead of
+# sleeping through the very window it is testing.
+mono_now() {
+	if [ -n "${ZGZ_MONO_NOW:-}" ]; then
+		printf '%s\n' "$ZGZ_MONO_NOW"
+		return 0
+	fi
+	_mn="$(cut -d. -f1 /proc/uptime 2>/dev/null)" || _mn=""
+	case "$_mn" in ''|*[!0-9]*) _mn=0 ;; esac
+	printf '%s\n' "$_mn"
+}
 lines() { _l="$(grep -c . "$1" 2>/dev/null)" || true; echo "${_l:-0}"; }
 
 # ------------------------------------------------------------------ plan
@@ -817,6 +833,10 @@ tick_route() { # tag worker port kind carrier
 	_tag="$1"; _w="$2"; _port="$3"; _kind="$4"; _car="$5"
 	_dir="$WROOT/$_w"
 	_t="$(now)"
+	# The breaker keeps its own clock: progress, quarantine and the egress
+	# interval are all measured against wall-clock stamps written with now(),
+	# and only "how often did this happen" is monotonic.
+	_mt="$(mono_now)"
 	_failmax="$(cfg_num route_fail_threshold 3)"; _okmax="$(cfg_num route_recover_threshold 2)"
 	_qsecs="$(cfg_num route_quarantine_secs 300)"; _maxms="$(cfg_num route_max_latency_ms 0)"
 	_minsamp="$(cfg_num route_min_samples 5)"; _stall="$(cfg_num route_stall_secs 120)"
@@ -947,8 +967,16 @@ tick_route() { # tag worker port kind carrier
 	# threshold) is stopped, with exponential backoff and a budget, and procd
 	# - itself bounded - starts it again. A dead worker is procd's to restart;
 	# an idle or pending one is nobody's.
+	_rs="$(num_or "$(sget "$_tag" restarts)" 0)"; _last="$(num_or "$(sget "$_tag" last_restart)" 0)"
+	# A monotonic clock only moves backwards across a reboot, and this budget
+	# is a statement about one boot: a count and a timestamp carried over from
+	# the previous one would trip the breaker on a machine that has not
+	# restarted anything yet.
+	if [ "$_last" -gt "$_mt" ]; then
+		_rs=0; _last=0
+		sset "$_tag" restarts 0; sset "$_tag" last_restart 0
+	fi
 	if [ "$_raw" = FAILED ] && [ "$_proc" = 1 ]; then
-		_rs="$(num_or "$(sget "$_tag" restarts)" 0)"; _last="$(num_or "$(sget "$_tag" last_restart)" 0)"
 		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
 		_back=$((10 * (1 << _e)))
 		if [ "$_rs" -ge "$_rmax" ]; then
@@ -956,7 +984,7 @@ tick_route() { # tag worker port kind carrier
 			# The budget is re-armed on a clock - never in a burst - so a
 			# router left alone still recovers while the restart rate stays
 			# bounded by the same exponential backoff.
-			if [ $((_t - _last)) -ge "$_rcool" ]; then
+			if [ $((_mt - _last)) -ge "$_rcool" ]; then
 				_rs=0; sset "$_tag" restarts 0
 				ev "$_tag" "restart budget re-armed after ${_rcool}s without a restart"
 			else
@@ -964,11 +992,27 @@ tick_route() { # tag worker port kind carrier
 			fi
 		fi
 		if [ "$_rs" -ge "$_rmax" ]; then :
-		elif [ $((_t - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
-			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_t"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
+		elif [ $((_mt - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
+			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_mt"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
 		fi
 	fi
-	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ]; then sset "$_tag" restarts 0; fi
+	# The budget is given back only after the route has stayed healthy for a
+	# sustained period, never after a single good probe: a route that flaps -
+	# one healthy tick, then hung again - would otherwise restart forever with
+	# a budget refilled faster than it is spent.
+	_hs="$(num_or "$(sget "$_tag" healthy_since)" 0)"
+	[ "$_hs" -le "$_mt" ] || _hs=0
+	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_rs" -gt 0 ]; then
+		if [ "$_hs" -eq 0 ]; then
+			sset "$_tag" healthy_since "$_mt"
+		elif [ $((_mt - _hs)) -ge "$_rcool" ]; then
+			sset "$_tag" restarts 0
+			sset "$_tag" healthy_since 0
+			ev "$_tag" "restart budget re-armed after ${_rcool}s of continuous health"
+		fi
+	elif [ "$_hs" -ne 0 ]; then
+		sset "$_tag" healthy_since 0
+	fi
 
 	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_adm" = 1 ] && _el=1
 	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
