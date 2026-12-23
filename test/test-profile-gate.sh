@@ -34,7 +34,6 @@ rig_setup
 P="$ZGZ_LIB/zgz-profile"
 
 GATE="$ZGZ_RUN/resolver.servers"
-GATESTATE="$ZGZ_RUN/workers/dns-gate"
 BLOCK="$GATE.new"
 EVENTS="$ZGZ_RUN/workers/events.log"
 
