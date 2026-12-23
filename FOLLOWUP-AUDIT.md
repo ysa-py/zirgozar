@@ -261,8 +261,17 @@ with a workaround, **P2** = robustness, **P3** = hygiene.
   checksum mismatch, sing-box conversion preserving block-all.
 * **Real validation** — already established for v26.11.9 / v26.12.22 /
   patterniha 26.11.20 by the existing suite's server-side egress counter.
-* **Status** — CONFIRMED, open (existing evidence preserved, mechanism to be
-  hardened).
+* **Status** — FIXED in `1cd4298`. `xray_parses_block` answers only "can
+  this binary parse a firewall rule"; `xray_block_capability` adds a version
+  measured against a server-side counter (`XRAY_BLOCK_VERIFIED='26.12.22'`)
+  and answers `enforces` or `unknown`. The emitter gives `freedom+firewall`
+  only on `enforces` and `blackhole` otherwise, so an unknown core blocks.
+  `find_xray` keeps the parse question only, with a comment saying why it is
+  a different question. Local suite `test/test-block-capability.sh` (16
+  checks, no core needed) covers every layer and asserts the emitter never
+  runs the core, never with `-test`; registered in `test/run.sh` and
+  `release.yml`. Full run `2356 ok / 0 FAIL / 18 skip` rc 0
+  (`.arena-artifacts/run-b2.log`).
 
 ### SEC-001 — `go-version: stable` in four workflows (P2)
 
@@ -273,7 +282,12 @@ with a workaround, **P2** = robustness, **P3** = hygiene.
   mutable reference class §15.1 forbids.
 * **Required correction** — pin each to the version the repository already
   approved, and document any deliberate exception.
-* **Status** — CONFIRMED, open.
+* **Status** — FIXED in `483d58a`. All four (`coverage.yml`, `go-checks.yml`,
+  `openwrt-qemu-smoke.yml`, `security.yml`) now pin `'1.26.12'`, the version
+  `release.yml` already builds and fuzzes with. An active-`uses:` scan of
+  every workflow reports 0 mutable or unpinned references; all workflow
+  files parse as YAML. The Go jobs themselves are CI-verified - there is no
+  Go toolchain in this workspace.
 
 ### DOC-001 — documentation inconsistencies called out by the directive (P1)
 
@@ -285,7 +299,16 @@ with a workaround, **P2** = robustness, **P3** = hygiene.
 * Any statement that treats mock GitHub tests as live provisioning, Xray
   socket tests as router tests, or cross-compilation as runtime acceptance
   must be relabelled with the evidence vocabulary in §23.
-* **Status** — CONFIRMED, open.
+* **Status** — FIXED in the DOC-001 commit. `RISK.md` R-10 now records all
+  five DEBUG commits with their SHAs, and R-02 points at the suite's current
+  52/0 rather than 39/0. `OWNER-SETUP.md` no longer presents `41964cd` as
+  HEAD: `git rev-parse HEAD` is documented as moving with every push, with
+  the audited snapshot named separately. A repo-wide scan for evidence
+  vocabulary (mock-vs-live, cross-build-vs-boot) found the documents already
+  using `MOCK_GITHUB_VERIFIED` / `BLOCKED` / `NOT_TESTED` correctly; the two
+  unscoped `CI_VERIFIED` and `OPENWRT_QEMU_VERIFIED` bullets in
+  `TEST-REPORT.md` and `docs/PRODUCTION-ACCEPTANCE.md` now name the commit
+  they were measured at.
 
 ### Suspected / to be measured
 
