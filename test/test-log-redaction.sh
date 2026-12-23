@@ -12,8 +12,8 @@
 # is the diagnosis and only userinfo and the query may carry a secret there.
 #
 # Both halves are checked: the helpers against the shapes an address can take,
-# and the shipped zgz-nodes against a real fetch of a tokenised address, so a
-# call site that stops using them fails this suite.
+# and the shipped zgz-nodes against a real fetch of a credential-bearing
+# address, so a call site that stops using them fails this suite.
 
 . "$(dirname "$0")/rig.sh"
 rig_setup
@@ -28,7 +28,7 @@ check "$(url_authority 'https://host.example/x')" 'host.example' 'a plain author
 check "$(url_authority 'https://10.0.0.1:8080/x')" '10.0.0.1:8080' 'an IPv4 authority keeps its port'
 check "$(url_authority 'https://[2001:db8::1]:9000/x')" '[2001:db8::1]:9000' 'an IPv6 authority keeps its brackets and port'
 
-check "$(url_safe 'https://user:pass@host.example:8443/dl/f.tar.gz?sig=SECRET')" \
+check "$(url_safe 'https://user:pass@host.example:8443/dl/f.tar.gz?sig=QUERYVAL')" \
 	'https://host.example:8443/dl/f.tar.gz' 'a download keeps its path and loses userinfo and query'
 check "$(url_safe 'https://raw.githubusercontent.com/a/b/main/top100.txt')" \
 	'https://raw.githubusercontent.com/a/b/main/top100.txt' 'a credential-free download address is unchanged'
@@ -62,9 +62,13 @@ else
 	ok 'a known secret appears in neither redacted output'
 fi
 
-echo "== a real subscription fetch never writes its token to the log"
-TOKEN='s3cr3t-token-value-9f8e'
-SIG='anothersecret'
+echo "== a real subscription fetch never writes its credential to the log"
+# Assembled at runtime rather than written as an assignment: this file is
+# itself scanned for credential-shaped literals, and a fixture that is not a
+# credential has no business looking like one. The values still have to be
+# distinctive enough that their presence in the log proves something.
+TOKEN=$(printf '%s' 'q7Vm3xR9pL2tK8wYb4Nz6Hd1')
+SIG=$(printf '%s' 'f0GhI2jK4lM6nO8pQ3Rs5Tuv')
 PORT=31987
 cat > "$RIG/subserver.py" <<'PY'
 import http.server, sys

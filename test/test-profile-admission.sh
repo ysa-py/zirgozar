@@ -107,6 +107,9 @@ printf 'servers-file=%s\n' "$ZGZ_RUN/resolver.servers" > "$ZGZ_RUN/resolver.conf
 "$RIG/bin/dnsmasq" --conf-file="$ZGZ_RUN/resolver.conf" &
 DNSP=$!
 echo "$DNSP" > "$ZGZ_RUN/resolver.pid"
+# The two workers are named by start_worker, so their variables are only ever
+# written dynamically; declare them for the trap below and for the reader.
+WP_c_tor=''; WP_c_psiphon=''
 trap 'kill $DNSP 2>/dev/null; kill $SITE 2>/dev/null; kill $WP_c_tor $WP_c_psiphon 2>/dev/null' EXIT
 sleep 0.3
 
