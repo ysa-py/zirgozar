@@ -516,8 +516,12 @@ jobs:
               | head -5 | sed 's/^/::error::enc-err: /'
             n="$(grep -n 'FAIL -' "$out" | head -1 | cut -d: -f1)"
             if [ -n "$n" ]; then
-              start=$((n > 25 ? n - 25 : 1))
+              start=$((n > 10 ? n - 10 : 1))
               sed -n "${start},${n}p" "$out" | sed 's/^/::error::enc-pre: /'
+            fi
+            a="$(grep -n 'AssertionError' "$out" | head -1 | cut -d: -f1)"
+            if [ -n "$a" ]; then
+              sed -n "$((a + 1)),$((a + 18))p" "$out" | sed 's/^/::error::enc-log: /'
             fi
             echo "::error::Test encrypted-dns exited with $rc"
           fi
