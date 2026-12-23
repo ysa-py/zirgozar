@@ -512,7 +512,13 @@ jobs:
           cat "$out"
           if [ "$rc" -ne 0 ]; then
             { grep -E '^  FAIL - ' "$out" || true; } | head -20 | sed 's/^ */::error::enc-fail: /'
-            tail -c 1200 "$out" | sed 's/^/::error::enc-tail: /'
+            { grep -E 'AssertionError|core exited|did not become ready|exceeded' "$out" || true; } \
+              | head -5 | sed 's/^/::error::enc-err: /'
+            n="$(grep -n 'FAIL -' "$out" | head -1 | cut -d: -f1)"
+            if [ -n "$n" ]; then
+              start=$((n > 25 ? n - 25 : 1))
+              sed -n "${start},${n}p" "$out" | sed 's/^/::error::enc-pre: /'
+            fi
             echo "::error::Test encrypted-dns exited with $rc"
           fi
           exit "$rc"
