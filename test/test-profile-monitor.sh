@@ -25,6 +25,12 @@
 #
 # These are stand-ins for Tor / Psiphon / Aether: they prove the monitor's
 # logic, not that a real tunnel connects.
+#
+# This suite deliberately runs with no core installed at all (`RIG_XRAY` is
+# unset below), so there is no balancer any route could be admitted to. A route
+# here is judged, scored and quarantined on its own evidence, and `eligible` is
+# 0 for every one of them - the previous `eligible 1` expectations encoded the
+# admission defect (ADM-002) this suite now guards against.
 
 unset RIG_XRAY
 . "$(dirname "$0")/rig.sh"
@@ -179,7 +185,7 @@ alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
 echo "== a healthy but unused route"
 tick; S
 check "$(RS C_TOR_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'a route that answers its probe is TRAFFIC_VERIFIED'
-check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 1 'and is admitted to the balancer'
+check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 0 'and, with no core installed, is not admitted to any balancer'
 check "$(RS C_TOR_REVERSE_OUT "['usage']")" HEALTHY_BUT_UNUSED 'carrying no user traffic is reported as unused, not as a fault'
 check "$(RS C_TOR_REVERSE_OUT "['score']")" 100 'a route that answers every probe scores 100'
 check "$(RS C_PSIPHON_REVERSE_OUT "['score']")" 100 'so does its sibling'
@@ -237,7 +243,7 @@ tick; S
 check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 0 'a route that fails its probe leaves the balancer'
 check "$(RS C_TOR_REVERSE_OUT "['state']")" QUARANTINED 'and is quarantined'
 check "$(RS C_TOR_REVERSE_OUT "['score'] < 60")" True 'its score drops below a working route'
-check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'the sibling keeps its place'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 0 'the sibling, having no core to be held by either, is not admitted'
 check "$(RS C_PSIPHON_REVERSE_OUT "['score']")" 100 'and its score'
 check "$(alive "$WP_c_psiphon")" alive 'the healthy sibling process was never touched'
 mode "$TOR" ok
@@ -340,7 +346,7 @@ printf 'fails=abc\noks=xyz\nquarantined_until=soon\nbytes=notanumber\nrestarts=n
 tick; S
 check "$(cat "$RIG/tick.err")" "" 'junk in a state file is not an error on every tick'
 check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'the route is still judged on its probe'
-check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'and stays in balancing'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 0 'and is not admitted - there is no core here to hold it'
 check "$(st C_PSIPHON_REVERSE_OUT fails)" 0 'the junk counter is replaced by what the probe measured'
 check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" 0 'and no quarantine is invented from it'
 : > "$RIG/tick.err"
@@ -355,7 +361,8 @@ tick; S
 check "$(cat "$RIG/tick.err")" "" 'padded or oversized counters do not abort a tick'
 check "$(st C_PSIPHON_REVERSE_OUT oks)" 9 'a padded success counter increments as decimal'
 check "$(st C_PSIPHON_REVERSE_OUT quarantined_until)" 0 'an overflowing quarantine timestamp is repaired'
-check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 1 'overflow does not quarantine a verified route'
+check "$(RS C_PSIPHON_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'overflow does not quarantine a verified route'
+check "$(RS C_PSIPHON_REVERSE_OUT "['eligible']")" 0 'and it is unadmitted only for want of a core, not for overflow'
 check "$(alive "$WP_c_psiphon")" alive 'numeric state repair does not restart the worker'
 
 echo "== the main switch is authoritative"

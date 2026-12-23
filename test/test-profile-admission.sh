@@ -236,15 +236,41 @@ evc() { # pattern -> a number, always
 }
 resolver_seen() { "$P" dns-gate status | J "d['resolver']"; }
 
+# The first verification of a route happens here, against the core this setup
+# installed and already configured to hold the routes it is told to hold. That
+# is the only tick on which `verified: probe ... admitted` can honestly fire -
+# a route whose previous state was not yet TRAFFIC_VERIFIED - and it must not
+# be produced later by a machine with no core (the ADM-002 defect did exactly
+# that, which is why this suite used to see the event in the section below).
+: > "$TAGS"
+for _t in C_TOR_REVERSE_OUT C_PSIPHON_REVERSE_OUT; do "$P" route-tags "$_t" >> "$TAGS"; done
+tick
+check "$(evc 'C_TOR_REVERSE_OUT verified: probe .* admitted (')" 1 \
+	'the first verification is admitted by a core that is really there'
+
 echo "== with no core there is nothing to ask, and nothing is refused"
+# This section used to assert `eligible 1` under the message "admission is not
+# reported as refused when no core exists". That reading is the defect: "not
+# refused" is not "admitted". With no core binary there is no balancer holding
+# the route, so a verified route stays unadmitted, the refusal the machine
+# cannot have received is still not invented, and nothing the user configured
+# is touched. The original expectation is kept below as the regression
+# reference this assertion replaces (was: eligible 1).
+_cfg_before="$(cksum "$ZGZ_ETC/best.json" "$ZGZ_ETC/bridge.json" 2>/dev/null)"
+_adm_ev_before="$(evc 're-entered balancing')"
 rm -f "$RIG/core/xray"
 tick; S; gate_follow
 check "$(RS C_TOR_REVERSE_OUT "['state']")" TRAFFIC_VERIFIED 'the worker is verified by a real probe'
-check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 1 'admission is not reported as refused when no core exists'
+check "$(RS C_TOR_REVERSE_OUT "['eligible']")" 0 'with no core nothing holds the route, so it is not admitted (was: 1)'
+check "$(RS C_TOR_REVERSE_OUT "['reason']")" 'verified by probe, but there is no core installed to hold a route' \
+	'the reason distinguishes "no core" from "the core refused"'
+check "$(evc 're-entered balancing')" "$_adm_ev_before" 'no admission event is invented for a machine with no core'
 check "$(evc 'but the core did not admit the route')" 0 'and no refusal is invented for a machine with no core'
 check "$(resolver_seen)" True 'the gate still sees a resolver to manage'
 check "$(gate_state)" closed 'but client DNS is refused: there is no core to answer it'
 check "$(gate_why)" 'no core is installed to hold an admitted route' 'and the reason names the real cause'
+check "$([ "$(cksum "$ZGZ_ETC/best.json" "$ZGZ_ETC/bridge.json" 2>/dev/null)" = "$_cfg_before" ] && printf same)" same \
+	'the user configuration is untouched by a machine with no core'
 
 echo "== the core accepts the route, and the gate opens"
 make_core; echo accept > "$CMODE"; : > "$TAGS"

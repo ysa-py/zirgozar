@@ -631,13 +631,20 @@ egress_update() { # route tag port
 # stays with the thresholds the user set - so a high-latency Tor route is not
 # quietly demoted by it. Latency and jitter only count once enough samples
 # exist, the same window the latency limit uses.
+# 0-100 from what was measured, with the baseline taken from the route's
+# health class rather than from its admission. `eligible` answers "is the core
+# holding it"; this number answers "how is the route doing". They used to be
+# the same switch, so a healthy route on a machine with no core scored 40 -
+# reporting the route as bad when only the balancer was missing. The `eligible`
+# argument is still accepted so every caller keeps working; it no longer moves
+# the number.
 route_score() { # state eligible latency jitter loss fails -> 0-100
 	awk -v st="$1" -v el="$2" -v lat="${3:-0}" -v jit="${4:-0}" -v loss="${5:-0}" -v fails="${6:-0}" \
 		-v ref="$7" -v n="${8:-0}" -v min="${9:-1}" 'BEGIN {
-		s = (el == 1) ? 100 : 40
+		s = (st == "TRAFFIC_VERIFIED") ? 100 : 40
 		if (loss > 100) loss = 100
 		s -= loss * 0.4
-		if (el == 1 && n >= min && ref > 0) {
+		if (st == "TRAFFIC_VERIFIED" && n >= min && ref > 0) {
 			if (lat > ref) { d = lat / ref - 1; if (d > 2) d = 2; s -= d * 15 }
 			if (jit > ref / 2) { d = jit / (ref / 2) - 1; if (d > 2) d = 2; s -= d * 5 }
 		}
@@ -865,27 +872,58 @@ route_leave() { # out of the balancer; the worker and its siblings stay as they 
 # sharing traffic the registry believes it does not have. Everything that is
 # not a confirmed full set returns 1, so a caller keeps the route out instead
 # of reporting an admission that did not happen.
+# Why `route_enter` would not admit a route, in the words an operator reads in
+# the registry. "No core" and "could not ask" are not refusals, and reporting
+# them as one would say the core rejected a route on a machine that has no core
+# to reject anything with.
+admit_reason() { # route_enter status
+	case "$1" in
+		2) printf '%s' "there is no core installed to hold a route" ;;
+		3) printf '%s' "the core could not be asked, or its listing could not be read" ;;
+		*) printf '%s' "the core did not admit the route" ;;
+	esac
+}
+
+# Admission is never inferred, and it is never partial. The exit status is the
+# admission result itself, so a caller cannot report an admission that did not
+# happen:
+#
+#   0  ADMITTED          the listing shows every tag this route is made of
+#   1  NOT_ADMITTED      the core was asked and does not hold the whole set
+#   2  NOT_APPLICABLE    no core binary: there is no balancer to be in
+#   3  UNKNOWN           the core could not be asked, or its listing was
+#                        not a document this build can read
+#
+# Only 0 may set a route eligible.
 route_enter() { # route tag
-	case "$(route_core_state "$1")" in
+	# `route_core_state` reports "not admitted" with a non-zero status, and
+	# this file runs under `set -e`: the assignment itself would be a failing
+	# command and end the call before the add was ever offered.
+	_re_state="$(route_core_state "$1")" || :
+	case "$_re_state" in
 		ADMITTED) return 0 ;;
 		# Nothing to ask: no core binary means no balancer exists, and
 		# turning that into a refusal would report "the core rejected this
 		# route" for a machine that has no core to reject anything.
-		NOT_APPLICABLE) return 0 ;;
+		NOT_APPLICABLE) return 2 ;;
 	esac
-	[ -x "$(xray_bin)" ] || return 0
+	[ -x "$(xray_bin)" ] || return 2
 	[ -s "$ROUTES/$1.outbound.json" ] || return 1
-	if "$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1; then
-		# The add is only believed once the listing shows the whole set.
-		[ "$(route_core_state "$1")" = ADMITTED ] || return 1
-		ev "$1" "re-entered balancing"
-		return 0
-	fi
-	# The core answered "no" to an add of something it may already hold: the
-	# listing, not the add, decides whether the route is in the balancer.
-	[ "$(route_core_state "$1")" = ADMITTED ] || return 1
-	ev "$1" "re-entered balancing"
-	return 0
+	# The add is offered, never believed: what decides is the listing that
+	# follows it, which is why a core that answers "no" to something it
+	# already holds still ends admitted, and a core that cannot be read
+	# ends unasked rather than refused.
+	"$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1 || :
+	_re_state="$(route_core_state "$1")" || :
+	case "$_re_state" in
+		ADMITTED)
+			ev "$1" "re-entered balancing"
+			return 0
+			;;
+		NOT_APPLICABLE) return 2 ;;
+		UNKNOWN|MALFORMED_RESPONSE) return 3 ;;
+	esac
+	return 1
 }
 
 median() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)]; else print 0 }'; }
@@ -986,12 +1024,14 @@ tick_route() { # tag worker port kind carrier
 			# Only a route the core actually takes back leaves quarantine: a
 			# probe that passes while the core refuses the outbound is a
 			# worker that works and a route that still carries nothing.
-			if route_enter "$_tag"; then
+			_ad_rc=0
+			route_enter "$_tag" || _ad_rc=$?
+			if [ "$_ad_rc" = 0 ]; then
 				sset "$_tag" quarantined_until 0; _qu=0; _adm=1
 				ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
 			else
 				_state=RECOVERING
-				_reason="probes passed but the core did not admit the route"
+				_reason="probes passed but $(admit_reason "$_ad_rc")"
 			fi
 		else _state=RECOVERING; _reason="needs $_okmax verified probes after the cooldown (have $_oks)"; fi
 	elif [ "$_quar" = 1 ]; then
@@ -999,24 +1039,35 @@ tick_route() { # tag worker port kind carrier
 		route_leave "$_tag" || ev "$_tag" "the core refused removal: still in balancing while quarantined"
 		ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
 	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
-		if route_enter "$_tag"; then
+		# The exit address is a property of the path the worker takes, not
+		# of the balancer: it is measured whenever the route is verified,
+		# whether or not the core is holding it at this moment. Admission
+		# used to gate this too, so a machine with no core never learned
+		# where its traffic would leave.
+		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
+			egress_update "$_tag" "$_port"
+		else
+			_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
+			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
+		fi
+		_ad_rc=0
+		route_enter "$_tag" || _ad_rc=$?
+		if [ "$_ad_rc" = 0 ]; then
 			_adm=1
 			if [ "$_prev" != TRAFFIC_VERIFIED ]; then
-				egress_update "$_tag" "$_port"
 				_ip="$(sget "$_tag" egress_ip)"
 				ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
-			else
-				# Still admitted: measure the exit address again when it is due.
-				_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
-				[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
 			fi
 		else
 			# Verified by probe, not in the balancer: the honest report is a
 			# route that works and carries nothing, and the registry must not
-			# count it as admitted - the DNS gate reads that count.
+			# count it as admitted - the DNS gate reads that count. The
+			# reason names which of the three it was; "no core" writes no
+			# refusal event, because nothing refused anything.
 			_adm=0
-			_reason="verified by probe, but the core did not admit the route"
-			ev "$_tag" "verified: probe ${_ms}ms, but the core did not admit the route ($_kind, carrier $_car)"
+			_ad_why="$(admit_reason "$_ad_rc")"
+			_reason="verified by probe, but $_ad_why"
+			[ "$_ad_rc" = 2 ] || ev "$_tag" "verified: probe ${_ms}ms, but $_ad_why ($_kind, carrier $_car)"
 		fi
 	else
 		# Not verified: not in balancing, and nothing is routed around it.

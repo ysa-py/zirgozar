@@ -143,19 +143,19 @@ check "$(enter C_TOR_REVERSE_OUT)" 0 'a document that names the whole set admits
 
 : > "$TAGS"
 printf '{"outbounds":[{"tag":"C_TOR_REVERSE_OUT"}]' > "$FAKE_LSO"
-check "$(enter C_TOR_REVERSE_OUT)" 1 'a truncated listing never admits the route'
+check "$(enter C_TOR_REVERSE_OUT)" 3 'a truncated listing is reported as unreadable, and never admits the route'
 
 : > "$TAGS"
 printf '{"outbounds": [{"tag": ' > "$FAKE_LSO"
-check "$(enter C_TOR_REVERSE_OUT)" 1 'a malformed listing never admits the route'
+check "$(enter C_TOR_REVERSE_OUT)" 3 'a malformed listing is unreadable, and never admits the route'
 
 : > "$TAGS"
 printf '' > "$FAKE_LSO"
-check "$(enter C_TOR_REVERSE_OUT)" 1 'an empty answer is not an empty admission'
+check "$(enter C_TOR_REVERSE_OUT)" 3 'an empty answer is unreadable, not an empty admission'
 
 : > "$TAGS"
 printf '{"error":"nope"}\n' > "$FAKE_LSO"
-check "$(enter C_TOR_REVERSE_OUT)" 1 'an error object never admits a route'
+check "$(enter C_TOR_REVERSE_OUT)" 3 'an error object is unreadable, and never admits a route'
 
 : > "$TAGS"
 printf '{"outbounds":[{"tag":"C_TOR_REVERSE_OUT"},{"tag":"C_TOR_REVERSE_OUT_W2"}]}\n' > "$FAKE_LSO"
