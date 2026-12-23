@@ -111,4 +111,21 @@ out "$RIG/core/xray-unmeasured" >/dev/null
 check "$(grep -c '^run' "$CALLS" 2>/dev/null)" 0 'the emitter never runs the core'
 check "$(grep -c -- '-test' "$CALLS" 2>/dev/null)" 0 'and never with -test, which says Configuration OK. for a rule that does not block'
 
+echo "== a core we cannot run is not the core we trust"
+# `xray-noexec` carries the tag and would answer26.12.22 if anything could
+# ask it, but nothing can: it is not executable. The old loop took the first
+# readable file, so this one won, the version came back empty, and the
+# capability fell to unknown - blackhole - while a runnable, measured core
+# sat on PATH. The candidate has to be runnable before it can be believed.
+cp "$RIG/core/xray-verified" "$RIG/bin/xray" || exit 1
+chmod 755 "$RIG/bin/xray"
+PATH="$RIG/bin:$PATH"
+: > "$CALLS"
+got="$(ZGZ_XRAY_BIN="$RIG/core/xray-noexec" xray_block_outbound)"
+check "$got" \
+	'{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }' \
+	'the runnable measured core is used, not the tagged file that cannot run'
+check "$(grep -c '^version' "$CALLS" 2>/dev/null)" 1 \
+	'and it is the chosen core that gets asked its version'
+
 rig_report

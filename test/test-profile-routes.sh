@@ -28,7 +28,10 @@ accepted() { "$XRAY" run -test -config "$RIG/gen.json" > "$RIG/test.out" 2>&1 &&
 
 for combo in "c dual-reverse auto" "c dual-reverse active-active" "c dual-reverse weighted" "c dual-reverse failover" "c dual-chain auto" "a dual-chain auto" "b dual-chain auto"; do
 	set -- $combo
-	if gen "$1" "$2" "$3" && accepted; then ok "Xray accepts profile $1 ($2, $3) without any warning"; else bad "Xray rejected profile $1 ($2, $3): $(tail -2 "$RIG/test.out")"; fi
+	# The block outbound is chosen from the core's own evidence, so when a
+	# config comes out carrying a deprecated `blackhole` the reason belongs
+	# next to the failure instead of three jobs away in a log nobody can read.
+	if gen "$1" "$2" "$3" && accepted; then ok "Xray accepts profile $1 ($2, $3) without any warning"; else bad "Xray rejected profile $1 ($2, $3): block-capability=$(xray_block_capability "${ZGZ_XRAY_BIN:-${RIG_XRAY:-$(command -v xray 2>/dev/null)}}" 2>/dev/null || echo unknown) $(tail -2 "$RIG/test.out")"; fi
 done
 rig_set aether_profile ''
 "$ZGZ_LIB/zgz-mkconfig" nogeo > "$RIG/gen.json" 2>/dev/null

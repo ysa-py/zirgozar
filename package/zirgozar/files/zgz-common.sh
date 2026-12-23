@@ -649,7 +649,10 @@ xray_parses_block() { # core binary -> 0 when the schema is there
 xray_block_capability() { # core binary -> enforces|unknown
 	xray_parses_block "$1" || { printf '%s\n' unknown; return 0; }
 	_bcv="$(core_version_cached "$1" 2>/dev/null)" || _bcv=""
-	_bcv="$(printf '%s\n' "$_bcv" | head -1)"
+	# The first N.N.N anywhere in what the core printed. Field 2 of the first
+	# line was the assumption; "Xray 26.12.22 (...)" happens to satisfy it
+	# and "26.12.22" does not, and both are the core saying the same thing.
+	_bcv="$(printf '%s\n' "$_bcv" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
 	_bcv="${_bcv#v}"
 	[ -n "$_bcv" ] || { printf '%s\n' unknown; return 0; }
 	case " $XRAY_BLOCK_VERIFIED " in
@@ -661,7 +664,12 @@ xray_block_capability() { # core binary -> enforces|unknown
 xray_block_outbound() {
 	local src core=''
 	for src in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null || true)"; do
-		[ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] || continue
+		# Executable as well as readable: a file we cannot run can never
+		# report a version, and a version we cannot read is the one thing
+		# the capability check needs. Taking it would mean blackhole on a
+		# core that may well enforce, and skipping to the next candidate
+		# means asking one we can run.
+		[ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] && [ -x "$src" ] || continue
 		core="$src"
 		break
 	done
