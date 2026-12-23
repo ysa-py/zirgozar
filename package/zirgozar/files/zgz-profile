@@ -1204,6 +1204,19 @@ dns_gate_apply() { # open|closed reason
 	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
 }
 
+# Applying the gate is never silent. The monitor and the tick go on when a
+# gate could not be written - the next tick tries again, and a monitor that
+# stopped here would leave a closed resolver that nobody can reopen - but the
+# failure is written where an operator will see it: the event log, and stderr,
+# which is where procd's log comes from. The three call sites below used to
+# say `|| true`, which turned "the resolver was never told" into "fine".
+dns_gate_try() { # open|closed reason; records a failure and returns 0
+	if dns_gate_apply "$1" "$2"; then return 0; fi
+	ev dns-gate "could not apply the gate as $1: $2"
+	printf 'zgz-profile: dns gate could not be applied as %s (%s)\n' "$1" "$2" >&2
+	return 0
+}
+
 # Follows the registry: open while at least one route (the pinned one, when
 # there is a pin) is admitted, closed while none is.
 #
@@ -1214,7 +1227,7 @@ dns_gate_apply() { # open|closed reason
 # "fast failure is switched off" above is the user's own instruction and is
 # not second-guessed here.
 dns_gate_follow() {
-	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
+	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_try open "fast failure is switched off"; return 0; }
 	_gpin="$(cfg route_pin '')"
 	# The registry is a record of what the last tick observed, not the core's
 	# present answer. Before the gate opens, every route it counts is asked
@@ -1235,15 +1248,15 @@ dns_gate_follow() {
 		done < "$REGISTRY"
 	fi
 	if [ "${_gn:-0}" -gt 0 ]; then
-		dns_gate_apply open "$_gn verified route(s) admitted"
+		dns_gate_try open "$_gn verified route(s) admitted"
 	elif [ "${_gunk:-0}" -gt 0 ]; then
 		# Unknown is not "not admitted", and it is not "admitted" either:
 		# the gate closes until somebody can ask the core again.
-		dns_gate_apply closed "the core could not be asked whether it holds the route"
+		dns_gate_try closed "the core could not be asked whether it holds the route"
 	elif [ "${_gmiss:-0}" -gt 0 ] || [ ! -x "$(xray_bin)" ]; then
-		dns_gate_apply closed "no core is installed to hold an admitted route"
+		dns_gate_try closed "no core is installed to hold an admitted route"
 	else
-		dns_gate_apply closed "no verified route is admitted"
+		dns_gate_try closed "no verified route is admitted"
 	fi
 }
 
@@ -1280,7 +1293,7 @@ cmd_tick() {
 	else
 		rm -f "$_numlog"
 	fi
-	dns_gate_follow || true
+	dns_gate_follow
 	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
 }
 
@@ -1294,15 +1307,15 @@ cmd_monitor() {
 	# trap once the foreground command has finished, and procd gives a stopping
 	# service seconds, not a whole interval.
 	_sp=""
-	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_apply open "the monitor stopped" || true; exit 0' TERM INT HUP
-	dns_gate_apply open "the monitor started; the first tick decides" || true
+	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_try open "the monitor stopped"; exit 0' TERM INT HUP
+	dns_gate_try open "the monitor started; the first tick decides"
 	while [ "$(cfg_bool enabled 0)" = 1 ]; do
 		cmd_tick >/dev/null 2>&1 || true
 		sleep "$_iv" & _sp=$!
 		wait "$_sp" || true
 		_sp=""
 	done
-	dns_gate_apply open "the main switch is off" || true
+	dns_gate_try open "the main switch is off"
 }
 
 cmd_status_json() {
