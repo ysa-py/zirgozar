@@ -745,6 +745,24 @@ lso_tag_list() { # stdin: the answer of `api lso`; rc 1 = unreadable
 #   0  the core was asked; the lines are what it holds
 #   1  the core could not be asked (API down, refused, malformed)
 #   2  there is no core binary, so there is no balancer at all
+# Does that outbound tag belong to this route? A route owns its own tag and
+# every weight replica of it: `<route>` or `<route>_W<n>`. The suffix has to
+# be digits - `NODE_AB` is not a replica of `NODE_A`, and `_Wtwo` is not a
+# replica of anything - because "close enough" is how a leave takes out
+# somebody else's outbound.
+route_owns_tag() { # route tag, outbound tag
+	case "$2" in
+		"$1") return 0 ;;
+		"$1"_W*) ;;
+		*) return 1 ;;
+	esac
+	_ro_sfx="${2#"$1"_W}"
+	case "$_ro_sfx" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	return 0
+}
+
 route_held_tags() { # route tag -> the tags the core holds for it
 	[ -x "$(xray_bin)" ] || return 2
 	_ht_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
@@ -757,13 +775,10 @@ route_held_tags() { # route tag -> the tags the core holds for it
 	# A replica an older configuration left behind belongs to this route too:
 	# it is still carrying its share of the traffic.
 	for _ht_c in $_ht_all; do
-		case "$_ht_c" in
-			"$1"|"$1"_W*)
-				case " $_ht_expect " in
-					*" $_ht_c "*) ;;
-					*) _ht_have="$_ht_have $_ht_c" ;;
-				esac
-				;;
+		route_owns_tag "$1" "$_ht_c" || continue
+		case " $_ht_expect " in
+			*" $_ht_c "*) ;;
+			*) _ht_have="$_ht_have $_ht_c" ;;
 		esac
 	done
 	[ -n "$_ht_have" ] || return 0
@@ -838,13 +853,10 @@ route_leave() { # out of the balancer; the worker and its siblings stay as they 
 	# A replica an older configuration left behind belongs to this route too:
 	# it is still carrying its share of the traffic.
 	for _rl_c in $_rl_all; do
-		case "$_rl_c" in
-			"$1"|"$1"_W*)
-				case " $_rl_expect " in
-					*" $_rl_c "*) ;;
-					*) _rl_held="$_rl_held $_rl_c" ;;
-				esac
-				;;
+		route_owns_tag "$1" "$_rl_c" || continue
+		case " $_rl_expect " in
+			*" $_rl_c "*) ;;
+			*) _rl_held="$_rl_held $_rl_c" ;;
 		esac
 	done
 	_rl_gone=0
@@ -855,11 +867,16 @@ route_leave() { # out of the balancer; the worker and its siblings stay as they 
 			return 1
 		fi
 	done
-	# A partial removal is not a leave: ask again, and believe only the answer.
+	# A partial removal is not a leave: ask again, and believe only the
+	# answer. The question is not "are the tags I expected gone" but "is
+	# anything this route owns still in there" - the expected set comes from
+	# the stored outbound, which is exactly the thing an upgrade, a restored
+	# backup or a hand edit can have left shorter than the core. A listing
+	# that cannot be read at this point is not a clean leave either.
 	_rl_after="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
 	_rl_after_all="$(printf '%s\n' "$_rl_after" | lso_tag_list)" || return 1
-	for _rl_t in $_rl_expect; do
-		case " $_rl_after_all " in *" $_rl_t "*) return 1 ;; esac
+	for _rl_c in $_rl_after_all; do
+		route_owns_tag "$1" "$_rl_c" && return 1
 	done
 	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
 	return 0

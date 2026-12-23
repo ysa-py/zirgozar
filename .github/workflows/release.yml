@@ -641,7 +641,7 @@ jobs:
           # route, and the DNS gate follows that instead of the verification.
           # Its stand-in core is a shell script, so unlike the suites above it
           # does not need the real Xray.
-          run_suite test/test-profile-admission.sh 39
+          run_suite test/test-profile-admission.sh 52
           # Route tags are parsed out of a document, never grepped out of one:
           # a truncated `api lso` answer must be unreadable, not an empty list.
           run_suite test/test-profile-json.sh 24

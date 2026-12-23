@@ -60,6 +60,7 @@ TAGS="$RIG/core/tags"
 CMODE="$RIG/core/mode"
 : > "$TAGS"; echo accept > "$CMODE"
 export ZGZ_FAKE_XRAY_TAGS="$TAGS" ZGZ_FAKE_XRAY_MODE="$CMODE"
+export ZGZ_FAKE_XRAY_STICKY="$RIG/fake-sticky"
 make_core() {
 	cat > "$RIG/core/xray" <<'FAKE'
 #!/bin/sh
@@ -92,6 +93,10 @@ case "$2" in
 		;;
 	rmo)
 		[ "$(mode)" = accept ] || exit 1
+		# A tag the core agrees to drop and then keeps: the only way to
+		# prove that a leave checks the listing again instead of trusting
+		# its own request.
+		grep -Fxq "$5" "$ZGZ_FAKE_XRAY_STICKY" 2>/dev/null && exit 0
 		grep -Fxv "$5" "$state" > "$state.new" 2>/dev/null || true
 		mv -f "$state.new" "$state"
 		;;
@@ -346,6 +351,34 @@ echo reject > "$CMODE"
 "$P" route-leave REPLICA_A >/dev/null 2>&1
 check "$?" 1 'a core that refuses the tags refuses the route'
 echo accept > "$CMODE"; rm -f "$WR/routes/REPLICA_A.outbound.json"
+
+echo "== a leave is verified against everything the route owns, not only what it expected"
+# The closing check used to re-read only the tags the stored outbound named.
+# That file is the thing an upgrade, a restored backup or a hand edit leaves
+# shorter than the core, so a stale weight replica the core agreed to drop and
+# then kept would pass a check that only re-read the list it started from.
+printf '{"outbounds":[{"tag":"REPLICA_A"},{"tag":"REPLICA_A_W2"}]\n' > "$WR/routes/REPLICA_A.outbound.json"
+echo accept > "$CMODE"; : > "$TAGS"; : > "$RIG/fake-sticky"
+printf '%s\n' REPLICA_A REPLICA_A_W2 REPLICA_A_W9 > "$TAGS"
+printf '%s\n' REPLICA_A_W9 > "$RIG/fake-sticky"
+"$P" route-leave REPLICA_A >/dev/null 2>&1
+check "$?" 1 'a tag the route owns that is still there fails the leave'
+check "$(grep -c '^REPLICA_A' "$TAGS")" 1 'the core kept exactly the tag it claimed to drop'
+check "$(grep -c '^REPLICA_A_W2$' "$TAGS")" 0 'and the tags it really dropped are gone'
+
+: > "$RIG/fake-sticky"
+"$P" route-leave REPLICA_A >/dev/null 2>&1
+check "$?" 0 'once the core really drops it, the same route leaves'
+check "$(grep -c '^REPLICA_A' "$TAGS")" 0 'and nothing of the route is left'
+
+echo "== a tag that is not this route's is not this route's to remove"
+printf '%s\n' REPLICA_AX REPLICA_A_Wnine > "$TAGS"
+"$P" route-leave REPLICA_A >/dev/null 2>&1
+check "$?" 0 'a similarly named outbound does not block the leave'
+check "$(grep -c '^REPLICA_A' "$TAGS")" 2 'and it is still there afterwards'
+check "$(grep -c '^REPLICA_AX$' "$TAGS")" 1 'REPLICA_AX is not REPLICA_A'
+check "$(grep -c '^REPLICA_A_Wnine$' "$TAGS")" 1 'and _Wnine is not a weight replica'
+echo accept > "$CMODE"; rm -f "$WR/routes/REPLICA_A.outbound.json" "$RIG/fake-sticky"
 
 echo "== teardown leaves nothing of this suite behind"
 kill $DNSP $SITE $WP_c_tor $WP_c_psiphon 2>/dev/null
