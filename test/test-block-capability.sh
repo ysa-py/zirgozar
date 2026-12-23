@@ -143,4 +143,30 @@ check "$got" \
 check "$(grep -c '^version' "$CALLS" 2>/dev/null)" 1 \
 	'and only the core that could hold the rule is asked what version it is'
 
+echo "== a first answer that is not an answer is not the last word"
+# The digest `core_version` hands everyone is one line and one field. When
+# the very first run of a cold binary puts something else on that line -
+# a blank, a first-run message - the digest is empty, and treating that as
+# "the core will not say" wrote `blackhole` for a core that enforces on
+# every later call. The banner is read again before that conclusion is
+# drawn.
+{
+	printf '#!/bin/sh\n'
+	printf 'n=0; [ -f "%s" ] && n=$(cat "%s")\n' "$RIG/core/runs" "$RIG/core/runs"
+	printf 'n=$((n+1)); printf "%%s\\n" "$n" > "%s"\n' "$RIG/core/runs"
+	printf 'case "$1" in\n'
+	printf '\tversion) if [ "$n" -eq 1 ]; then printf "\\n"; else printf "Xray 26.12.22 (Xray, Penetrates Everything.) Custom (go1.24.5 linux/amd64)\\n"; fi ;;\n'
+	printf 'esac\nexit 0\n'
+	printf '# json:"firewall"\n'
+} > "$RIG/core/xray-coldstart"
+chmod 755 "$RIG/core/xray-coldstart"
+rm -f "$RIG/core/runs" "$ZGZ_RUN/core.versions"
+check "$(xray_block_capability "$RIG/core/xray-coldstart")" enforces \
+	'a blank first run does not make the core unknown when the second run says'
+: > "$CALLS"
+got="$(ZGZ_XRAY_BIN="$RIG/core/xray-coldstart" xray_block_outbound)"
+check "$got" \
+	'{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }' \
+	'so the outbound is the one that was measured to block'
+
 rig_report

@@ -653,6 +653,16 @@ xray_block_capability() { # core binary -> enforces|unknown
 	# line was the assumption; "Xray 26.12.22 (...)" happens to satisfy it
 	# and "26.12.22" does not, and both are the core saying the same thing.
 	_bcv="$(printf '%s\n' "$_bcv" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+	if [ -z "$_bcv" ]; then
+		# `core_version` reduces the banner to one line and one field before
+		# anyone else sees it, so if that reduction missed - a leading blank
+		# line, a first-run message in front of the version - the digest is
+		# all there is and no amount of parsing recovers it. Read the banner
+		# ourselves instead of deciding the core will not say. This costs a
+		# second run of the binary, and only on the path where the first
+		# answer was unusable; the cache is untouched by it.
+		_bcv="$(bounded 15 "$1" version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+	fi
 	_bcv="${_bcv#v}"
 	[ -n "$_bcv" ] || { printf '%s\n' unknown; return 0; }
 	case " $XRAY_BLOCK_VERIFIED " in
