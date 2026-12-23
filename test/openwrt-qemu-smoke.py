@@ -8,6 +8,7 @@ GitHub write token, router credentials, production VPN profile, or live tunnel.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import hashlib
 import http.server
@@ -84,9 +85,9 @@ def download(url: str, destination: pathlib.Path, expected_sha256: str) -> None:
     for attempt in range(1, 4):
         try:
             log(f"Downloading {url} (attempt {attempt}/3)")
-            with urllib.request.urlopen(request, timeout=60) as response:
-                with destination.open("wb") as target:
-                    shutil.copyfileobj(response, target)
+            with urllib.request.urlopen(request, timeout=60) as response, \
+                 destination.open("wb") as target:
+                shutil.copyfileobj(response, target)
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
             if digest != expected_sha256:
                 raise RuntimeError(
@@ -377,8 +378,8 @@ def main() -> int:
         # Match OpenWrt's own qemustart --user-network wiring: the first NIC
         # is the default LAN (192.168.1.1), the second is a DHCP WAN.
         "-netdev",
-        f"user,id=lan,net=192.168.1.0/24,host=192.168.1.2,"
-        f"hostfwd=tcp:127.0.0.1:{http_port}-192.168.1.1:80",
+        (f"user,id=lan,net=192.168.1.0/24,host=192.168.1.2,"
+         f"hostfwd=tcp:127.0.0.1:{http_port}-192.168.1.1:80"),
         "-device", "virtio-net-pci,id=devlan,netdev=lan,mac=52:54:00:12:34:01",
         "-netdev", "user,id=wan",
         "-device", "virtio-net-pci,id=devwan,netdev=wan,mac=52:54:00:12:34:02",
@@ -767,11 +768,11 @@ def main() -> int:
         return 0
     finally:
         if child is not None:
-            try:
+            # Best-effort teardown: a child that will not stop must not
+            # hide the real failure that got us here.
+            with contextlib.suppress(Exception):
                 child.terminate(force=True)
                 child.close(force=True)
-            except Exception:
-                pass
         qemu_log.close()
         proxy.shutdown()
         proxy.server_close()

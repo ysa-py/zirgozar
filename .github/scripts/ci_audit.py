@@ -25,7 +25,8 @@ def gh_jobs():
                           '--jq', '.jobs[] | @json'], capture_output=True, text=True, check=True).stdout
     return [json.loads(l) for l in out.splitlines() if l.strip()]
 
-wf = open('.github/workflows/release.yml').read()
+with open('.github/workflows/release.yml') as _wf_fh:
+    wf = _wf_fh.read()
 expected_builds = len(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.MULTILINE)))
 
 # Steps that are legitimately skipped, with the reason that is shown to the user.
@@ -108,7 +109,7 @@ if not sec: problems.append("the reusable security workflow produced no jobs")
 for j in sec:
     if j['conclusion'] != 'success': problems.append(f"security job '{j['name']}' concluded '{j['conclusion']}'")
 if len([j for j in jobs if j['name'] == 'live-smoke']) != 1:
-    problems.append('the Xray live smoke test must run exactly once (found %d live-smoke jobs)' % len([j for j in jobs if j['name'] == 'live-smoke']))
+    problems.append(f"the Xray live smoke test must run exactly once (found {len([j for j in jobs if j['name'] == 'live-smoke'])} live-smoke jobs)")
 ok_builds = [j for j in builds if j['conclusion'] == 'success']
 if len(builds) != expected_builds or len(ok_builds) != expected_builds:
     problems.append(f'architecture builds: {len(ok_builds)} succeeded of {len(builds)} run; the matrix defines {expected_builds}')
@@ -135,6 +136,7 @@ else:
 text = '\n'.join(lines) + '\n'
 print(text)
 if summary:
-    open(summary, 'a').write(text)
+    with open(summary, 'a') as _sum_fh:
+        _sum_fh.write(text)
 for p in problems: print(f'::error::{p}')
 sys.exit(1 if problems else 0)

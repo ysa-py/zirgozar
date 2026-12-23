@@ -83,8 +83,8 @@ def live_test(run, config, server, client, directory):
                                        "global.loglevel": "debug"}, "config")
                 assert result.returncode == 0, result.stderr
                 client_config["endpoints"][0]["private_key"] = private_key
-                with running_core(json.loads(result.stdout), directory / "live-server.json"):
-                    with running_core(client_config, directory / "live-client.json"):
+                with running_core(json.loads(result.stdout), directory / "live-server.json"), \
+                     running_core(client_config, directory / "live-client.json"):
                         return subprocess.run(
                             ["curl", "-fsS", "--max-time", "3", "--noproxy", "",
                              "--proxy", f"socks5h://127.0.0.1:{socks}",

@@ -14,7 +14,8 @@ import sys
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-wf = open(os.path.join(ROOT, '.github/workflows/release.yml')).read()
+with open(os.path.join(ROOT, '.github/workflows/release.yml')) as _wf_fh:
+    wf = _wf_fh.read()
 archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.MULTILINE)))
 assert archs, 'no architecture matrix found'
 
@@ -45,8 +46,10 @@ def run(job_list, gate):
     d = tempfile.mkdtemp()
     gh = os.path.join(d, 'gh')
     data = os.path.join(d, 'jobs.jsonl')
-    open(data, 'w').write('\n'.join(json.dumps(j) for j in job_list) + '\n')
-    open(gh, 'w').write(f'#!/bin/sh\ncat "{data}"\n')
+    with open(data, 'w') as _d_fh:
+        _d_fh.write('\n'.join(json.dumps(j) for j in job_list) + '\n')
+    with open(gh, 'w') as _g_fh:
+        _g_fh.write(f'#!/bin/sh\ncat "{data}"\n')
     os.chmod(gh, 0o755)
     env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'], REPO='x/y', RUN_ID='1',
                GATE_STATUS=gate, SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)

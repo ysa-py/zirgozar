@@ -18,7 +18,7 @@ def pages(url):
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
             data = json.load(response)
             if not isinstance(data, list):
-                raise ValueError("Expected a GitHub API list")
+                raise TypeError("Expected a GitHub API list")
             yield from data
             url = None
             for link in response.headers.get("Link", "").split(","):

@@ -69,9 +69,8 @@ def main():
         return run(['ip', 'netns', 'exec', namespaces[name], *command], **kwargs)
 
     def start(name, command, log, env=None):
-        handle = open(log, 'w')
-        p = subprocess.Popen(['ip', 'netns', 'exec', namespaces[name], *map(str, command)], stdout=handle, stderr=subprocess.STDOUT, env=env)
-        handle.close()
+        with open(log, 'w') as handle:
+            p = subprocess.Popen(['ip', 'netns', 'exec', namespaces[name], *map(str, command)], stdout=handle, stderr=subprocess.STDOUT, env=env)
         procs.append(p)
         return p
 
@@ -94,8 +93,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='zgz-throughput-') as tmp:
         work = Path(tmp)
         try:
-            for name in namespaces:
-                run(['ip', 'netns', 'add', namespaces[name]])
+            for name, namespace in namespaces.items():
+                run(['ip', 'netns', 'add', namespace])
                 ns(name, ['ip', 'link', 'set', 'lo', 'up'])
             for left, right, left_dev, right_dev, left_ip, right_ip in (
                 ('client', 'router', 'eth0', 'lan', '192.168.250.2/24', '192.168.250.1/24'),

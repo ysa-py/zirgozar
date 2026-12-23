@@ -16,7 +16,8 @@ import time
 
 xray, gen, work, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 zgz_profile = os.environ['ZGZ_PROFILE']
-cfg = json.load(open(gen))
+with open(gen) as _gen_fh:
+    cfg = json.load(_gen_fh)
 routes = {}
 def endpoint_port(settings):
     """The endpoint port of a SOCKS outbound, in the flat form Xray requires
@@ -67,8 +68,10 @@ cfg['inbounds'] = [{'tag': 'api-in', 'listen': '127.0.0.1', 'port': api, 'protoc
 cfg.pop('burstObservatory', None)  # the observatory stays: a random balancer with a fallback needs the feature
 cfg['dns'] = {'servers': ['127.0.0.1']}
 cfg['routing']['rules'] = [r for r in cfg['routing']['rules'] if r.get('inboundTag') == ['api-in'] or 'balancerTag' in r]
-json.dump(cfg, open(work + '/live.json', 'w'))
-proc = subprocess.Popen([xray, 'run', '-config', work + '/live.json'], stdout=open(work + '/live.log', 'w'), stderr=subprocess.STDOUT)
+with open(work + '/live.json', 'w') as _cfg_fh:
+    json.dump(cfg, _cfg_fh)
+with open(work + '/live.log', 'w') as _log_fh:
+    proc = subprocess.Popen([xray, 'run', '-config', work + '/live.json'], stdout=_log_fh, stderr=subprocess.STDOUT)
 for _ in range(50):
     try: socket.create_connection(('127.0.0.1', ent), timeout=0.2).close(); break
     except OSError: time.sleep(0.1)

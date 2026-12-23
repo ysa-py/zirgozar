@@ -49,8 +49,8 @@ def normalize(path):
         assert zlib.decompress(updated[4:], -15) == content
     else:
         output = io.BytesIO()
-        with tarfile.open(fileobj=io.BytesIO(original), mode='r:gz') as src:
-            with tarfile.open(fileobj=output, mode='w', format=tarfile.GNU_FORMAT) as dst:
+        with tarfile.open(fileobj=io.BytesIO(original), mode='r:gz') as src, \
+             tarfile.open(fileobj=output, mode='w', format=tarfile.GNU_FORMAT) as dst:
                 for entry in src:
                     if not entry.isfile():
                         raise ValueError(f'Unexpected IPK member: {entry.name}')
