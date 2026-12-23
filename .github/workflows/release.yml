@@ -636,7 +636,7 @@ jobs:
           run_suite test/test-profile-lock.sh 8
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
-          run_suite test/test-profile-monitor.sh 64
+          run_suite test/test-profile-monitor.sh 71
           # A verified worker is only eligible while the core really holds its
           # route, and the DNS gate follows that instead of the verification.
           # Its stand-in core is a shell script, so unlike the suites above it

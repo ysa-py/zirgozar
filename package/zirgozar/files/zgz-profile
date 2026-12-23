@@ -1109,16 +1109,15 @@ tick_route() { # tag worker port kind carrier
 		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
 		_back=$((10 * (1 << _e)))
 		if [ "$_rs" -ge "$_rmax" ]; then
-			# A long outage must not brick the route until somebody notices.
-			# The budget is re-armed on a clock - never in a burst - so a
-			# router left alone still recovers while the restart rate stays
-			# bounded by the same exponential backoff.
-			if [ $((_mt - _last)) -ge "$_rcool" ]; then
-				_rs=0; sset "$_tag" restarts 0
-				ev "$_tag" "restart budget re-armed after ${_rcool}s without a restart"
-			else
-				_reason="restart budget of $_rmax used; re-armed after ${_rcool}s without a restart"
-			fi
+			# The budget is not given back by the clock. A worker that has
+			# used its last restart and is still hung would be restarted
+			# again and again for as long as it stays that way - spend the
+			# budget, wait out the cooldown, refill it, kill it - which is
+			# exactly the loop the budget exists to stop, and it would run
+			# unattended forever. The budget is given back only by the
+			# sustained health further down; until then the route says why
+			# it is not moving instead of quietly starting over.
+			_reason="restart budget of $_rmax used; re-armed after ${_rcool}s of continuous health"
 		fi
 		if [ "$_rs" -ge "$_rmax" ]; then :
 		elif [ $((_mt - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then

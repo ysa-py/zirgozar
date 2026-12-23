@@ -17,9 +17,11 @@
 #                   jitter, failed probes). It is reported, never acted on: a
 #                   route leaves balancing because of the thresholds the user
 #                   set, not because of its score.
-#   restart budget  a spent budget is re-armed on a clock, so a long outage does
-#                   not brick a route until somebody notices - and the restarts
-#                   themselves stay rate limited by the same backoff.
+#   restart budget  a spent budget is given back only after the route has been
+#                   healthy for a sustained period, never by the clock alone:
+#                   a worker that keeps hanging gets its bounded number of
+#                   restarts and then is left alone, saying why. A dead worker
+#                   is procd's to restart and does not need the budget.
 #
 # Plus the rule that has to keep holding: an idle route is not a broken one.
 #
@@ -248,7 +250,16 @@ check "$(RS C_PSIPHON_REVERSE_OUT "['score']")" 100 'and its score'
 check "$(alive "$WP_c_psiphon")" alive 'the healthy sibling process was never touched'
 mode "$TOR" ok
 
-echo "== a spent restart budget is re-armed on a clock, never in a burst"
+echo "== a spent restart budget is not given back by the clock alone"
+# This section used to assert the opposite: that a spent budget was refilled
+# as soon as the cooldown had passed, whatever the route was doing, and that
+# the worker was then killed again. That is the defect (BRK-001) - a hung
+# worker would spend its budget, wait out the cooldown, have it refilled, be
+# killed, and do it again for as long as it stayed hung, which is the loop
+# the budget exists to stop. The original expectations are kept beside each
+# assertion as the regression reference they were: the budget was 0 after
+# the clock moved, an "re-armed after 6s" event existed, and the worker was
+# restarted again after the backoff. None of that happens now.
 rig_set route_restart_max 1
 rig_set route_restart_cooldown 6
 rig_set route_quarantine_secs 10
@@ -269,12 +280,13 @@ tick
 check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a spent budget stops the restarts'
 ZGZ_MONO_NOW=$((CLOCK + 7)); export ZGZ_MONO_NOW
 tick
-check "$(st C_TOR_REVERSE_OUT restarts)" 0 'the budget is re-armed once the cooldown has passed'
-check "$("$P" events | grep -c 'restart budget re-armed after 6s')" 1 'and the re-arming is in the event log'
-check "$(alive "$WP_c_tor")" alive 're-arming alone kills nothing: the backoff still applies'
+check "$(st C_TOR_REVERSE_OUT restarts)" 1 'a clock past the cooldown does not refill the budget (was: 0)'
+check "$("$P" events | grep -c 'restart budget re-armed after 6s')" 0 'and no re-arm is claimed for it (was: 1)'
+check "$(alive "$WP_c_tor")" alive 're-arming on the clock alone used to be what killed it next'
 ZGZ_MONO_NOW=$((CLOCK + 18)); export ZGZ_MONO_NOW
 tick
-check "$(st C_TOR_REVERSE_OUT restarts)" 1 'after the backoff the worker is restarted again'
+check "$(st C_TOR_REVERSE_OUT restarts)" 1 'the backoff window does not refill it either'
+check "$(alive "$WP_c_tor")" alive 'so the hung worker is left alone, not restarted again'
 mode "$TOR" ok
 # Quarantine is wall-clock and only the monotonic clock moved here, so the
 # fixture is put back the way the old sleeps used to let it expire.
