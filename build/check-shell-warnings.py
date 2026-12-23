@@ -40,6 +40,7 @@ def diagnostics(name, source, shell, binary="shellcheck"):
     result = subprocess.run(
         [binary, "--norc", "--format=json", "--severity=warning", "--shell=" + shell, "-"],
         input=source, capture_output=True, cwd=ROOT, timeout=60,
+        check=False,
     )
     if result.returncode not in (0, 1):
         raise RuntimeError(f"ShellCheck failed for {name}: {result.stderr.decode(errors='replace')}")

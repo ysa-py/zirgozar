@@ -89,7 +89,7 @@ transaction() {
             env = dict(os.environ, WORK=str(work), RELEASE=str(release), SELF_DIR=str(work / 'download'), SCENARIO=layout,
                        SELF_REPO='test/repo', SELF_RESULT=str(run / 'result'), ZGZ_RUN=str(run),
                        ZGZ_ETC=str(etc), ZGZ_VERSION_FILE=str(etc / 'version'), ZGZ_LIB=str(work / 'no-delta'))
-            result = subprocess.run(['sh', str(script)], env=env, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(['sh', str(script)], env=env, capture_output=True, text=True, timeout=30, check=False)
             success = layout in ('unified', 'legacy', 'hook-warning')
             assert (result.returncode == 0) == success, (manager, layout, result.stdout, result.stderr)
             transaction = work / 'transaction'

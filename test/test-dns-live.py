@@ -157,7 +157,7 @@ try:
         assert query(port, 'laptop.lan', proto) == (0, '192.168.2.30')
     print('  live - UDP/TCP public names use only the tunnel; static and DHCP names resolve')
     # Exercise socket ownership validation used before declaring startup ready.
-    check = subprocess.run(['sh', '-c', '. "$RIG/dns-functions"; private_ready "$1"', 'dns-check', str(port)], env=os.environ, capture_output=True, text=True, timeout=5)
+    check = subprocess.run(['sh', '-c', '. "$RIG/dns-functions"; private_ready "$1"', 'dns-check', str(port)], env=os.environ, capture_output=True, text=True, timeout=5, check=False)
     if check.returncode:
         # Some container runtimes expose a host /proc with namespace-local PIDs.
         # Do not turn that environment into a false claim of socket validation.

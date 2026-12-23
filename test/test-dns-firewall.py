@@ -16,7 +16,7 @@ def run(*args):
 
 
 if len(sys.argv) < 3:
-    result = subprocess.run(['unshare', '--net', sys.executable, __file__, sys.argv[1], '--inside'], capture_output=True, text=True, timeout=30)
+    result = subprocess.run(['unshare', '--net', sys.executable, __file__, sys.argv[1], '--inside'], capture_output=True, text=True, timeout=30, check=False)
     if result.returncode and 'unshare failed: Operation not permitted' in result.stderr and os.environ.get('CI') != 'true':
         print('  skip - firewall packet tests require a network namespace; CI must run them')
         sys.exit(77)

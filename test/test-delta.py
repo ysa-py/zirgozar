@@ -120,7 +120,7 @@ if '-w' in args: print(status,end='')
     def run(mode='fetch', **extra):
         result = subprocess.run(['sh', str(lib / 'zgz-delta'), mode, url, str(destination),
                                  manifest['sha256'], str(sums), 'main'],
-                                env=dict(env, **extra), capture_output=True, text=True, timeout=30)
+                                env=dict(env, **extra), capture_output=True, text=True, timeout=30, check=False)
         return result
 
     result = run()
@@ -192,19 +192,19 @@ download_checked() { echo FULL_DOWNLOAD; cp "$DELTA_RELEASE/${1##*/}" "$2"; }
 ''' + functions + '\nself_download_package "$1" main\n')
     updater_env = dict(env, SELF_DIR=str(download_dir))
     result = subprocess.run(['sh', str(runner), url], env=updater_env,
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert 'FULL_DOWNLOAD' not in result.stdout
     assert (download_dir / archive.name).read_bytes() == target
     (cache / 'main.json').unlink()
     result = subprocess.run(['sh', str(runner), url], env=updater_env,
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert result.stdout.count('FULL_DOWNLOAD') == 1
     assert (download_dir / archive.name).read_bytes() == target
     archive.write_bytes(b'invalid full package')
     result = subprocess.run(['sh', str(runner), url], env=updater_env,
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode != 0
     print('PASS: production updater reuses ranges, falls back once and rejects a bad full download')
 

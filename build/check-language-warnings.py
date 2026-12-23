@@ -70,7 +70,7 @@ def normalize(root, path, code, message, line, column, fatal=False):
                 column=column, source=source, fatal=fatal)
 
 def invoke(command, cwd):
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=180)
+    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=180, check=False)
     if result.returncode not in (0, 1):
         raise RuntimeError(f"Lint tool failed ({result.returncode}): {result.stderr}")
     return json.loads(result.stdout)

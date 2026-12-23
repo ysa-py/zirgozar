@@ -50,7 +50,7 @@ def run(job_list, gate):
     os.chmod(gh, 0o755)
     env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'], REPO='x/y', RUN_ID='1',
                GATE_STATUS=gate, SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
-    p = subprocess.run([sys.executable, '.github/scripts/ci_audit.py'], cwd=ROOT, env=env, capture_output=True, text=True)
+    p = subprocess.run([sys.executable, '.github/scripts/ci_audit.py'], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     return p.returncode, p.stdout + p.stderr
 
 passed = failed = 0

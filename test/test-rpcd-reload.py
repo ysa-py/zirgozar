@@ -60,7 +60,7 @@ echo '{"ok":true,"version":"5.8.20-r3"}' > "$WORK/reply"
                ZGZ_RPC_SERVICE=str(service), ZGZ_RPC_BACKEND=str(backend), ZGZ_RPC_ACL=str(acl))
 
     def run(action, expected=0):
-        result = subprocess.run(['sh', str(HELPER), action], env=env, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['sh', str(HELPER), action], env=env, capture_output=True, text=True, timeout=10, check=False)
         assert result.returncode == expected, (action, result.returncode, result.stdout, result.stderr)
         assert result.stdout == '', result.stdout
         return result

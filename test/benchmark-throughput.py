@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(args, **kwargs):
-    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kwargs)
+    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kwargs, check=False)
     if p.returncode:
         raise RuntimeError(f'{args}: {p.stdout} {p.stderr}')
     return p
@@ -240,7 +240,7 @@ rig_set bench.link "vless://$BENCH_UUID@203.0.113.2:8443?security=tls&sni=benchm
             for p in reversed(procs):
                 stop(p)
             for name in reversed(list(namespaces.values())):
-                subprocess.run(['ip', 'netns', 'del', name], capture_output=True)
+                subprocess.run(['ip', 'netns', 'del', name], capture_output=True, check=False)
 
 
 if __name__ == '__main__':

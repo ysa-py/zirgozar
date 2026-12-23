@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
                              if unpadded else base64.b64encode(custom).decode())
         nodefile.write_text(json.dumps(account))
         return subprocess.run(['ucode', str(script), 'check', str(nodefile), 'zgzikev2t'],
-                              text=True, capture_output=True)
+                              text=True, capture_output=True, check=False)
 
     chain = pem('SU5URVJNRURJQVRF') + pem('Q1JPU1NTSUdORUQ=')
     result = load(chain.encode())

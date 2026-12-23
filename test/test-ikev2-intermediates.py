@@ -18,7 +18,7 @@ assert len(certificates) == 19
 
 
 def command(*args):
-    result = subprocess.run(args, text=True, capture_output=True)
+    result = subprocess.run(args, text=True, capture_output=True, check=False)
     assert result.returncode == 0, (args, result.stdout, result.stderr)
     return result.stdout
 

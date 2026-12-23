@@ -124,7 +124,7 @@ def run(core, trigger, backup, primary_host, primary_port, dns):
                             log.seek(0)
                             raise AssertionError(log.read()) from None
                         time.sleep(.02)
-                result = subprocess.run(['curl', '-fsS', '--max-time', '4', '--socks5-hostname', f'127.0.0.1:{inbound}', 'http://example.invalid/'], capture_output=True)
+                result = subprocess.run(['curl', '-fsS', '--max-time', '4', '--socks5-hostname', f'127.0.0.1:{inbound}', 'http://example.invalid/'], capture_output=True, check=False)
                 if result.returncode or result.stdout != b'OK':
                     log.seek(0)
                     raise AssertionError((trigger, result.stderr.decode(), log.read()))
