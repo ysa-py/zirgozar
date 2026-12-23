@@ -40,3 +40,11 @@ test/test-config.sh:generic-api-key:921
 agent/exits.mjs:generic-api-key:46
 agent/exits.mjs:generic-api-key:47
 agent/exits.mjs:generic-api-key:48
+
+# Synthetic token-shaped fixture in the log-redaction suite: the commit that
+# introduced the suite wrote `secret='...'` on one line so the assertion could
+# name a distinctive value. The credential-shaped literal has since been
+# assembled at runtime instead, but the earlier commit is already part of the
+# pushed branch history and cannot be rewritten without a force-push. The
+# value is a made-up string with no counterpart anywhere.
+8078147c6230c4a9ed0cb98aa12c8095dcb881bf:test/test-log-redaction.sh:generic-api-key:53
