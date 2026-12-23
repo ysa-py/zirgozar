@@ -625,7 +625,14 @@ find_xray() {
 		if grep -q '"close"[[:space:]]*:[[:space:]]*{' "$_cfg"; then _pattern_min=26.11.12; fi
 		if grep -qE '"(tcpHandshakeTimeout|tlsHandshakeTimeout|tcpKeepAliveCount|successDefinition|tcp4|tcp6|udp4|udp6|removeHeaderSpace)"|"(failedDialFallbackDialerProxy|noResponseFallbackDialerProxy|noIPFallbackDialerProxy)"|"dialMode"[[:space:]]*:[[:space:]]*"[^"]*oob[46]\.' "$_cfg"; then _pattern_min=26.11.20; fi
 		if grep -qE '"passPrimaryConnAddress"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"borrow"' "$_cfg"; then _pattern_min=26.11.21; fi
-		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"firewall"[[:space:]]*:[[:space:]]*\[|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		# freedom with a single block-all `firewall` rule is Xray 26.12.22's
+		# documented replacement for `blackhole`, and official cores take it,
+		# so it must not push every generated config onto the fork. Any other
+		# rule list is a real firewall and still raises the floor.
+		_fw_any=$(grep -c '"firewall"[[:space:]]*:[[:space:]]*\[' "$_cfg" 2>/dev/null || :)
+		_fw_block=$(grep -cE '"firewall"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{[[:space:]]*"action"[[:space:]]*:[[:space:]]*"block"[[:space:]]*\}[[:space:]]*\]' "$_cfg" 2>/dev/null || :)
+		if [ "${_fw_any:-0}" -gt 0 ] && [ "${_fw_any:-0}" -gt "${_fw_block:-0}" ]; then _pattern_min=26.11.22; fi
 		local _mask_min
 		_mask_min="$(finalmask_pattern_min "$_cfg")" || return 1
 		_pattern_min="${_mask_min:-$_pattern_min}"

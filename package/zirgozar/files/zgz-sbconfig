@@ -113,6 +113,20 @@ if (type(X) != 'object') {
 	stderr.write('error: the Xray configuration could not be read\n');
 	exit(2);
 }
+// Xray 26.12.22 deprecates the `blackhole` outbound and names freedom with a
+// blocking `firewall` rule as its replacement, so zgz-mkconfig now writes that
+// shape. It is the same drop-everything outbound sing-box already models as
+// `block`, so recognise it here and hand the rest of the pipeline a plain
+// blackhole. A rule list carrying anything besides block-all is a real
+// firewall and still falls through to the guard below.
+for (let outbound in X.outbounds ?? []) {
+	let s = outbound.settings ?? {}, fw = s.firewall;
+	if (outbound.protocol == 'freedom' && length(fw ?? []) == 1 && length(keys(fw[0])) == 1 &&
+		fw[0].action == 'block' && length(keys(s)) == 1) {
+		outbound.protocol = 'blackhole';
+		delete outbound.settings;
+	}
+}
 if (X.dns?.skipHostsWhenFakeEnable || length(filter(X.outbounds ?? [], o => type(o.settings?.close) == 'object')))
 	die('Freedom close and skipHostsWhenFakeEnable require Xray-patterniha.\n');
 if (length(filter(X.dns?.servers ?? [], server => match(type(server) == 'string' ? server : server.address ?? '', /^udp\+local:\/\//))))

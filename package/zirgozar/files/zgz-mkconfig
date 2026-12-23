@@ -1655,13 +1655,16 @@ esac
 log_step "DNS[$dns_port]: Direct DNS: $dd_proto://$dd_addr:$dd_port, Remote DNS: $(printf '%s' "$remote_server" | sed -n 's/.*"address":"\([^"]*\)".*/\1/p')$([ "$fakedns" = "1" ] && echo ' + FakeDNS')"
 
 # ----------------------------------------------------------------- output
-# The `block` outbound below stays `blackhole` on purpose. Xray 26.12.22
-# deprecates it in favour of freedom with a blocking `firewall` rule, and the
-# config still validates (`Configuration OK.`) with only that notice - but a
-# `firewall` array anywhere in a config raises the patterniha floor in
-# find_xray (zgz-common.sh), which would force every generated config onto the
-# fork, and zgz-sbconfig would refuse the conversion to sing-box. Swapping the
-# encoding would trade a deprecation notice for a core-selection regression.
+# The `block` outbound below is freedom with a blocking `firewall` rule, not
+# `blackhole`: Xray 26.12.22 deprecates `blackhole` ("will be removed soon")
+# and names exactly this replacement, and every test that runs a generated
+# config against a real core greps the core's output for warnings - so keeping
+# `blackhole` costs a red suite on the current release. Both tags parse on
+# v26.11.9 and v26.12.22 (`Configuration OK.` on each); `firewall` is enforced
+# from 26.12.22 on, while v26.11.9 still knows only `finalRules` and silently
+# drops an unknown key. Two readers are taught about the shape: find_xray must
+# not raise the patterniha floor for a block-all rule (the current official
+# core takes it), and zgz-sbconfig maps it back to `blackhole` for sing-box.
 
 cat <<EOF
 {
@@ -1713,7 +1716,7 @@ ${chain_outs}
     $dns_tls_out
     { "tag": "direct", "protocol": "freedom", "settings": { ${freedom_settings} }, "streamSettings": { "sockopt": { "domainStrategy": "UseIP", "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "dns-out", "protocol": "dns", "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
-    { "tag": "block", "protocol": "blackhole" }
+    { "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }
   ],
   "dns": {
     "tag": "dns-module",

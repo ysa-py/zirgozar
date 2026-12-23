@@ -46,7 +46,13 @@ XRAY, DNSMASQ, GEN, WORK = os.environ['XRAY'], os.environ['DNSMASQ'], os.environ
 RUN = os.environ['ZGZ_RUN']; LIB = os.environ['ZGZ_LIB']; UCI = os.environ['ZGZ_TEST_UCI']
 CORE, FRONT = 21053, 21054
 cfg = json.load(open(GEN))
-ports = {o['tag']: o['settings']['servers'][0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
+def port_of(s):
+    # Flat endpoint first (what zgz-mkconfig writes since Xray 26.12.22),
+    # nested `servers[0]` kept for configs that still carry the old shape.
+    return s['port'] if 'port' in s else s['servers'][0]['port']
+
+
+ports = {o['tag']: port_of(o['settings']) for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
 TOR, PSI = 'C_TOR_REVERSE_OUT', 'C_PSIPHON_REVERSE_OUT'
 ANSWER = {TOR: '192.0.2.10', PSI: '192.0.2.20'}
 
