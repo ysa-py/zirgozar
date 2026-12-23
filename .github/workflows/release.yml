@@ -499,6 +499,7 @@ jobs:
 
       - name: Test encrypted-dns
         run: |
+          set +e
           set -uo pipefail
           out="$RUNNER_TEMP/encrypted-dns.out"
           sudo -E env \
