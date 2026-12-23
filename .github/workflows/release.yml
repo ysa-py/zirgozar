@@ -642,6 +642,9 @@ jobs:
           # Its stand-in core is a shell script, so unlike the suites above it
           # does not need the real Xray.
           run_suite test/test-profile-admission.sh 39
+          # Route tags are parsed out of a document, never grepped out of one:
+          # a truncated `api lso` answer must be unreadable, not an empty list.
+          run_suite test/test-profile-json.sh 24
           # Every logged URL goes through one helper, and a subscription's
           # credential never lands in a file that `zirgozar log` will show.
           run_suite test/test-log-redaction.sh 29

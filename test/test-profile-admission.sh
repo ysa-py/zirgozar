@@ -63,17 +63,25 @@ export ZGZ_FAKE_XRAY_TAGS="$TAGS" ZGZ_FAKE_XRAY_MODE="$CMODE"
 make_core() {
 	cat > "$RIG/core/xray" <<'FAKE'
 #!/bin/sh
-# Answers in the shape the shipped xray_has() reads: one `"tag": "..."` per
-# line, exactly as `xray api lso` prints them.
+# `api lso` is answered the way the real handler service answers it: one
+# JSON document whose `outbounds` array carries a `tag` per outbound. The
+# product reads that structure rather than a text pattern, so a stand-in
+# that only looked grep-able would leave the real document shape untested.
 [ "$1" = api ] || exit 2
 state="$ZGZ_FAKE_XRAY_TAGS"; modefile="$ZGZ_FAKE_XRAY_MODE"
 [ -f "$state" ] || : > "$state"
 mode() { cat "$modefile" 2>/dev/null || echo accept; }
 case "$2" in
 	lso)
+		printf '{\n  "outbounds": [\n'
+		_lso_first=1
 		while IFS= read -r t; do
-			[ -n "$t" ] && printf '  "tag": "%s",\n' "$t"
+			[ -n "$t" ] || continue
+			[ "$_lso_first" = 1 ] || printf ',\n'
+			printf '    {"tag": "%s"}' "$t"
+			_lso_first=0
 		done < "$state"
+		printf '\n  ]\n}\n'
 		;;
 	ado)
 		[ "$(mode)" = accept ] || exit 1

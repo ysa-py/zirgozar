@@ -661,25 +661,75 @@ established_on() { # port: connections users have open on the route's listener
 		"${ZGZ_PROC_NET:-/proc/net}/tcp" "${ZGZ_PROC_NET:-/proc/net}/tcp6" 2>/dev/null
 }
 
-xray_has() { # tag
+xray_has() { # tag -> 0 only when the core's own listing names it
 	[ -x "$(xray_bin)" ] || return 1
-	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep "\"tag\": \"$1\"" >/dev/null
+	_xh_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	# A listing that cannot be parsed is not a listing: fail closed rather
+	# than treating "unreadable" as "absent" or as "present".
+	_xh_all="$(printf '%s\n' "$_xh_out" | lso_tag_list)" || return 1
+	case " $_xh_all " in *" $1 "*) return 0 ;; esac
+	return 1
 }
 
 # Every copy of a route (the route itself and any weight replicas) enters and
 # leaves the balancer together: a half-removed route would keep a share of
 # the traffic while quarantined.
-route_tags() { # route tag -> all outbound tags of that route
-	if [ -s "$ROUTES/$1.outbound.json" ]; then
-		grep -o '"tag": *"[^"]*"' "$ROUTES/$1.outbound.json" | sed 's/.*: *"\(.*\)"/\1/'
-	else echo "$1"; fi
+# The one JSON reader this file trusts, and the only place a response shape is
+# interpreted. ucode is a declared package dependency (Makefile DEPENDS) and CI
+# builds it from a pinned commit before any suite runs, so it is present where
+# the product runs and where the tests run.
+#
+#   stdin   any JSON document
+#   stdout  one `outbounds[].tag` per line, in order
+#   rc      0 valid document (which may name zero tags)  1 not a valid
+#           {"outbounds":[{"tag":...}]} document: empty, malformed, truncated,
+#           an error object, a non-array, or a non-string tag
+#
+# "Could not be read" and "read fine and empty" are different answers, and only
+# the second one is allowed to look like an empty list. Nothing here ever
+# falls back to matching text: a regex over JSON is how a truncated answer
+# becomes a confident wrong one.
+json_tags() { # stdin: a JSON document
+	_jt_uc="$(command -v ucode 2>/dev/null)" || return 1
+	"$_jt_uc" -e 'import { stdin } from "fs";
+let d;
+try { d = json(stdin.read("all")); } catch (e) { exit(1); }
+if (type(d) != "object") exit(1);
+let o = d.outbounds;
+if (type(o) != "array") exit(1);
+for (let i = 0; i < length(o); i++) {
+	let e = o[i];
+	if (type(e) != "object") exit(1);
+	let t = e.tag;
+	if (t == null) continue;
+	if (type(t) != "string") exit(1);
+	print(t + "\n");
+}
+exit(0);' || return 1
 }
 
-# The tags an `api lso` answer names, as one space-separated line. The answer
-# is read to the end: a consumer that stops early leaves the producer with
-# EPIPE, which is the regression test/test-profile-pipes.sh exists for.
-lso_tag_list() { # stdin: the answer of `api lso`
-	grep -o '"tag": *"[^"]*"' | sed 's/.*: *"\(.*\)"/\1/' | tr '\n' ' '
+# Every copy of a route (the route itself and any weight replicas) enters and
+# leaves the balancer together: a half-removed route would keep a share of
+# the traffic while quarantined.
+route_tags() { # route tag -> all outbound tags of that route; rc 1 = unreadable
+	if [ -s "$ROUTES/$1.outbound.json" ]; then
+		json_tags < "$ROUTES/$1.outbound.json"
+	else
+		# No stored outbound for this route: the route is its own tag, which
+		# is what the caller means by "the tags this route is made of".
+		printf '%s\n' "$1"
+	fi
+}
+
+# The tags an `api lso` answer names, as one space-separated line, so that a
+# membership test is a single `case` instead of a pipeline per candidate. The
+# answer is read to the end: a consumer that stops early leaves the producer
+# with EPIPE, which is the regression test/test-profile-pipes.sh exists for.
+# rc 1 means the answer was not a valid document - never "no tags".
+lso_tag_list() { # stdin: the answer of `api lso`; rc 1 = unreadable
+	_jt_list="$(json_tags)" || return 1
+	[ -n "$_jt_list" ] || return 0
+	printf '%s\n' "$_jt_list" | tr '\n' ' '
 }
 
 # Every tag in the core that belongs to this route: the expected set, plus any
@@ -691,8 +741,8 @@ lso_tag_list() { # stdin: the answer of `api lso`
 route_held_tags() { # route tag -> the tags the core holds for it
 	[ -x "$(xray_bin)" ] || return 2
 	_ht_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
-	_ht_all="$(printf '%s\n' "$_ht_out" | lso_tag_list)"
-	_ht_expect="$(route_tags "$1")"
+	_ht_all="$(printf '%s\n' "$_ht_out" | lso_tag_list)" || return 1
+	_ht_expect="$(route_tags "$1")" || return 1
 	_ht_have=""
 	for _ht_t in $_ht_expect; do
 		case " $_ht_all " in *" $_ht_t "*) _ht_have="$_ht_have $_ht_t" ;; esac
@@ -733,10 +783,21 @@ route_core_state() { # route tag
 		printf '%s\n' UNKNOWN
 		return 1
 	fi
-	_cs_all="$(printf '%s\n' "$_cs_out" | lso_tag_list)"
+	# The core answered, but the answer is not a document this file can read:
+	# a different failure from "the core would not answer", and neither of
+	# them may ever be read as "the route is in".
+	if ! _cs_all="$(printf '%s\n' "$_cs_out" | lso_tag_list)"; then
+		printf '%s\n' MALFORMED_RESPONSE
+		return 1
+	fi
 	_cs_need=0
 	_cs_have=0
-	for _cs_t in $(route_tags "$1"); do
+	_cs_expect=""
+	_cs_expect="$(route_tags "$1")" || {
+		printf '%s\n' MALFORMED_RESPONSE
+		return 1
+	}
+	for _cs_t in $_cs_expect; do
 		_cs_need=$((_cs_need + 1))
 		case " $_cs_all " in *" $_cs_t "*) _cs_have=$((_cs_have + 1)) ;; esac
 	done
@@ -761,8 +822,8 @@ route_leave() { # out of the balancer; the worker and its siblings stay as they 
 	[ -x "$(xray_bin)" ] || return 0
 	# Could not ask: an unresponsive API is UNKNOWN, never "it left".
 	_rl_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
-	_rl_all="$(printf '%s\n' "$_rl_out" | lso_tag_list)"
-	_rl_expect="$(route_tags "$1")"
+	_rl_all="$(printf '%s\n' "$_rl_out" | lso_tag_list)" || return 1
+	_rl_expect="$(route_tags "$1")" || _rl_expect=""
 	_rl_held=""
 	for _rl_t in $_rl_expect; do
 		case " $_rl_all " in *" $_rl_t "*) _rl_held="$_rl_held $_rl_t" ;; esac
@@ -789,7 +850,7 @@ route_leave() { # out of the balancer; the worker and its siblings stay as they 
 	done
 	# A partial removal is not a leave: ask again, and believe only the answer.
 	_rl_after="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
-	_rl_after_all="$(printf '%s\n' "$_rl_after" | lso_tag_list)"
+	_rl_after_all="$(printf '%s\n' "$_rl_after" | lso_tag_list)" || return 1
 	for _rl_t in $_rl_expect; do
 		case " $_rl_after_all " in *" $_rl_t "*) return 1 ;; esac
 	done
