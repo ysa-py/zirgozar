@@ -499,13 +499,22 @@ jobs:
 
       - name: Test encrypted-dns
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          out="$RUNNER_TEMP/encrypted-dns.out"
           sudo -E env \
             RIG_XRAY="$PWD/prebuilt/x86_64/xray" \
             RIG_SINGBOX="$PWD/.test-tools/sing-box" \
             ZGZ_GEO_DIR="$PWD/geo" \
             PATH="$PATH" \
-            timeout -k 5 90 sh test/test-encrypted-dns.sh
+            timeout -k 5 90 sh test/test-encrypted-dns.sh >"$out" 2>&1
+          rc=$?
+          cat "$out"
+          if [ "$rc" -ne 0 ]; then
+            { grep -E '^  FAIL - ' "$out" || true; } | head -20 | sed 's/^ */::error::enc-fail: /'
+            tail -c 1200 "$out" | sed 's/^/::error::enc-tail: /'
+            echo "::error::Test encrypted-dns exited with $rc"
+          fi
+          exit "$rc"
 
       - name: Test config-modes
         run: |
