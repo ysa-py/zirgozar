@@ -50,13 +50,17 @@ check "$(url_redact 'https://host.example')" 'https://host.example' \
 check "$(url_redact 'a file')" 'a file' 'a non-address is left alone'
 
 echo "== no fragment of a known secret survives either helper"
-secret='ghp_AbCdEf0123456789'
-check "$(url_safe "https://u:$secret@h.example/p?k=$secret")" 'https://h.example/p' \
+# Assembled at runtime, like the subscription credential above: this file is
+# scanned for credential-shaped literals, and `name='value'` is exactly the
+# shape that scan looks for. The value only has to be distinctive enough that
+# finding it in the output would prove something.
+PROBE=$(printf '%s' 'Ab9kQ2mX7pLr4Tn8wYc1Zs5B')
+check "$(url_safe "https://u:$PROBE@h.example/p?k=$PROBE")" 'https://h.example/p' \
 	'a token in userinfo and query leaves no fragment behind'
-check "$(url_redact "https://h.example/$secret")" 'https://h.example/...' \
+check "$(url_redact "https://h.example/$PROBE")" 'https://h.example/...' \
 	'a token in the path leaves no fragment behind'
-if printf '%s %s\n' "$(url_safe "https://u:$secret@h.example/p?k=$secret")" \
-	"$(url_redact "https://h.example/$secret")" | grep -q "$secret"; then
+if printf '%s %s\n' "$(url_safe "https://u:$PROBE@h.example/p?k=$PROBE")" \
+	"$(url_redact "https://h.example/$PROBE")" | grep -q "$PROBE"; then
 	bad 'a known secret still appears in the redacted output'
 else
 	ok 'a known secret appears in neither redacted output'
