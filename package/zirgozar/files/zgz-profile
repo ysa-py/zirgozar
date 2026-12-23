@@ -659,19 +659,48 @@ route_tags() { # route tag -> all outbound tags of that route
 	else echo "$1"; fi
 }
 
+# Leaving is only true when nothing of the route is left in the balancer:
+# because it was removed, because it was never there, or because there is no
+# core to ask. A core that was asked and refused is a failure to leave, and a
+# caller that reports it stops describing a route as "out of balancing" while
+# the core still routes to it. The exit status is the only thing that changed;
+# a caller that ignores it keeps today's behaviour.
 route_leave() { # out of the balancer; the worker and its siblings stay as they are
-	_rl_gone=0
+	_rl_gone=0; _rl_fail=0
 	for _rl_t in $(route_tags "$1"); do
 		xray_has "$_rl_t" || continue
-		"$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1 && _rl_gone=1
+		if "$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1; then
+			_rl_gone=1
+		else
+			_rl_fail=1
+		fi
 	done
 	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
+	[ "$_rl_fail" = 0 ] || return 1
 	return 0
 }
+
+# Admission is never inferred. The route is in the balancer only when the core
+# says so: it already listed it, or the core accepted this add, or there is no
+# core running at all to have a balancer. Everything else - an unreachable API,
+# a rejected configuration, a stored outbound that is not there, an unknown
+# core state - returns 1, so a caller can keep the route out instead of
+# reporting an admission that did not happen.
 route_enter() {
 	xray_has "$1" && return 0
-	[ -s "$ROUTES/$1.outbound.json" ] || return 0
-	"$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1 && ev "$1" "re-entered balancing"
+	# Nothing to ask: no core binary means no balancer exists, and turning
+	# that into a refusal would report "the core rejected this route" for a
+	# machine that has no core to reject anything.
+	[ -x "$(xray_bin)" ] || return 0
+	[ -s "$ROUTES/$1.outbound.json" ] || return 1
+	if "$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1; then
+		ev "$1" "re-entered balancing"
+		return 0
+	fi
+	# The core answered "no" to an add of something it may already hold: the
+	# listing, not the add, decides whether the route is in the balancer.
+	xray_has "$1" || return 1
+	ev "$1" "re-entered balancing"
 	return 0
 }
 
@@ -756,31 +785,55 @@ tick_route() { # tag worker port kind carrier
 	esac
 	if [ "$_maxms" -gt 0 ] && [ "$_good" -ge "$_minsamp" ] && [ "$_lat" -gt "$_maxms" ]; then _quar=1; _reason="median latency ${_lat}ms over the limit of ${_maxms}ms"; fi
 
+	# Whether the core is holding this route. Only an admission that happened
+	# makes a route eligible; everything else stays 0 however healthy the
+	# worker behind it looks, because the registry this feeds decides whether
+	# the DNS gate lets a client's query through at all.
+	_adm=0
 	if [ "$_qu" -gt 0 ]; then
 		# Quarantined: out until the cooldown has passed AND complete-route
 		# probes have succeeded the required number of times in a row.
 		if [ "$_t" -lt "$_qu" ]; then _state=QUARANTINED; _reason="cooldown until $_qu"
 		elif [ "$_probe" = ok ] && [ "$_oks" -ge "$_okmax" ] && { [ "$_maxms" -le 0 ] || [ "$_lat" -le "$_maxms" ]; }; then
-			sset "$_tag" quarantined_until 0; _qu=0; route_enter "$_tag"
-			ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
+			# Only a route the core actually takes back leaves quarantine: a
+			# probe that passes while the core refuses the outbound is a
+			# worker that works and a route that still carries nothing.
+			if route_enter "$_tag"; then
+				sset "$_tag" quarantined_until 0; _qu=0; _adm=1
+				ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
+			else
+				_state=RECOVERING
+				_reason="probes passed but the core did not admit the route"
+			fi
 		else _state=RECOVERING; _reason="needs $_okmax verified probes after the cooldown (have $_oks)"; fi
 	elif [ "$_quar" = 1 ]; then
 		sset "$_tag" quarantined_until $((_t + _qsecs)); _qu=$((_t + _qsecs))
-		route_leave "$_tag"; ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
+		route_leave "$_tag" || ev "$_tag" "the core refused removal: still in balancing while quarantined"
+		ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
 	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
-		route_enter "$_tag"
-		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
-			egress_update "$_tag" "$_port"
-			_ip="$(sget "$_tag" egress_ip)"
-			ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
+		if route_enter "$_tag"; then
+			_adm=1
+			if [ "$_prev" != TRAFFIC_VERIFIED ]; then
+				egress_update "$_tag" "$_port"
+				_ip="$(sget "$_tag" egress_ip)"
+				ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
+			else
+				# Still admitted: measure the exit address again when it is due.
+				_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
+				[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
+			fi
 		else
-			# Still admitted: measure the exit address again when it is due.
-			_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
-			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
+			# Verified by probe, not in the balancer: the honest report is a
+			# route that works and carries nothing, and the registry must not
+			# count it as admitted - the DNS gate reads that count.
+			_adm=0
+			_reason="verified by probe, but the core did not admit the route"
+			ev "$_tag" "verified: probe ${_ms}ms, but the core did not admit the route ($_kind, carrier $_car)"
 		fi
 	else
 		# Not verified: not in balancing, and nothing is routed around it.
-		route_leave "$_tag"
+		_adm=0
+		route_leave "$_tag" || ev "$_tag" "the core refused removal: still in balancing"
 	fi
 
 	# Repair is bounded and local: only a hung worker (alive, past the failure
@@ -810,7 +863,7 @@ tick_route() { # tag worker port kind carrier
 	fi
 	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ]; then sset "$_tag" restarts 0; fi
 
-	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && _el=1
+	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_adm" = 1 ] && _el=1
 	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
 	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"; sset "$_tag" score "$_score"
 	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]"
@@ -874,12 +927,24 @@ dns_gate_apply() { # open|closed reason
 
 # Follows the registry: open while at least one route (the pinned one, when
 # there is a pin) is admitted, closed while none is.
+#
+# Admission is a statement about a core, so it is only true while a core is
+# there to hold it. A registry row left over from before the core was removed
+# must not point a client's query at a port nothing answers: with no core the
+# gate closes and the answer is a refusal instead of a timeout. The explicit
+# "fast failure is switched off" above is the user's own instruction and is
+# not second-guessed here.
 dns_gate_follow() {
 	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
 	_gpin="$(cfg route_pin '')"
 	_gn="$(awk -F'\t' -v pin="$_gpin" '$5 == 1 && (pin == "" || $1 == pin) { n++ } END { print n + 0 }' "$REGISTRY" 2>/dev/null)" || _gn=0
-	if [ "${_gn:-0}" -gt 0 ]; then dns_gate_apply open "$_gn verified route(s) admitted"
-	else dns_gate_apply closed "no verified route is admitted"; fi
+	if [ "${_gn:-0}" -le 0 ]; then
+		dns_gate_apply closed "no verified route is admitted"
+	elif [ ! -x "$(xray_bin)" ]; then
+		dns_gate_apply closed "no core is installed to hold an admitted route"
+	else
+		dns_gate_apply open "$_gn verified route(s) admitted"
+	fi
 }
 
 cmd_dns_gate() {
