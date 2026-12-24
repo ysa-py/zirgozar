@@ -224,7 +224,11 @@ check "${badrows:-x}" 0 'the routes table is rewritten with well-formed rows'
 # The shell and its text tools must fit in a budget a small router has to
 # spare. This is the script layer only: BUDGET.md's peak figure is a
 # separate, hardware-measured claim and is not made here.
+# POSIX leaves `ulimit -v` undefined; bash and BusyBox ash both implement it,
+# the limit is applied inside a subshell, and a shell without it fails the
+# ceiling with its own status instead of quietly not applying it.
 mrc=0
+# shellcheck disable=SC3045 # address-space ceiling, see the note above
 ( ulimit -v 131072 2>/dev/null && exec "$P" tick ) > "$RIG/mem.out" 2>&1 || mrc=$?
 if [ "$mrc" -eq 0 ]; then
 	ok "a full tick completes under a 128 MB address-space ceiling"
