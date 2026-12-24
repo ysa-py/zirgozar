@@ -44,6 +44,36 @@ if cut -f6- "$WORK/import.tsv" | grep -q '"id":"a1"'; then ok 'JSON Aether has i
 "$ZGZ_LIB/zgz-probe" use a1 >/dev/null 2>&1
 "$ZGZ_LIB/zgz-aether" run
 node "$RIG_SRC/test/test-aether.js" imported "$ZGZ_RUN/aether-argv" || bad 'JSON Aether command was not reproduced'
+# AETH-001 launch diagnostics: a successful run leaves the listener table and
+# the exec stage as redacted NDJSON (roles, ports, stage - never option
+# values), and a rejected launch records its failed stage the same way.
+if python3 - "$ZGZ_RUN/aether-diag.ndjson" <<'DIAGPY'
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+listeners = [l for l in lines if l["stage"] == "listeners" and l["result"] == "ok"]
+launch = [l for l in lines if l["stage"] == "launch" and l["result"] == "ok"]
+assert listeners and launch, (listeners, launch)
+for key in ("bind=", "upstream=", "tor=", "psiphon=", "main=", "tor_role=", "psiphon_role="):
+    assert key in listeners[-1]["detail"], key
+assert set(launch[-1]) == {"stage", "result", "mode", "detail"}
+DIAGPY
+then ok 'Aether launch diagnostics record the listener table and exec stage as NDJSON'
+else bad 'Aether launch diagnostics missing or malformed'
+fi
+rm -f "$ZGZ_RUN/aether-diag.ndjson"
+rig_set core_aether "$WORK/missing-aether"
+if "$ZGZ_LIB/zgz-aether" run >/dev/null 2>&1; then bad 'A launch without an Aether binary must fail'; fi
+rig_set core_aether "$WORK/aether"
+if python3 - "$ZGZ_RUN/aether-diag.ndjson" <<'DIAGFAIL'
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+failed = [l for l in lines if l["stage"] == "validate" and l["result"] == "failed"]
+assert failed and "Aether" in failed[-1]["detail"], failed
+DIAGFAIL
+then ok 'A failed launch records its stage and static reason in the diagnostics'
+else bad 'A failed launch left no structured diagnostics record'
+fi
+rm -f "$ZGZ_RUN/aether-diag.ndjson"
 for MUTATION in shell unknown quote upstream bind; do
  node "$RIG_SRC/test/test-aether.js" "$MUTATION" "$PROFILE" > "$WORK/invalid.json"
  check "$(LC_ALL=C awk -f "$ZGZ_LIB/zgz-parse" < "$WORK/invalid.json")" '' "unsupported JSON Aether $MUTATION is rejected without fallback"
