@@ -533,6 +533,27 @@ jobs:
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-aether.sh
 
+      # AETH-001: both Psiphon/Tor pair orders through the real wrapper over
+      # real sockets, with a stand-in Aether that speaks the argv contract.
+      # Same contract as run_suite: "N passed, 0 failed" with N at least the
+      # floor, and a self-reported skip fails the step.
+      - name: Test aether topology matrix
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/test-aether-topology.out"
+          rc=0
+          timeout -k 5 90 sh test/test-aether-topology.sh 2>&1 | tee "$out" || rc=1
+          if grep -q '^  skip' "$out"; then
+            echo "::error::test/test-aether-topology.sh skipped itself"
+            exit 1
+          fi
+          n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
+          if [ -z "$n" ] || [ "$n" -lt 25 ] || [ "$rc" -ne 0 ]; then
+            echo "::error::test/test-aether-topology.sh did not report at least 25 passing checks and no failure (got '${n:-none}', suite exit status $rc)"
+            exit 1
+          fi
+          echo "== test/test-aether-topology.sh: $n checks passed"
+
       - name: Test l2tp
         run: |
           set -euo pipefail
