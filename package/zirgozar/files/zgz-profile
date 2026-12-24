@@ -176,6 +176,22 @@ lock_take() {
 }
 lock_drop() { flock -u 9; exec 9>&-; }
 
+# One tick at a time. Two concurrent ticks would both truncate routes.tsv,
+# both write $REGISTRY.new and both rewrite the same per-route .state files,
+# and the registry would end up recording a mixture of two passes rather than
+# any pass that ever ran. flock is already a package dependency - lock_take
+# refuses to run without it - and descriptor 8 is deliberately not the
+# allocator's 9: cmd_routes -> port_of takes the allocator lock from inside
+# the tick, and a nested `exec 9>` would drop this one. The kernel releases
+# descriptor 8 however the process exits, so a tick that dies mid-pass cannot
+# leave a lock behind for the next one to inherit.
+tick_take() {
+	command -v flock >/dev/null 2>&1 || die "Profile tick requires the flock package."
+	exec 8>"$ZGZ_RUN/tick.flock" || die "Could not open the profile tick lock."
+	flock -n 8
+}
+tick_drop() { flock -u 8; exec 8>&-; }
+
 # The manifest with every row whose owner has died marked released. A row
 # with no owner yet is a reservation (prepared, not started) and is kept.
 # port addr purpose worker profile pid startid time status
@@ -1274,6 +1290,10 @@ cmd_dns_gate() {
 cmd_tick() {
 	[ "$(cfg_bool enabled 0)" = 1 ] || { echo "Main switch is off - not monitoring"; return 0; }
 	mkdir -p "$WROOT" "$ROUTES"
+	# Single flight: a second tick while one is in progress does no work of
+	# its own and says so, instead of interleaving its writes with the pass
+	# that is already running.
+	tick_take || { printf '%s\n' "a tick is already running - this pass skipped" >&2; return 0; }
 	_numlog="$ZGZ_RUN/settings.invalid"
 	rm -f "$ZGZ_RUN/settings.invalid.tmp"
 	cmd_routes > "$WROOT/routes.tsv"
@@ -1295,6 +1315,7 @@ cmd_tick() {
 	fi
 	dns_gate_follow
 	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
+	tick_drop
 }
 
 cmd_monitor() {
