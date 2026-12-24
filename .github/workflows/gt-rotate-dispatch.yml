@@ -364,12 +364,55 @@ jobs:
           GT_RUN_ID: ${{ github.run_id }}
         run: node contrib/github-tunnel-proxy/rotate/gh-account-rotator.mjs status
 
+      - name: Record the rotation heartbeat
+        # The verify-cutover job restores this bundle and treats a heartbeat
+        # older than its TTL as a failed handoff: a state that arrives without
+        # a fresh beat cannot prove the re-anchoring happened on time.
+        if: ${{ always() && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p .gt-rotate
+          printf '%s\n' "$(date +%s)" > .gt-rotate/heartbeat
+
       - name: Save the rotation cursor
         if: ${{ always() && steps.pool.outputs.configured == 'true' && inputs.dry_run != true && hashFiles('.gt-rotate/state.json') != '' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .gt-rotate
           key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+  verify-cutover:
+    # Chained verification job: the state the rotate job handed off is
+    # restored here and checked as a lease/heartbeat bundle - one known
+    # rotation identity behind the cursor, a heartbeat inside its TTL - which
+    # is the control-plane evidence that the re-anchoring completed inside
+    # its window instead of leaving a stale anchor behind. It never starts a
+    # tunnel and holds no tunnel secret (GT-011); a run that rotated nothing
+    # says so explicitly rather than passing silently over a missing bundle.
+    needs: rotate
+    if: ${{ always() && needs.rotate.result == 'success' && inputs.dry_run != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the rotation state handoff
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .gt-rotate
+          key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify the lease and heartbeat of the handoff
+        run: |
+          set -euo pipefail
+          if [ ! -f .gt-rotate/state.json ]; then
+            echo "No rotation state was handed off (nothing rotated in this run); lease verification is not applicable here."
+            exit 0
+          fi
+          sh contrib/github-tunnel-proxy/rotate/gt-lease-check.sh .gt-rotate
 
 # BEGIN PRESERVED USER-SUPPLIED github-tunnel-v2 WORKFLOW (REFERENCE ONLY; NOT EXECUTED)
 # The block below is the complete user-supplied github-tunnel-v2 workflow,
