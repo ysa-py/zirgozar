@@ -15,6 +15,12 @@
 # because cmd_routes -> port_of takes the allocator lock from inside the
 # tick), and a second tick does no work at all: it says why and returns.
 #
+# The same suite pins how the tick publishes what it decided (DNS-002):
+# routes.tsv and the registry are replaced by rename, so a reader opening
+# either one mid-pass sees a whole list or the previous one, never a
+# half-written file - and a directory sitting at the registry path is
+# refused rather than swallowed by `mv x dir`.
+#
 # flock is a declared package dependency of zirgozar (DEPENDS:=...+flock),
 # so a machine without it is a broken installation, not a skip: these checks
 # fail there.
@@ -80,5 +86,44 @@ else bad "a finished tick still holds its lock"; fi
 if grep -q 'already running' "$RIG/t2.out"; then
 	bad "the skip reason leaked into stdout"
 else ok "the skip reason stays on stderr"; fi
+
+# --- 6. routes.tsv is replaced, never truncated in place (DNS-002).
+# A reader that opens it mid-pass must see one whole list or the other; a
+# truncate-in-place write shows it a zero-length or half-written file.
+rc=0; sh "$P" tick > "$RIG/t4.out" 2> "$RIG/t4.err" || rc=$?
+check "$rc" 0 'the tick runs with the list replaced atomically'
+ino1="$(ls -i "$W/routes.tsv" 2>/dev/null | awk '{print $1}')"
+rc=0; sh "$P" tick > "$RIG/t5.out" 2> "$RIG/t5.err" || rc=$?
+check "$rc" 0 'the next tick runs too'
+ino2="$(ls -i "$W/routes.tsv" 2>/dev/null | awk '{print $1}')"
+if [ -n "$ino1" ] && [ -n "$ino2" ] && [ "$ino1" != "$ino2" ]; then
+	ok "routes.tsv is replaced by rename, not written in place"
+else bad "routes.tsv kept inode [${ino1:-none}]->[${ino2:-none}] - it was truncated in place"; fi
+
+# --- 7. a directory at the registry path must not swallow the new list.
+# `mv x dir` moves x *into* dir, so an unguarded rename would leave every
+# reader on the old list while the tick believed it had published a new one.
+mv "$REG" "$REG.save"
+mkdir "$REG"
+rc=0; sh "$P" tick > "$RIG/t6.out" 2> "$RIG/t6.err" || rc=$?
+check "$rc" 0 'the tick survives a directory sitting at the registry path'
+if [ -e "$REG/route-registry.tsv.new" ]; then
+	bad "the new list was moved *into* the directory at the registry path"
+else ok "the new list is never moved into a directory"; fi
+if [ -e "$W/route-registry.tsv.new" ]; then
+	bad "the discarded list was left behind at $W/route-registry.tsv.new"
+else ok "the discarded list is cleaned up"; fi
+	rc=0; out="$(sh "$P" dns-gate follow 2>&1)" || rc=$?
+	check "$rc" 0 'a reader refuses a registry that is not a regular file'
+	case "$out" in
+		*Error*|*error*|*cannot*) bad "the reader complained: $(printf '%s' "$out" | tr '\n' ' ')" ;;
+		*) ok "the reader says nothing about a path it refused to read" ;;
+	esac
+rmdir "$REG" 2>/dev/null || bad "the directory at the registry path was written into"
+mv "$REG.save" "$REG"
+rc=0; sh "$P" tick > "$RIG/t7.out" 2> "$RIG/t7.err" || rc=$?
+check "$rc" 0 'the tick publishes normally once the path is a file again'
+if [ -f "$REG" ]; then ok "the registry is a regular file again"
+else bad "the registry was not restored: $(cat "$RIG/t7.err" 2>/dev/null)"; fi
 
 rig_report

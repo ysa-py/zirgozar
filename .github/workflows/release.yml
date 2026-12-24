@@ -641,7 +641,7 @@ jobs:
           # One tick at a time: a second tick while one is in progress does no
           # work and says why, and a holder that dies releases the lock with
           # its process instead of wedging every tick after it.
-          run_suite test/test-profile-singleflight.sh 13
+          run_suite test/test-profile-singleflight.sh 23
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
           run_suite test/test-profile-monitor.sh 71

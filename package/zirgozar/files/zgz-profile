@@ -1252,7 +1252,7 @@ dns_gate_follow() {
 	# longer held must all end as "closed" rather than as a resolver pointed
 	# at a core that no longer carries the route.
 	_gn=0; _gunk=0; _gmiss=0
-	if [ -s "$REGISTRY" ]; then
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
 		while IFS="$TAB" read -r _gt _gw _gp _gst _gel _gr1 _gr2 _gr3 _gu _gk _gc _go _gs _gr; do
 			[ "${_gel:-0}" = 1 ] || continue
 			[ -z "$_gpin" ] || [ "$_gt" = "$_gpin" ] || continue
@@ -1296,11 +1296,27 @@ cmd_tick() {
 	tick_take || { printf '%s\n' "a tick is already running - this pass skipped" >&2; return 0; }
 	_numlog="$ZGZ_RUN/settings.invalid"
 	rm -f "$ZGZ_RUN/settings.invalid.tmp"
-	cmd_routes > "$WROOT/routes.tsv"
+	# routes.tsv is replaced, never truncated in place: a reader that opens
+	# it mid-pass must see either the previous pass's list or this one's,
+	# never half of either. A pass whose list could not be built keeps the
+	# last good one instead of publishing a partial file.
+	if cmd_routes > "$WROOT/routes.tsv.new"; then
+		mv -f "$WROOT/routes.tsv.new" "$WROOT/routes.tsv"
+	else
+		rm -f "$WROOT/routes.tsv.new"
+	fi
 	while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
 		tick_route "$_tag" "$_w" "$_port" "$_kind" "$_car"
 	done < "$WROOT/routes.tsv" > "$REGISTRY.new"
-	mv -f "$REGISTRY.new" "$REGISTRY"
+	# Only ever replace a regular file. `mv x dir` moves x *into* dir, so a
+	# directory sitting at the registry path would swallow the new list and
+	# leave every reader on the old one - and the readers below now refuse a
+	# path that is not a regular file, so the gate fails closed instead.
+	if [ -e "$REGISTRY" ] && [ ! -f "$REGISTRY" ]; then
+		rm -f "$REGISTRY.new"
+	else
+		mv -f "$REGISTRY.new" "$REGISTRY"
+	fi
 	# Publish what this pass had to replace, and mention each option once when
 	# it first goes bad, so the log has the diagnosis without a line per tick.
 	if [ -s "$ZGZ_RUN/settings.invalid.tmp" ]; then
@@ -1342,7 +1358,7 @@ cmd_monitor() {
 cmd_status_json() {
 	printf '{"profiles":"%s","profile_c_mode":"%s","mode":"%s","pin":"%s","routes":[' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)" "$(cfg route_pin '')"
 	_f=1
-	if [ -s "$REGISTRY" ]; then
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
 		while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
 			[ "$_f" = 1 ] || printf ','
 			_f=0
@@ -1365,7 +1381,7 @@ cmd_status_json() {
 cmd_status() {
 	if [ "${1:-}" = json ]; then cmd_status_json; return 0; fi
 	printf 'profiles: %s   profile C mode: %s   balancing: %s\n' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)"
-	[ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
+	[ -f "$REGISTRY" ] && [ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
 	printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s\n' ROUTE WORKER PORT STATE ELIG LAT JIT LOSS SCORE EXIT
 	while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
 		case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
@@ -1482,7 +1498,13 @@ cmd_health() {
 	while IFS="$TAB" read -r _tag _w _role _kind; do
 		_c="$(established_on "$(port_peek "$_w" "$_role")")"; _conn=$((_conn + ${_c:-0}))
 	done < "$_hd/defs"
-	[ ! -s "$REGISTRY" ] || _foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+	# `if`, not `A && B || C`: this script runs under `set -e`, and a
+	# short-circuit chain that ends in a failing awk would take the whole
+	# command down with it - which is what a registry that does not exist
+	# yet (no tick has run) would do.
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
+		_foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+	fi
 
 	wait
 	: > "$_hd/rows"; _healthy=0; _total=0
