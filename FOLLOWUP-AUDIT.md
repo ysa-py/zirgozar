@@ -431,3 +431,108 @@ fix and passes after it, (b) `sh -n` + `shellcheck --severity=error` +
 `CI_VERIFIED`, `OPENWRT_SYSTEM_QEMU_VERIFIED`, `HARDWARE_PENDING`, `BLOCKED`,
 `NOT_RUN`, `NOT_PRODUCTION_READY`. Nothing may be promoted without the
 evidence that label requires.
+
+## 12. Post-PR-41 hardening — 2026-12-24 (branch `arena/65187c9a-zirgozar`)
+
+Dated record of the fail-closed hardening applied after PR #41 merged
+into master at `af219c1`. Every entry carries the §11 evidence label its
+proof actually supports; nothing is promoted beyond it. Delivery is the
+commits below on the PR #42 branch; no release is published.
+
+### P0-1 — the DNS gate is fail-closed through the whole monitor lifecycle (`30fdce0`)
+
+**Root cause.** `cmd_monitor` opened the gate at start, on every
+TERM/INT/HUP and with the main switch off — three `dns_gate_try open`
+calls whose only justification was "a closed gate with nobody to reopen
+it would turn a stopped monitor into a dead resolver". Under
+`route_dns_failfast=1` that is precisely the defect the gate exists to
+prevent: the resolver was pointed at a route nothing was verifying, and
+a registry row left over from before could ride along.
+
+**Fix.** `dns_gate_lifecycle()` closes under fail-fast at start, at
+every signal and at switch-off; only `dns_gate_follow` — which re-asks
+the core on every pass — may open; `route_dns_failfast=0` keeps the
+user's override with the same wording follow records it. Two adjacent
+defects surfaced on the same path: a refused admission was reported
+under "could not be asked" (the reason now says the core answered and
+does not hold the route), and `dns_gate_apply` could record an open it
+had not written when the gate path was not a regular file (`mv` would
+move the body *into* a directory) — the same guard the registry replace
+already uses now fails the apply before anything is written, and the
+body is re-read before the state may claim it.
+
+**Tests — `UNIT_TESTED` / `SIMULATED` (real dnsmasq and real Xray in
+CI, stand-in routes), `test/test-profile-dnsgate.sh`, floor 41 → 50.**
+The §6.4 matrix: stale registry with the core gone (closed, rcode 5,
+refusal-only body); malformed core document (never an admission);
+refused admission (reason names the refusal); injected `.new` write
+failure (the state does not claim an open); stale resolver start
+identity (never signaled, no upstream written); exactly one configured
+upstream; monitor start over an old open gate with the tick lock held —
+closed *before* any pass, reason its own start; SIGTERM, SIGINT and
+SIGHUP each leave it closed with reason "the monitor stopped"; a pass
+takes over the decision once the lock is released and still closes;
+main switch off ends closed with that reason; `route_dns_failfast=0`
+starts and stops open; a monitor restart over stale rows is still
+closed; an empty outbound set leaves it closed.
+`test/test-profile-gate.sh` (floor 26, `UNIT_TESTED`) flips its
+obstruction fixture to the state the new lifecycle cannot write and now
+counts the three attempts it records — start, first pass, signal.
+
+### P0-2 — the restart budget re-arms only with sustained health *and* admission (`2f21e0f`)
+
+**Root cause.** the sustained-health predicate was
+`_probe=ok && _state=TRAFFIC_VERIFIED && _rs>0` — health alone, so a
+route the core refused to hold (no core, refused outbound, missing
+replica) bought its restart budget back on probe health alone: the
+remaining half of BRK-001.
+
+**Fix.** `_adm=1` beside the existing checks. `TRAFFIC_VERIFIED` is
+only ever set for a probe answered by the process that owns the port,
+and quarantine never reaches the branch, so admission is the one
+ingredient that was missing; a streak interrupted by lost admission or
+a probe flap restarts from the tick that earned it.
+
+**Tests — `UNIT_TESTED`, injected `ZGZ_MONO_NOW`, no real sleeps,
+`test/test-profile-monitor.sh`, floor 71 → 100 (106 checks).**
+Admission present: streak starts, half window held, re-arm with its
+event. Admission absent: no streak, no refill even at +99999 s past the
+cooldown. Admission lost mid-streak: the streak breaks at once and the
+next begins on the restoring tick. Quarantine, a probe flap, a recycled
+pid, a foreign listener and a dead worker each buy nothing. A future
+monotonic stamp drops the counters (another boot) and restarts the
+streak instead of believing it. The section runs against the same
+`api lso|ado|rmo` stand-in core the admission suite uses and removes it
+afterwards, so every later check is coreless again — the suite's
+`eligible 0` guarantees stay intact. While building these cases the
+suite's own worker swaps were found to leave the port manifest naming
+the dead stand-in: the allocator then released the row and handed the
+next pass a different port while the test kept binding the old one,
+which the monitor rightly failed to see — `set_owner` now records each
+swap's identity the way `start_worker` does.
+
+### Re-audit §8–§16 — `SOURCE_REVIEWED`, 2026-12-24
+
+Admission states and weighted-replica ownership: admission 52/0,
+weighted 13/0, routes 14/0 in the full run below. The ucode structural
+JSON parser is unchanged (the one `grep '"tag"'` left in
+`zgz-common.sh` is a key-presence check, not a value reader). Block
+capability: 22/0, layered provenance untouched, no `xray run -test`
+used as its proof. LOG-001 redaction: 29/0, no sink touched. GitHub
+Tunnel: GT-011 intact, no persistent runner (the `@v4` and
+"persistent" grep hits are comments that warn against exactly that).
+Aether/Tor/Psiphon claims: untouched, no config invented. §15: every
+listener this change adds binds 127.0.0.1 only. §16: the only workflow
+edit is two suite floor numbers; every active `uses:` remains a full
+commit SHA. No new confirmed defect in §8–§16.
+
+**Gates at `2f21e0f`:** `ruff check .` rc 0; `check-shell-warnings.py`
+new 0 / retained 0 under ShellCheck 0.9.0 (CI parity) and 0.12.0;
+`test-warning-policy.py` and `test-language-warnings.py` rc 0;
+`test-ci-audit.py` 17/0; syntax sweep 144 shell + 70 JS + compileall
+clean; full `sh test/run.sh` **2431 passed, 0 failed, rc 0** on exactly
+this tree. `BUDGET-001` stays OPEN / HARDWARE-PENDING; the §19 tiers
+stay OPEN — SPECIFICATION NOT PRESENT; the status stays
+`NOT_PRODUCTION_READY`. `CI_VERIFIED` for this section is pending the
+workflow runs of `30fdce0` and `2f21e0f` and is not claimed before
+they are green.
