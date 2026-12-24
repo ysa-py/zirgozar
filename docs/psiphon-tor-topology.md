@@ -125,3 +125,39 @@ guess**. That instruction is followed: **the port mapping is unchanged.**
 AETH-001 stays **OPEN / BLOCKED (real Aether binary unavailable; real network
 and AC-1304 hardware evidence absent)**. Nothing in this file should be read
 as Topology B being proven on a data path.
+
+## What the topology matrix adds — 2026-12-24
+
+`test/test-aether-topology.sh` (**27 passed, 0 failed**, floor 25 in CI)
+runs both pair orders through the real `zgz-aether` wrapper in worker mode
+against a stand-in Aether that honours the wrapper's argv contract and
+speaks real SOCKS5 with the nesting this file documents: chain and main
+dial the reverse carrier's local endpoint once a reverse is up, the carrier
+and the worker's upstream exit directly, and every hop forwards the request
+unresolved - only the exit resolves, so a hop that resolved `exit.only`
+locally could not reach the site and would fail the matrix.
+
+Per order it asserts: all four listeners bound on their own ports, the
+order's role flags and `--upstream` in the argv, the `zgz-aether` launch
+diagnostics naming the same listeners and roles, real TCP through carrier,
+chain, main and upstream each via `socks5h`, UDP ASSOCIATE refused with a
+protocol code instead of a hang, five sequential chain connections, a
+closed carrier failing the chain promptly (fault injection), and SIGTERM
+releasing every listener. Shared: `reverse + reverse`, reverse over HTTP/3
+and reverse over plain WireGuard refused before launch, and an occupied
+main port failing with a structured `E_BIND_COLLISION` stage record. The
+redacted launch trail it cross-checks is `zgz-aether`'s own
+`aether-diag.ndjson` (landed the same day).
+
+| Claim | Evidence | Label |
+|---|---|---|
+| Both pair orders launch with the documented listeners, roles and upstream | `sh test/test-aether-topology.sh` — **27 passed, 0 failed** | VERIFIED-LOCAL |
+| Both pair orders carry real TCP end to end, with resolution only at the exit | same suite, four independent `socks5h` probes per order | VERIFIED-LOCAL (stand-in Aether) |
+| Failures are bounded and structured (dead carrier, occupied port) | same suite, fault-injection and collision checks | VERIFIED-LOCAL |
+| Launch diagnostics match the listeners actually bound | same suite, cross-check against `aether-diag.ndjson` | VERIFIED-LOCAL |
+
+This does **not** change AETH-001's status: the stand-in proves our layer's
+half of the contract - wrapper, argv, ports, chain composition, teardown -
+while the runtime fault under the real Aether 2.4.0 binary, real Tor and
+real Psiphon remains exactly where the section above left it: **OPEN /
+BLOCKED**, port mapping unchanged, no behavioural repair claimed.

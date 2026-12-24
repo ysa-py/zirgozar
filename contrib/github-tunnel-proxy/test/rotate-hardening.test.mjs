@@ -642,7 +642,7 @@ test("hardening: the dispatch workflow uses peek for dry runs and never reports 
   assert.doesNotMatch(workflow, /inputs\.dry_run == true && 'success'/, "dry-run must not fabricate a success outcome");
   assert.doesNotMatch(workflow, /Open the tunnel session/, "the workflow is a credential check, not a hosted tunnel");
   assert.match(workflow, /does not host/);
-  assert.equal(workflow.split("key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}").length - 1, 2, "restore and save must use a per-attempt cache key so a re-run can persist the state it just advanced");
+  assert.equal(workflow.split("key: gt-rotate-state-${{ github.run_id }}-${{ github.run_attempt }}").length - 1, 3, "the save and both restores (the rotate job and its chained verify-cutover job) must use the per-attempt cache key so a re-run can persist the state it just advanced and the verifier reads exactly that attempt's handoff");
   assert.match(workflow, /github\.event\.repository\.default_branch/, "the pool step must know which branch owns the branch-scoped cache");
   assert.match(workflow, /branch-scoped Actions cache/);
   assert.match(workflow, /vars\.GT_ROTATE_ENABLED == 'true'/, "scheduled runs must require the repository opt-in variable");

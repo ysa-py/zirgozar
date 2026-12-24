@@ -5,6 +5,12 @@
 
 set -e
 MODE="${1:-}"
+# AETH-001 instrumentation: while a launch (run/prepare) is in progress every
+# stage records one redacted NDJSON line, so a failed start still says which
+# listeners and roles were configured and where it stopped. Validation-only
+# invocations (check, version, regions, test) stay silent.
+case "$MODE" in run|prepare) DIAG_ON=1 ;; esac
+DIAG_STAGE=validate
 . "${ZGZ_LIB:-/usr/libexec}/zgz-common.sh"
 NODE="$ZGZ_ETC/bridge.json"
 # A profile worker (zgz-profile) runs this very wrapper against a snapshot of
@@ -26,7 +32,34 @@ get() {
 		sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$NODE" | head -1
 	fi
 }
-fail() { say_message "$1"; printf '%s\n' "$1" >&2; exit 1; }
+fail() { diag "${DIAG_STAGE:-validate}" failed "$1"; say_message "$1"; printf '%s\n' "$1" >&2; exit 1; }
+
+# One redacted NDJSON record per launch stage (AETH-001: sanitized startup
+# log with listener ownership). Callers pass only stage names from a fixed
+# set, validated roles, ports and static messages - never option values, so
+# no credential can reach this file. Any token-shaped run of 24+ characters
+# inside a detail message is redacted as a second line of defence, the file
+# is bounded to the newest 200 records, and a diagnostics write can never
+# fail the launch itself.
+DIAG_FILE="$ZGZ_RUN/aether-diag.ndjson"
+diag() {
+	[ -n "${DIAG_ON:-}" ] || return 0
+	_dstage="$1"; _dresult="$2"; _ddetail="${3:-}"
+	case "$_dstage" in ''|*[!a-z-]*) _dstage=unknown ;; esac
+	case "$_dresult" in ok|failed) ;; *) _dresult=unknown ;; esac
+	_ddetail="$(printf '%s' "$_ddetail" | sed 's/\\/\\\\/g; s/"/\\"/g; s/[A-Za-z0-9_./:-]\{24,\}/<redacted>/g' | tr -d '\n' | cut -c1-240)"
+	mkdir -p "$ZGZ_RUN" 2>/dev/null || return 0
+	printf '{"stage":"%s","result":"%s","mode":"%s","detail":"%s"}\n' \
+		"$_dstage" "$_dresult" "$MODE" "$_ddetail" >> "$DIAG_FILE" 2>/dev/null || return 0
+	if [ -f "$DIAG_FILE" ]; then
+		_dlines="$(wc -l < "$DIAG_FILE" 2>/dev/null || echo 0)"
+		case "$_dlines" in ''|*[!0-9]*) _dlines=0 ;; esac
+		if [ "$_dlines" -gt 400 ]; then
+			tail -200 "$DIAG_FILE" > "$DIAG_FILE.tmp" 2>/dev/null && mv -f "$DIAG_FILE.tmp" "$DIAG_FILE" 2>/dev/null || :
+		fi
+	fi
+	return 0
+}
 
 BIN="$(aether_path)"
 
@@ -333,6 +366,12 @@ if [ -z "$WDIR" ]; then
 		reverse:chain) TB=0; MB="$AUXPORT" ;;
 	esac
 fi
+# Listener ownership as actually launched (AETH-001): the four ports and the
+# two roles, so a failing start can be read without guessing which listener
+# was which. Roles come from the validated enums above; a carrier bound to
+# port 0 records 0 - the ephemeral pick Aether makes itself.
+DIAG_STAGE=listeners
+diag listeners ok "bind=$PORT upstream=$UPORT tor=$TB psiphon=$PB main=$MB tor_role=$TOR psiphon_role=$PSIPHON"
 if [ -n "$WDIR" ]; then STATE="$WDIR/state"; else STATE="$ZGZ_ETC/aether/$ID"; fi
 API_ECH="$(get api_ech)"
 case "$API_ECH" in ''|auto|0|1) : ;; *) fail 'Invalid Aether account ECH setting.' ;; esac
@@ -531,18 +570,26 @@ register_account() {
 	bounded 120 "$@"
 }
 if [ -n "$REGISTER" ]; then
+	DIAG_STAGE=register
 	case "$API_ECH" in
 		0) register_account 0 "$@" || fail 'Aether could not create its WARP account. On the Configs page, edit this config, turn on Advanced Aether options and change the WARP account API address or WARP account ECH. Runtime Logs has the details.' ;;
 		1) register_account 1 "$@" || fail 'Aether could not create its WARP account. On the Configs page, edit this config, turn on Advanced Aether options and change the WARP account API address or WARP account ECH. Runtime Logs has the details.' ;;
 		*) register_account 1 "$@" || register_account 0 "$@" || fail 'Aether could not create its WARP account. On the Configs page, edit this config, turn on Advanced Aether options and change the WARP account API address or WARP account ECH. Runtime Logs has the details.' ;;
 	esac
 fi
-[ "$MODE" != prepare ] || exit 0
+[ "$MODE" != prepare ] || { diag prepared ok "bind=$PORT upstream=$UPORT tor=$TB psiphon=$PB main=$MB tor_role=$TOR psiphon_role=$PSIPHON register=${REGISTER:-none}"; exit 0; }
 [ "$(get ech)" != 1 ] || set -- "$@" --ech auto
 [ -z "$(get ech_config)" ] || set -- "$@" --ech "$(get ech_config)"
 [ -z "$API_ADDRESS" ] || set -- "$@" "$API_FLAG" "$API_ADDRESS"
 if [ "${ZGZ_AETHER_TEST:-0}" = 1 ] && printf '%s\n' "$HELP" | grep -q -- '--log-level'; then
 	set -- "$@" --log-level info
 fi
+DIAG_STAGE=launch
+_up=no; _prev=''
+for _a in "$@"; do
+	if [ "$_prev" = --upstream ]; then _up=yes; fi
+	_prev="$_a"
+done
+diag launch ok "bind=$PORT upstream=$UPORT tor=$TB psiphon=$PB main=$MB tor_role=$TOR psiphon_role=$PSIPHON register=${REGISTER:-none} upstream_set=$_up"
 printf '%s %s\n' "$$" "$(aether_session_key)" > "$ZGZ_RUN/aether-session" || true
 exec "$@"

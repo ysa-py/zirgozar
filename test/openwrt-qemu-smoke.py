@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import gzip
 import hashlib
+import http.client
 import http.server
 import json
 import pathlib
@@ -96,7 +97,11 @@ def download(url: str, destination: pathlib.Path, expected_sha256: str) -> None:
                 )
             log(f"Verified SHA-256 {digest}  {destination.name}")
             return
-        except Exception as exc:
+        # Retry only what a download can transiently be: I/O and transport
+        # failures, HTTP protocol damage, and our own RuntimeError (a digest
+        # mismatch or a bad status). Anything else is a bug and must surface
+        # immediately instead of being retried three times and relabelled.
+        except (OSError, RuntimeError, http.client.HTTPException) as exc:
             last_error = exc
             destination.unlink(missing_ok=True)
             if attempt < 3:
@@ -269,7 +274,9 @@ def wait_for_http(url: str, expected_fragment: bytes | None = None, allow_access
             if expected_fragment and expected_fragment not in body:
                 raise RuntimeError("served LuCI asset did not contain expected content")
             return body
-        except Exception as exc:
+        # Same rule as download(): network and protocol failures and our own
+        # RuntimeError retry; a programming error does not become a timeout.
+        except (OSError, RuntimeError, http.client.HTTPException) as exc:
             last_error = exc
             time.sleep(2)
     raise RuntimeError(f"LuCI HTTP endpoint did not become ready: {last_error}")

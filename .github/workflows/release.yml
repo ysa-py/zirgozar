@@ -533,6 +533,27 @@ jobs:
             PATH="$PATH" \
             timeout -k 5 90 sh test/test-aether.sh
 
+      # AETH-001: both Psiphon/Tor pair orders through the real wrapper over
+      # real sockets, with a stand-in Aether that speaks the argv contract.
+      # Same contract as run_suite: "N passed, 0 failed" with N at least the
+      # floor, and a self-reported skip fails the step.
+      - name: Test aether topology matrix
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/test-aether-topology.out"
+          rc=0
+          timeout -k 5 90 sh test/test-aether-topology.sh 2>&1 | tee "$out" || rc=1
+          if grep -q '^  skip' "$out"; then
+            echo "::error::test/test-aether-topology.sh skipped itself"
+            exit 1
+          fi
+          n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
+          if [ -z "$n" ] || [ "$n" -lt 25 ] || [ "$rc" -ne 0 ]; then
+            echo "::error::test/test-aether-topology.sh did not report at least 25 passing checks and no failure (got '${n:-none}', suite exit status $rc)"
+            exit 1
+          fi
+          echo "== test/test-aether-topology.sh: $n checks passed"
+
       - name: Test l2tp
         run: |
           set -euo pipefail
@@ -643,7 +664,7 @@ jobs:
           # Real dnsmasq + real Xray: no verified route => REFUSED at once, not
           # silence, and the direct-mode front sends the LAN to that same gated
           # resolver with one upstream (the core).
-          run_suite test/test-profile-dnsgate.sh 41
+          run_suite test/test-profile-dnsgate.sh 50
           # Weighted routing measured over real connections through a real Xray balancer.
           run_suite test/test-profile-weighted.sh 13
           # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).
@@ -663,7 +684,7 @@ jobs:
           run_suite test/test-profile-stress.sh 19
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
-          run_suite test/test-profile-monitor.sh 71
+          run_suite test/test-profile-monitor.sh 100
           # A verified worker is only eligible while the core really holds its
           # route, and the DNS gate follows that instead of the verification.
           # Its stand-in core is a shell script, so unlike the suites above it
@@ -678,6 +699,12 @@ jobs:
           # Every logged URL goes through one helper, and a subscription's
           # credential never lands in a file that `zirgozar log` will show.
           run_suite test/test-log-redaction.sh 29
+          # The offline diagnostics bundle: NDJSON sections, bounded, scrubbed
+          # of token-shaped runs, and blind to configuration secrets.
+          run_suite test/test-diag-bundle.sh 9
+          # The release SBOM: SPDX 2.3, every package asset hashed, nothing
+          # else listed, byte-reproducible across runs.
+          run_suite test/test-sbom.sh 6
           # A router with no core has no opinion about a server: a missing
           # dependency must not delete the user's servers.
           run_suite test/test-probe-coreless.sh 12

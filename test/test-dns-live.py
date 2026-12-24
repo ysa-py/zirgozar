@@ -122,87 +122,87 @@ uci = pathlib.Path(os.environ['ZGZ_TEST_UCI'])
 original_uci = uci.read_text()
 config = run / 'resolver.conf'
 process = None
-log = open(run / 'dnsmasq-live.log', 'w+')
-try:
-    source = root / 'system-dns/dnsmasq.conf.test'
-    source.write_text(source.read_text() + f'\nserver=127.0.0.1#{old.port}\nserver=/external.example/127.0.0.1#{old.port}\n')
-    lines = [x for x in original_uci.splitlines() if not x.startswith(('dns_port=', 'dnsmasq_port='))]
-    uci.write_text('\n'.join(lines) + f'\ndns_port={core.port}\ndnsmasq_port={port}\n')
-    config.write_bytes(helper('config').stdout)
-    helper('hosts')
-    process = subprocess.Popen([binary, '--no-daemon', f'--conf-file={config}'], stdout=log, stderr=log)
-    # --no-daemon intentionally retains test-runner privileges and does not
-    # write its PID file; production uses --keep-in-foreground under procd.
-    (run / 'resolver.pid').write_text(str(process.pid))
-    ready = False
-    for _ in range(30):
-        if process.poll() is not None:
-            break
-        try:
-            ready = query(port, 'router.lan') == (0, '192.168.2.1')
-            if ready:
+with open(run / 'dnsmasq-live.log', 'w+') as log:
+    try:
+        source = root / 'system-dns/dnsmasq.conf.test'
+        source.write_text(source.read_text() + f'\nserver=127.0.0.1#{old.port}\nserver=/external.example/127.0.0.1#{old.port}\n')
+        lines = [x for x in original_uci.splitlines() if not x.startswith(('dns_port=', 'dnsmasq_port='))]
+        uci.write_text('\n'.join(lines) + f'\ndns_port={core.port}\ndnsmasq_port={port}\n')
+        config.write_bytes(helper('config').stdout)
+        helper('hosts')
+        process = subprocess.Popen([binary, '--no-daemon', f'--conf-file={config}'], stdout=log, stderr=log)
+        # --no-daemon intentionally retains test-runner privileges and does not
+        # write its PID file; production uses --keep-in-foreground under procd.
+        (run / 'resolver.pid').write_text(str(process.pid))
+        ready = False
+        for _ in range(30):
+            if process.poll() is not None:
                 break
-        except OSError:
-            time.sleep(0.1)
-    if not ready:
-        log.flush()
-        details = (run / 'dnsmasq-live.log').read_text()
-        if 'cannot create netlink socket: Operation not permitted' in details and os.environ.get('CI') != 'true':
-            print('  skip - live DNS sockets: this runtime prohibits netlink; CI must run this test')
-            sys.exit(77)
-        raise AssertionError('real resolver did not start: ' + details)
-    for proto in ('udp', 'tcp'):
-        assert query(port, 'external.example', proto) == (0, '203.0.113.77')
-        assert query(port, 'printer.lan', proto) == (0, '192.168.2.9')
-        assert query(port, 'laptop.lan', proto) == (0, '192.168.2.30')
-    print('  live - UDP/TCP public names use only the tunnel; static and DHCP names resolve')
-    # Exercise socket ownership validation used before declaring startup ready.
-    check = subprocess.run(['sh', '-c', '. "$RIG/dns-functions"; private_ready "$1"', 'dns-check', str(port)], env=os.environ, capture_output=True, text=True, timeout=5, check=False)
-    if check.returncode:
-        # Some container runtimes expose a host /proc with namespace-local PIDs.
-        # Do not turn that environment into a false claim of socket validation.
-        if not pathlib.Path(f'/proc/{process.pid}/comm').exists():
-            print('  skip - socket ownership check: /proc and child PID namespaces differ')
+            try:
+                ready = query(port, 'router.lan') == (0, '192.168.2.1')
+                if ready:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        if not ready:
+            log.flush()
+            details = (run / 'dnsmasq-live.log').read_text()
+            if 'cannot create netlink socket: Operation not permitted' in details and os.environ.get('CI') != 'true':
+                print('  skip - live DNS sockets: this runtime prohibits netlink; CI must run this test')
+                sys.exit(77)
+            raise AssertionError('real resolver did not start: ' + details)
+        for proto in ('udp', 'tcp'):
+            assert query(port, 'external.example', proto) == (0, '203.0.113.77')
+            assert query(port, 'printer.lan', proto) == (0, '192.168.2.9')
+            assert query(port, 'laptop.lan', proto) == (0, '192.168.2.30')
+        print('  live - UDP/TCP public names use only the tunnel; static and DHCP names resolve')
+        # Exercise socket ownership validation used before declaring startup ready.
+        check = subprocess.run(['sh', '-c', '. "$RIG/dns-functions"; private_ready "$1"', 'dns-check', str(port)], env=os.environ, capture_output=True, text=True, timeout=5, check=False)
+        if check.returncode:
+            # Some container runtimes expose a host /proc with namespace-local PIDs.
+            # Do not turn that environment into a false claim of socket validation.
+            if not pathlib.Path(f'/proc/{process.pid}/comm').exists():
+                print('  skip - socket ownership check: /proc and child PID namespaces differ')
+            else:
+                raise AssertionError('socket ownership validation failed: ' + check.stderr)
         else:
-            raise AssertionError('socket ownership validation failed: ' + check.stderr)
-    else:
-        print('  live - ready check verifies both DNS sockets belong to the dedicated process')
-    before = len(core.requests)
-    assert query(port, 'expired.lan')[1] is None
-    assert len(core.requests) == before, 'unknown local name escaped upstream'
-    (root / 'leases').write_text('0 aa:bb:cc:dd:ee:ff 192.168.2.44 newclient *\n')
-    helper('hosts')
-    process.send_signal(signal.SIGHUP)
-    time.sleep(0.15)
-    assert query(port, 'newclient.lan') == (0, '192.168.2.44')
-    assert query(port, 'laptop.lan')[1] is None
-    print('  live - DHCP updates add new names and remove old names without restarting DHCP')
-    try:
-        socket.inet_pton(socket.AF_INET6, '::1')
-        assert query(port, 'printer.lan', address='::1') == (0, '192.168.2.9')
-        print('  live - IPv6 clients can resolve local names')
-    except OSError as exc:
-        if exc.errno in (97, 99, 101):
-            print('  skip - IPv6 loopback unavailable')
-        else:
-            raise
-    core.close()
-    try:
-        result = query(port, 'uncached-after-outage.example')
-        assert result[0] != 0 or result[1] is None, 'resolver returned an unexpected answer during outage'
-    except OSError:
-        pass
-    assert not old.requests, 'original public or per-domain upstream was queried'
-    print('  live - tunnel DNS outage never falls back to original upstreams')
-finally:
-    if process is not None and process.poll() is None:
-        process.terminate()
+            print('  live - ready check verifies both DNS sockets belong to the dedicated process')
+        before = len(core.requests)
+        assert query(port, 'expired.lan')[1] is None
+        assert len(core.requests) == before, 'unknown local name escaped upstream'
+        (root / 'leases').write_text('0 aa:bb:cc:dd:ee:ff 192.168.2.44 newclient *\n')
+        helper('hosts')
+        process.send_signal(signal.SIGHUP)
+        time.sleep(0.15)
+        assert query(port, 'newclient.lan') == (0, '192.168.2.44')
+        assert query(port, 'laptop.lan')[1] is None
+        print('  live - DHCP updates add new names and remove old names without restarting DHCP')
         try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=3)
-    core.close()
-    old.close()
-    uci.write_text(original_uci)
-    log.close()
+            socket.inet_pton(socket.AF_INET6, '::1')
+            assert query(port, 'printer.lan', address='::1') == (0, '192.168.2.9')
+            print('  live - IPv6 clients can resolve local names')
+        except OSError as exc:
+            if exc.errno in (97, 99, 101):
+                print('  skip - IPv6 loopback unavailable')
+            else:
+                raise
+        core.close()
+        try:
+            result = query(port, 'uncached-after-outage.example')
+            assert result[0] != 0 or result[1] is None, 'resolver returned an unexpected answer during outage'
+        except OSError:
+            pass
+        assert not old.requests, 'original public or per-domain upstream was queried'
+        print('  live - tunnel DNS outage never falls back to original upstreams')
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=3)
+        core.close()
+        old.close()
+        uci.write_text(original_uci)
+        log.close()
