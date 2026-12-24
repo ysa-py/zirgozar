@@ -4,11 +4,11 @@
 import base64
 import json
 import os
-from pathlib import Path
 import random
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PARSER = ROOT / "package/zirgozar/files/zgz-parse"
@@ -43,7 +43,7 @@ if shutil.which("busybox"):
 for command in commands:
     def parse(data, command=command):
         result = subprocess.run(command + ["-f", str(PARSER)], input=data,
-                                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C"))
+                                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C"), check=False)
         assert result.returncode == 0, (command, "parser failed")
         return result.stdout
     good = f"vless://{uid}@example.invalid:443?security=tls&type=ws&path=%2F%E2%98%83#\u0633\u0644\u0627\u0645"
@@ -60,7 +60,7 @@ for command in commands:
     for start in range(0, len(cases), 100):
         batch = cases[start:start+100]
         result = subprocess.run(command + ["-f", str(PARSER)], input=("\n".join(batch)+"\n").encode(),
-                                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C"))
+                                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C"), check=False)
         assert result.returncode == 0, (command, start, "parser failed")
         for record in result.stdout.split(b"\n"):
             if not record:

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Regression checks for secure transport and server configuration creation."""
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 files = root / "package/zirgozar/files"
@@ -23,7 +23,7 @@ start = init.split("start_service() {", 1)[1]
 assert start.index("umask 077") < start.index('> "$SCONF.new"')
 with tempfile.TemporaryDirectory() as work:
     # Execute the actual permission directive with a permissive inherited umask.
-    directive = re.search(r"^\s*umask 077$", start, re.M).group().strip()
+    directive = re.search(r"^\s*umask 077$", start, re.MULTILINE).group().strip()
     subprocess.run(["sh", "-c", "umask 022; " + directive + "; : > \"$1/server.json.new\"", "sh", work], check=True)
     assert (Path(work) / "server.json.new").stat().st_mode & 0o777 == 0o600
 

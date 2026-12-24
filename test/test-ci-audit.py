@@ -6,11 +6,17 @@ Proves that: a clean test-only run PASSES; an explicitly requested release that
 the gate BLOCKED is reported once as BLOCKED and does not raise a second error;
 a genuinely failed mandatory job still FAILS; and an unexplained skip FAILS.
 """
-import json, os, re, subprocess, sys, tempfile
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-wf = open(os.path.join(ROOT, '.github/workflows/release.yml')).read()
-archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.M)))
+with open(os.path.join(ROOT, '.github/workflows/release.yml')) as _wf_fh:
+    wf = _wf_fh.read()
+archs = sorted(set(re.findall(r'^\s+openwrt_arch:\s*(\S+)', wf, re.MULTILINE)))
 assert archs, 'no architecture matrix found'
 
 def job(name, conclusion='success', steps=None):
@@ -40,12 +46,14 @@ def run(job_list, gate):
     d = tempfile.mkdtemp()
     gh = os.path.join(d, 'gh')
     data = os.path.join(d, 'jobs.jsonl')
-    open(data, 'w').write('\n'.join(json.dumps(j) for j in job_list) + '\n')
-    open(gh, 'w').write(f'#!/bin/sh\ncat "{data}"\n')
+    with open(data, 'w') as _d_fh:
+        _d_fh.write('\n'.join(json.dumps(j) for j in job_list) + '\n')
+    with open(gh, 'w') as _g_fh:
+        _g_fh.write(f'#!/bin/sh\ncat "{data}"\n')
     os.chmod(gh, 0o755)
     env = dict(os.environ, PATH=d + os.pathsep + os.environ['PATH'], REPO='x/y', RUN_ID='1',
                GATE_STATUS=gate, SELF_JOB='ci-summary', GITHUB_STEP_SUMMARY=os.devnull)
-    p = subprocess.run([sys.executable, '.github/scripts/ci_audit.py'], cwd=ROOT, env=env, capture_output=True, text=True)
+    p = subprocess.run([sys.executable, '.github/scripts/ci_audit.py'], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     return p.returncode, p.stdout + p.stderr
 
 passed = failed = 0
@@ -101,6 +109,21 @@ check(rc != 0 and 'architecture builds' in out, 'a missing architecture build FA
 
 rc, out = run(jobs(), 'PUBLISH ALLOWED')
 check(rc != 0, 'a skipped release job after PUBLISH ALLOWED is an unexplained skip and FAILS')
+
+# Section 21: the QEMU evidence is delivered as one artifact per OpenWrt
+# version, named `openwrt-test-<version>`, and it carries a summary.txt whose
+# last line is `RESULT: PASS` or `RESULT: FAIL` - for a passing run and for a
+# run that failed before it could claim anything.
+with open(os.path.join(ROOT, '.github/workflows/openwrt-qemu-smoke.yml')) as _q_fh:
+    qemu_wf = _q_fh.read()
+check('name: openwrt-test-${{ matrix.release }}' in qemu_wf,
+      'the QEMU evidence artifact is named openwrt-test-<version>')
+check('.../summary.txt' in qemu_wf or 'summary.txt' in qemu_wf,
+      'the QEMU evidence artifact uploads summary.txt')
+with open(os.path.join(ROOT, 'test/openwrt-qemu-smoke.py')) as _sm_fh:
+    smoke_src = _sm_fh.read()
+check('RESULT: PASS\\n' in smoke_src, 'the smoke script writes RESULT: PASS into summary.txt')
+check('RESULT: FAIL\\n' in smoke_src, 'the smoke script writes RESULT: FAIL for a failed run')
 
 print(f'ci-audit: {passed} passed, {failed} failed')
 sys.exit(1 if failed else 0)

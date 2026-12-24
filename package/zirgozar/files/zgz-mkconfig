@@ -1239,7 +1239,12 @@ if [ -n "$profile_routes" ] && [ -z "$balancing_entries" ]; then
 	[ "$(cfg route_mode auto)" != weighted ] || _pr_rep="$("$ZGZ_LIB/zgz-profile" replicas)" || exit 1
 	while IFS="$(printf '\t')" read -r _pr_tag _pr_w _pr_port _pr_wt _pr_kind _pr_car; do
 		[ -n "$_pr_tag" ] || continue
-		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":$_pr_port}]},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
+		# Flat endpoint, not settings.servers: Xray 26.12.22 removed the
+		# nested form for every proxy outbound (SOCKS, HTTP, Shadowsocks,
+		# Trojan servers, VLESS/VMess vnext) and refuses to start on it.
+		# The flat shape is the one zgz-parse has always emitted for a node
+		# and the one both Xray generations accept.
+		_pr_json="{\"tag\":\"$_pr_tag\",\"protocol\":\"socks\",\"settings\":{\"address\":\"127.0.0.1\",\"port\":$_pr_port},\"streamSettings\":{\"sockopt\":{\"mark\":${ZGZ_OUT_MARK}}}}"
 		# Weighted mode: the same route again under tags <tag>_W2, _W3 ...; the
 		# balancer's selector (a prefix match on <tag>) picks them all up, and a
 		# uniform random pick makes the share proportional to the copies.
@@ -1650,6 +1655,21 @@ esac
 log_step "DNS[$dns_port]: Direct DNS: $dd_proto://$dd_addr:$dd_port, Remote DNS: $(printf '%s' "$remote_server" | sed -n 's/.*"address":"\([^"]*\)".*/\1/p')$([ "$fakedns" = "1" ] && echo ' + FakeDNS')"
 
 # ----------------------------------------------------------------- output
+# The `block` outbound is chosen for the core that will load it, because the
+# three candidate schemas are not interchangeable. Measured with real traffic
+# against official v26.11.9, official v26.12.22 and Xray-patterniha 26.11.20:
+# only 26.12.22 declares `firewall`, and only it prints a deprecation notice
+# for `blackhole` and for `finalRules`. So a core that declares `firewall`
+# gets freedom with a blocking rule - the shape Xray names as the replacement
+# - and every older core gets `blackhole`, which blocks on all of them without
+# a notice. Configuration acceptance is not enforcement: v26.11.9 parses
+# `firewall` and ignores it, which would turn the block outbound into a plain
+# freedom dial, so the probe reads the core's struct tags and find_xray
+# refuses a core that cannot carry the rule it was given. Two readers are
+# taught about the shape: find_xray must not raise the patterniha floor for a
+# block-all rule (official cores take it), and zgz-sbconfig maps it back to
+# `blackhole` for sing-box.
+_block_out="$(xray_block_outbound)"
 
 cat <<EOF
 {
@@ -1701,7 +1721,7 @@ ${chain_outs}
     $dns_tls_out
     { "tag": "direct", "protocol": "freedom", "settings": { ${freedom_settings} }, "streamSettings": { "sockopt": { "domainStrategy": "UseIP", "mark": ${ZGZ_OUT_MARK} } } },
     { "tag": "dns-out", "protocol": "dns", "streamSettings": { "sockopt": { "mark": ${ZGZ_OUT_MARK} } } },
-    { "tag": "block", "protocol": "blackhole" }
+    ${_block_out}
   ],
   "dns": {
     "tag": "dns-module",

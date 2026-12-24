@@ -42,6 +42,22 @@ TAB="$(printf '\t')"
 
 die() { printf '%s\n' "$1" >&2; exit 1; }
 now() { date +%s; }
+
+# Monotonic seconds since boot. The restart breaker measures how often
+# something happens, not what the calendar says: an NTP step, a daylight-
+# saving jump or a router with no RTC must not stretch or shorten a cooldown,
+# and a clock that can jump backwards must never be able to re-arm it early.
+# ZGZ_MONO_NOW is the injection point - a test moves this clock instead of
+# sleeping through the very window it is testing.
+mono_now() {
+	if [ -n "${ZGZ_MONO_NOW:-}" ]; then
+		printf '%s\n' "$ZGZ_MONO_NOW"
+		return 0
+	fi
+	_mn="$(cut -d. -f1 /proc/uptime 2>/dev/null)" || _mn=""
+	case "$_mn" in ''|*[!0-9]*) _mn=0 ;; esac
+	printf '%s\n' "$_mn"
+}
 lines() { _l="$(grep -c . "$1" 2>/dev/null)" || true; echo "${_l:-0}"; }
 
 # ------------------------------------------------------------------ plan
@@ -159,6 +175,22 @@ lock_take() {
 	done
 }
 lock_drop() { flock -u 9; exec 9>&-; }
+
+# One tick at a time. Two concurrent ticks would both truncate routes.tsv,
+# both write $REGISTRY.new and both rewrite the same per-route .state files,
+# and the registry would end up recording a mixture of two passes rather than
+# any pass that ever ran. flock is already a package dependency - lock_take
+# refuses to run without it - and descriptor 8 is deliberately not the
+# allocator's 9: cmd_routes -> port_of takes the allocator lock from inside
+# the tick, and a nested `exec 9>` would drop this one. The kernel releases
+# descriptor 8 however the process exits, so a tick that dies mid-pass cannot
+# leave a lock behind for the next one to inherit.
+tick_take() {
+	command -v flock >/dev/null 2>&1 || die "Profile tick requires the flock package."
+	exec 8>"$ZGZ_RUN/tick.flock" || die "Could not open the profile tick lock."
+	flock -n 8
+}
+tick_drop() { flock -u 8; exec 8>&-; }
 
 # The manifest with every row whose owner has died marked released. A row
 # with no owner yet is a reservation (prepared, not started) and is kept.
@@ -615,13 +647,20 @@ egress_update() { # route tag port
 # stays with the thresholds the user set - so a high-latency Tor route is not
 # quietly demoted by it. Latency and jitter only count once enough samples
 # exist, the same window the latency limit uses.
+# 0-100 from what was measured, with the baseline taken from the route's
+# health class rather than from its admission. `eligible` answers "is the core
+# holding it"; this number answers "how is the route doing". They used to be
+# the same switch, so a healthy route on a machine with no core scored 40 -
+# reporting the route as bad when only the balancer was missing. The `eligible`
+# argument is still accepted so every caller keeps working; it no longer moves
+# the number.
 route_score() { # state eligible latency jitter loss fails -> 0-100
 	awk -v st="$1" -v el="$2" -v lat="${3:-0}" -v jit="${4:-0}" -v loss="${5:-0}" -v fails="${6:-0}" \
 		-v ref="$7" -v n="${8:-0}" -v min="${9:-1}" 'BEGIN {
-		s = (el == 1) ? 100 : 40
+		s = (st == "TRAFFIC_VERIFIED") ? 100 : 40
 		if (loss > 100) loss = 100
 		s -= loss * 0.4
-		if (el == 1 && n >= min && ref > 0) {
+		if (st == "TRAFFIC_VERIFIED" && n >= min && ref > 0) {
 			if (lat > ref) { d = lat / ref - 1; if (d > 2) d = 2; s -= d * 15 }
 			if (jit > ref / 2) { d = jit / (ref / 2) - 1; if (d > 2) d = 2; s -= d * 5 }
 		}
@@ -645,34 +684,279 @@ established_on() { # port: connections users have open on the route's listener
 		"${ZGZ_PROC_NET:-/proc/net}/tcp" "${ZGZ_PROC_NET:-/proc/net}/tcp6" 2>/dev/null
 }
 
-xray_has() { # tag
+xray_has() { # tag -> 0 only when the core's own listing names it
 	[ -x "$(xray_bin)" ] || return 1
-	"$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null | grep "\"tag\": \"$1\"" >/dev/null
+	_xh_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	# A listing that cannot be parsed is not a listing: fail closed rather
+	# than treating "unreadable" as "absent" or as "present".
+	_xh_all="$(printf '%s\n' "$_xh_out" | lso_tag_list)" || return 1
+	case " $_xh_all " in *" $1 "*) return 0 ;; esac
+	return 1
 }
 
 # Every copy of a route (the route itself and any weight replicas) enters and
 # leaves the balancer together: a half-removed route would keep a share of
 # the traffic while quarantined.
-route_tags() { # route tag -> all outbound tags of that route
-	if [ -s "$ROUTES/$1.outbound.json" ]; then
-		grep -o '"tag": *"[^"]*"' "$ROUTES/$1.outbound.json" | sed 's/.*: *"\(.*\)"/\1/'
-	else echo "$1"; fi
+# The one JSON reader this file trusts, and the only place a response shape is
+# interpreted. ucode is a declared package dependency (Makefile DEPENDS) and CI
+# builds it from a pinned commit before any suite runs, so it is present where
+# the product runs and where the tests run.
+#
+#   stdin   any JSON document
+#   stdout  one `outbounds[].tag` per line, in order
+#   rc      0 valid document (which may name zero tags)  1 not a valid
+#           {"outbounds":[{"tag":...}]} document: empty, malformed, truncated,
+#           an error object, a non-array, or a non-string tag
+#
+# "Could not be read" and "read fine and empty" are different answers, and only
+# the second one is allowed to look like an empty list. Nothing here ever
+# falls back to matching text: a regex over JSON is how a truncated answer
+# becomes a confident wrong one.
+json_tags() { # stdin: a JSON document
+	_jt_uc="$(command -v ucode 2>/dev/null)" || return 1
+	"$_jt_uc" -e 'import { stdin } from "fs";
+let d;
+try { d = json(stdin.read("all")); } catch (e) { exit(1); }
+if (type(d) != "object") exit(1);
+let o = d.outbounds;
+if (type(o) != "array") exit(1);
+for (let i = 0; i < length(o); i++) {
+	let e = o[i];
+	if (type(e) != "object") exit(1);
+	let t = e.tag;
+	if (t == null) continue;
+	if (type(t) != "string") exit(1);
+	print(t + "\n");
+}
+exit(0);' || return 1
 }
 
+# Every copy of a route (the route itself and any weight replicas) enters and
+# leaves the balancer together: a half-removed route would keep a share of
+# the traffic while quarantined.
+route_tags() { # route tag -> all outbound tags of that route; rc 1 = unreadable
+	if [ -s "$ROUTES/$1.outbound.json" ]; then
+		json_tags < "$ROUTES/$1.outbound.json"
+	else
+		# No stored outbound for this route: the route is its own tag, which
+		# is what the caller means by "the tags this route is made of".
+		printf '%s\n' "$1"
+	fi
+}
+
+# The tags an `api lso` answer names, as one space-separated line, so that a
+# membership test is a single `case` instead of a pipeline per candidate. The
+# answer is read to the end: a consumer that stops early leaves the producer
+# with EPIPE, which is the regression test/test-profile-pipes.sh exists for.
+# rc 1 means the answer was not a valid document - never "no tags".
+lso_tag_list() { # stdin: the answer of `api lso`; rc 1 = unreadable
+	_jt_list="$(json_tags)" || return 1
+	[ -n "$_jt_list" ] || return 0
+	printf '%s\n' "$_jt_list" | tr '\n' ' '
+}
+
+# Every tag in the core that belongs to this route: the expected set, plus any
+# replica an older configuration left behind (`<route>` or `<route>_W<n>`).
+# Exit status is what makes an empty list usable:
+#   0  the core was asked; the lines are what it holds
+#   1  the core could not be asked (API down, refused, malformed)
+#   2  there is no core binary, so there is no balancer at all
+# Does that outbound tag belong to this route? A route owns its own tag and
+# every weight replica of it: `<route>` or `<route>_W<n>`. The suffix has to
+# be digits - `NODE_AB` is not a replica of `NODE_A`, and `_Wtwo` is not a
+# replica of anything - because "close enough" is how a leave takes out
+# somebody else's outbound.
+route_owns_tag() { # route tag, outbound tag
+	case "$2" in
+		"$1") return 0 ;;
+		"$1"_W*) ;;
+		*) return 1 ;;
+	esac
+	_ro_sfx="${2#"$1"_W}"
+	case "$_ro_sfx" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	return 0
+}
+
+route_held_tags() { # route tag -> the tags the core holds for it
+	[ -x "$(xray_bin)" ] || return 2
+	_ht_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_ht_all="$(printf '%s\n' "$_ht_out" | lso_tag_list)" || return 1
+	_ht_expect="$(route_tags "$1")" || return 1
+	_ht_have=""
+	for _ht_t in $_ht_expect; do
+		case " $_ht_all " in *" $_ht_t "*) _ht_have="$_ht_have $_ht_t" ;; esac
+	done
+	# A replica an older configuration left behind belongs to this route too:
+	# it is still carrying its share of the traffic.
+	for _ht_c in $_ht_all; do
+		route_owns_tag "$1" "$_ht_c" || continue
+		case " $_ht_expect " in
+			*" $_ht_c "*) ;;
+			*) _ht_have="$_ht_have $_ht_c" ;;
+		esac
+	done
+	[ -n "$_ht_have" ] || return 0
+	printf '%s\n' $_ht_have
+}
+
+# The admission state of a whole route, never of one tag of it:
+#   ADMITTED        every tag the route is made of is in the core
+#   NOT_ADMITTED    the core answered and at least one tag is missing
+#   UNKNOWN         the core could not be asked, so nothing may be assumed
+#   NOT_APPLICABLE  there is no core binary, hence no balancer to hold it
+# A boolean cannot carry the difference between "asked and absent" and "could
+# not ask", and only the first of those is a decision.
+route_core_state() { # route tag
+	# The two refusals are decided here, from the binary itself, so the
+	# answer never depends on the exit status of a nested command
+	# substitution: "there is no core" and "the core would not answer" are
+	# different states and only the second one is a question.
+	if [ ! -x "$(xray_bin)" ]; then
+		printf '%s\n' NOT_APPLICABLE
+		return 0
+	fi
+	if ! _cs_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)"; then
+		printf '%s\n' UNKNOWN
+		return 1
+	fi
+	# The core answered, but the answer is not a document this file can read:
+	# a different failure from "the core would not answer", and neither of
+	# them may ever be read as "the route is in".
+	if ! _cs_all="$(printf '%s\n' "$_cs_out" | lso_tag_list)"; then
+		printf '%s\n' MALFORMED_RESPONSE
+		return 1
+	fi
+	_cs_need=0
+	_cs_have=0
+	_cs_expect=""
+	_cs_expect="$(route_tags "$1")" || {
+		printf '%s\n' MALFORMED_RESPONSE
+		return 1
+	}
+	for _cs_t in $_cs_expect; do
+		_cs_need=$((_cs_need + 1))
+		case " $_cs_all " in *" $_cs_t "*) _cs_have=$((_cs_have + 1)) ;; esac
+	done
+	if [ "$_cs_need" -gt 0 ] && [ "$_cs_have" -ge "$_cs_need" ]; then
+		printf '%s\n' ADMITTED
+		return 0
+	fi
+	printf '%s\n' NOT_ADMITTED
+	return 1
+}
+
+# Leaving is only true when nothing of the route is left in the balancer:
+# because it was removed, because it was never there, or because there is no
+# core to ask. A core that was asked and refused, a core that could not be
+# asked at all, or a core that still holds any tag of the route afterwards -
+# replicas included - is a failure to leave, and a caller that reports it
+# stops describing a route as "out of balancing" while the core still routes
+# to it. The exit status is the only thing that changed; a caller that ignores
+# it keeps today's behaviour.
 route_leave() { # out of the balancer; the worker and its siblings stay as they are
+	# No core: there is no balancer, so nothing is held and nothing can stay.
+	[ -x "$(xray_bin)" ] || return 0
+	# Could not ask: an unresponsive API is UNKNOWN, never "it left".
+	_rl_out="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_rl_all="$(printf '%s\n' "$_rl_out" | lso_tag_list)" || return 1
+	_rl_expect="$(route_tags "$1")" || _rl_expect=""
+	_rl_held=""
+	for _rl_t in $_rl_expect; do
+		case " $_rl_all " in *" $_rl_t "*) _rl_held="$_rl_held $_rl_t" ;; esac
+	done
+	# A replica an older configuration left behind belongs to this route too:
+	# it is still carrying its share of the traffic.
+	for _rl_c in $_rl_all; do
+		route_owns_tag "$1" "$_rl_c" || continue
+		case " $_rl_expect " in
+			*" $_rl_c "*) ;;
+			*) _rl_held="$_rl_held $_rl_c" ;;
+		esac
+	done
 	_rl_gone=0
-	for _rl_t in $(route_tags "$1"); do
-		xray_has "$_rl_t" || continue
-		"$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1 && _rl_gone=1
+	for _rl_t in $_rl_held; do
+		if "$(xray_bin)" api rmo -s "$(xray_api)" "$_rl_t" >/dev/null 2>&1; then
+			_rl_gone=1
+		else
+			return 1
+		fi
+	done
+	# A partial removal is not a leave: ask again, and believe only the
+	# answer. The question is not "are the tags I expected gone" but "is
+	# anything this route owns still in there" - the expected set comes from
+	# the stored outbound, which is exactly the thing an upgrade, a restored
+	# backup or a hand edit can have left shorter than the core. A listing
+	# that cannot be read at this point is not a clean leave either.
+	_rl_after="$("$(xray_bin)" api lso -s "$(xray_api)" 2>/dev/null)" || return 1
+	_rl_after_all="$(printf '%s\n' "$_rl_after" | lso_tag_list)" || return 1
+	for _rl_c in $_rl_after_all; do
+		route_owns_tag "$1" "$_rl_c" && return 1
 	done
 	[ "$_rl_gone" = 0 ] || ev "$1" "removed from balancing"
 	return 0
 }
-route_enter() {
-	xray_has "$1" && return 0
-	[ -s "$ROUTES/$1.outbound.json" ] || return 0
-	"$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1 && ev "$1" "re-entered balancing"
-	return 0
+
+# Admission is never inferred, and it is never partial. A weighted route is
+# admitted only when every tag it is made of - the primary and every replica -
+# is in the core: the presence of the primary says nothing about `_W2`, and a
+# route reported admitted while half its replicas are missing would keep
+# sharing traffic the registry believes it does not have. Everything that is
+# not a confirmed full set returns 1, so a caller keeps the route out instead
+# of reporting an admission that did not happen.
+# Why `route_enter` would not admit a route, in the words an operator reads in
+# the registry. "No core" and "could not ask" are not refusals, and reporting
+# them as one would say the core rejected a route on a machine that has no core
+# to reject anything with.
+admit_reason() { # route_enter status
+	case "$1" in
+		2) printf '%s' "there is no core installed to hold a route" ;;
+		3) printf '%s' "the core could not be asked, or its listing could not be read" ;;
+		*) printf '%s' "the core did not admit the route" ;;
+	esac
+}
+
+# Admission is never inferred, and it is never partial. The exit status is the
+# admission result itself, so a caller cannot report an admission that did not
+# happen:
+#
+#   0  ADMITTED          the listing shows every tag this route is made of
+#   1  NOT_ADMITTED      the core was asked and does not hold the whole set
+#   2  NOT_APPLICABLE    no core binary: there is no balancer to be in
+#   3  UNKNOWN           the core could not be asked, or its listing was
+#                        not a document this build can read
+#
+# Only 0 may set a route eligible.
+route_enter() { # route tag
+	# `route_core_state` reports "not admitted" with a non-zero status, and
+	# this file runs under `set -e`: the assignment itself would be a failing
+	# command and end the call before the add was ever offered.
+	_re_state="$(route_core_state "$1")" || :
+	case "$_re_state" in
+		ADMITTED) return 0 ;;
+		# Nothing to ask: no core binary means no balancer exists, and
+		# turning that into a refusal would report "the core rejected this
+		# route" for a machine that has no core to reject anything.
+		NOT_APPLICABLE) return 2 ;;
+	esac
+	[ -x "$(xray_bin)" ] || return 2
+	[ -s "$ROUTES/$1.outbound.json" ] || return 1
+	# The add is offered, never believed: what decides is the listing that
+	# follows it, which is why a core that answers "no" to something it
+	# already holds still ends admitted, and a core that cannot be read
+	# ends unasked rather than refused.
+	"$(xray_bin)" api ado -s "$(xray_api)" "$ROUTES/$1.outbound.json" >/dev/null 2>&1 || :
+	_re_state="$(route_core_state "$1")" || :
+	case "$_re_state" in
+		ADMITTED)
+			ev "$1" "re-entered balancing"
+			return 0
+			;;
+		NOT_APPLICABLE) return 2 ;;
+		UNKNOWN|MALFORMED_RESPONSE) return 3 ;;
+	esac
+	return 1
 }
 
 median() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)]; else print 0 }'; }
@@ -681,6 +965,10 @@ tick_route() { # tag worker port kind carrier
 	_tag="$1"; _w="$2"; _port="$3"; _kind="$4"; _car="$5"
 	_dir="$WROOT/$_w"
 	_t="$(now)"
+	# The breaker keeps its own clock: progress, quarantine and the egress
+	# interval are all measured against wall-clock stamps written with now(),
+	# and only "how often did this happen" is monotonic.
+	_mt="$(mono_now)"
 	_failmax="$(cfg_num route_fail_threshold 3)"; _okmax="$(cfg_num route_recover_threshold 2)"
 	_qsecs="$(cfg_num route_quarantine_secs 300)"; _maxms="$(cfg_num route_max_latency_ms 0)"
 	_minsamp="$(cfg_num route_min_samples 5)"; _stall="$(cfg_num route_stall_secs 120)"
@@ -756,61 +1044,130 @@ tick_route() { # tag worker port kind carrier
 	esac
 	if [ "$_maxms" -gt 0 ] && [ "$_good" -ge "$_minsamp" ] && [ "$_lat" -gt "$_maxms" ]; then _quar=1; _reason="median latency ${_lat}ms over the limit of ${_maxms}ms"; fi
 
+	# Whether the core is holding this route. Only an admission that happened
+	# makes a route eligible; everything else stays 0 however healthy the
+	# worker behind it looks, because the registry this feeds decides whether
+	# the DNS gate lets a client's query through at all.
+	_adm=0
 	if [ "$_qu" -gt 0 ]; then
 		# Quarantined: out until the cooldown has passed AND complete-route
 		# probes have succeeded the required number of times in a row.
 		if [ "$_t" -lt "$_qu" ]; then _state=QUARANTINED; _reason="cooldown until $_qu"
 		elif [ "$_probe" = ok ] && [ "$_oks" -ge "$_okmax" ] && { [ "$_maxms" -le 0 ] || [ "$_lat" -le "$_maxms" ]; }; then
-			sset "$_tag" quarantined_until 0; _qu=0; route_enter "$_tag"
-			ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
+			# Only a route the core actually takes back leaves quarantine: a
+			# probe that passes while the core refuses the outbound is a
+			# worker that works and a route that still carries nothing.
+			_ad_rc=0
+			route_enter "$_tag" || _ad_rc=$?
+			if [ "$_ad_rc" = 0 ]; then
+				sset "$_tag" quarantined_until 0; _qu=0; _adm=1
+				ev "$_tag" "recovered after $_oks verified probes (${_ms}ms)"; _state=TRAFFIC_VERIFIED
+			else
+				_state=RECOVERING
+				_reason="probes passed but $(admit_reason "$_ad_rc")"
+			fi
 		else _state=RECOVERING; _reason="needs $_okmax verified probes after the cooldown (have $_oks)"; fi
 	elif [ "$_quar" = 1 ]; then
 		sset "$_tag" quarantined_until $((_t + _qsecs)); _qu=$((_t + _qsecs))
-		route_leave "$_tag"; ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
+		route_leave "$_tag" || ev "$_tag" "the core refused removal: still in balancing while quarantined"
+		ev "$_tag" "quarantined: $_reason"; _state=QUARANTINED
 	elif [ "$_state" = TRAFFIC_VERIFIED ]; then
-		route_enter "$_tag"
+		# The exit address is a property of the path the worker takes, not
+		# of the balancer: it is measured whenever the route is verified,
+		# whether or not the core is holding it at this moment. Admission
+		# used to gate this too, so a machine with no core never learned
+		# where its traffic would leave.
 		if [ "$_prev" != TRAFFIC_VERIFIED ]; then
 			egress_update "$_tag" "$_port"
-			_ip="$(sget "$_tag" egress_ip)"
-			ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
 		else
-			# Still admitted: measure the exit address again when it is due.
 			_ea="$(num_or "$(sget "$_tag" egress_at)" 0)"
 			[ $((_t - _ea)) -lt "$_egs" ] || egress_update "$_tag" "$_port"
 		fi
+		_ad_rc=0
+		route_enter "$_tag" || _ad_rc=$?
+		if [ "$_ad_rc" = 0 ]; then
+			_adm=1
+			if [ "$_prev" != TRAFFIC_VERIFIED ]; then
+				_ip="$(sget "$_tag" egress_ip)"
+				ev "$_tag" "verified: probe ${_ms}ms, admitted ($_kind, carrier $_car${_ip:+, observed egress $_ip})"
+			fi
+		else
+			# Verified by probe, not in the balancer: the honest report is a
+			# route that works and carries nothing, and the registry must not
+			# count it as admitted - the DNS gate reads that count. The
+			# reason names which of the three it was; "no core" writes no
+			# refusal event, because nothing refused anything.
+			_adm=0
+			_ad_why="$(admit_reason "$_ad_rc")"
+			_reason="verified by probe, but $_ad_why"
+			[ "$_ad_rc" = 2 ] || ev "$_tag" "verified: probe ${_ms}ms, but $_ad_why ($_kind, carrier $_car)"
+		fi
 	else
 		# Not verified: not in balancing, and nothing is routed around it.
-		route_leave "$_tag"
+		_adm=0
+		route_leave "$_tag" || ev "$_tag" "the core refused removal: still in balancing"
 	fi
 
 	# Repair is bounded and local: only a hung worker (alive, past the failure
 	# threshold) is stopped, with exponential backoff and a budget, and procd
 	# - itself bounded - starts it again. A dead worker is procd's to restart;
 	# an idle or pending one is nobody's.
+	_rs="$(num_or "$(sget "$_tag" restarts)" 0)"; _last="$(num_or "$(sget "$_tag" last_restart)" 0)"
+	# A monotonic clock only moves backwards across a reboot, and this budget
+	# is a statement about one boot: a count and a timestamp carried over from
+	# the previous one would trip the breaker on a machine that has not
+	# restarted anything yet.
+	if [ "$_last" -gt "$_mt" ]; then
+		_rs=0; _last=0
+		sset "$_tag" restarts 0; sset "$_tag" last_restart 0
+	fi
 	if [ "$_raw" = FAILED ] && [ "$_proc" = 1 ]; then
-		_rs="$(num_or "$(sget "$_tag" restarts)" 0)"; _last="$(num_or "$(sget "$_tag" last_restart)" 0)"
 		_e="$_rs"; [ "$_e" -le 5 ] || _e=5
 		_back=$((10 * (1 << _e)))
 		if [ "$_rs" -ge "$_rmax" ]; then
-			# A long outage must not brick the route until somebody notices.
-			# The budget is re-armed on a clock - never in a burst - so a
-			# router left alone still recovers while the restart rate stays
-			# bounded by the same exponential backoff.
-			if [ $((_t - _last)) -ge "$_rcool" ]; then
-				_rs=0; sset "$_tag" restarts 0
-				ev "$_tag" "restart budget re-armed after ${_rcool}s without a restart"
-			else
-				_reason="restart budget of $_rmax used; re-armed after ${_rcool}s without a restart"
-			fi
+			# The budget is not given back by the clock. A worker that has
+			# used its last restart and is still hung would be restarted
+			# again and again for as long as it stays that way - spend the
+			# budget, wait out the cooldown, refill it, kill it - which is
+			# exactly the loop the budget exists to stop, and it would run
+			# unattended forever. The budget is given back only by the
+			# sustained health further down; until then the route says why
+			# it is not moving instead of quietly starting over.
+			_reason="restart budget of $_rmax used; re-armed after ${_rcool}s of continuous health"
 		fi
 		if [ "$_rs" -ge "$_rmax" ]; then :
-		elif [ $((_t - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
-			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_t"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
+		elif [ $((_mt - _last)) -ge "$_back" ]; then
+			# The identity is checked against the live process here, not
+			# where $_pst was read at the top of the pass: in between, the
+			# pid could have been recycled, and a TERM aimed at a stranger
+			# is worse than no repair at all. It has to be an `if`
+			# condition rather than `proc_signal ... &&` because this
+			# script runs under `set -e` - a refused signal must not end
+			# the tick that refused it.
+			if proc_signal TERM "$_pid" "$_pst"; then
+				sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_mt"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"
+			fi
 		fi
 	fi
-	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ]; then sset "$_tag" restarts 0; fi
+	# The budget is given back only after the route has stayed healthy for a
+	# sustained period, never after a single good probe: a route that flaps -
+	# one healthy tick, then hung again - would otherwise restart forever with
+	# a budget refilled faster than it is spent.
+	_hs="$(num_or "$(sget "$_tag" healthy_since)" 0)"
+	[ "$_hs" -le "$_mt" ] || _hs=0
+	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_rs" -gt 0 ]; then
+		if [ "$_hs" -eq 0 ]; then
+			sset "$_tag" healthy_since "$_mt"
+		elif [ $((_mt - _hs)) -ge "$_rcool" ]; then
+			sset "$_tag" restarts 0
+			sset "$_tag" healthy_since 0
+			ev "$_tag" "restart budget re-armed after ${_rcool}s of continuous health"
+		fi
+	elif [ "$_hs" -ne 0 ]; then
+		sset "$_tag" healthy_since 0
+	fi
 
-	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && _el=1
+	_el=0; [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_adm" = 1 ] && _el=1
 	_score="$(route_score "$_state" "$_el" "$_lat" "$_jit" "$_loss" "$_fails" "$_sref" "$_good" "$_minsamp")"
 	sset "$_tag" state "$_state"; sset "$_tag" fails "$_fails"; sset "$_tag" oks "$_oks"; sset "$_tag" score "$_score"
 	[ "$_prev" = "$_state" ] || ev "$_tag" "${_prev:-NEW} -> $_state${_reason:+ ($_reason)} [score $_score/100]"
@@ -841,7 +1198,32 @@ dns_gate_pid() { # the isolated resolver's own dnsmasq, or nothing
 	[ "$(cat "${ZGZ_PROC:-/proc}/$_gp/comm" 2>/dev/null)" = dnsmasq ] || return 1
 	tr '\000' '\n' < "${ZGZ_PROC:-/proc}/$_gp/cmdline" 2>/dev/null | grep -Fx -- "--conf-file=$ZGZ_RUN/resolver.conf" >/dev/null || return 1
 	grep -Fx "servers-file=$GATE_FILE" "$ZGZ_RUN/resolver.conf" >/dev/null 2>&1 || return 1
+	# comm and cmdline prove this is *a* resolver started with our
+	# configuration; only the start time proves it is the same one we saw
+	# before. A pid recycled by another dnsmasq with the same arguments
+	# would pass every check above and fail this one.
+	_gid="$(proc_start_id "$_gp")" || return 1
+	_gr="$(cat "$ZGZ_RUN/resolver.start" 2>/dev/null)" || _gr=""
+	if [ -n "$_gr" ]; then
+		_grp="${_gr%% *}"; _grs="${_gr#* }"
+		if [ "$_grp" = "$_gp" ] && [ "$_grs" != "$_gid" ]; then return 1; fi
+	fi
+	if [ "$_gr" != "$_gp $_gid" ]; then
+		printf '%s %s\n' "$_gp" "$_gid" > "$ZGZ_RUN/resolver.start.new" 2>/dev/null &&
+			mv -f "$ZGZ_RUN/resolver.start.new" "$ZGZ_RUN/resolver.start" 2>/dev/null || true
+	fi
 	echo "$_gp"
+}
+
+# The start identity recorded for the resolver that resolver.pid names, so a
+# signal can be aimed at that process and no recycled pid that happens to
+# hold the number now.
+dns_gate_start_id() {
+	_gsf="$(cat "$ZGZ_RUN/resolver.start" 2>/dev/null)" || return 1
+	_gsp="${_gsf%% *}"; _gsv="${_gsf#* }"
+	[ "$_gsp" = "$(cat "$ZGZ_RUN/resolver.pid" 2>/dev/null)" ] || return 1
+	[ -n "$_gsv" ] || return 1
+	printf '%s\n' "$_gsv"
 }
 
 # "unknown" until the monitor has decided anything: an empty string would read
@@ -864,22 +1246,74 @@ dns_gate_apply() { # open|closed reason
 	_cur="$(cat "$GATE_FILE" 2>/dev/null)" || _cur=""
 	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
 		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
-		kill -HUP "$_gp" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
-		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+		proc_signal HUP "$_gp" "$(dns_gate_start_id)" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
+		# Replaced, not overwritten: a reader of the gate state (the status
+		# command, the health JSON, this script's own dns_gate_state) must see
+		# one whole record, never a half-written one.
+		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE.new" && mv -f "$GATE_STATE.new" "$GATE_STATE"
 		ev dns-gate "resolver ${_want}: $_why"
 		return 0
 	fi
-	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+	# Replaced, not overwritten: a reader of the gate state (the status
+	# command, the health JSON, this script's own dns_gate_state) must see
+	# one whole record, never a half-written one.
+	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE.new" && mv -f "$GATE_STATE.new" "$GATE_STATE"
+}
+
+# Applying the gate is never silent. The monitor and the tick go on when a
+# gate could not be written - the next tick tries again, and a monitor that
+# stopped here would leave a closed resolver that nobody can reopen - but the
+# failure is written where an operator will see it: the event log, and stderr,
+# which is where procd's log comes from. The three call sites below used to
+# say `|| true`, which turned "the resolver was never told" into "fine".
+dns_gate_try() { # open|closed reason; records a failure and returns 0
+	if dns_gate_apply "$1" "$2"; then return 0; fi
+	ev dns-gate "could not apply the gate as $1: $2"
+	printf 'zgz-profile: dns gate could not be applied as %s (%s)\n' "$1" "$2" >&2
+	return 0
 }
 
 # Follows the registry: open while at least one route (the pinned one, when
 # there is a pin) is admitted, closed while none is.
+#
+# Admission is a statement about a core, so it is only true while a core is
+# there to hold it. A registry row left over from before the core was removed
+# must not point a client's query at a port nothing answers: with no core the
+# gate closes and the answer is a refusal instead of a timeout. The explicit
+# "fast failure is switched off" above is the user's own instruction and is
+# not second-guessed here.
 dns_gate_follow() {
-	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_apply open "fast failure is switched off"; return 0; }
+	[ "$(cfg_bool route_dns_failfast 1)" = 1 ] || { dns_gate_try open "fast failure is switched off"; return 0; }
 	_gpin="$(cfg route_pin '')"
-	_gn="$(awk -F'\t' -v pin="$_gpin" '$5 == 1 && (pin == "" || $1 == pin) { n++ } END { print n + 0 }' "$REGISTRY" 2>/dev/null)" || _gn=0
-	if [ "${_gn:-0}" -gt 0 ]; then dns_gate_apply open "$_gn verified route(s) admitted"
-	else dns_gate_apply closed "no verified route is admitted"; fi
+	# The registry is a record of what the last tick observed, not the core's
+	# present answer. Before the gate opens, every route it counts is asked
+	# for again: a registry written before a core restart, a replica the core
+	# has since dropped, an API that now refuses, or a pin whose route is no
+	# longer held must all end as "closed" rather than as a resolver pointed
+	# at a core that no longer carries the route.
+	_gn=0; _gunk=0; _gmiss=0
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
+		while IFS="$TAB" read -r _gt _gw _gp _gst _gel _gr1 _gr2 _gr3 _gu _gk _gc _go _gs _gr; do
+			[ "${_gel:-0}" = 1 ] || continue
+			[ -z "$_gpin" ] || [ "$_gt" = "$_gpin" ] || continue
+			case "$(route_core_state "$_gt")" in
+				ADMITTED) _gn=$((_gn + 1)) ;;
+				NOT_APPLICABLE) _gmiss=$((_gmiss + 1)) ;;
+				*) _gunk=$((_gunk + 1)) ;;
+			esac
+		done < "$REGISTRY"
+	fi
+	if [ "${_gn:-0}" -gt 0 ]; then
+		dns_gate_try open "$_gn verified route(s) admitted"
+	elif [ "${_gunk:-0}" -gt 0 ]; then
+		# Unknown is not "not admitted", and it is not "admitted" either:
+		# the gate closes until somebody can ask the core again.
+		dns_gate_try closed "the core could not be asked whether it holds the route"
+	elif [ "${_gmiss:-0}" -gt 0 ] || [ ! -x "$(xray_bin)" ]; then
+		dns_gate_try closed "no core is installed to hold an admitted route"
+	else
+		dns_gate_try closed "no verified route is admitted"
+	fi
 }
 
 cmd_dns_gate() {
@@ -896,13 +1330,33 @@ cmd_dns_gate() {
 cmd_tick() {
 	[ "$(cfg_bool enabled 0)" = 1 ] || { echo "Main switch is off - not monitoring"; return 0; }
 	mkdir -p "$WROOT" "$ROUTES"
+	# Single flight: a second tick while one is in progress does no work of
+	# its own and says so, instead of interleaving its writes with the pass
+	# that is already running.
+	tick_take || { printf '%s\n' "a tick is already running - this pass skipped" >&2; return 0; }
 	_numlog="$ZGZ_RUN/settings.invalid"
 	rm -f "$ZGZ_RUN/settings.invalid.tmp"
-	cmd_routes > "$WROOT/routes.tsv"
+	# routes.tsv is replaced, never truncated in place: a reader that opens
+	# it mid-pass must see either the previous pass's list or this one's,
+	# never half of either. A pass whose list could not be built keeps the
+	# last good one instead of publishing a partial file.
+	if cmd_routes > "$WROOT/routes.tsv.new"; then
+		mv -f "$WROOT/routes.tsv.new" "$WROOT/routes.tsv"
+	else
+		rm -f "$WROOT/routes.tsv.new"
+	fi
 	while IFS="$TAB" read -r _tag _w _port _wt _kind _car; do
 		tick_route "$_tag" "$_w" "$_port" "$_kind" "$_car"
 	done < "$WROOT/routes.tsv" > "$REGISTRY.new"
-	mv -f "$REGISTRY.new" "$REGISTRY"
+	# Only ever replace a regular file. `mv x dir` moves x *into* dir, so a
+	# directory sitting at the registry path would swallow the new list and
+	# leave every reader on the old one - and the readers below now refuse a
+	# path that is not a regular file, so the gate fails closed instead.
+	if [ -e "$REGISTRY" ] && [ ! -f "$REGISTRY" ]; then
+		rm -f "$REGISTRY.new"
+	else
+		mv -f "$REGISTRY.new" "$REGISTRY"
+	fi
 	# Publish what this pass had to replace, and mention each option once when
 	# it first goes bad, so the log has the diagnosis without a line per tick.
 	if [ -s "$ZGZ_RUN/settings.invalid.tmp" ]; then
@@ -915,8 +1369,9 @@ cmd_tick() {
 	else
 		rm -f "$_numlog"
 	fi
-	dns_gate_follow || true
+	dns_gate_follow
 	cmd_status_json > "$WROOT/health-summary.json.new" && mv -f "$WROOT/health-summary.json.new" "$WROOT/health-summary.json"
+	tick_drop
 }
 
 cmd_monitor() {
@@ -928,22 +1383,29 @@ cmd_monitor() {
 	# The sleep runs in the background and is waited for: a shell only runs its
 	# trap once the foreground command has finished, and procd gives a stopping
 	# service seconds, not a whole interval.
-	_sp=""
-	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_apply open "the monitor stopped" || true; exit 0' TERM INT HUP
-	dns_gate_apply open "the monitor started; the first tick decides" || true
+	_sp=""; _ssid=""
+	# The sleep is this shell's own child, but "own" is a fact about one
+	# moment: between spawning it and the trap firing, the pid could have
+	# been recycled. The start time is recorded with it, and the signal
+	# goes through proc_signal, which refuses a pid whose start time no
+	# longer matches - a stray sleep is harmless, a TERM aimed at a
+	# stranger is not.
+	trap '[ -z "$_sp" ] || proc_signal TERM "$_sp" "$_ssid" 2>/dev/null || true; dns_gate_try open "the monitor stopped"; exit 0' TERM INT HUP
+	dns_gate_try open "the monitor started; the first tick decides"
 	while [ "$(cfg_bool enabled 0)" = 1 ]; do
 		cmd_tick >/dev/null 2>&1 || true
 		sleep "$_iv" & _sp=$!
+		_ssid="$(proc_start_id "$_sp")" || _ssid=""
 		wait "$_sp" || true
-		_sp=""
+		_sp=""; _ssid=""
 	done
-	dns_gate_apply open "the main switch is off" || true
+	dns_gate_try open "the main switch is off"
 }
 
 cmd_status_json() {
 	printf '{"profiles":"%s","profile_c_mode":"%s","mode":"%s","pin":"%s","routes":[' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)" "$(cfg route_pin '')"
 	_f=1
-	if [ -s "$REGISTRY" ]; then
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
 		while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
 			[ "$_f" = 1 ] || printf ','
 			_f=0
@@ -966,7 +1428,7 @@ cmd_status_json() {
 cmd_status() {
 	if [ "${1:-}" = json ]; then cmd_status_json; return 0; fi
 	printf 'profiles: %s   profile C mode: %s   balancing: %s\n' "$(profiles_enabled)" "$(profile_c_mode)" "$(cfg route_mode auto)"
-	[ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
+	[ -f "$REGISTRY" ] && [ -s "$REGISTRY" ] || { echo "no route has been measured yet"; return 0; }
 	printf '%-24s %-10s %-6s %-26s %-5s %-7s %-7s %-5s %-5s %s\n' ROUTE WORKER PORT STATE ELIG LAT JIT LOSS SCORE EXIT
 	while IFS="$TAB" read -r _tag _w _port _state _el _lat _jit _loss _usage _kind _car _own _score _reason; do
 		case "$_score" in ''|*[!0-9]*) _score=0 ;; esac
@@ -1083,7 +1545,13 @@ cmd_health() {
 	while IFS="$TAB" read -r _tag _w _role _kind; do
 		_c="$(established_on "$(port_peek "$_w" "$_role")")"; _conn=$((_conn + ${_c:-0}))
 	done < "$_hd/defs"
-	[ ! -s "$REGISTRY" ] || _foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+	# `if`, not `A && B || C`: this script runs under `set -e`, and a
+	# short-circuit chain that ends in a failing awk would take the whole
+	# command down with it - which is what a registry that does not exist
+	# yet (no tick has run) would do.
+	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
+		_foreign="$(awk -F'\t' '$12 ~ /^foreign/ { n++ } END { print n + 0 }' "$REGISTRY")"
+	fi
 
 	wait
 	: > "$_hd/rows"; _healthy=0; _total=0

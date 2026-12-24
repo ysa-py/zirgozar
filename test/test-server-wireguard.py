@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Exercise the WireGuard server configuration through its shipped entry point."""
-from base64 import b64encode
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import threading
 import time
+from base64 import b64encode
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "package/zirgozar/files/zgz-server"
@@ -83,8 +83,8 @@ def live_test(run, config, server, client, directory):
                                        "global.loglevel": "debug"}, "config")
                 assert result.returncode == 0, result.stderr
                 client_config["endpoints"][0]["private_key"] = private_key
-                with running_core(json.loads(result.stdout), directory / "live-server.json"):
-                    with running_core(client_config, directory / "live-client.json"):
+                with running_core(json.loads(result.stdout), directory / "live-server.json"), \
+                     running_core(client_config, directory / "live-client.json"):
                         return subprocess.run(
                             ["curl", "-fsS", "--max-time", "3", "--noproxy", "",
                              "--proxy", f"socks5h://127.0.0.1:{socks}",

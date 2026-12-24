@@ -187,6 +187,68 @@ warn() {
 	return 0
 }
 
+# What an address may look like once it has been written to the runtime log or
+# to syslog. Both destinations outlive the moment they describe: the log is
+# what the Log page shows and what a user copies into a bug report, and syslog
+# is what survives the page being cleared.
+#
+# Two different things are called an address here.
+#
+#   A subscription address is the credential that buys the subscription. Its
+#   path is the token, so only the scheme and the authority survive; the
+#   subscription's own name is already on the same line and says which source
+#   it was.
+#
+#   A download address is an operational fact - which host refused, which file
+#   came back short - and its path is the only thing that says which file. It
+#   keeps scheme, authority and path, and loses everything that can carry a
+#   secret: userinfo before the host, and the query and the fragment after it.
+#
+# Nothing here may be defeated by a path that contains an "@" or a "?": the
+# authority is cut off first, at the first "/", "?" or "#", and only then is
+# userinfo removed from it.
+url_authority() { # scheme://anything -> host[:port], with no userinfo
+	_ua_rest="${1#*://}"
+	_ua_auth="${_ua_rest%%[/?#]*}"
+	case "$_ua_auth" in
+		*@*) _ua_auth="${_ua_auth##*@}" ;;
+	esac
+	printf '%s\n' "$_ua_auth"
+}
+
+url_safe() { # scheme + authority + path; never userinfo, query or fragment
+	case "$1" in
+		*://*) : ;;
+		*) printf '%s\n' "$1"; return 0 ;;
+	esac
+	_us_scheme="${1%%://*}"
+	_us_rest="${1#*://}"
+	_us_raw="${_us_rest%%[/?#]*}"
+	_us_auth="$(url_authority "$1")"
+	_us_tail="${_us_rest#"$_us_raw"}"
+	case "$_us_tail" in
+		/*) _us_path="${_us_tail%%[?#]*}" ;;
+		*) _us_path="" ;;
+	esac
+	printf '%s://%s%s\n' "$_us_scheme" "$_us_auth" "$_us_path"
+}
+
+url_redact() { # scheme + authority only: the path is the credential
+	case "$1" in
+		*://*) : ;;
+		*) printf '%s\n' "$1"; return 0 ;;
+	esac
+	_ur_scheme="${1%%://*}"
+	_ur_rest="${1#*://}"
+	_ur_raw="${_ur_rest%%[/?#]*}"
+	_ur_auth="$(url_authority "$1")"
+	_ur_tail="${_ur_rest#"$_ur_raw"}"
+	case "$_ur_tail" in
+		/*|'?'*|'#'*) printf '%s://%s/...\n' "$_ur_scheme" "$_ur_auth" ;;
+		*) printf '%s://%s\n' "$_ur_scheme" "$_ur_auth" ;;
+	esac
+}
+
 # Kept to the last few hundred lines. It lives in RAM, and a router that has
 # been up for a month would otherwise be carrying a month of it.
 log_trim() {
@@ -542,6 +604,100 @@ xray_config_for() {
 	xray_flatten_config "$config" "$mode"
 }
 
+# The blocking outbound, in the schema the core in front of us actually
+# enforces. Measured with real traffic - a local server, a SOCKS client, and
+# a connection counter on the server itself - against three cores:
+#
+#   schema                        26.12.22   26.11.9   patterniha 26.11.20
+#   freedom + firewall            blocks     passes    passes
+#   blackhole                     blocks*    blocks    blocks
+#   freedom + finalRules          blocks*    blocks    blocks
+#
+# (* = Xray prints a deprecation Warning, which the profile suites treat as a
+# failure.) Every earlier core parses `firewall` and ignores it, so a config
+# that carried only that key would have been accepted, started, and then let
+# the very traffic it is supposed to drop straight through - the fail-closed
+# rule is what decides this, not whether `xray run -test` says "Configuration
+# OK.". `blackhole` is the safe default when nothing can be probed: it blocks
+# on every generation ever released, so an unknown core can degrade to a
+# notice, never to unrestricted traffic.
+#
+# Evidence for what a core does with a block rule, in the order it is trusted.
+# Two different questions, and the difference between them is the whole point:
+#
+#   xray_parses_block     can this binary parse a `firewall` rule at all?
+#                         The struct tag answers that: without the field the
+#                         rule is dropped on the floor and the traffic goes
+#                         through. This is what choosing a core needs.
+#   xray_block_capability will this binary drop the packet? Parsing is not
+#                         enforcing. Only a version from the table above -
+#                         measured against a server-side counter, never
+#                         against `xray run -test` - answers yes, and
+#                         anything else answers unknown.
+#
+# An unknown capability is not a maybe: it selects `blackhole`, which blocks
+# on every generation ever released. A binary that carries the tag and does
+# not enforce it, a fork that enforces under another name, a core whose
+# version cannot be read - all of them end in the same safe place.
+XRAY_BLOCK_VERIFIED='26.12.22'
+
+xray_parses_block() { # core binary -> 0 when the schema is there
+	[ -n "$1" ] && [ -r "$1" ] || return 1
+	grep -aq 'json:"firewall"' "$1" 2>/dev/null
+}
+
+xray_block_capability() { # core binary -> enforces|unknown
+	xray_parses_block "$1" || { printf '%s\n' unknown; return 0; }
+	_bcv="$(core_version_cached "$1" 2>/dev/null)" || _bcv=""
+	# The first N.N.N anywhere in what the core printed. Field 2 of the first
+	# line was the assumption; "Xray 26.12.22 (...)" happens to satisfy it
+	# and "26.12.22" does not, and both are the core saying the same thing.
+	_bcv="$(printf '%s\n' "$_bcv" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+	if [ -z "$_bcv" ]; then
+		# `core_version` reduces the banner to one line and one field before
+		# anyone else sees it, so if that reduction missed - a leading blank
+		# line, a first-run message in front of the version - the digest is
+		# all there is and no amount of parsing recovers it. Read the banner
+		# ourselves instead of deciding the core will not say. This costs a
+		# second run of the binary, and only on the path where the first
+		# answer was unusable; the cache is untouched by it.
+		_bcv="$(bounded 15 "$1" version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+	fi
+	_bcv="${_bcv#v}"
+	[ -n "$_bcv" ] || { printf '%s\n' unknown; return 0; }
+	case " $XRAY_BLOCK_VERIFIED " in
+		*" $_bcv "*) printf '%s\n' enforces; return 0 ;;
+	esac
+	printf '%s\n' unknown
+}
+
+xray_block_outbound() {
+	local src core='' first=''
+	for src in "$(xray_preferred)" "${ZGZ_XRAY_BIN:-}" "${RIG_XRAY:-}" "$(command -v xray 2>/dev/null || true)"; do
+		# Executable as well as readable: a file we cannot run can never
+		# report a version, and a version we cannot read is the one thing
+		# the capability check needs. Taking it would mean blackhole on a
+		# core that may well enforce, and skipping to the next candidate
+		# means asking one we can run.
+		[ -n "$src" ] && [ -f "$src" ] && [ -r "$src" ] && [ -x "$src" ] || continue
+		# The first runnable candidate is only a fallback. A core that
+		# cannot parse a firewall rule can never act on one, so the search
+		# goes on for one that can - the same rule find_xray applies when a
+		# configuration carries such a rule. Otherwise a fork or an older
+		# generation sitting earlier in the list would decide the outbound
+		# for a core that would have enforced it.
+		[ -n "$first" ] || first="$src"
+		if [ "$(xray_block_capability "$src")" = enforces ]; then core="$src"; break; fi
+	done
+	[ -n "$core" ] || core="$first"
+	if [ "$(xray_block_capability "$core")" = enforces ]; then
+		printf '%s\n' '{ "tag": "block", "protocol": "freedom", "settings": { "firewall": [ { "action": "block" } ] } }'
+	else
+		printf '%s\n' '{ "tag": "block", "protocol": "blackhole" }'
+	fi
+	return 0
+}
+
 find_xray() {
 	_cfg="$1"
 	[ -z "$_cfg" ] || xray_flatten_config "$_cfg" || return 1
@@ -563,7 +719,14 @@ find_xray() {
 		if grep -q '"close"[[:space:]]*:[[:space:]]*{' "$_cfg"; then _pattern_min=26.11.12; fi
 		if grep -qE '"(tcpHandshakeTimeout|tlsHandshakeTimeout|tcpKeepAliveCount|successDefinition|tcp4|tcp6|udp4|udp6|removeHeaderSpace)"|"(failedDialFallbackDialerProxy|noResponseFallbackDialerProxy|noIPFallbackDialerProxy)"|"dialMode"[[:space:]]*:[[:space:]]*"[^"]*oob[46]\.' "$_cfg"; then _pattern_min=26.11.20; fi
 		if grep -qE '"passPrimaryConnAddress"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"borrow"' "$_cfg"; then _pattern_min=26.11.21; fi
-		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"firewall"[[:space:]]*:[[:space:]]*\[|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		if grep -qE '"assuranceFirstInterleave"[[:space:]]*:[[:space:]]*true|"type"[[:space:]]*:[[:space:]]*"proxy-protocol"|"address"[[:space:]]*:[[:space:]]*"udp\+local://' "$_cfg"; then _pattern_min=26.11.22; fi
+		# freedom with a single block-all `firewall` rule is Xray 26.12.22's
+		# documented replacement for `blackhole`, and official cores take it,
+		# so it must not push every generated config onto the fork. Any other
+		# rule list is a real firewall and still raises the floor.
+		_fw_any=$(grep -c '"firewall"[[:space:]]*:[[:space:]]*\[' "$_cfg" 2>/dev/null || :)
+		_fw_block=$(grep -cE '"firewall"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{[[:space:]]*"action"[[:space:]]*:[[:space:]]*"block"[[:space:]]*\}[[:space:]]*\]' "$_cfg" 2>/dev/null || :)
+		if [ "${_fw_any:-0}" -gt 0 ] && [ "${_fw_any:-0}" -gt "${_fw_block:-0}" ]; then _pattern_min=26.11.22; fi
 		local _mask_min
 		_mask_min="$(finalmask_pattern_min "$_cfg")" || return 1
 		_pattern_min="${_mask_min:-$_pattern_min}"
@@ -618,9 +781,29 @@ find_xray() {
 		: > "$_xerr"
 		chmod 600 "$_xlog" "$_xerr"
 	fi
+	# A configuration that carries a `firewall` rule list can only be run by a
+	# core that declares that key. Every earlier Xray - official v26.11.9 and
+	# Xray-patterniha 26.11.20 - parses it, ignores it, and then dials the very
+	# destination the block outbound exists to drop, so accepting one here
+	# would be a silent fail-open rather than a refusal. A file that is not
+	# identifiable as Xray at all (a test stand-in) is left to the -test check
+	# below, which is the only judgement it can be given.
+	_need_fw=0
+	if [ -n "$_cfg" ] && grep -q '"firewall"[[:space:]]*:[[:space:]]*\[' "$_cfg" 2>/dev/null; then _need_fw=1; fi
 	for _x in $_xpool; do
 		[ -n "$_x" ] || continue
 		[ -x "$_x" ] || continue
+		if [ "$_need_fw" = 1 ] &&
+		   grep -aq 'json:"finalRules"' "$_x" 2>/dev/null &&
+		   ! xray_parses_block "$_x"; then
+			# The config carries a firewall rule and this candidate cannot
+			# even parse one: taking it would start, print Configuration OK,
+			# and let the traffic through. Whether it would enforce a rule
+			# it can parse is xray_block_capability's question, not this
+			# one's - choosing a core and trusting a block are different
+			# decisions.
+			continue
+		fi
 		if [ -n "$_cfg" ]; then
 			if [ -n "$_geo" ]; then
 				_xok=0; XRAY_LOCATION_ASSET="$_geo" "$_x" run -test -config "$_cfg" >"$_xerr" 2>&1 || _xok=$?
@@ -1579,7 +1762,7 @@ download_checked() {
 		rm -f "$_dl_hd"
 		if [ "$_dl_rc" = 0 ]; then
 			_dl_ok=1
-			[ "$_dl_try" = "$_url" ] || log "$_url was unreachable - took it from $_dl_try instead"
+			[ "$_dl_try" = "$_url" ] || log "$(url_safe "$_url") was unreachable - took it from $(url_safe "$_dl_try") instead"
 			break
 		fi
 		rm -f "$_dl_part"
@@ -1593,7 +1776,7 @@ download_checked() {
 			404|410) say_message "The download failed: the file does not exist on the server (HTTP 404)." ;;
 			*) say_message "The download failed: the server did not answer, or the connection broke half way." ;;
 		esac
-		warn "download failed: $_url (HTTP $(cat "$ZGZ_RUN/download-status" 2>/dev/null || echo -))"
+		warn "download failed: $(url_safe "$_url") (HTTP $(cat "$ZGZ_RUN/download-status" 2>/dev/null || echo -))"
 		return 1
 	fi
 	# Half a file is worse than none: it looks installed and fails later.
@@ -1601,7 +1784,7 @@ download_checked() {
 	if [ "$_dl_got" -lt 1024 ]; then
 		rm -f "$_dl_part"
 		say_message "The download came back cut short."
-		warn "download truncated: $_url"
+		warn "download truncated: $(url_safe "$_url")"
 		return 1
 	fi
 	mv -f "$_dl_part" "$_dest" || { rm -f "$_dl_part"; return 1; }
@@ -2710,7 +2893,7 @@ ensure_kmods_feed() {
 	http="$(curl -fsSL --connect-timeout 8 --max-time 30 --retry 1 -w '%{http_code}' -o "$index" "$candidate" 2>"$ZGZ_RUN/kmods-fetch.log")" || code=$?
 	if [ "$code" != 0 ]; then
 		rm -f "$index"
-		warn "kernel repository fetch failed (curl $code, HTTP $http): $candidate"
+		warn "kernel repository fetch failed (curl $code, HTTP $http): $(url_safe "$candidate")"
 		case "$code" in
 			6) say_message "The kernel repository hostname could not be resolved. Check router DNS." ;;
 			60|77) say_message "The kernel repository certificate could not be verified. Check CA certificates and the router clock." ;;
@@ -2729,7 +2912,7 @@ ensure_kmods_feed() {
 	mkdir -p "$root/repositories.d" || return 1
 	printf '%s\n' "$candidate" > "$root/repositories.d/zirgozar-kmods.list.new" && \
 		mv -f "$root/repositories.d/zirgozar-kmods.list.new" "$root/repositories.d/zirgozar-kmods.list" || return 1
-	log "added verified matching kernel repository: $candidate"
+	log "added verified matching kernel repository: $(url_safe "$candidate")"
 	return 0
 }
 
@@ -2960,6 +3143,18 @@ proc_is_owned() {
 	case "$_pio_pid" in ''|*[!0-9]*) return 1 ;; esac
 	[ -n "$_pio_id" ] || return 1
 	[ "$(proc_start_id "$_pio_pid")" = "$_pio_id" ]
+}
+
+# Signal only a process that is still the one that was recorded. A recycled
+# pid carries the same number and never the same start time, and with no
+# recorded identity there is nothing to compare against - so in both cases
+# nothing is signalled. Every path in zgz-profile that sends a signal goes
+# through here: `kill -0` says the number is live, not that it is ours.
+proc_signal() { # signal pid start-id
+	_psg="$1"; _psp="$2"; _psi="$3"
+	case "$_psp" in ''|*[!0-9]*) return 1 ;; esac
+	proc_is_owned "$_psp" "$_psi" || return 1
+	kill "-$_psg" "$_psp" 2>/dev/null
 }
 
 # A loopback TCP port somebody is listening on.

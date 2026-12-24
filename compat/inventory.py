@@ -90,7 +90,7 @@ def generate(ref=None):
     def rpc_methods(path):
         text = read(path, ref).decode("utf-8", errors="replace")
         section = re.search(r'(?ms)^\s*list\)\s*\n(.*?)^\s*call\)', text)
-        return re.findall(r'^\s{2}json_add_object "([A-Za-z0-9_]+)"', section.group(1), re.M) if section else []
+        return re.findall(r'^\s{2}json_add_object "([A-Za-z0-9_]+)"', section.group(1), re.MULTILINE) if section else []
     return {
         "schema": 1,
         "baseline_commit": ref or git("rev-parse", "HEAD"),

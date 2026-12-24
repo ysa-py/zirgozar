@@ -128,7 +128,7 @@ fetch_one() {
 	[ -n "$_url" ] || return 1
 
 	_size="$(remote_size "$_url")"
-	log "$_what: $_url ($(human_size "$_size"))"
+	log "$_what: $(url_safe "$_url") ($(human_size "$_size"))"
 
 	# Both files have to be in place before either can be checked, so the new
 	# one is downloaded beside the target rather than over it.

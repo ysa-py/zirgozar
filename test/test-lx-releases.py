@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'package/zirgozar/files/zgz-cores').read_text()
@@ -32,9 +32,9 @@ need_room() { return 1; }
 ''' + function('install_singbox')
 for tag, expected in [('', 'v1.14.3-lx.23'), ('v1.14.3-lx.24-rc.1', 'v1.14.3-lx.24-rc.1')]:
     # remote_size runs in command substitution, so record its URL on stderr.
-    r = subprocess.run(['sh', '-c', script.replace('printf \'%s\\n\' "$1";', 'printf \'%s\\n\' "$1" >&2; echo 0;') + '\ninstall_singbox sing-box-lx "$1"', 'sh', tag], text=True, capture_output=True)
+    r = subprocess.run(['sh', '-c', script.replace('printf \'%s\\n\' "$1";', 'printf \'%s\\n\' "$1" >&2; echo 0;') + '\ninstall_singbox sing-box-lx "$1"', 'sh', tag], text=True, capture_output=True, check=False)
     assert f'/download/{expected}/sing-box-{expected[1:]}-linux-amd64.tar.gz' in r.stderr, r.stderr
 for tag in ['v1;echo bad', 'v1/../../bad', 'v1$(id)', 'latest', 'v1\nwhoami']:
-    r = subprocess.run(['sh', '-c', script + '\ninstall_singbox sing-box-lx "$1"', 'sh', tag], text=True, capture_output=True)
+    r = subprocess.run(['sh', '-c', script + '\ninstall_singbox sing-box-lx "$1"', 'sh', tag], text=True, capture_output=True, check=False)
     assert r.returncode != 0 and not r.stdout and not r.stderr, (tag, r)
 print('LX releases: upstream list, prerelease flag, safe tags, stable default and exact archive selection passed')

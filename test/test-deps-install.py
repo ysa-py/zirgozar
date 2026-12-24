@@ -1,9 +1,9 @@
 """Exercise installer outcomes without touching the host package manager."""
 import os
 import re
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 source = Path(__file__).resolve().parents[1] / 'package/zirgozar/files/zgz-deps'
 with tempfile.TemporaryDirectory() as tmp:
@@ -23,7 +23,7 @@ bounded() { shift; "$@"; }
 install_dnsmasq_full() { bounded 180 opkg install dnsmasq-full; }
 ''')
     common = source.with_name('zgz-common.sh').read_text()
-    helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{[\s\S]*?^\}', common, re.M).group(0)
+    helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{[\s\S]*?^\}', common, re.MULTILINE).group(0)
                         for name in ['pkg_lock', 'pkg_unlock', 'pkg_failure', 'pkg_refresh'])
     with (root / 'zgz-common.sh').open('a') as stream:
         stream.write('\n' + helpers + '\n')
@@ -47,7 +47,7 @@ esac
         for installed_file in root.glob('installed-*'):
             installed_file.unlink()
         (root / 'deps.json').write_text('{}')
-        proc = subprocess.run(['sh', str(source), 'install'], env=dict(env, SCENARIO=scenario))
+        proc = subprocess.run(['sh', str(source), 'install'], env=dict(env, SCENARIO=scenario), check=False)
         result = (root / 'deps-result').read_text()
         assert (proc.returncode == 0) == (scenario == 'ok'), (scenario, proc.returncode)
         assert result.startswith('ok' if scenario == 'ok' else 'error '), result
@@ -60,7 +60,7 @@ esac
 
     # GitHub Tunnel rotation prerequisites arrive through the same automatic
     # installer, narrowed to the gt protocol instead of the whole base set.
-    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok'))
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok'), check=False)
     assert proc.returncode == 0, proc.returncode
     assert (root / 'deps-result').read_text().startswith('ok')
     for package in ['curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest']:
@@ -73,7 +73,7 @@ esac
     # install-gt-rotate.sh's required/recommended split.
     for installed_file in root.glob('installed-*'):
         installed_file.unlink()
-    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='flock'))
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='flock'), check=False)
     assert proc.returncode == 0, proc.returncode
     assert (root / 'deps-result').read_text().startswith('ok')
     assert not (root / 'installed-flock').exists()
@@ -82,7 +82,7 @@ esac
 
     for installed_file in root.glob('installed-*'):
         installed_file.unlink()
-    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='jshn'))
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='ok', FAIL_PKG='jshn'), check=False)
     assert proc.returncode == 1, proc.returncode
     assert (root / 'deps-result').read_text().startswith('error ')
     print('Dependency installer: gt install fails when a required package cannot be installed')
@@ -109,7 +109,7 @@ exit 1
             report = root / 'runtime.log'
             report.write_text('')
             proc = subprocess.run(['sh', '-c', '. "$ZGZ_LIB/zgz-common.sh"; pkg_refresh apk "$TEST_ROOT/refresh.log" "$POLICY"'],
-                                  env=dict(env, SCENARIO=scenario, POLICY=policy))
+                                  env=dict(env, SCENARIO=scenario, POLICY=policy), check=False)
             assert (proc.returncode == 0) == (scenario == 'partial' and policy == 'partial'), (scenario, policy)
             if scenario == 'blocked':
                 details = report.read_text()
@@ -124,13 +124,13 @@ exit 1
         for policy in ['', 'partial']:
             (root / 'refresh.log').write_text('')
             proc = subprocess.run(['sh', '-c', '. "$ZGZ_LIB/zgz-common.sh"; pkg_refresh opkg "$TEST_ROOT/refresh.log" "$POLICY"'],
-                                  env=dict(env, SCENARIO=scenario, POLICY=policy))
+                                  env=dict(env, SCENARIO=scenario, POLICY=policy), check=False)
             assert (proc.returncode == 0) == (policy == 'partial' and scenario in opkg_partial_ok), (scenario, policy, proc.returncode)
     print('Dependency refresh: verified partial opkg indexes accepted only by opt-in; failed signatures rejected')
 
     for installed_file in root.glob('installed-*'):
         installed_file.unlink()
-    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='opkg-partial'))
+    proc = subprocess.run(['sh', str(source), 'install', 'gt'], env=dict(env, SCENARIO='opkg-partial'), check=False)
     assert proc.returncode == 0, proc.returncode
     assert (root / 'deps-result').read_text().startswith('ok')
     for package in ['curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest']:
@@ -170,7 +170,7 @@ have_ip_full() { return 1; }
 have_https() { return 1; }
 install_dnsmasq_full() { touch "$TEST_ROOT/unexpected-install"; }
 cmd_check
-'''], env=env, capture_output=True, text=True)
+'''], env=env, capture_output=True, text=True, check=False)
     assert probe.returncode == 0, probe.stderr
     import json
     assert 'dnsmasq-full' in json.loads(probe.stdout)['missing']
@@ -194,7 +194,7 @@ esac
             installed_file.unlink()
         (root / 'runtime.log').write_text('')
         return subprocess.run(['sh', '-c', '. "$TEST_ROOT/deps-functions"\npkg_manager() { echo apk; }\ncmd_install'],
-                              env=dict(env, DEPS_PROTOCOL='gt', SCENARIO=scenario, FAIL_PKG=fail_pkg))
+                              env=dict(env, DEPS_PROTOCOL='gt', SCENARIO=scenario, FAIL_PKG=fail_pkg), check=False)
     gt_packages = ['curl', 'ca-bundle', 'jshn', 'flock', 'ucode', 'ucode-mod-digest']
     proc = apk_gt_install('partial')
     assert proc.returncode == 0, proc.returncode
@@ -235,7 +235,7 @@ pkg_manager() { echo apk; }
 missing() { [ -f "$TEST_ROOT/installed-xl2tpd" ] || echo xl2tpd; }
 ensure_kmods_feed() { say_message "kernel repository HTTP error"; return 1; }
 cmd_install
-'''], env=env)
+'''], env=env, check=False)
     assert proc.returncode == 0
     assert (root / 'installed-xl2tpd').exists(), 'Missing kernel feed must not block available dependencies'
     assert (root / 'deps-result').read_text().strip() == 'ok'

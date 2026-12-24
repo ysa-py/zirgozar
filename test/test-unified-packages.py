@@ -5,10 +5,10 @@
 import argparse
 import io
 import shutil
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--apk', required=True)
@@ -38,7 +38,7 @@ optional_core_files = {
 }
 
 def command(*values):
-    result = subprocess.run([str(v) for v in values], capture_output=True, text=True, timeout=120)
+    result = subprocess.run([str(v) for v in values], capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, (values, result.stdout, result.stderr)
     return result.stdout
 
@@ -136,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix='zgz-unified-managers-') as directory:
         command('openssl', 'pkey', '-in', fixture_key, '-pubout', '-out', keys / fixture_key.name)
         command(args.apk, 'adbsign', '--allow-untrusted', '--sign-key', fixture_key, dependency)
         rejected = subprocess.run([str(v) for v in (*fresh, '--initdb', 'add', dependency, main_apk)],
-                                  capture_output=True, text=True, timeout=120)
+                                  capture_output=True, text=True, timeout=120, check=False)
         assert rejected.returncode != 0 and 'UNTRUSTED signature' in rejected.stderr, rejected.stderr
         key_name = 'zirgozar.pem' if args.apk_public_key.read_bytes() == release_key else 'zirgozar-build.pem'
         shutil.copyfile(args.apk_public_key, keys / key_name)

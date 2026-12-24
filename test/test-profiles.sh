@@ -157,6 +157,9 @@ rm -rf "$ZGZ_RUN/workers"
 "$P" run b >/dev/null 2>&1
 if has b --psiphon-reverse && has b --tor && ! has b --tor-reverse && ! has b --psiphon; then ok 'Profile B: Psiphon reverse carries the tunnel, Tor runs inside it'; else bad 'Profile B flags are wrong'; fi
 check "127.0.0.1:$("$P" routes | cut -f3)" "$(opt b --tor-bind)" 'Profile B: Xray dials the Tor chain listener, not the Psiphon carrier'
+TBP="$(opt b --tor-bind)"; PBP="$(opt b --psiphon-bind)"; MBP="$(opt b --bind)"
+check "$(printf '%s\n' "$TBP" "$PBP" "$MBP" | sort | uniq -d | wc -l | tr -d ' ')" 0 'Profile B: carrier, Tor exit and Aether output are three different listeners'
+check "$(opt b --upstream)" "socks5://127.0.0.1:$("$P" upstreams | cut -f2)" 'Profile B: the initial (standalone WARP) upstream is its own inbound'
 
 # Profile C dual-chain: one process, two chains, two listeners
 rig_set aether_profile c; rig_set profile_c_mode dual-chain

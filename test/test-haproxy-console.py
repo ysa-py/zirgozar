@@ -5,13 +5,13 @@ import base64
 import http.client
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "package/zirgozar/files/zgz-lb"

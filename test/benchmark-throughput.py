@@ -6,19 +6,19 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import statistics
 import subprocess
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(args, **kwargs):
-    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kwargs)
+    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kwargs, check=False)
     if p.returncode:
         raise RuntimeError(f'{args}: {p.stdout} {p.stderr}')
     return p
@@ -69,9 +69,8 @@ def main():
         return run(['ip', 'netns', 'exec', namespaces[name], *command], **kwargs)
 
     def start(name, command, log, env=None):
-        handle = open(log, 'w')
-        p = subprocess.Popen(['ip', 'netns', 'exec', namespaces[name], *map(str, command)], stdout=handle, stderr=subprocess.STDOUT, env=env)
-        handle.close()
+        with open(log, 'w') as handle:
+            p = subprocess.Popen(['ip', 'netns', 'exec', namespaces[name], *map(str, command)], stdout=handle, stderr=subprocess.STDOUT, env=env)
         procs.append(p)
         return p
 
@@ -94,8 +93,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='zgz-throughput-') as tmp:
         work = Path(tmp)
         try:
-            for name in namespaces:
-                run(['ip', 'netns', 'add', namespaces[name]])
+            for name, namespace in namespaces.items():
+                run(['ip', 'netns', 'add', namespace])
                 ns(name, ['ip', 'link', 'set', 'lo', 'up'])
             for left, right, left_dev, right_dev, left_ip, right_ip in (
                 ('client', 'router', 'eth0', 'lan', '192.168.250.2/24', '192.168.250.1/24'),
@@ -240,7 +239,7 @@ rig_set bench.link "vless://$BENCH_UUID@203.0.113.2:8443?security=tls&sni=benchm
             for p in reversed(procs):
                 stop(p)
             for name in reversed(list(namespaces.values())):
-                subprocess.run(['ip', 'netns', 'del', name], capture_output=True)
+                subprocess.run(['ip', 'netns', 'del', name], capture_output=True, check=False)
 
 
 if __name__ == '__main__':

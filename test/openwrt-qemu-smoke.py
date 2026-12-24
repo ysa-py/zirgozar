@@ -8,14 +8,15 @@ GitHub write token, router credentials, production VPN profile, or live tunnel.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import hashlib
 import http.server
 import json
 import pathlib
 import re
-import select
 import secrets
+import select
 import shlex
 import shutil
 import socket
@@ -84,9 +85,9 @@ def download(url: str, destination: pathlib.Path, expected_sha256: str) -> None:
     for attempt in range(1, 4):
         try:
             log(f"Downloading {url} (attempt {attempt}/3)")
-            with urllib.request.urlopen(request, timeout=60) as response:
-                with destination.open("wb") as target:
-                    shutil.copyfileobj(response, target)
+            with urllib.request.urlopen(request, timeout=60) as response, \
+                 destination.open("wb") as target:
+                shutil.copyfileobj(response, target)
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
             if digest != expected_sha256:
                 raise RuntimeError(
@@ -104,7 +105,7 @@ def download(url: str, destination: pathlib.Path, expected_sha256: str) -> None:
 
 
 class AssetHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:
         assets: dict[str, pathlib.Path] = self.server.assets  # type: ignore[attr-defined]
         file_path = assets.get(self.path)
         if file_path is None or not file_path.is_file():
@@ -131,7 +132,7 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
     def _allowed_host(host: str) -> bool:
         return host.lower() == "downloads.openwrt.org"
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_GET(self) -> None:
         # Older OpenWrt BusyBox wget uses absolute-form GET through http_proxy
         # instead of CONNECT for HTTPS URLs.
         target = urllib.parse.urlsplit(self.path)
@@ -188,7 +189,7 @@ class ConnectProxyHandler(http.server.BaseHTTPRequestHandler):
             log(f"Guest HTTPS proxy upstream error for {url}: {error}")
             self.send_error(502, "OpenWrt HTTPS upstream is unavailable")
 
-    def do_CONNECT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+    def do_CONNECT(self) -> None:
         host, separator, port = self.path.rpartition(":")
         host = host.strip("[]")
         if not separator or not self._allowed_host(host) or port != "443":
@@ -377,8 +378,8 @@ def main() -> int:
         # Match OpenWrt's own qemustart --user-network wiring: the first NIC
         # is the default LAN (192.168.1.1), the second is a DHCP WAN.
         "-netdev",
-        f"user,id=lan,net=192.168.1.0/24,host=192.168.1.2,"
-        f"hostfwd=tcp:127.0.0.1:{http_port}-192.168.1.1:80",
+        (f"user,id=lan,net=192.168.1.0/24,host=192.168.1.2,"
+         f"hostfwd=tcp:127.0.0.1:{http_port}-192.168.1.1:80"),
         "-device", "virtio-net-pci,id=devlan,netdev=lan,mac=52:54:00:12:34:01",
         "-netdev", "user,id=wan",
         "-device", "virtio-net-pci,id=devwan,netdev=wan,mac=52:54:00:12:34:02",
@@ -692,7 +693,7 @@ def main() -> int:
             f"http://127.0.0.1:{http_port}/cgi-bin/luci",
             allow_access_denied=True,
         )
-        if not luci_home or not re.search(rb"luci|login", luci_home, re.I):
+        if not luci_home or not re.search(rb"luci|login", luci_home, re.IGNORECASE):
             raise RuntimeError("LuCI CGI endpoint did not return its landing/login document")
         service_page = wait_for_http(
             f"http://127.0.0.1:{http_port}/cgi-bin/luci/admin/services/zirgozar/settings",
@@ -763,15 +764,31 @@ def main() -> int:
         }
         summary_path = work / "result.json"
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        # Section 21: the artifact carries a summary.txt whose last line is
+        # the result, so a reader does not have to parse JSON to know.
+        (work / "summary.txt").write_text(
+            f"release: {args.release}\narchitecture: x86_64\n"
+            f"package_format: {args.format}\nstatus: PASS\nRESULT: PASS\n",
+            encoding="utf-8",
+        )
         log(json.dumps(summary, indent=2))
         return 0
+    except Exception as error:
+        # A run that failed leaves the same file with the opposite last
+        # line; an artifact without a summary would be silent about why.
+        (work / "summary.txt").write_text(
+            f"release: {args.release}\narchitecture: x86_64\n"
+            f"package_format: {args.format}\nerror: {error}\nRESULT: FAIL\n",
+            encoding="utf-8",
+        )
+        raise
     finally:
         if child is not None:
-            try:
+            # Best-effort teardown: a child that will not stop must not
+            # hide the real failure that got us here.
+            with contextlib.suppress(Exception):
                 child.terminate(force=True)
                 child.close(force=True)
-            except Exception:
-                pass
         qemu_log.close()
         proxy.shutdown()
         proxy.server_close()

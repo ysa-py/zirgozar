@@ -2,6 +2,8 @@
 
 Review date: 2026-12-13. “Present + CI” means the current PR source contains the described hardening and the latest observed PR CI succeeded; it does not mean the complete router feature or a real tunnel was accepted on hardware.
 
+ID audit: 2026-12-23. While auditing the router findings of that date, the first column of every table here was scanned for duplicate IDs: all 55 `GT-###` rows are unique, so nothing was renumbered. The router-side findings from the same audit (LOG-001, ADM-001 and the D1–D5 dispositions) are recorded in `AUDIT.md`, not here — this ledger covers `contrib/github-tunnel-proxy` only.
+
 ## Runner hardening present in the current PR head
 
 | ID | Area | Finding / change present in PR source | Validation evidence | Status |

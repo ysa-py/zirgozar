@@ -3,7 +3,6 @@
 """Exercise dial-level fallback through a local SOCKS path with the real core."""
 import contextlib
 import json
-from pathlib import Path
 import socket
 import socketserver
 import struct
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 
 def exact(conn, length):
@@ -104,8 +104,8 @@ def run(core, trigger, backup, primary_host, primary_port, dns):
         'routing': {'rules': [{'type': 'field', 'inboundTag': ['dns-module'], 'outboundTag': 'direct'}]},
         'inbounds': [{'listen': '127.0.0.1', 'port': inbound, 'protocol': 'socks'}],
         'outbounds': [
-            {'tag': 'primary', 'protocol': 'socks', 'settings': {'servers': [{'address': primary_host, 'port': primary_port}]}, 'streamSettings': {'sockopt': sockopt}},
-            {'tag': 'backup', 'protocol': 'socks', 'settings': {'servers': [{'address': '127.0.0.1', 'port': backup.server_address[1]}]}},
+            {'tag': 'primary', 'protocol': 'socks', 'settings': {'address': primary_host, 'port': primary_port}, 'streamSettings': {'sockopt': sockopt}},
+            {'tag': 'backup', 'protocol': 'socks', 'settings': {'address': '127.0.0.1', 'port': backup.server_address[1]}},
             {'tag': 'direct', 'protocol': 'freedom'}
         ]
     }
@@ -124,7 +124,7 @@ def run(core, trigger, backup, primary_host, primary_port, dns):
                             log.seek(0)
                             raise AssertionError(log.read()) from None
                         time.sleep(.02)
-                result = subprocess.run(['curl', '-fsS', '--max-time', '4', '--socks5-hostname', f'127.0.0.1:{inbound}', 'http://example.invalid/'], capture_output=True)
+                result = subprocess.run(['curl', '-fsS', '--max-time', '4', '--socks5-hostname', f'127.0.0.1:{inbound}', 'http://example.invalid/'], capture_output=True, check=False)
                 if result.returncode or result.stdout != b'OK':
                     log.seek(0)
                     raise AssertionError((trigger, result.stderr.decode(), log.read()))

@@ -3,10 +3,10 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Verify the offline issuer collection without contacting CA websites."""
 import hashlib
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / 'package/zirgozar/files/ikev2-intermediates'
@@ -18,7 +18,7 @@ assert len(certificates) == 19
 
 
 def command(*args):
-    result = subprocess.run(args, text=True, capture_output=True)
+    result = subprocess.run(args, text=True, capture_output=True, check=False)
     assert result.returncode == 0, (args, result.stdout, result.stderr)
     return result.stdout
 

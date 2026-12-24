@@ -595,16 +595,41 @@ jobs:
           "$RIG_DNSMASQ" --version > "$RUNNER_TEMP/dnsmasq.version" 2>&1 || true
           head -1 "$RUNNER_TEMP/dnsmasq.version"
           run_suite() { # script minimum-checks
-            local out n
+            local out n rc=0
             out="$RUNNER_TEMP/$(basename "$1").out"
-            RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"
-            grep -q '^  skip' "$out" && { echo "::error::$1 skipped itself"; return 1; }
+            # The pipeline's status is taken here rather than left to `set -e`:
+            # under `set -euo pipefail` a suite that exits non-zero killed the
+            # step at this line, before the message below could be written, and
+            # the only annotation GitHub then had was "Process completed with
+            # exit code 1" - which says nothing about which suite it was. That
+            # is what happened on the first run of this revision: two jobs red,
+            # one useless annotation, and no way to tell which of thirty suites
+            # it came from without a rerun.
+            if ! RIG_ROOT="$RUNNER_TEMP/zgz-rig-$(basename "$1" .sh)" timeout -k 5 200 sh "$1" 2>&1 | tee "$out"; then
+              rc=1
+            fi
+            if grep -q '^  skip' "$out"; then
+              echo "::error::$1 skipped itself"; return 1
+            fi
             n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
-            [ -n "$n" ] && [ "$n" -ge "$2" ] || { echo "::error::$1 did not report at least $2 passing checks and no failure (got '${n:-none}')"; return 1; }
+            if [ -z "$n" ] || [ "$n" -lt "$2" ] || [ "$rc" -ne 0 ]; then
+              echo "::error::$1 did not report at least $2 passing checks and no failure (got '${n:-none}', suite exit status $rc)"
+              return 1
+            fi
             echo "== $1: $n checks passed"
           }
-          run_suite test/test-profiles.sh 103
+          run_suite test/test-profiles.sh 105
           run_suite test/test-profile-routes.sh 14
+          # The block outbound really blocks: the schema zgz-mkconfig writes is
+          # run against real sockets, and a permitted destination, a blocked
+          # one, a balancer with no usable member, a failed primary, a DNS query
+          # on the gated path, UDP and IPv6 all have to behave - including the
+          # control that proves the harness can tell a pass-through apart.
+          # The evidence a block outbound is chosen on: the schema tag, a
+          # measured version, and never `xray run -test` - which prints
+          # Configuration OK. for a rule that lets traffic straight past.
+          run_suite test/test-block-capability.sh 22
+          run_suite test/test-block-enforcement.sh 70
           run_suite test/test-package-publish.sh 17
           run_suite test/test-profile-numbers.sh 20
           run_suite test/test-profile-settings.sh 59
@@ -628,9 +653,31 @@ jobs:
           # never agree on a number they should not.
           run_suite test/test-profile-ports.sh 24
           run_suite test/test-profile-lock.sh 8
+          # One tick at a time: a second tick while one is in progress does no
+          # work and says why, and a holder that dies releases the lock with
+          # its process instead of wedging every tick after it.
+          run_suite test/test-profile-singleflight.sh 33
+          # Stress: one hundred admission/removal cycles, eight ticks at once,
+          # a gate transition sampled while it happens, corrupted state fed to
+          # a tick, and a tick under a 128 MB address-space ceiling.
+          run_suite test/test-profile-stress.sh 19
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
-          run_suite test/test-profile-monitor.sh 64
+          run_suite test/test-profile-monitor.sh 71
+          # A verified worker is only eligible while the core really holds its
+          # route, and the DNS gate follows that instead of the verification.
+          # Its stand-in core is a shell script, so unlike the suites above it
+          # does not need the real Xray.
+          run_suite test/test-profile-admission.sh 52
+          # Route tags are parsed out of a document, never grepped out of one:
+          # a truncated `api lso` answer must be unreadable, not an empty list.
+          run_suite test/test-profile-json.sh 24
+          # The DNS gate is applied where a failure can be seen: a gate the
+          # monitor could not write is recorded, not waved through.
+          run_suite test/test-profile-gate.sh 26
+          # Every logged URL goes through one helper, and a subscription's
+          # credential never lands in a file that `zirgozar log` will show.
+          run_suite test/test-log-redaction.sh 29
           # A router with no core has no opinion about a server: a missing
           # dependency must not delete the user's servers.
           run_suite test/test-probe-coreless.sh 12
@@ -655,7 +702,12 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/test-profile-ipv6.out"
-          sudo env "PATH=$PATH:/usr/sbin:/sbin" RIG_ROOT="$RUNNER_TEMP/zgz-rig-ipv6" timeout -k 5 150 sh test/test-profile-ipv6.sh 2>&1 | tee "$out"
+          # Same reason as run_suite: take the status here so a failing suite
+          # still reaches the annotation below instead of dying at the pipe.
+          if ! sudo env "PATH=$PATH:/usr/sbin:/sbin" RIG_ROOT="$RUNNER_TEMP/zgz-rig-ipv6" timeout -k 5 150 sh test/test-profile-ipv6.sh 2>&1 | tee "$out"; then
+            echo "::error::test-profile-ipv6.sh exited non-zero"
+            exit 1
+          fi
           if grep -q '^  skip' "$out"; then echo "::error::test-profile-ipv6.sh skipped itself"; exit 1; fi
           n=$(sed -n 's/^\([0-9][0-9]*\) passed, 0 failed$/\1/p' "$out" | tail -1)
           [ -n "$n" ] && [ "$n" -ge 24 ] || { echo "::error::test-profile-ipv6.sh did not report at least 24 passing checks and no failure (got '${n:-none}')"; exit 1; }

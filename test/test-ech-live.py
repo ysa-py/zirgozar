@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='zgz-ech-live-') as temp:
                 'curl', '--noproxy', '', '--silent', '--show-error', '--fail',
                 '--max-time', '45', '--proxy', f'socks5h://127.0.0.1:{port}',
                 'http://cloudflare-ech.com/cdn-cgi/trace',
-            ], capture_output=True, text=True, timeout=50)
+            ], capture_output=True, text=True, timeout=50, check=False)
             if result.returncode:
                 raise RuntimeError(result.stderr.strip())
             trace = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)

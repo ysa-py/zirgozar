@@ -3,10 +3,10 @@
 """Compile standalone ucode scripts and collect parser lint on fixed fixtures."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,8 +26,8 @@ def main(output):
                 continue
             flags = ["-S"] if "-S" in first.split()[1:] else []
             result = subprocess.run(["ucode", *flags, "-c", "-o", str(Path(directory) / "compiled.uc"), str(path)],
-                                    capture_output=True, text=True, timeout=45)
-            compiled.append(dict(path=name, returncode=result.returncode, stderr=result.stderr))
+                                    capture_output=True, text=True, timeout=45, check=False)
+            compiled.append({"path": name, "returncode": result.returncode, "stderr": result.stderr})
             if result.returncode:
                 failures.append(name)
     assert compiled, "no standalone ucode scripts found"
@@ -36,7 +36,7 @@ def main(output):
     parser = ROOT / "package/zirgozar/files/zgz-parse"
     result = subprocess.run(["gawk", "--lint", "-f", str(parser)], input=fixture,
                             capture_output=True, text=True, timeout=45, cwd=ROOT,
-                            env=dict(os.environ, LC_ALL="C"))
+                            env=dict(os.environ, LC_ALL="C"), check=False)
     (output / "awk-lint.txt").write_text(result.stderr)
     targeted_lint_failures = []
     for warning in (
@@ -49,7 +49,7 @@ def main(output):
     if not targeted_lint_failures:
         print("PASS: optional query-mode and empty-JSON gawk lint regressions are absent")
     (output / "ucode-compile.json").write_text(json.dumps(compiled, indent=2) + "\n")
-    help_result = subprocess.run(["ucode", "-h"], text=True, capture_output=True, timeout=10)
+    help_result = subprocess.run(["ucode", "-h"], text=True, capture_output=True, timeout=10, check=False)
     (output / "versions.txt").write_text(subprocess.check_output(["gawk", "--version"], text=True)
                                           + "ucode source revision: 20eb2ca94a87ffdcc1515aa9b3a974d349addc6a\n"
                                           + help_result.stdout + help_result.stderr)

@@ -3,10 +3,10 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 """Verify release discovery and stale-prebuilt replacement without the network."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='zgz-xray-version-') as directory:
@@ -33,7 +33,7 @@ esac
 
     def resolve(**overrides):
         return subprocess.run(['sh', str(resolver)], env=dict(env, **overrides),
-                              capture_output=True, text=True, timeout=10)
+                              capture_output=True, text=True, timeout=10, check=False)
 
     result = resolve()
     assert result.returncode == 0 and result.stdout.strip() == 'v99.12.31'
@@ -70,7 +70,7 @@ echo "$XRAY_VERSION" > "$root/prebuilt/$1/xray-version.txt"
     command = '. "$1"; ensure_xray "$2" test'
     for _ in range(2):
         result = subprocess.run(['sh', '-c', command, 'test', str(ROOT / 'build/packages.inc.sh'), str(work)],
-                                env=env, capture_output=True, text=True, timeout=10)
+                                env=env, capture_output=True, text=True, timeout=10, check=False)
         assert result.returncode == 0, result.stderr
     assert (staged / 'xray-version.txt').read_text().strip() == env['TEST_TAG']
     assert (work / 'rebuilt').read_text().splitlines() == ['v99.12.31 test']
@@ -78,6 +78,6 @@ echo "$XRAY_VERSION" > "$root/prebuilt/$1/xray-version.txt"
     failed_env = dict(env, REDIRECT_OK='0', API_OK='0')
     before = (staged / 'xray').read_bytes()
     result = subprocess.run(['sh', '-c', command, 'test', str(ROOT / 'build/packages.inc.sh'), str(work)],
-                            env=failed_env, capture_output=True, text=True, timeout=10)
+                            env=failed_env, capture_output=True, text=True, timeout=10, check=False)
     assert result.returncode != 0 and (staged / 'xray').read_bytes() == before
     print('PASS: failed discovery aborts packaging without replacing the cached binary')

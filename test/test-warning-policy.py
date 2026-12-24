@@ -10,8 +10,8 @@ policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 def finding(**changes):
-    return dict(file="example.sh", level="warning", code=2086, message="Quote expansion",
-                source_line="echo $value", line=4, column=6) | changes
+    return {"file": "example.sh", "level": "warning", "code": 2086, "message": "Quote expansion",
+                "source_line": "echo $value", "line": 4, "column": 6} | changes
 
 assert policy.shell_type("example", b"#!/bin/sh\n") == "sh"
 assert policy.shell_type("example", b"#!/usr/bin/env bash\n") == "bash"

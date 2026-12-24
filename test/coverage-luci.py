@@ -3,8 +3,8 @@
 """Report V8-observed functions for complete LuCI sources only."""
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -2,9 +2,9 @@
 # Copyright (C) 2026 dreamboxone <https://t.me/routekernel1>
 import base64
 import json
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 source = (Path(__file__).resolve().parents[1] / 'package/zirgozar/files/zgz-ikev2config').read_text()
 # Run the production CA loading path without opening VICI or starting IPsec.
@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory() as directory:
     bundle, nodefile, script = root / 'roots.pem', root / 'node.json', root / 'test.uc'
     bundle.write_text(pem('U1lTVEVN'))
     script.write_text(source.replace('/etc/ssl/certs/ca-certificates.crt', str(bundle)) + '\nprintf("%J", cacerts);\n')
-    node = dict(type='ikev2', server='vpn.example.com', port=500, mtu=1400,
-                username='test', password='test-password')
+    node = {'type': 'ikev2', 'server': 'vpn.example.com', 'port': 500, 'mtu': 1400,
+                'username': 'test', 'password': 'test-password'}
 
     def load(custom=None, unpadded=False):
         account = dict(node)
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
                              if unpadded else base64.b64encode(custom).decode())
         nodefile.write_text(json.dumps(account))
         return subprocess.run(['ucode', str(script), 'check', str(nodefile), 'zgzikev2t'],
-                              text=True, capture_output=True)
+                              text=True, capture_output=True, check=False)
 
     chain = pem('SU5URVJNRURJQVRF') + pem('Q1JPU1NTSUdORUQ=')
     result = load(chain.encode())
@@ -64,7 +64,7 @@ for server, explicit, psk, expected in [
     ('vpn.example.com', '', 'shared-key', '%any'),
     ('192.0.2.1', 'provider-id', 'shared-key', 'provider-id'),
 ]:
-    program = 'let node = ' + json.dumps(dict(server=server, remote_id=explicit)) + ';\n'
+    program = 'let node = ' + json.dumps({'server': server, 'remote_id': explicit}) + ';\n'
     program += 'let psk = ' + json.dumps(psk) + ';\n' + identity_source + 'print(remote_id);'
     actual = subprocess.run(['ucode', '-e', program], text=True, capture_output=True, check=True)
     assert actual.stdout == expected, (server, explicit, actual.stdout)
@@ -101,11 +101,11 @@ with tempfile.TemporaryDirectory() as directory:
                                 text=True, capture_output=True, check=True)
         return [json.loads(line) for line in result.stdout.splitlines()]
 
-    account = dict(type='ikev2', server='192.0.2.1', port=500, mtu=1400,
-                   username='test', password='test-password')
+    account = {'type': 'ikev2', 'server': '192.0.2.1', 'port': 500, 'mtu': 1400,
+                   'username': 'test', 'password': 'test-password'}
     calls = requests(account)
     loaded = [r['data'] for r in calls if r['command'] == 'load-cert']
-    assert loaded == [dict(type='X509', flag='CA', data=pem('SVNTVUVS'))], loaded
+    assert loaded == [{'type': 'X509', 'flag': 'CA', 'data': pem('SVNTVUVS')}], loaded
     conn = next(r['data'] for r in calls if r['command'] == 'load-conn')
     connection = conn['zirgozar-zgzikev2t']
     proposals = '-'.join(connection['proposals']).split('-')

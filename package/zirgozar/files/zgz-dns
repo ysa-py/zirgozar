@@ -637,7 +637,7 @@ cmd_down() {
 	else
 		guard_down
 	fi
-	rm -f "$ZGZ_RUN/resolver.conf" "$ZGZ_RUN/resolver.conf.new" "$ZGZ_RUN/resolver.pid" "$ZGZ_RUN/dns.failed" "$ZGZ_RUN/dns.loaded"
+	rm -f "$ZGZ_RUN/resolver.conf" "$ZGZ_RUN/resolver.conf.new" "$ZGZ_RUN/resolver.pid" "$ZGZ_RUN/resolver.start" "$ZGZ_RUN/resolver.start.new" "$ZGZ_RUN/dns.failed" "$ZGZ_RUN/dns.loaded"
 	return 0
 }
 

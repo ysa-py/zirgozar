@@ -264,7 +264,9 @@ fetch_one() {
 				fi
 				;;
 		esac
-		log "subscription '$name': reading $url [${mode:-auto}]"
+		# The path of a subscription address is the credential that buys it,
+		# so the log gets the source and never the address itself.
+		log "subscription '$name': reading $(url_redact "$url") [${mode:-auto}]"
 
 		# The address as written, then the mirrors of it, because the default list
 		# is on a host that is blocked from precisely the connections this program
@@ -293,7 +295,7 @@ fetch_one() {
 				# list is a few kilobytes; twenty seconds is not a tight budget for it.
 				if sub_curl "$_try" "$_tmp" "$_ct" "$_mt" "$_rt" "$_way"; then
 					_got=1
-					[ "$_try" = "$url" ] || log "subscription '$name': unreachable, read from $_try instead"
+					[ "$_try" = "$url" ] || log "subscription '$name': unreachable, read from $(url_redact "$_try") instead"
 					break 2
 				fi
 				rm -f "$_tmp"

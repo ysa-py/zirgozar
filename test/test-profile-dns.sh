@@ -32,7 +32,13 @@ import json, os, socket, struct, subprocess, threading, time, http.server
 XRAY, GEN, WORK = os.environ['XRAY'], os.environ['GEN'], os.environ['WORK']
 DNSPORT = 21053
 cfg = json.load(open(GEN))
-ports = {o['tag']: o['settings']['servers'][0]['port'] for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
+def port_of(s):
+    # Flat endpoint first (what zgz-mkconfig writes since Xray 26.12.22),
+    # nested `servers[0]` kept for configs that still carry the old shape.
+    return s['port'] if 'port' in s else s['servers'][0]['port']
+
+
+ports = {o['tag']: port_of(o['settings']) for o in cfg['outbounds'] if o['tag'].endswith('_REVERSE_OUT')}
 ANSWER = {'C_TOR_REVERSE_OUT': '192.0.2.10', 'C_PSIPHON_REVERSE_OUT': '192.0.2.20'}
 
 # --- a local web server for the observatory probe

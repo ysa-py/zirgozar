@@ -361,8 +361,8 @@ Commit `65ae338f821754dd7f24826b2c0873ac71dee8c9` replaces that grep with ucode 
 
 ### Evidence boundaries and release decision
 
-- Exact-head CI workflows: `CI_VERIFIED`.
-- OpenWrt 25.12.6 x86_64 system boot + package install + rpcd/ubus health in QEMU: `OPENWRT_QEMU_VERIFIED`.
+- CI workflows at `65ae338f821754dd7f24826b2c0873ac71dee8c9`: `CI_VERIFIED`.
+- OpenWrt 25.12.6 x86_64 system boot + package install + rpcd/ubus health in QEMU at `65ae338f821754dd7f24826b2c0873ac71dee8c9`: `OPENWRT_QEMU_VERIFIED`.
 - Live owner-authorized GitHub App consent/provision/revoke: `BLOCKED`; mock/API tests do not substitute for owner authorization.
 - Router-side permitted tunnel provider/session client and real TCP/UDP traffic-forwarding data plane: `MISSING`.
 - Real-network egress, IPv4/IPv6 forwarding, DNS leak prevention, failover and packet-path verification: `NOT_TESTED`.
@@ -372,3 +372,238 @@ Commit `65ae338f821754dd7f24826b2c0873ac71dee8c9` replaces that grep with ucode 
 The x86_64 QEMU result is not hardware evidence and does not prove a functioning VPN data plane. Release decision remains **`NOT_PRODUCTION_READY`**.
 
 PR #21, #22 and #23 remain open/unmerged. No PR was merged or closed; no branch was deleted; no force-push or direct `master` change was performed.
+
+## Log redaction and route admission — 2026-12-23
+
+### What was run
+
+| Command | Result | Label |
+|---|---|---|
+| `sh test/run.sh` (ucode available, `RIG_UCODE_MODULE_DIR` unset) | **2266 assertions passed, 0 failed, 17 skip lines, 61 summary blocks, exit 0** — `.arena-artifacts/run-after.log` | VERIFIED-LOCAL |
+| same command, before these changes | 2194 passed, 0 failed, 17 skips, 59 summaries — `.arena-artifacts/run-ucode.log` | VERIFIED-LOCAL (baseline) |
+| `sh test/run.sh` without ucode, earlier in the same session | 2045 passed, 0 failed, 19 skips, 55 summaries — `.arena-artifacts/run-before.log` | VERIFIED-LOCAL (baseline) |
+| `sh test/test-log-redaction.sh` | **29 passed, 0 failed** | VERIFIED-LOCAL |
+| `sh test/test-profile-admission.sh` | **39 passed, 0 failed** | VERIFIED-LOCAL |
+| `sh test/test-profiles.sh` | **105 passed, 0 failed** (was 103; +2 for Profile B) | VERIFIED-LOCAL |
+| `shellcheck --severity=error` on every touched script | clean | VERIFIED-LOCAL |
+| `python3 build/check-shell-warnings.py <base> …` (POSIX) | 0 new, 1 retained | VERIFIED-LOCAL |
+| same, `--busybox-shellcheck` | 0 new, 4 retained | VERIFIED-LOCAL |
+| `python3 test/test-warning-policy.py` | passed | VERIFIED-LOCAL |
+| `sudo sh build/build-ipk.sh` | both IPKs built; payload unpacked and both fixes verified present inside | VERIFIED-LOCAL |
+| `sh build/build-apk.sh` | not run — OpenWrt SDK host unreachable | BLOCKED |
+
+The 17 skips are all environment-gated and unchanged from the baseline:
+`RIG_XRAY` (7), nft/kernel (4), `RIG_APK`/`RIG_PACKAGE_DIST` (1), uci+jshn (1),
+openvpn (1), dnsmasq (1), `RIG_UCODE_MODULE_DIR` digest module (1),
+TLS live DNS (1).
+
+### The two new suites are regressions, not decorations
+
+| Suite | Against the fixed sources | Against the pre-fix sources |
+|---|---|---|
+| `test/test-log-redaction.sh` | 29 passed, 0 failed | **3 passed, 26 failed** — including `the subscription token reached the log: … reading http://127.0.0.1:31987/sub/s3cr3t-token-value-9f8e?sig=anothersecret` |
+| `test/test-profile-admission.sh` | 39 passed, 0 failed | **22 passed, 12 failed** — gate `open` where it must be `closed`, `eligible` 1 where it must be 0, no `re-entered balancing` event, no refusal event, `route-enter` exiting 0 on a refusal |
+
+The pre-fix runs were done by restoring `git show HEAD:<file>` over the working
+copy and re-running, then restoring the fixed file. No test was weakened to
+make either run pass.
+
+### Evidence boundaries
+
+- The admission suite drives a **stand-in** core (a shell script honouring
+  `api lso|ado|rmo`), stand-in SOCKS workers and real `curl` probes. It is not
+  Xray, not Tor, not Psiphon and not Aether.
+- The redaction suite's live fetch runs against a **local** HTTP server holding
+  a synthetic token. No external subscription was read.
+- No real Aether binary, no real network, no router and no AC-1304 hardware
+  were involved in any of the above.
+- AETH-001 (Profile B, *Psiphon reverse + Tor chain produces no usable sites*)
+  is **not** closed by this work: see `docs/psiphon-tor-topology.md`.
+
+Release decision remains **`NOT_PRODUCTION_READY`**.
+
+---
+
+## BLOCK-001 — version-aware blocking, verified with real packets — 2026-12-23
+
+Branch `arena/65187c9a-zirgozar`, base `ac10fbd6e671df6e66381fed6beeafcd80c8b890`.
+
+### The measurement that decided the design
+
+Three cores, each built from its own tag, each given the same scenario: a local
+TCP server, a SOCKS5 client, a connection counter on the server, and one
+destination routed to the outbound under test.
+
+| Schema | official v26.12.22 | official v26.11.9 | patterniha v26.11.20 |
+|---|---|---|---|
+| `freedom` + `firewall:[{action:block}]` | blocks, no notice | **reaches — 200, server sees it** | **reaches — 200, server sees it** |
+| `blackhole` | blocks, **deprecation notice** | blocks, clean | blocks, clean |
+| `freedom` + `finalRules:[{action:block}]` | blocks, **deprecation notice** | blocks, clean | blocks, clean |
+| `freedom` (harness control) | reaches | reaches | — |
+
+Labels: **VERIFIED-REAL-CORE**. The harness itself is proven by the last row —
+if it could not detect a pass-through, every "blocked" above would be worthless.
+
+### What shipped
+
+| Command | Result | Label |
+|---|---|---|
+| `RIG_XRAY=/tmp/xbuild/xray122 sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `RIG_XRAY=/tmp/xbuild/xray119 sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `RIG_XRAY=/tmp/xbuild/patterniha sh test/test-block-enforcement.sh` | **77 passed, 0 failed** | VERIFIED-REAL-CORE |
+| `sh test/test-block-enforcement.sh` (no core) | `skip - no xray binary`, exit 0 | NOT RUN |
+| `RIG_XRAY=… sh test/run.sh` (full suite) | **40 suites, 2410 passed, 0 failed, 12 skip, exit 0** — `.arena-artifacts/run-p2.log` | VERIFIED-LOCAL |
+| `test-profile-routes.sh` / `weighted` / `dns` | 14/0, 13/0, 10/0 | VERIFIED-REAL-CORE |
+| `test-aether.sh` (with ucode) | 71/0 | VERIFIED-LOCAL |
+| `test-config.sh` | 274/0 | VERIFIED-LOCAL |
+| `test-encrypted-dns.sh` | 33/0 | VERIFIED-LOCAL |
+| `test-transport.sh` (patterniha) | 17/0 | VERIFIED-REAL-CORE |
+| `test-profile-admission.sh` / `test-log-redaction.sh` | 39/0, 29/0 | VERIFIED-LOCAL |
+| `shellcheck --severity=error`, `sh -n`, `node --check`, `py_compile` | clean | VERIFIED-LOCAL |
+| `test/test-warning-policy.py`, `build/check-shell-warnings.py <base>` | passed, 0 new warnings | VERIFIED-LOCAL |
+| `ruff check test/ build/` | 45 findings — **identical to the base commit `ac10fbd`** (line-number drift only) | VERIFIED-LOCAL |
+| `sh build/build-apk.sh` | not run — OpenWrt SDK host unreachable | BLOCKED |
+| Physical Google WiFi AC-1304 | not run | HARDWARE-PENDING |
+
+### Scenario coverage inside the 77 checks
+
+positive control · negative control · server-side zero egress · harness
+pass-through control · dispatcher selection · destination with no rule ·
+dangling outbound tag (runtime fail-closed, because Xray accepts it at parse
+time) · balancer with no member, with and without `fallbackTag` · failed
+primary falling back to block · DNS query on the gated path · UDP permitted and
+blocked · IPv6 permitted and blocked · core restart · schema chosen by
+`zgz-mkconfig` · every generated balancer names a fallback.
+
+### Not covered by this work
+
+- Real Tor, Psiphon or Aether traffic (AETH-001 remains BLOCKED).
+- Router, nftables, dnsmasq-on-device, AC-1304 hardware.
+- `sh build/build-apk.sh` (SDK host unreachable); IPK built earlier in the session.
+
+Release decision remains **`NOT_PRODUCTION_READY`**.
+
+---
+
+## §5 — Weighted-route admission, verified removal, and a DNS Gate that asks the core
+
+**Labels: VERIFIED-LOCAL + VERIFIED-REAL-CORE (state machine and `api lso` path);
+NOT RUN (the dnsmasq-backed suite — no `dnsmasq` on this host, it runs in CI).**
+
+### What the product now does
+
+| Piece | Behaviour |
+|---|---|
+| `route_tags` | the tags a route is made of (primary plus every `_W<n>` replica), from the stored outbound |
+| `route_held_tags` | the tags the core holds for that route: the expected set **plus any `<route>` / `<route>_W<n>` replica the core still carries that is no longer in the stored outbound**. Exit status: `0` asked, `1` the API would not answer, `2` there is no core binary |
+| `route_core_state` | `ADMITTED` (every tag present), `NOT_ADMITTED` (asked and something is missing), `UNKNOWN` (the API would not answer), `NOT_APPLICABLE` (no core binary, hence no balancer to hold it) |
+| `route_leave` | removes **every** tag of the route including stale replicas, asks again afterwards, and returns 1 if anything remains or the API would not answer; returns 0 only when nothing is left — or when there is no core, because there is no balancer to leave |
+| `route_enter` | admits the **full set** after `ado`, not just the primary tag, and returns 1 when the set is not confirmed |
+| `dns_gate_follow` | asks `route_core_state` for every registry row that is verified and pin-eligible, and keeps three distinct closed reasons: `no verified route is admitted`, `no core is installed to hold an admitted route`, `the core could not be asked whether it holds the route` |
+
+The distinction the model exists for: **"asked and absent" is a decision, "could
+not ask" is a question.** A registry written before a core restart, a replica
+the core has since dropped, an API that now refuses, or a pin whose route is no
+longer held must all end as *closed* rather than as a resolver pointed at a core
+that no longer carries the route.
+
+### Proven against a real core (v26.12.22)
+
+| Observation | Result |
+|---|---|
+| `route-enter C_TOR_REVERSE_OUT` with the core holding it | rc 0 — `ADMITTED` |
+| `route-enter C_PSIPHON_REVERSE_OUT` with the core holding it | rc 0 — `ADMITTED` |
+| core process stopped, binary present | rc 1 — `UNKNOWN` (never "admitted", never "no core") |
+| core binary absent | rc 0 — `NOT_APPLICABLE` |
+| `api lso` answer | lists `C_TOR_REVERSE_OUT` / `C_PSIPHON_REVERSE_OUT` by tag, on `api_port` as configured |
+
+The harness for that run rebuilt the DNS Gate suite's exact configuration
+(Profile C dual-reverse, `api-in` bound where the suite binds it) with
+`dnsmasq` as the only missing piece.
+
+### `test/test-profile-dnsgate.sh` — fixture repaired, suite NOT RUN here
+
+The suite rewrites `api-in` to **21853** in the generated JSON while UCI
+`api_port` stayed at its default 10853. Nothing read UCI before, so the
+mismatch was invisible; the gate now asks the live core over `xray_api()`
+(`127.0.0.1:<api_port>`) and would have found a dead port, an honest `UNKNOWN`,
+and a closed gate — a regression the fixture itself caused. The suite now sets
+`api_port 21853` **before** `zgz-mkconfig`, so the configuration is generated
+bound to the port the harness binds (the JSON rewrite becomes a no-op) and
+`xray_api()` points at the core that is actually running.
+
+**No `dnsmasq` on this host → the suite self-skips locally and is proven only
+in CI.** Label: `NOT RUN` (local), CI is the authority for this one.
+
+### Results
+
+| Suite | Result |
+|---|---|
+| `test-profile-pipes.sh` (no pipeline may end in `grep -q`) | **82 passed, 0 failed** |
+| `test-profile-admission.sh` | **39 passed, 0 failed** |
+| `test-profile-monitor.sh` | **64 passed, 0 failed** |
+| `test-profile-routes.sh` | **14 passed, 0 failed** |
+| `test-profiles.sh` | **105 passed, 0 failed** |
+| `test-profile-dns.sh` | **10 passed, 0 failed** |
+| `test-profile-weighted.sh` | **13 passed, 0 failed** |
+| `test-block-enforcement.sh` | **77 passed, 0 failed** |
+| **full `sh test/run.sh`** | **40 suites / 2410 ok / 0 FAIL / 12 skip / exit 0** (`.arena-artifacts/run-p4.log`) |
+
+`sh -n` clean; `shellcheck --severity=error` clean; `check-shell-warnings.py`
+reports **0 new findings** against `ac10fbd`; `test-warning-policy.py` passes.
+
+### Not covered here
+
+The dnsmasq-backed assertions of `test-profile-dnsgate.sh` (REFUSED within a
+second, no second upstream, resolver not restarted) — `NOT RUN` locally, CI.
+
+---
+
+## §6 — The restart circuit breaker runs on monotonic time
+
+**Labels: VERIFIED-LOCAL.**
+
+### What changed
+
+| Piece | Before | Now |
+|---|---|---|
+| Clock | `now()` — `date +%s`, the wall clock | the breaker reads `mono_now()` — `cut -d. -f1 /proc/uptime` |
+| Injection | none: every window was slept through | `ZGZ_MONO_NOW` overrides it, following the `ZGZ_LKG_NOW` pattern the repo already uses |
+| Re-arm on health | **one** healthy tick set `restarts=0`, so a route that flapped could restart forever with a budget refilled faster than it is spent | the budget returns only after `route_restart_cooldown` seconds of **continuous** health, tracked in `healthy_since`, and the streak is broken the moment the route is not healthy again |
+| Reboot | n/a (the wall clock continued across reboots) | a monotonic clock only moves backwards across a reboot; `last_restart > now` is recognised as a previous boot and the budget is cleared, so a count carried over can never trip the breaker on a machine that has not restarted anything |
+| Bounded restarts | `route_restart_max` + exponential backoff | unchanged — it was already correct |
+
+Only the **breaker** moved to monotonic time. Progress, quarantine and the
+egress interval are all compared against stamps written with `now()`, and
+mixing the two clocks would have made a 900-second egress interval fire on the
+first tick — an earlier draft of this change did exactly that and the egress
+tests caught it. `_t` stays wall-clock; `_mt` is the breaker's own clock.
+
+### Tests
+
+`test/test-profile-monitor.sh`:
+
+- `a spent restart budget is re-armed on a clock, never in a burst` — the two
+  `sleep 7` / `sleep 11` are gone. The clock is set to the machine's real
+  uptime and then moved by 7 and 18 seconds, so the window is crossed by
+  arithmetic rather than by waiting. **The assertions are byte-for-byte the
+  same ones.**
+- `the budget returns only after sustained health, not after one good probe`
+  (new) — a budget seeded with three restarts spent, on a route already
+  proven `TRAFFIC_VERIFIED`: one healthy tick does **not** refill it and
+  starts a streak instead; half the window does not refill it; moving past
+  the window does, and the event says `restart budget re-armed after 60s of
+  continuous health`.
+
+| Suite | Result |
+|---|---|
+| `test-profile-monitor.sh` | **69 passed, 0 failed** (was 64) |
+| `test-profile-settings.sh` | 59 passed, 0 failed |
+| `test-profiles.sh` | 105 passed, 0 failed |
+| `test-profile-admission.sh` | 39 passed, 0 failed |
+| `test-profile-pipes.sh` | 82 passed, 0 failed |
+| `test-block-enforcement.sh` | 77 passed, 0 failed |
+| **full `sh test/run.sh`** | **40 suites / 2415 ok / 0 FAIL / 12 skip / exit 0** (`.arena-artifacts/run-p5.log`) |
+
+`sh -n`, `shellcheck --severity=error`, `test-warning-policy.py` and
+`check-shell-warnings.py` (0 new findings) all pass.
