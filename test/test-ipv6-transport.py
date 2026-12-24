@@ -43,7 +43,10 @@ for network in ('tcp', 'udp'):
                         payload, peer = upstream.recvfrom(4096)
                         peers.append(peer)
                         upstream.sendto(payload, peer)
-            except Exception as error:
+            # The thread only touches sockets; every failure it can suffer
+            # is an OSError, and the main thread's round-trip assertions are
+            # what catch a thread that died early for any other reason.
+            except OSError as error:
                 failures.append(error)
 
         thread = threading.Thread(target=echo, args=(network, upstream, peers, failures), daemon=True)
