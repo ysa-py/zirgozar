@@ -536,3 +536,123 @@ stay OPEN — SPECIFICATION NOT PRESENT; the status stays
 `NOT_PRODUCTION_READY`. `CI_VERIFIED` for this section is pending the
 workflow runs of `30fdce0` and `2f21e0f` and is not claimed before
 they are green.
+
+## 13. Tunnel, topology and evidence hardening — 2026-12-24 (branch `arena/65187c9a-zirgozar`)
+
+Follow-on pass after §12: the directive asked for forensic sweeps, the
+Psiphon/Tor pair-order investigation, a consent-gated tunnel lifecycle and
+advanced evidence capabilities. Every entry carries the §11 label its proof
+supports; blocked legs are labelled, never simulated.
+
+### AETH-001 — instrumentation and a real-socket topology matrix (`da4db71`, `c345426`)
+
+`AUDIT.md` required sanitized startup logs, listener ownership and
+independent probes of the upstream and final SOCKS before any layer of the
+pair order may be blamed. Delivered:
+
+* **`zgz-aether` launch diagnostics** (`UNIT_TESTED`, `test-aether.sh`
+  70 → 72/0): one redacted NDJSON record per launch stage in
+  `$ZGZ_RUN/aether-diag.ndjson` - the listener table as actually launched
+  (ports plus both validated roles), register/prepared/exec stages, and the
+  stage and static reason of a rejected launch through `fail()`. Only stage
+  names, validated enums, ports and static messages are written; option
+  values never reach the file; token-shaped runs are redacted as a second
+  line of defence; the file is bounded to 200 records; a diagnostics write
+  can never fail a launch; validation-only modes stay silent.
+* **`test/test-aether-topology.sh`** (`UNIT_TESTED / SIMULATED` - real
+  wrapper, real sockets, stand-in Aether; **27/0, floor 25**): both pair
+  orders (Profile A Tor-reverse outside / Psiphon-chain inside, Profile B
+  the reverse) through `zgz-aether` in worker mode. Per order: four
+  distinct listeners, the order's role flags and `--upstream`, launch
+  diagnostics naming the same listeners and roles, four independent
+  `socks5h` probes (carrier, chain, main, upstream) to a hostname only the
+  exit can map - so a hop that resolved locally would fail the matrix -
+  UDP ASSOCIATE refused with a protocol code instead of a hang, five
+  sequential chain connections, a closed carrier failing the chain
+  promptly, SIGTERM releasing every listener. Shared: reverse+reverse,
+  reverse-over-HTTP/3 and reverse-over-plain-WireGuard refused before
+  launch; an occupied main port failing with `E_BIND_COLLISION`. The
+  suite is fully local: no Tor, no Psiphon, no Aether binary, no egress.
+
+**AETH-001 stays OPEN / BLOCKED for the real-binary data path** (release
+assets unreachable from this sandbox; port mapping unchanged per AUDIT's
+no-guessing rule). What changed is the evidence: our layer's half of the
+contract - wrapper, argv, ports, chain composition, teardown, structured
+stage failures - is now regression-guarded in both directions, and the
+instrumentation AUDIT asked for exists for the run against the real
+binary. `docs/psiphon-tor-topology.md` and the AUDIT rows carry the same
+labels.
+
+### Consent-gated Device Flow (`4cc7273`) — `UNIT_TESTED`, live leg NOT RUN
+
+`contrib/github-tunnel-proxy/agent/device-flow.mjs` (GT-101): the flow
+refuses to start unless the caller states the owner will approve the code
+in a browser (`E_CONSENT_REQUIRED`), hands back the user code and
+verification URI for display, and polls until the owner decides - denial,
+device expiry, unknown rejections, malformed bodies, transport errors and
+a bounded poll budget each carry their own stage code. The granted scope
+must match the requested list exactly: escalation *and* partial grants
+fail closed (`E_SCOPE_ESCALATION`). The audit sink takes events, not
+credentials: credential fields are dropped and every string is scrubbed of
+token-shaped runs. `test/device-flow.test.mjs` **10/0**; `npm test`
+**176/0**; BUG_LEDGER GT-101 moves to partially addressed with the live
+auth leg honestly marked NOT RUN (it needs the owner's browser approval -
+this environment cannot give consent on the owner's behalf).
+
+### Rotation handoff verified in a chained job (`abba74e`) — `UNIT_TESTED`
+
+The rotate job now writes `.gt-rotate/heartbeat` into the same
+per-attempt cache bundle it saves, and a `verify-cutover` job chained with
+`needs: rotate` restores that attempt's bundle and runs
+`rotate/gt-lease-check.sh`: state must parse with unique identities and a
+cursor inside the pool, the heartbeat must be numeric, not from the
+future, and inside its TTL (default 900 s); verdicts are one JSON line
+each, fail-closed. A run that rotated nothing says so explicitly. The job
+starts no tunnel and holds no tunnel secret (GT-011); the preserved
+reference block is untouched. `test/lease-check.test.mjs` **10/0**;
+rotate-hardening's per-attempt cache-key count moves 2 → 3 (same
+invariant, one more legitimate occurrence, spelled out in the message).
+
+### Diagnostics bundle exporter (`fe7ea8e`) — `UNIT_TESTED`
+
+`zgz-diag-bundle`: bounded NDJSON (default 800 lines) with the policy
+rules, v4/v6 routing table, fwmark routes, kernel listening sockets, the
+Aether stage trail, the event timeline and a word-count summary of that
+timeline. Offline, no credentials, no config files (markers planted in
+`bridge.json`/`best.json` stay out), every free-text line scrubbed of
+token-shaped runs while IPv6 and timestamps survive; missing sources
+degrade to explicit `available:false` sections; always exits 0.
+`test/test-diag-bundle.sh` **10/0, floor 9**.
+
+### Reproducible SBOM (`873e9ba`) — `UNIT_TESTED`
+
+`build/make-sbom.sh` emits SPDX 2.3 for a release tree - every `.apk` and
+`.ipk` with SHA-256 and size, the source revision, creation time from the
+source commit - byte-reproducible across runs, written before
+`SHA256SUMS` so the release integrity pass covers it, package assets only
+(no checksum cycle). `test/test-sbom.sh` **7/0, floor 6**; empty and
+missing directories fail instead of emitting an empty document.
+Multi-arch verification itself is unchanged and already enforced by
+`assemble_release.sh` (all matrix architectures, `sha256sum -c`).
+
+### What exists and was verified rather than rebuilt
+
+* **Adaptive health scoring with hysteresis**: the route monitor's 0-100
+  score, quarantine windows, flap guard and admission-gated re-arm (§12
+  P0-2) - `test-profile-monitor.sh` 106/0, floor 100.
+* **Chaos/fault-injection hooks**: carrier-death and bind-collision
+  injection live in the topology matrix (test-side, no product backdoor).
+* **Live Aether/Tor/Psiphon and GitHub Tunnel operation**: NOT RUN /
+  BLOCKED here - no egress to those services and no owner consent is
+  obtainable from this sandbox; no live claim is made anywhere above.
+
+### Gates at this section
+
+`ruff check .` rc 0; `check-shell-warnings.py` new 0 / retained 0 under
+ShellCheck 0.9.0 and 0.12.0 (**118 scripts**); policy/language rc 0;
+`test-ci-audit.py` 17/0; `test-package.sh` 386/0; `npm test` 176/0;
+`workflow-integration` 5/0; full `sh test/run.sh` — count in the run log
+cited by the PR. `CI_VERIFIED` for these commits is pending their
+workflow runs and is not claimed before they are green. Status stays
+`NOT_PRODUCTION_READY`; BUDGET-001 stays OPEN / HARDWARE-PENDING; §19
+tiers stay OPEN — SPECIFICATION NOT PRESENT.
