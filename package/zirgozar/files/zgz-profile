@@ -1136,8 +1136,17 @@ tick_route() { # tag worker port kind carrier
 			_reason="restart budget of $_rmax used; re-armed after ${_rcool}s of continuous health"
 		fi
 		if [ "$_rs" -ge "$_rmax" ]; then :
-		elif [ $((_mt - _last)) -ge "$_back" ] && proc_is_owned "$_pid" "$_pst"; then
-			kill -TERM "$_pid" 2>/dev/null && { sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_mt"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"; }
+		elif [ $((_mt - _last)) -ge "$_back" ]; then
+			# The identity is checked against the live process here, not
+			# where $_pst was read at the top of the pass: in between, the
+			# pid could have been recycled, and a TERM aimed at a stranger
+			# is worse than no repair at all. It has to be an `if`
+			# condition rather than `proc_signal ... &&` because this
+			# script runs under `set -e` - a refused signal must not end
+			# the tick that refused it.
+			if proc_signal TERM "$_pid" "$_pst"; then
+				sset "$_tag" restarts $((_rs + 1)); sset "$_tag" last_restart "$_mt"; ev "$_tag" "worker $_w restarted ($((_rs + 1))/$_rmax), next backoff ${_back}s"
+			fi
 		fi
 	fi
 	# The budget is given back only after the route has stayed healthy for a
@@ -1189,7 +1198,32 @@ dns_gate_pid() { # the isolated resolver's own dnsmasq, or nothing
 	[ "$(cat "${ZGZ_PROC:-/proc}/$_gp/comm" 2>/dev/null)" = dnsmasq ] || return 1
 	tr '\000' '\n' < "${ZGZ_PROC:-/proc}/$_gp/cmdline" 2>/dev/null | grep -Fx -- "--conf-file=$ZGZ_RUN/resolver.conf" >/dev/null || return 1
 	grep -Fx "servers-file=$GATE_FILE" "$ZGZ_RUN/resolver.conf" >/dev/null 2>&1 || return 1
+	# comm and cmdline prove this is *a* resolver started with our
+	# configuration; only the start time proves it is the same one we saw
+	# before. A pid recycled by another dnsmasq with the same arguments
+	# would pass every check above and fail this one.
+	_gid="$(proc_start_id "$_gp")" || return 1
+	_gr="$(cat "$ZGZ_RUN/resolver.start" 2>/dev/null)" || _gr=""
+	if [ -n "$_gr" ]; then
+		_grp="${_gr%% *}"; _grs="${_gr#* }"
+		if [ "$_grp" = "$_gp" ] && [ "$_grs" != "$_gid" ]; then return 1; fi
+	fi
+	if [ "$_gr" != "$_gp $_gid" ]; then
+		printf '%s %s\n' "$_gp" "$_gid" > "$ZGZ_RUN/resolver.start.new" 2>/dev/null &&
+			mv -f "$ZGZ_RUN/resolver.start.new" "$ZGZ_RUN/resolver.start" 2>/dev/null || true
+	fi
 	echo "$_gp"
+}
+
+# The start identity recorded for the resolver that resolver.pid names, so a
+# signal can be aimed at that process and no recycled pid that happens to
+# hold the number now.
+dns_gate_start_id() {
+	_gsf="$(cat "$ZGZ_RUN/resolver.start" 2>/dev/null)" || return 1
+	_gsp="${_gsf%% *}"; _gsv="${_gsf#* }"
+	[ "$_gsp" = "$(cat "$ZGZ_RUN/resolver.pid" 2>/dev/null)" ] || return 1
+	[ -n "$_gsv" ] || return 1
+	printf '%s\n' "$_gsv"
 }
 
 # "unknown" until the monitor has decided anything: an empty string would read
@@ -1212,7 +1246,7 @@ dns_gate_apply() { # open|closed reason
 	_cur="$(cat "$GATE_FILE" 2>/dev/null)" || _cur=""
 	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
 		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
-		kill -HUP "$_gp" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
+		proc_signal HUP "$_gp" "$(dns_gate_start_id)" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
 		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
 		ev dns-gate "resolver ${_want}: $_why"
 		return 0
@@ -1343,14 +1377,21 @@ cmd_monitor() {
 	# The sleep runs in the background and is waited for: a shell only runs its
 	# trap once the foreground command has finished, and procd gives a stopping
 	# service seconds, not a whole interval.
-	_sp=""
-	trap '[ -z "$_sp" ] || kill "$_sp" 2>/dev/null; dns_gate_try open "the monitor stopped"; exit 0' TERM INT HUP
+	_sp=""; _ssid=""
+	# The sleep is this shell's own child, but "own" is a fact about one
+	# moment: between spawning it and the trap firing, the pid could have
+	# been recycled. The start time is recorded with it, and the signal
+	# goes through proc_signal, which refuses a pid whose start time no
+	# longer matches - a stray sleep is harmless, a TERM aimed at a
+	# stranger is not.
+	trap '[ -z "$_sp" ] || proc_signal TERM "$_sp" "$_ssid" 2>/dev/null || true; dns_gate_try open "the monitor stopped"; exit 0' TERM INT HUP
 	dns_gate_try open "the monitor started; the first tick decides"
 	while [ "$(cfg_bool enabled 0)" = 1 ]; do
 		cmd_tick >/dev/null 2>&1 || true
 		sleep "$_iv" & _sp=$!
+		_ssid="$(proc_start_id "$_sp")" || _ssid=""
 		wait "$_sp" || true
-		_sp=""
+		_sp=""; _ssid=""
 	done
 	dns_gate_try open "the main switch is off"
 }

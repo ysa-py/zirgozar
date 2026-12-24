@@ -21,6 +21,12 @@
 # half-written file - and a directory sitting at the registry path is
 # refused rather than swallowed by `mv x dir`.
 #
+# And who may be signalled (PROC-001): every signal zgz-profile sends goes
+# through proc_signal, which compares the live start time against the one
+# that was recorded - the worker being repaired, the isolated resolver the
+# gate HUPs, and the monitor's own sleep. A recycled pid has the number and
+# never the start time; with no recorded identity nothing is signalled.
+#
 # flock is a declared package dependency of zirgozar (DEPENDS:=...+flock),
 # so a machine without it is a broken installation, not a skip: these checks
 # fail there.
@@ -125,5 +131,83 @@ rc=0; sh "$P" tick > "$RIG/t7.out" 2> "$RIG/t7.err" || rc=$?
 check "$rc" 0 'the tick publishes normally once the path is a file again'
 if [ -f "$REG" ]; then ok "the registry is a regular file again"
 else bad "the registry was not restored: $(cat "$RIG/t7.err" 2>/dev/null)"; fi
+
+# --- 8. a signal goes only to the process that was recorded (PROC-001).
+# `kill -0` proves the number is live; only the start time proves it is the
+# process we started. Every signalling path in zgz-profile goes through
+# proc_signal, so these three cases are the whole contract.
+. "$ZGZ_LIB/zgz-common.sh"
+
+sleep 30 & v1=$!
+id1="$(proc_start_id "$v1")"
+if proc_signal TERM "$v1" "$id1"; then ok "proc_signal signals a process whose start time matches"
+else bad "proc_signal refused a process we recorded"; fi
+wait "$v1" 2>/dev/null || true
+if kill -0 "$v1" 2>/dev/null; then bad "the recorded victim is still alive"
+else ok "the recorded victim was signalled"; fi
+
+sleep 30 & v2=$!
+if proc_signal TERM "$v2" "999999999"; then
+	bad "proc_signal signalled a pid whose start time does not match"
+else ok "proc_signal refuses a recycled pid"; fi
+if kill -0 "$v2" 2>/dev/null; then ok "the unverified process is untouched"
+else bad "the unverified process was killed"; fi
+kill "$v2" 2>/dev/null; wait "$v2" 2>/dev/null || true
+
+sleep 30 & v3=$!
+if proc_signal TERM "$v3" ""; then
+	bad "proc_signal signalled with no recorded identity at all"
+else ok "proc_signal refuses to signal with no recorded identity"; fi
+kill "$v3" 2>/dev/null; wait "$v3" 2>/dev/null || true
+
+# --- 9. the isolated resolver's identity is recorded and re-checked
+# (PROC-001). A stand-in /proc lets a recycled pid be produced exactly: the
+# same number, the same comm, the same cmdline, a different start time.
+FP="$RIG/fakeproc"
+mkdir -p "$FP/4242"
+printf 'dnsmasq\n' > "$FP/4242/comm"
+printf 'dnsmasq\000--conf-file=%s/resolver.conf\000' "$ZGZ_RUN" > "$FP/4242/cmdline"
+mkstat() { # pid start-id: pid (comm) then 19 fields, start time at $20
+	{ printf '%s (dnsmasq)' "$1"
+	  i=0; while [ "$i" -lt 19 ]; do printf ' 0'; i=$((i + 1)); done
+	  printf ' %s\n' "$2"; } > "$FP/$1/stat"
+}
+mkstat 4242 999999
+printf '4242\n' > "$ZGZ_RUN/resolver.pid"
+printf 'servers-file=%s/resolver.servers\n' "$ZGZ_RUN" > "$ZGZ_RUN/resolver.conf"
+
+st="$(ZGZ_PROC="$FP" sh "$P" dns-gate status 2>/dev/null)"
+case "$st" in
+	*'"resolver":true'*) ok "a resolver whose start time matches is recognised" ;;
+	*) bad "the recorded resolver was not recognised: $st" ;;
+esac
+if grep -q '^4242 999999$' "$ZGZ_RUN/resolver.start" 2>/dev/null; then
+	ok "the start identity is recorded alongside the pid"
+else bad "resolver.start holds [$(cat "$ZGZ_RUN/resolver.start" 2>/dev/null)]"; fi
+
+mkstat 4242 888888 # same pid, new start time: the pid was recycled
+st="$(ZGZ_PROC="$FP" sh "$P" dns-gate status 2>/dev/null)"
+case "$st" in
+	*'"resolver":false'*) ok "a recycled pid is not treated as our resolver" ;;
+	*) bad "a recycled pid was accepted: $st" ;;
+esac
+
+mkdir -p "$FP/4343"
+printf 'dnsmasq\n' > "$FP/4343/comm"
+printf 'dnsmasq\000--conf-file=%s/resolver.conf\000' "$ZGZ_RUN" > "$FP/4343/cmdline"
+mkstat 4343 111222
+printf '4343\n' > "$ZGZ_RUN/resolver.pid"
+st="$(ZGZ_PROC="$FP" sh "$P" dns-gate status 2>/dev/null)"
+case "$st" in
+	*'"resolver":true'*) ok "a restarted resolver is adopted under its new identity" ;;
+	*) bad "a legitimate restart was not adopted: $st" ;;
+esac
+mkstat 4343 333444 # and from then on that identity is the one enforced
+st="$(ZGZ_PROC="$FP" sh "$P" dns-gate status 2>/dev/null)"
+case "$st" in
+	*'"resolver":false'*) ok "the adopted identity is enforced from then on" ;;
+	*) bad "the adopted identity was not enforced: $st" ;;
+esac
+rm -f "$ZGZ_RUN/resolver.pid" "$ZGZ_RUN/resolver.start" "$ZGZ_RUN/resolver.conf"
 
 rig_report

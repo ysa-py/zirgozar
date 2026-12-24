@@ -3145,6 +3145,18 @@ proc_is_owned() {
 	[ "$(proc_start_id "$_pio_pid")" = "$_pio_id" ]
 }
 
+# Signal only a process that is still the one that was recorded. A recycled
+# pid carries the same number and never the same start time, and with no
+# recorded identity there is nothing to compare against - so in both cases
+# nothing is signalled. Every path in zgz-profile that sends a signal goes
+# through here: `kill -0` says the number is live, not that it is ours.
+proc_signal() { # signal pid start-id
+	_psg="$1"; _psp="$2"; _psi="$3"
+	case "$_psp" in ''|*[!0-9]*) return 1 ;; esac
+	proc_is_owned "$_psp" "$_psi" || return 1
+	kill "-$_psg" "$_psp" 2>/dev/null
+}
+
 # A loopback TCP port somebody is listening on.
 port_in_use() {
 	_piu_hex="$(printf '%04X' "$1" 2>/dev/null)" || return 1
