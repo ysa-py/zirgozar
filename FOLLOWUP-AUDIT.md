@@ -365,6 +365,18 @@ CI ── .github/workflows/release.yml ── test → security → live-smoke 
    quarantine, recovery, pin disappearance, IPv6, measured REFUSED timing.
 6. **Stress** — 100 admission/removal cycles, concurrent reconciliation,
    gate-transition race, corrupted state, low-memory.
+   **DONE `76839b3`** — `test/test-profile-stress.sh`, registered in
+   `test/run.sh` and `release.yml` with floor **19**. One hundred
+   enter/leave cycles with the admission count asserted from the event log
+   (a `route_enter` that answers success without asking the core fails it),
+   eight concurrent ticks, a gate transition sampled 300 times while eight
+   follows race it plus an inode check on the state file, a corrupted
+   registry and a truncated routes row fed to a tick, and a full tick under
+   `ulimit -v 131072`. The memory ceiling covers the script layer only;
+   BUDGET.md's peak figure stays a hardware measurement (BUDGET-001).
+   Probes: restoring the in-place gate write → **18 passed, 1 failed**;
+   short-circuiting `route_enter` → **18 passed, 1 failed**; suite with the
+   product intact → **19 passed, 0 failed**.
 
 ## 9. Toolchain and dependency inventory (this environment)
 
@@ -374,7 +386,7 @@ CI ── .github/workflows/release.yml ── test → security → live-smoke 
 | `.venv` | **rebuilt this session**: `shellcheck` 0.12.0, `ruff` 0.17.8, `cmake`, `ninja`, `pyyaml` (all from PyPI) |
 | `node` / `npm` | present |
 | `gcc`, `cc`, `make` | present |
-| `ucode` | **absent** (the workspace restore wiped `/tmp/ucode-prefix`) — rebuild from `github.com/ucode-lang/ucode` required for the ucode-based suites |
+| `ucode` | **rebuilt this session** at `/tmp/ucode-prefix` from `github.com/jow-/ucode` `20eb2ca9` with `-DSOCKET_SUPPORT=ON -DDIGEST_SUPPORT=OFF` against a locally built json-c 0.18; `libucode.so.0`, `libjson-c.so.5`, `ucc`, `ucode`, `udbg`, `utpl` present. System `pkg-config` is absent, so `/tmp/shim/pkg-config` answers for json-c |
 | Go toolchain | **absent, and not obtainable here**: `go.dev`, `dl.google.com`, `objects.githubusercontent.com` and `apt` are outside the network allowlist; PyPI/npm carry no real toolchain. Consequence: Xray cannot be rebuilt locally, so real-core suites run in CI (which builds Xray from source) and are labelled `CI_VERIFIED`, not `VERIFIED-REAL-CORE` locally |
 | `dnsmasq` | absent locally → `test-profile-dnsgate.sh` self-skips, runs in CI |
 | Network allowlist | `github.com`, `codeload.github.com`, `api.github.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org` |
