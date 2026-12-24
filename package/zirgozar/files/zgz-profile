@@ -1247,11 +1247,17 @@ dns_gate_apply() { # open|closed reason
 	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
 		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
 		proc_signal HUP "$_gp" "$(dns_gate_start_id)" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
-		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+		# Replaced, not overwritten: a reader of the gate state (the status
+		# command, the health JSON, this script's own dns_gate_state) must see
+		# one whole record, never a half-written one.
+		printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE.new" && mv -f "$GATE_STATE.new" "$GATE_STATE"
 		ev dns-gate "resolver ${_want}: $_why"
 		return 0
 	fi
-	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE"
+	# Replaced, not overwritten: a reader of the gate state (the status
+	# command, the health JSON, this script's own dns_gate_state) must see
+	# one whole record, never a half-written one.
+	printf 'state=%s\nreason=%s\n' "$_want" "$_why" > "$GATE_STATE.new" && mv -f "$GATE_STATE.new" "$GATE_STATE"
 }
 
 # Applying the gate is never silent. The monitor and the tick go on when a
