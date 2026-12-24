@@ -1149,12 +1149,18 @@ tick_route() { # tag worker port kind carrier
 		fi
 	fi
 	# The budget is given back only after the route has stayed healthy for a
-	# sustained period, never after a single good probe: a route that flaps -
+	# sustained period AND the core has actually admitted it on every one of
+	# those passes, never after a single good probe: a route that flaps -
 	# one healthy tick, then hung again - would otherwise restart forever with
-	# a budget refilled faster than it is spent.
+	# a budget refilled faster than it is spent, and a route the core refuses
+	# to hold - no core, refused outbound, missing replica - is not carrying
+	# anything however well its worker probes, so its health must not buy
+	# back restarts either. The listener and process checks are already in
+	# TRAFFIC_VERIFIED (it is only ever set for a probe answered by the
+	# worker that owns the port), and quarantine never reaches this branch.
 	_hs="$(num_or "$(sget "$_tag" healthy_since)" 0)"
 	[ "$_hs" -le "$_mt" ] || _hs=0
-	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_rs" -gt 0 ]; then
+	if [ "$_probe" = ok ] && [ "$_state" = TRAFFIC_VERIFIED ] && [ "$_adm" = 1 ] && [ "$_rs" -gt 0 ]; then
 		if [ "$_hs" -eq 0 ]; then
 			sset "$_tag" healthy_since "$_mt"
 		elif [ $((_mt - _hs)) -ge "$_rcool" ]; then
