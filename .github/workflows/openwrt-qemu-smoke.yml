@@ -149,9 +149,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: openwrt-qemu-${{ matrix.release }}-${{ matrix.format }}-evidence
+          # Section 21: one artifact per OpenWrt version, named
+          # openwrt-test-<version>, carrying a summary.txt whose last line is
+          # `RESULT: PASS` or `RESULT: FAIL` - including for a run that died
+          # before it could claim anything.
+          name: openwrt-test-${{ matrix.release }}
           path: |
             ${{ runner.temp }}/zirgozar-openwrt-qemu-${{ matrix.release }}/openwrt-${{ matrix.release }}-serial.log
             ${{ runner.temp }}/zirgozar-openwrt-qemu-${{ matrix.release }}/result.json
+            ${{ runner.temp }}/zirgozar-openwrt-qemu-${{ matrix.release }}/summary.txt
           if-no-files-found: warn
           retention-days: 14

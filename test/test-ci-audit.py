@@ -110,5 +110,20 @@ check(rc != 0 and 'architecture builds' in out, 'a missing architecture build FA
 rc, out = run(jobs(), 'PUBLISH ALLOWED')
 check(rc != 0, 'a skipped release job after PUBLISH ALLOWED is an unexplained skip and FAILS')
 
+# Section 21: the QEMU evidence is delivered as one artifact per OpenWrt
+# version, named `openwrt-test-<version>`, and it carries a summary.txt whose
+# last line is `RESULT: PASS` or `RESULT: FAIL` - for a passing run and for a
+# run that failed before it could claim anything.
+with open(os.path.join(ROOT, '.github/workflows/openwrt-qemu-smoke.yml')) as _q_fh:
+    qemu_wf = _q_fh.read()
+check('name: openwrt-test-${{ matrix.release }}' in qemu_wf,
+      'the QEMU evidence artifact is named openwrt-test-<version>')
+check('.../summary.txt' in qemu_wf or 'summary.txt' in qemu_wf,
+      'the QEMU evidence artifact uploads summary.txt')
+with open(os.path.join(ROOT, 'test/openwrt-qemu-smoke.py')) as _sm_fh:
+    smoke_src = _sm_fh.read()
+check('RESULT: PASS\\n' in smoke_src, 'the smoke script writes RESULT: PASS into summary.txt')
+check('RESULT: FAIL\\n' in smoke_src, 'the smoke script writes RESULT: FAIL for a failed run')
+
 print(f'ci-audit: {passed} passed, {failed} failed')
 sys.exit(1 if failed else 0)

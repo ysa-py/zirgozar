@@ -764,8 +764,24 @@ def main() -> int:
         }
         summary_path = work / "result.json"
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        # Section 21: the artifact carries a summary.txt whose last line is
+        # the result, so a reader does not have to parse JSON to know.
+        (work / "summary.txt").write_text(
+            f"release: {args.release}\narchitecture: x86_64\n"
+            f"package_format: {args.format}\nstatus: PASS\nRESULT: PASS\n",
+            encoding="utf-8",
+        )
         log(json.dumps(summary, indent=2))
         return 0
+    except Exception as error:
+        # A run that failed leaves the same file with the opposite last
+        # line; an artifact without a summary would be silent about why.
+        (work / "summary.txt").write_text(
+            f"release: {args.release}\narchitecture: x86_64\n"
+            f"package_format: {args.format}\nerror: {error}\nRESULT: FAIL\n",
+            encoding="utf-8",
+        )
+        raise
     finally:
         if child is not None:
             # Best-effort teardown: a child that will not stop must not
