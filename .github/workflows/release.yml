@@ -702,6 +702,9 @@ jobs:
           # The offline diagnostics bundle: NDJSON sections, bounded, scrubbed
           # of token-shaped runs, and blind to configuration secrets.
           run_suite test/test-diag-bundle.sh 9
+          # The release SBOM: SPDX 2.3, every package asset hashed, nothing
+          # else listed, byte-reproducible across runs.
+          run_suite test/test-sbom.sh 6
           # A router with no core has no opinion about a server: a missing
           # dependency must not delete the user's servers.
           run_suite test/test-probe-coreless.sh 12

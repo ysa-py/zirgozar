@@ -33,6 +33,10 @@ done
 cp build/keys/zirgozar.pem "$rel/zirgozar.pem"
 python3 build/package-chunks.py "$rel" --index-only
 printf 'unified-v1\n' > "$rel/PACKAGE_LAYOUT"
+# The SBOM is written before SHA256SUMS so the manifest itself is covered by
+# the checksum list the release verifies; it describes only the package
+# assets, which keeps it out of any checksum cycle with SHA256SUMS.
+bash build/make-sbom.sh "$rel"
 ( cd "$rel" && sha256sum -- * > SHA256SUMS && grep -v ' SHA256SUMS$' SHA256SUMS > /dev/null )
 
 # integrity: every listed file verifies, and every asset is non-empty
