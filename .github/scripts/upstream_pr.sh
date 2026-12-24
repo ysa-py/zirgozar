@@ -49,7 +49,7 @@ case "$st" in
 		else res MERGE_FAILED "CI succeeded but the merge was refused (branch protection or a newer commit)"; fi ;;
 	completed*)
 		marker="<!-- sync-ci-failed:$sha -->"
-		gh pr view "$pr" --json comments -q '.comments[].body' | grep -qF "$marker" || \
+		grep -qF "$marker" < <(gh pr view "$pr" --json comments -q '.comments[].body') || \
 			gh pr comment "$pr" --body "$marker
 CI run [$id](https://github.com/${GITHUB_REPOSITORY:-}/actions/runs/$id) concluded \`${st#completed }\`. The pull request was **not** merged. No AI repair agent is configured for this repository, so a maintainer must inspect the run's CI/CD audit summary and fix the integration branch."
 		res CI_FAILED "CI run $id concluded '${st#completed }'; PR #$pr left open and unmerged" ;;
