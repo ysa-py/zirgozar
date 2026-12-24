@@ -378,6 +378,21 @@ CI ── .github/workflows/release.yml ── test → security → live-smoke 
    short-circuiting `route_enter` → **18 passed, 1 failed**; suite with the
    product intact → **19 passed, 0 failed**.
 
+## 8b. Section 13 mapping (what the directive names, what exists)
+
+The directive's section 13 items are P2/observability in the risk table
+above (row 9). Mapped to what the tree actually contains, so nothing is
+claimed twice and nothing is silently dropped:
+
+| Item | Status | Evidence |
+|---|---|---|
+| §13.1 through-core canary | **covered by the existing probes, no separate canary** | A route probe runs from the profile through the worker, whose upstream *is* the core inbound: `route_probe_url`/`route_egress_url` in `zgz-profile`, exercised by `test-profile-monitor.sh` (floor 71) and `test-profile-admission.sh` (floor 52). A dedicated canary process would be new observability, not a fix; not added without a requirement that says what it must report |
+| §13.2 core-restart reconciliation | **covered** | `route_enter` is called from the reconcile path (`zgz-profile:1061,1087`) on every tick for a route the core does not hold, and the admission suite's cases include restart between list and admission, restart between admission and gate, and recovery (`test-profile-admission.sh`, floor 52) |
+| §13.5 bounded single-flight recovery | **covered** | Single-flight `tick_take`/`tick_drop` (`dc5dcef`, floor 33); restart budget bounded and re-armed only by sustained health (BRK-001, `5d312d2`); signal identity on every repair (`proc_signal`, `5227389`) |
+| §13.7 race tests | **covered by this pass** | `test/test-profile-stress.sh` (floor 19): eight concurrent ticks with registry well-formedness, a gate transition sampled 300x while eight follows race it, plus the inode proof; and `test-profile-singleflight.sh` (floor 33) for the lock itself |
+| §19 tiers 1-7 | **OPEN - specification not present** | No tier definition exists in this repository (`FOLLOWUP-AUDIT.md`, `RISK.md`, `TEST-REPORT.md`, `docs/PRODUCTION-ACCEPTANCE.md` contain no "tier"). Implementing tiers without the directive text would invent a contract; recorded rather than guessed |
+| §23 registers and evidence labels | **partially covered** | The registers are this file plus `RISK.md` (R-10 five DEBUG SHAs), `TEST-REPORT.md`, `docs/PRODUCTION-ACCEPTANCE.md`; `HARDWARE_PENDING`/`NOT_PRODUCTION_READY` remain in place. Five DEBUG commits are R-10's requirement and are listed there |
+
 ## 9. Toolchain and dependency inventory (this environment)
 
 | Tool | State at audit |
