@@ -657,6 +657,10 @@ jobs:
           # work and says why, and a holder that dies releases the lock with
           # its process instead of wedging every tick after it.
           run_suite test/test-profile-singleflight.sh 33
+          # Stress: one hundred admission/removal cycles, eight ticks at once,
+          # a gate transition sampled while it happens, corrupted state fed to
+          # a tick, and a tick under a 128 MB address-space ceiling.
+          run_suite test/test-profile-stress.sh 19
           # The route monitor: exit-address drift, the 0-100 score, and a spent
           # restart budget being re-armed on a clock (stand-in workers, real curl).
           run_suite test/test-profile-monitor.sh 71
