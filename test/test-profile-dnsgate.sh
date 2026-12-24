@@ -16,7 +16,10 @@
 # turns it into an immediate REFUSED for A, AAAA, UDP and TCP, that nothing was
 # forwarded anywhere else, that the resolver was neither restarted nor given a
 # second upstream, that a healthy route is undisturbed, that a pin is honoured,
-# that recovery reopens it, and that stopping the monitor leaves it open.
+# that recovery reopens it, and that under fail-fast nothing but a verified
+# pass ever opens it: the monitor's own start, its signals and its shutdown
+# close it, a stale registry or an unreadable core answer never reopens it,
+# and route_dns_failfast=0 remains the one documented way to keep it open.
 # Needs RIG_XRAY and dnsmasq (RIG_DNSMASQ); says so and passes nothing otherwise.
 
 . "$(dirname "$0")/rig.sh"
@@ -219,17 +222,152 @@ try:
     registry([(TOR, 1), (PSI, 0)]); gate('follow'); say('state_recovered', gstate())
     r = wait_ip({ANSWER[TOR]}, 40); say('recovered_ip', r.get('ip') == ANSWER[TOR]); say('xray_alive', px.poll() is None)
 
-    # the monitor: its first tick finds no verified worker and closes the gate; ending it,
-    # however, leaves the resolver open (SIGTERM, as procd stops a service).
-    mon = subprocess.Popen([LIB + '/zgz-profile', 'monitor'], stdout=subprocess.DEVNULL, stderr=open(WORK + '/monitor.err', 'w'))
+    # --- the monitor's own lifecycle may never open the gate. Every state
+    # below is read from the gate's own state file, with the tick lock held
+    # so that "closed because the lifecycle closed it" is distinguishable
+    # from "closed because a pass said so": while the lock is held every
+    # pass of the monitor is skipped, so the only writer is the lifecycle.
+    def gbody(): return open(RUN + '/resolver.servers').read().strip()
+    def greason(): return json.loads(gate('status').stdout)['reason']
+    def count_servers(): return sum(1 for l in gbody().splitlines() if l.startswith('server='))
+    lock = None
+    def lock_tick(secs=120):
+        global lock
+        unlock_tick()
+        lock = subprocess.Popen(['sh', '-c', 'exec 8>"%s/tick.flock"; flock -n 8 || exit 1; sleep %d' % (RUN, secs)])
+        time.sleep(0.3)
+    def unlock_tick():
+        global lock
+        if lock is None: return
+        lock.terminate()
+        try: lock.wait(timeout=3)
+        except Exception: lock.kill()
+        lock = None
+    def start_mon():
+        return subprocess.Popen([LIB + '/zgz-profile', 'monitor'], stdout=subprocess.DEVNULL, stderr=open(WORK + '/monitor.err', 'w'))
+    def stop_mon(m, sig):
+        t0 = time.time(); m.send_signal(sig)
+        try: m.wait(timeout=5); return '%.1f' % (time.time() - t0)
+        except Exception: m.kill(); m.wait(); return 'hung'
+    def proc_start(pid):
+        s = open('/proc/%d/stat' % pid).read()
+        return s[s.rindex(')') + 2:].split()[19]
+
+    # a stale registry can never reopen the resolver: the core is gone, the
+    # rows still say eligible, and the answer a client gets is a refusal
+    registry([(TOR, 1), (PSI, 1)])
+    px.terminate(); px.wait(); time.sleep(0.4)
+    say('stale_rc', gate('follow').returncode); say('stale_state', gstate())
+    r = q('stale.example.com', 1, timeout=3)
+    say('stale_answer', ('rcode=%s' % r['rcode']) if 'rcode' in r else ('error=%s' % r.get('error')))
+    say('stale_body', gbody()); say('stale_reason', greason())
+
+    # a core whose answer nobody can read is never an admission
+    xbin = os.path.dirname(LIB) + '/core/xray'
+    wrapper = open(xbin).read() if os.path.exists(xbin) else ''
+    open(xbin, 'w').write('#!/bin/sh\nprintf \'%s\' \'{"outbounds": [\'\n'); os.chmod(xbin, 0o755)
+    gate('follow'); say('malformed_state', gstate()); say('malformed_reason', greason())
+
+    # the core answers, and what it answers is not this route: a refusal is
+    # a decision, and the gate closes because of it, saying which it was
+    open(xbin, 'w').write('#!/bin/sh\n[ "$2" = lso ] || exit 1\nprintf \'%s\' \'{"outbounds":[{"tag":"NOT_THIS_ROUTE"}]}\'\n'); os.chmod(xbin, 0o755)
+    gate('follow'); say('refused_state', gstate()); say('refused_reason', greason())
+    if wrapper:
+        open(xbin, 'w').write(wrapper); os.chmod(xbin, 0o755)
+    else:
+        try: os.remove(xbin)
+        except OSError: pass
+
+    # a gate file that cannot be replaced fails the apply, and the state
+    # does not claim a successful open
+    os.rename(RUN + '/resolver.servers', RUN + '/resolver.servers.bak')
+    os.mkdir(RUN + '/resolver.servers')
+    say('writefail_rc', gate('open').returncode)
+    say('writefail_state', gstate())
+    os.rmdir(RUN + '/resolver.servers')
+    os.rename(RUN + '/resolver.servers.bak', RUN + '/resolver.servers')
+
+    # a resolver whose recorded start identity no longer matches the live
+    # one is never signaled, and nothing is written as open
+    rpid = int(open(RUN + '/resolver.pid').read().strip())
+    sbak = open(RUN + '/resolver.start').read() if os.path.exists(RUN + '/resolver.start') else ''
+    open(RUN + '/resolver.start', 'w').write('%d 1\n' % rpid)
+    say('stalepid_rc', gate('open').returncode)
+    say('stalepid_state', gstate()); say('stalepid_body', gbody())
+    open(RUN + '/resolver.start', 'w').write(sbak if sbak else '%d %s\n' % (rpid, proc_start(rpid)))
+
+    # old open gate + stale-eligible registry + no core, every pass locked
+    # out: the monitor's start closes the gate before anything is verified
+    # and names its own start as the reason
+    registry([(TOR, 1), (PSI, 1)])
+    gate('open')
+    say('single_upstream', count_servers())
+    lock_tick()
+    mon = start_mon()
+    for n in range(40):
+        time.sleep(0.25)
+        if gstate() == 'closed': break
+    say('mon_start_state', gstate()); say('mon_start_reason', greason()); say('mon_start_body', gbody())
+
+    # SIGTERM, SIGINT and SIGHUP: none of them may reopen what only a
+    # verified pass may open (SIGTERM is how procd stops the service)
+    for name, sig in (('term', signal.SIGTERM), ('int', signal.SIGINT), ('hup', signal.SIGHUP)):
+        if name != 'term':
+            mon = start_mon(); time.sleep(0.4)
+        gate('open')  # an old open state under the running monitor
+        say('mon_%s_before' % name, gstate())
+        say('mon_%s_exit' % name, stop_mon(mon, sig))
+        say('mon_%s_state' % name, gstate()); say('mon_%s_reason' % name, greason())
+
+    # with the lock released a pass takes over the decision - and with no
+    # verified worker in the rig it still closes, with its own reason
+    unlock_tick()
+    subprocess.run([LIB + '/zgz-profile', 'tick'], capture_output=True, text=True)
+    say('mon_tick_state', gstate()); say('mon_tick_reason', greason())
+
+    # the main switch off: the monitor ends by itself and the gate is left
+    # closed under fail-fast, not reopened
+    setcfg('route_health_interval', 1)
+    mon = start_mon()
+    time.sleep(1.5)
+    setcfg('enabled', 0)
     for n in range(30):
         time.sleep(0.5)
+        if mon.poll() is not None: break
+    if mon.poll() is None: mon.kill(); mon.wait()
+    say('switchoff_exited', mon.poll())
+    say('switchoff_state', gstate()); say('switchoff_reason', greason())
+    setcfg('enabled', 1); setcfg('route_health_interval', 3600)
+
+    # the one documented override: route_dns_failfast=0 keeps the user's
+    # choice, at start and at stop alike
+    setcfg('route_dns_failfast', 0)
+    lock_tick()
+    gate('close')
+    mon = start_mon()
+    for n in range(40):
+        time.sleep(0.25)
+        if gstate() == 'open': break
+    say('override_start_state', gstate()); say('override_start_reason', greason())
+    say('override_term_exit', stop_mon(mon, signal.SIGTERM))
+    say('override_term_state', gstate())
+    setcfg('route_dns_failfast', None)
+    unlock_tick()
+
+    # a monitor restart over a stale-eligible registry is still closed: the
+    # old rows never become a reason to open
+    registry([(TOR, 1), (PSI, 1)])
+    lock_tick()
+    mon = start_mon()
+    for n in range(40):
+        time.sleep(0.25)
         if gstate() == 'closed': break
-    say('monitor_closed_it', gstate())
-    t0 = time.time(); mon.send_signal(signal.SIGTERM)
-    try: mon.wait(timeout=5); say('monitor_exit_secs', '%.1f' % (time.time() - t0))
-    except Exception: mon.kill(); say('monitor_exit_secs', 'hung')
-    say('monitor_left_open', gstate())
+    say('restart_state', gstate()); say('restart_reason', greason())
+    stop_mon(mon, signal.SIGTERM); unlock_tick()
+
+    # an empty outbound set leaves the gate closed
+    registry([])
+    gate('follow'); say('empty_state', gstate())
 
     # the front end is gone: nothing to gate, nothing claimed
     dm.terminate(); dm.wait(); time.sleep(0.3)
@@ -270,9 +408,43 @@ check "$(val switch_on_closed)" closed 'and turning it back on closes it again w
 check "$(val state_recovered)" open 'the gate reopens when a verified route is admitted again'
 check "$(val recovered_ip)" True 'lookups are answered through the recovered route'
 check "$(val xray_alive)" True 'the core stayed up through failure and recovery'
-check "$(val monitor_closed_it)" closed 'the monitor closes the gate when its tick finds no verified worker'
-case "$(val monitor_exit_secs)" in hung|'') bad 'the monitor did not stop on SIGTERM' ;; *) if awk -v s="$(val monitor_exit_secs)" 'BEGIN { exit !(s < 3) }'; then ok "the monitor stops on SIGTERM in $(val monitor_exit_secs)s (not after a whole interval)"; else bad "the monitor took $(val monitor_exit_secs)s to stop"; fi ;; esac
-check "$(val monitor_left_open)" open 'a stopped monitor leaves the resolver open'
+check "$(val stale_rc)" 0 'dns-gate follow still succeeds with a stale registry and no core'
+check "$(val stale_state)" closed 'a registry that still says eligible with the core gone does not open the gate'
+check "$(val stale_answer)" 'rcode=5' 'and the client gets an immediate refusal, not a timeout'
+check "$(val stale_body)" '# zirgozar: no verified route - lookups are refused, not forwarded' 'the resolver body carries only the refusal, no upstream at all'
+check "$(val malformed_state)" closed 'a core answer nobody can read is never an admission'
+check "$(val malformed_reason)" 'the core could not be asked whether it holds the route' 'and the reason says the answer was not a decision'
+check "$(val refused_state)" closed 'a core that answers "not held" closes the gate'
+check "$(val refused_reason)" 'the core answered and does not hold the route' 'and the reason names the refusal, not an unknown'
+case "$(val writefail_rc)" in 0) bad 'a gate file that cannot be replaced still reported success' ;; *) ok 'a gate file that cannot be replaced fails the apply' ;; esac
+check "$(val writefail_state)" closed 'and the state does not claim a successful open'
+check "$(val stalepid_state)" unavailable 'a resolver whose recorded start identity no longer matches is never signaled'
+if printf '%s' "$(val stalepid_body)" | grep -q '^server='; then bad 'a stale pid wrote an upstream into the gate body'; else ok 'and no upstream is written on its behalf'; fi
+check "$(val single_upstream)" 1 'the open gate configures exactly one upstream, the core itself'
+check "$(val mon_start_state)" closed 'a monitor starting over an old open gate closes it before anything is verified'
+check "$(val mon_start_reason)" 'the monitor started; no pass has verified anything yet' 'and names its own start as the reason - no pass has decided anything'
+check "$(val mon_start_body)" '# zirgozar: no verified route - lookups are refused, not forwarded' 'the resolver reads a refusal while the monitor has verified nothing'
+case "$(val mon_term_exit)" in hung|'') bad 'the monitor did not stop on SIGTERM' ;; *) if awk -v s="$(val mon_term_exit)" 'BEGIN { exit !(s < 3) }'; then ok "the monitor stops on SIGTERM in $(val mon_term_exit)s (not after a whole interval)"; else bad "the monitor took $(val mon_term_exit)s to stop"; fi ;; esac
+check "$(val mon_term_state)" closed 'SIGTERM leaves the gate closed, not open'
+check "$(val mon_term_reason)" 'the monitor stopped' 'and the reason is the stop itself'
+check "$(val mon_int_state)" closed 'SIGINT does not reopen the gate either'
+check "$(val mon_int_reason)" 'the monitor stopped' 'saying the same'
+check "$(val mon_hup_state)" closed 'and neither does SIGHUP'
+check "$(val mon_hup_reason)" 'the monitor stopped' 'saying the same'
+if [ "$(val mon_tick_state)" = closed ] && [ -n "$(val mon_tick_reason)" ] && [ "$(val mon_tick_reason)" != "$(val mon_start_reason)" ]; then
+	ok 'once the lock is released a pass takes over the decision, and it still closes'
+else
+	bad "after the lock: state=$(val mon_tick_state) reason=$(val mon_tick_reason)"
+fi
+check "$(val switchoff_exited)" 0 'the monitor ends by itself when the main switch goes off'
+check "$(val switchoff_state)" closed 'and the gate is closed under fail-fast, not reopened'
+check "$(val switchoff_reason)" 'the main switch is off' 'with the reason that actually happened'
+check "$(val override_start_state)" open 'route_dns_failfast=0 keeps the user choice: the monitor starts with the gate open'
+check "$(val override_start_reason)" 'fast failure is switched off' 'recorded as the override it is'
+check "$(val override_term_state)" open 'and stopping it does not override that choice either'
+check "$(val restart_state)" closed 'a monitor restart over a stale-eligible registry is still closed'
+check "$(val restart_reason)" 'the monitor started; no pass has verified anything yet' 'the stale registry never becomes a reason to open'
+check "$(val empty_state)" closed 'an empty outbound set leaves the gate closed'
 check "$(val unavailable_rc)" 0 'with no isolated resolver running the gate is a no-op, not an error'
 check "$(val state_unavailable)" unavailable 'and it reports "unavailable" instead of claiming protection'
 # Everything the resolver forwarded went to the core and nowhere else.

@@ -643,7 +643,7 @@ jobs:
           # Real dnsmasq + real Xray: no verified route => REFUSED at once, not
           # silence, and the direct-mode front sends the LAN to that same gated
           # resolver with one upstream (the core).
-          run_suite test/test-profile-dnsgate.sh 41
+          run_suite test/test-profile-dnsgate.sh 50
           # Weighted routing measured over real connections through a real Xray balancer.
           run_suite test/test-profile-weighted.sh 13
           # Independent, dependency-aware layer health (stand-in SOCKS listeners, real curl).

@@ -101,12 +101,14 @@ check "$(evc 'could not apply the gate')" "$((before + 1))" 'and records the fai
 check "$(gate_state)" open 'while the state keeps telling the truth'
 
 echo "== the monitor records the same failure at start and at the switch"
-# Put the gate back into the state the monitor will not want: it opens at
-# start and with the main switch off, so a closed gate is the one it cannot
-# write while the obstruction stands.
+# Put the gate back into the state the monitor will not want. Under
+# route_dns_failfast=1 the monitor's own lifecycle closes the gate - at
+# start and with the main switch off - and only a verified pass may open
+# it, so an open gate is the one the lifecycle cannot write while the
+# obstruction stands.
 rm -rf "$BLOCK"
-sh "$P" dns-gate close >/dev/null 2>&1
-check "$?" 0 'the gate is closed again while nothing is in the way'
+sh "$P" dns-gate open >/dev/null 2>&1
+check "$?" 0 'the gate is opened again while nothing is in the way'
 mkdir -p "$BLOCK"
 : > "$EVENTS"
 rig_set enabled 0
@@ -115,7 +117,7 @@ sh "$P" monitor > "$RIG/mon.out" 2>&1
 check "$?" 0 'a monitor with the main switch off still ends cleanly'
 check "$(evc 'could not apply the gate')" "$((start + 2))" \
 	'and records both gate applications it could not make (started, main switch off)'
-check "$(gate_state)" closed 'without claiming a state it never wrote'
+check "$(gate_state)" open 'without claiming a state it never wrote'
 
 echo "== the same failure is recorded when a signal stops the monitor"
 rig_set enabled 1
@@ -130,8 +132,14 @@ wait "$MON" 2>/dev/null
 rc=$?
 kill "$GUARD" 2>/dev/null
 check "$rc" 0 'a monitor stopped by a signal exits cleanly'
-check "$(evc 'could not apply the gate')" 2 \
-	'and records the gate it could not apply at start and at the signal'
+# Three attempts, each recorded: the lifecycle at start, the first pass's
+# registry-follow (the registry has no admitted route, so it wants the gate
+# closed too), and the lifecycle at the signal. The old open-at-start
+# monitor produced two because its first pass was a no-op against a closed
+# gate; a fail-fast monitor attempts the same close three times and hides
+# none of them.
+check "$(evc 'could not apply the gate')" 3 \
+	'and records every gate it could not apply: start, first pass, signal'
 
 echo "== with the obstruction gone the next apply goes through"
 rm -rf "$BLOCK"

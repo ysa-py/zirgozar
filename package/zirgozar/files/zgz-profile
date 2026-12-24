@@ -991,7 +991,6 @@ tick_route() { # tag worker port kind carrier
 			else _lis=0; _own="foreign:$_op"; fi
 		fi
 	fi
-
 	_prev="$(sget "$_tag" state)"
 	_fails="$(cnum "$_tag" fails 0)"; _oks="$(cnum "$_tag" oks 0)"; _qu="$(cnum "$_tag" quarantined_until 0)"
 
@@ -1243,9 +1242,23 @@ dns_gate_apply() { # open|closed reason
 	}
 	if [ "$_want" = open ]; then _body="server=127.0.0.1#$(cfg dns_port 1053)"
 	else _body="# zirgozar: no verified route - lookups are refused, not forwarded"; fi
+	# Only ever replace a regular file. `mv x dir` moves x *into* dir, so a
+	# directory sitting at the gate path would swallow the new body, leave
+	# the resolver without a readable servers-file, and still let the state
+	# below claim the gate was applied. The same guard the registry pass
+	# uses: a path that is not a regular file fails the apply, and the
+	# previous state - whatever it honestly was - stays on record.
+	if [ -e "$GATE_FILE" ] && [ ! -f "$GATE_FILE" ]; then
+		ev dns-gate "gate file $GATE_FILE is not a regular file - not applied as $_want"
+		return 1
+	fi
 	_cur="$(cat "$GATE_FILE" 2>/dev/null)" || _cur=""
 	if [ "$_cur" != "$_body" ] || [ "$(dns_gate_state)" != "$_want" ]; then
 		printf '%s\n' "$_body" > "$GATE_FILE.new" && chmod 644 "$GATE_FILE.new" && mv -f "$GATE_FILE.new" "$GATE_FILE" || return 1
+		# The replacement has to have landed as the file itself before the
+		# resolver is told about it or the state records it: an apply that
+		# cannot show the body it claims to have written reports failure.
+		[ -f "$GATE_FILE" ] && [ "$(cat "$GATE_FILE" 2>/dev/null)" = "$_body" ] || return 1
 		proc_signal HUP "$_gp" "$(dns_gate_start_id)" 2>/dev/null || { ev dns-gate "could not signal the resolver (pid $_gp)"; return 1; }
 		# Replaced, not overwritten: a reader of the gate state (the status
 		# command, the health JSON, this script's own dns_gate_state) must see
@@ -1291,7 +1304,7 @@ dns_gate_follow() {
 	# has since dropped, an API that now refuses, or a pin whose route is no
 	# longer held must all end as "closed" rather than as a resolver pointed
 	# at a core that no longer carries the route.
-	_gn=0; _gunk=0; _gmiss=0
+	_gn=0; _gunk=0; _gmiss=0; _gno=0
 	if [ -f "$REGISTRY" ] && [ -s "$REGISTRY" ]; then
 		while IFS="$TAB" read -r _gt _gw _gp _gst _gel _gr1 _gr2 _gr3 _gu _gk _gc _go _gs _gr; do
 			[ "${_gel:-0}" = 1 ] || continue
@@ -1299,6 +1312,7 @@ dns_gate_follow() {
 			case "$(route_core_state "$_gt")" in
 				ADMITTED) _gn=$((_gn + 1)) ;;
 				NOT_APPLICABLE) _gmiss=$((_gmiss + 1)) ;;
+				NOT_ADMITTED) _gno=$((_gno + 1)) ;;
 				*) _gunk=$((_gunk + 1)) ;;
 			esac
 		done < "$REGISTRY"
@@ -1309,6 +1323,11 @@ dns_gate_follow() {
 		# Unknown is not "not admitted", and it is not "admitted" either:
 		# the gate closes until somebody can ask the core again.
 		dns_gate_try closed "the core could not be asked whether it holds the route"
+	elif [ "${_gno:-0}" -gt 0 ]; then
+		# Asked, and the answer was no - the core answered and does not
+		# hold the route. A refusal is a decision, not an unknown, and the
+		# operator is told which of the two happened.
+		dns_gate_try closed "the core answered and does not hold the route"
 	elif [ "${_gmiss:-0}" -gt 0 ] || [ ! -x "$(xray_bin)" ]; then
 		dns_gate_try closed "no core is installed to hold an admitted route"
 	else
@@ -1374,12 +1393,25 @@ cmd_tick() {
 	tick_drop
 }
 
+# What the monitor's own lifecycle may do to the gate. Before the first pass
+# and after the last, nobody is verifying anything, so with fail-fast on the
+# only honest state is closed: a starting, stopping or signalled monitor
+# never claims a route is healthy because a registry file once said so, and
+# only dns_gate_follow - which re-asks the core on every pass - may open it
+# again. With route_dns_failfast=0 the user's own override keeps the resolver
+# open, exactly as dns_gate_follow does on every pass.
+dns_gate_lifecycle() { # reason
+	if [ "$(cfg_bool route_dns_failfast 1)" = 1 ]; then
+		dns_gate_try closed "$1"
+	else
+		dns_gate_try open "fast failure is switched off"
+	fi
+}
+
 cmd_monitor() {
 	_iv="$(cfg_num route_health_interval 30)"
 	# The main switch is authoritative: the monitor ends with it and never
 	# turns anything on.
-	# Whatever ends the monitor, the resolver is left open: a closed gate with
-	# nobody to reopen it would turn a stopped monitor into a dead resolver.
 	# The sleep runs in the background and is waited for: a shell only runs its
 	# trap once the foreground command has finished, and procd gives a stopping
 	# service seconds, not a whole interval.
@@ -1390,8 +1422,13 @@ cmd_monitor() {
 	# goes through proc_signal, which refuses a pid whose start time no
 	# longer matches - a stray sleep is harmless, a TERM aimed at a
 	# stranger is not.
-	trap '[ -z "$_sp" ] || proc_signal TERM "$_sp" "$_ssid" 2>/dev/null || true; dns_gate_try open "the monitor stopped"; exit 0' TERM INT HUP
-	dns_gate_try open "the monitor started; the first tick decides"
+	# Whatever ends the monitor, the gate is left in the fail-fast state -
+	# closed under fail-fast, open only under the user's own override -
+	# because from that moment nothing verifies the route anymore. The
+	# registry is not written to: the next reader sees exactly what the
+	# last pass said, and dns-gate follow decides from there.
+	trap '[ -z "$_sp" ] || proc_signal TERM "$_sp" "$_ssid" 2>/dev/null || true; dns_gate_lifecycle "the monitor stopped"; exit 0' TERM INT HUP
+	dns_gate_lifecycle "the monitor started; no pass has verified anything yet"
 	while [ "$(cfg_bool enabled 0)" = 1 ]; do
 		cmd_tick >/dev/null 2>&1 || true
 		sleep "$_iv" & _sp=$!
@@ -1399,7 +1436,7 @@ cmd_monitor() {
 		wait "$_sp" || true
 		_sp=""; _ssid=""
 	done
-	dns_gate_try open "the main switch is off"
+	dns_gate_lifecycle "the main switch is off"
 }
 
 cmd_status_json() {
